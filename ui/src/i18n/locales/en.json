@@ -2377,6 +2377,7 @@
     "midiStudio.hfTokenNote": "The token is stored locally on this machine (the muscriptor folder inside the library) and only used to download model weights. A huggingface-cli login is not used, so paste the token here even if you have one.",
     "midiStudio.transcribe": "Transcribe to MIDI",
     "midiStudio.transcriptions": "Transcriptions",
+    "midiStudio.emptyWorkspace": "Pick a track and transcribe",
     "midiStudio.noJobs": "No transcriptions yet.",
     "midiStudio.doneSummary": "{{notes}} notes · {{seconds}}s",
     "midiStudio.preview": "Preview piano roll",

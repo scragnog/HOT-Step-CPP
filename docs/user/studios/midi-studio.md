@@ -58,8 +58,9 @@ the panels stack in that order.
    The job keeps running and appears under Transcriptions either way. If a
    generation or post-processing pass is running or queued, the job waits as
    queued until the GPU is free, then starts.
-6. Once done, expand the job to preview it, or download the `.mid`.
-7. With the tempo model, the expanded job also shows a Tempo & bars panel.
+6. The newest finished job opens in the centre. Select another job in the
+   list to preview it, or download its `.mid`.
+7. With the tempo model, the selected job also shows a Tempo & bars panel on the right.
    Correct the tempo, meter or beat there, or quantize for notation, and
    click "Rewrite MIDI". The downbeat arrows move the bar lines by one beat
    and rewrite the file immediately.
@@ -83,7 +84,7 @@ labels such as `[Chorus]` are skipped. The piano-roll preview shows notes only.
 | Download weights | Downloads the selected model's weights and its `config.json` from Hugging Face. MuScriptor's are gated and use your saved token; dettato's four models download together and need none. Shows live progress. It is the same download as Model Manager > Shared > MIDI Transcription, so starting it in one place shows progress in both. |
 | Transcribe to MIDI | Queues a transcription job for the selected source and model. Disabled until a source is picked and that model's weights are downloaded. |
 | Transcriptions list | Every job, newest first: queued/transcribing status with chunk progress, or a done/failed result. Jobs persist to disk and survive an app restart. |
-| Preview piano roll (chevron) | Expands the finished job into the piano-roll player. A failed job that kept a partial `.mid` has it too. The player of a job you watched live stays open when it finishes; the chevron closes it. |
+| Preview piano roll | Select a finished job to show its piano-roll player in the centre. A failed job that kept a partial `.mid` has it too. The player of a job you watched live stays open when it finishes. |
 | Download .mid | Downloads the transcribed MIDI file. |
 | Cancel / delete | Stops a running job, or removes a finished one and its files. |
 | Play / pause (in preview) | Plays the original audio and the MIDI transcription together, in sync. |
