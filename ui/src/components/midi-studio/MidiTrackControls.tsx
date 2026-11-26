@@ -33,9 +33,9 @@ export function MidiProgramSelect({ value, onChange, disabled, defaultRemap }: {
   const label = t(defaultRemap ? 'midiStudio.defaultGuitarProgram' : 'midiStudio.player.program');
   const info = t(defaultRemap ? 'midiStudio.defaultGuitarProgramInfo' : 'midiStudio.player.programInfo');
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <ParamLabel label={label} info={info} />
-      <StyledSelect size="sm" accent="purple" className="w-44" aria-label={label}
+      <StyledSelect size="sm" accent="purple" className="w-44 max-w-full" aria-label={label}
         value={value} options={gmPrograms} onChange={onChange} disabled={disabled} />
     </div>
   );

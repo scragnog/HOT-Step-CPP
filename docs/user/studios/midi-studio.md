@@ -40,6 +40,10 @@ Before the first transcription:
 
 ## Workflow
 
+On a wide screen, choose the source and job on the left, preview tracks in
+the centre, and adjust playback and export on the right. On narrower screens
+the panels stack in that order.
+
 1. If you have not already, open the Model Access card, follow the link to
    request access on the model's Hugging Face page, create a read token
    there, and paste it in. Save token refuses anything that is not a plain
@@ -59,7 +63,7 @@ Before the first transcription:
    Correct the tempo, meter or beat there, or quantize for notation, and
    click "Rewrite MIDI". The downbeat arrows move the bar lines by one beat
    and rewrite the file immediately.
-8. In the player, choose an instrument for any non-drum track. Turn on
+8. In the player, choose an instrument for any non-drum track. On the right, turn on
    **Full velocity** to play and export every note at 127. Turn it off to
    restore the original velocities. Both controls update the preview and the
    download using the saved notes.

@@ -51,7 +51,7 @@ export function MidiDownbeatShift({ grid, busy, onShift }: {
     onShift(anchor + direction * period);
   };
   return (
-    <div className="mt-3 flex items-center gap-2 text-xs">
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
       <ParamLabel label={t('midiStudio.export.downbeat')} info={t('midiStudio.export.downbeatInfo')} />
       {([-1, 1] as const).map(direction => {
         const label = t(direction < 0 ? 'midiStudio.export.downbeatEarlier' : 'midiStudio.export.downbeatLater');
@@ -93,7 +93,7 @@ export const MidiExportPanel: React.FC<Props> = ({ jobId, applied, apply, busy }
         <span className="text-[11px] text-zinc-500 dark:text-zinc-400">{summary}</span>
       </div>
 
-      <div className="grid grid-cols-2 min-[1024px]:grid-cols-4 gap-x-3 gap-y-2.5">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
         <label className="flex flex-col gap-1">
           <ParamLabel label={t('midiStudio.export.bpmLabel')} meta={t('midiStudio.export.blankDetected')}
             info={t('midiStudio.export.bpmInfo')} />
@@ -167,7 +167,7 @@ export const MidiExportPanel: React.FC<Props> = ({ jobId, applied, apply, busy }
           label={t('midiStudio.export.trimLeading')} info={t('midiStudio.export.trimLeadingInfo')} />
       </div>
 
-      <div className="flex items-center gap-3 mt-3">
+      <div className="flex flex-wrap items-center gap-3 mt-3">
         <button onClick={() => apply(opts, () => setDraft({}))} disabled={busy}
           className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white disabled:opacity-50 transition-colors flex items-center gap-1.5">
           {busy && <Loader2 size={12} className="animate-spin" />} {t('midiStudio.export.apply')}

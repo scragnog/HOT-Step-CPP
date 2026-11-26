@@ -16,7 +16,7 @@ import {
   getMidiStreamUrl, channelLabel, midiPhaseLabel, type MidiChannelInfo,
 } from '@/services/midiStudioApi';
 import { MidiSynth, type PlayNote } from './midiSynth';
-import { MidiFullVelocity, MidiProgramSelect } from './MidiTrackControls';
+import { MidiProgramSelect } from './MidiTrackControls';
 import { QueryError } from '@/components/shared/feedback/QueryError';
 import { formatClock } from '@/utils/format/format';
 
@@ -42,8 +42,6 @@ interface Props {
   live: boolean;
   performance?: {
     busy: boolean;
-    fullVelocity: boolean;
-    onVelocity: (checked: boolean) => void;
     onProgram: (source: number, target: number) => void;
   };
 }
@@ -372,8 +370,6 @@ export const MidiPlayer: React.FC<Props> = ({ jobId, sourceAudioUrl, live, perfo
           </span>
         </div>
 
-        {performance && <MidiFullVelocity checked={performance.fullVelocity} disabled={performance.busy}
-          onChange={performance.onVelocity} />}
         {live && !liveDone && chunks && (
           <span className="flex items-center gap-1.5 text-[11px] text-purple-500 dark:text-purple-400">
             <Radio size={11} className="animate-pulse" />
@@ -387,7 +383,7 @@ export const MidiPlayer: React.FC<Props> = ({ jobId, sourceAudioUrl, live, perfo
 
       {/* legend + per-track mute/solo (affects the MIDI side only) */}
       {families.length > 0 && (
-        <div className="flex flex-wrap gap-x-2 gap-y-1 mb-1.5">
+        <div className="flex flex-col gap-1 mb-2">
           {families.map(f => {
             const track = tracks.find(ch => trackKey(ch) === f);
             const isMuted = muted.has(f);
@@ -396,7 +392,7 @@ export const MidiPlayer: React.FC<Props> = ({ jobId, sourceAudioUrl, live, perfo
             return (
               <span
                 key={f}
-                className={`flex items-center gap-1.5 text-[11px] rounded-md px-1.5 py-0.5 border transition-colors ${
+                className={`flex flex-wrap items-center gap-2 text-[11px] rounded-md px-2 py-1 border transition-colors ${
                   isSolo
                     ? 'border-purple-500/60 bg-purple-500/10 text-zinc-800 dark:text-zinc-200'
                     : 'border-transparent text-zinc-600 dark:text-zinc-400'
@@ -406,6 +402,7 @@ export const MidiPlayer: React.FC<Props> = ({ jobId, sourceAudioUrl, live, perfo
                 <span className={isMuted && soloed.size === 0 ? 'line-through' : ''}>
                   {track ? channelLabel(track) : f === PROVISIONAL ? t('midiStudio.player.provisional') : f.replace(/_/g, ' ')}
                 </span>
+                {track && <span className="text-zinc-400 dark:text-zinc-500">{t('midiStudio.player.noteCount', { count: track.noteCount })}</span>}
                 {track && !track.isDrums && performance && track.program <= 127 && (
                   <MidiProgramSelect value={track.program} disabled={performance.busy}
                     onChange={program => performance.onProgram(track.sourceProgram ?? track.program, program)} />

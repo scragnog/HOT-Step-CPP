@@ -9,6 +9,7 @@
 // user's read token.
 
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Piano, FolderOpen, Search, X, Download, Trash2, ChevronDown, ChevronUp,
   CheckCircle2, ExternalLink, Music, KeyRound, Loader2, AlertTriangle,
@@ -29,7 +30,7 @@ import {
 import { MidiPlayer } from './MidiPlayer';
 import { MidiSoundFontPicker } from './MidiSoundFontPicker';
 import { MidiExportPanel } from './MidiExportPanel';
-import { MidiProgramSelect } from './MidiTrackControls';
+import { MidiFullVelocity, MidiProgramSelect } from './MidiTrackControls';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { Toggle } from '@/components/shared/controls/Toggle';
@@ -81,6 +82,8 @@ export const MidiStudio: React.FC = () => {
 
   // ── Jobs ──
   const [expandedJob, setExpandedJob] = useState<string | null>(null);
+  const [playerArea, setPlayerArea] = useState<HTMLDivElement | null>(null);
+  const [exportArea, setExportArea] = useState<HTMLDivElement | null>(null);
   // The job whose live player is showing stays open when it finishes, so playback carries on into the final tracks.
   // Set while rendering (guarded): an effect would run after the done render and remount the player.
   const [followJob, setFollowJob] = useState<string | null>(null);
@@ -200,7 +203,7 @@ export const MidiStudio: React.FC = () => {
 
   return (
     <div className="h-full w-full overflow-y-auto">
-      <div className="max-w-4xl mx-auto max-[1023px]:px-3 min-[1024px]:px-6 py-8 flex flex-col gap-6">
+      <div className="w-full min-w-0 max-[1023px]:px-3 min-[1024px]:px-6 py-8 flex flex-col gap-6">
 
         {/* ── Header ── */}
         <div>
@@ -222,6 +225,8 @@ export const MidiStudio: React.FC = () => {
           </div>
         )}
 
+        <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(260px,300px)_minmax(0,1fr)_minmax(260px,320px)] items-start">
+        <div className="min-w-0 flex flex-col gap-6">
         {/* ── Hugging Face model access (weights are gated) ──
              Collapses to a slim confirmation row once a token is saved. */}
         {status && status.hfTokenSet && !showTokenEditor && (
@@ -272,7 +277,7 @@ export const MidiStudio: React.FC = () => {
                 value={hfTokenInput}
                 onChange={e => setHfTokenInput(e.target.value)}
                 placeholder={t('midiStudio.hfTokenPlaceholder')}
-                className="flex-1 min-[1024px]:min-w-[220px] min-w-0 px-3 py-2 rounded-lg text-xs bg-zinc-100 dark:bg-black/30 border border-zinc-200 dark:border-white/10 text-zinc-900 dark:text-white placeholder-zinc-400 outline-none focus:border-purple-500/40"
+                className="flex-1 min-w-0 px-3 py-2 rounded-lg text-xs bg-zinc-100 dark:bg-black/30 border border-zinc-200 dark:border-white/10 text-zinc-900 dark:text-white placeholder-zinc-400 outline-none focus:border-purple-500/40"
               />
               <button
                 onClick={() => handleSaveHfToken(hfTokenInput)}
@@ -328,7 +333,7 @@ export const MidiStudio: React.FC = () => {
               onChange={e => { const f = e.target.files?.[0]; if (f) handleFileUpload(f); e.target.value = ''; }}
             />
             {sourceName ? (
-              <span className="flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-200">
+              <span className="flex min-w-0 items-center gap-2 break-all text-sm text-zinc-800 dark:text-zinc-200">
                 <Music size={14} className="text-purple-500 dark:text-purple-400" />
                 {sourceName}
                 <button onClick={() => { setSourceAudioUrl(''); setSourceName(''); setSourceSongId(undefined); }}
@@ -385,7 +390,7 @@ export const MidiStudio: React.FC = () => {
                   <div
                     key={mi.id}
                     onClick={() => handleModelChange(mi.id)}
-                    className={`px-3 py-2 rounded-lg text-xs border cursor-pointer transition-colors min-w-[150px] ${
+                    className={`px-3 py-2 rounded-lg text-xs border cursor-pointer transition-colors min-w-0 flex-1 basis-[120px] ${
                       model === mi.id
                         ? 'border-purple-500/60 bg-purple-500/10 text-purple-600 dark:text-purple-300'
                         : 'border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-white/20'
@@ -518,7 +523,6 @@ export const MidiStudio: React.FC = () => {
         {/* ── Transcriptions list ── */}
         <div className="rounded-xl border border-zinc-200 dark:border-white/5 bg-white dark:bg-suno-card p-4">
           <div className="text-sm font-semibold text-zinc-900 dark:text-white mb-3">{t('midiStudio.transcriptions')}</div>
-          <div className="mb-3"><MidiSoundFontPicker /></div>
           {jobs.length === 0 && (
             <div className="text-xs text-zinc-400 dark:text-zinc-500 py-2">{t('midiStudio.noJobs')}</div>
           )}
@@ -615,12 +619,20 @@ export const MidiStudio: React.FC = () => {
                   </div>
                   {/* one player per job: live while transcribing, then the finished notes in place */}
                   {(job.status === 'transcribing' || open) && (
-                    <MidiJobDetail key={job.id} job={job} />
+                    <MidiJobDetail key={job.id} job={job} playerArea={playerArea} exportArea={exportArea} />
                   )}
                 </div>
               );
             })}
           </div>
+        </div>
+
+        </div>
+        <div ref={setPlayerArea} className="min-w-0 flex flex-col gap-4" />
+        <div className="min-w-0 flex flex-col gap-4">
+          <div className="rounded-xl border border-zinc-200 dark:border-white/5 bg-white dark:bg-suno-card p-4"><MidiSoundFontPicker /></div>
+          <div ref={setExportArea} className="min-w-0 flex flex-col gap-4" />
+        </div>
         </div>
 
         {/* ── Attribution ── */}
@@ -653,7 +665,7 @@ export const MidiStudio: React.FC = () => {
   );
 };
 
-function MidiJobDetail({ job }: { job: MidiJobSummary }) {
+function MidiJobDetail({ job, playerArea, exportArea }: { job: MidiJobSummary; playerArea: HTMLDivElement | null; exportArea: HTMLDivElement | null }) {
   const client = useQueryClient();
   const { data, error, isPending: busy, mutate } = useMutation({
     mutationFn: async (next: MidiExportOptions) => {
@@ -669,8 +681,6 @@ function MidiJobDetail({ job }: { job: MidiJobSummary }) {
   const apply = (next: MidiExportOptions, onSuccess?: () => void) => mutate(next, { onSuccess });
   const performance = job.status === 'done' ? {
     busy,
-    fullVelocity: applied.fullVelocity === true,
-    onVelocity: (fullVelocity: boolean) => apply({ ...applied, fullVelocity }),
     onProgram: (source: number, target: number) => {
       const programOverrides = { ...applied.programOverrides };
       if (source === target) delete programOverrides[source];
@@ -680,10 +690,18 @@ function MidiJobDetail({ job }: { job: MidiJobSummary }) {
   } : undefined;
 
   return <>
-    <MidiPlayer jobId={job.id} sourceAudioUrl={job.sourceAudioUrl} live={job.status === 'transcribing'}
-      performance={performance} />
-    {error && <p role="alert" className="mt-2 text-xs text-red-500 dark:text-red-400">{errorMessage(error)}</p>}
-    {job.status === 'done' && <MidiExportPanel jobId={job.id} applied={applied} apply={apply} busy={busy} />}
+    {playerArea && createPortal(<div className="min-w-0 rounded-xl border border-zinc-200 dark:border-white/5 bg-white dark:bg-suno-card p-4">
+      <div className="mb-2 truncate text-sm font-semibold text-zinc-900 dark:text-white">{job.sourceFileName}</div>
+      <MidiPlayer jobId={job.id} sourceAudioUrl={job.sourceAudioUrl} live={job.status === 'transcribing'} performance={performance} />
+    </div>, playerArea)}
+    {exportArea && createPortal(<div className="min-w-0">
+      {job.status === 'done' && <div className="rounded-xl border border-zinc-200 dark:border-white/5 bg-white dark:bg-suno-card p-4">
+        <MidiFullVelocity checked={applied.fullVelocity === true} disabled={busy}
+          onChange={fullVelocity => apply({ ...applied, fullVelocity })} />
+      </div>}
+      {error && <p role="alert" className="mt-2 text-xs text-red-500 dark:text-red-400">{errorMessage(error)}</p>}
+      {job.status === 'done' && <MidiExportPanel jobId={job.id} applied={applied} apply={apply} busy={busy} />}
+    </div>, exportArea)}
   </>;
 }
 
