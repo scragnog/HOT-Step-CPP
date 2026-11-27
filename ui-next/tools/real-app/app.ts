@@ -26,6 +26,8 @@ for (const [file, line] of RESTATED) {
 /* the browser the existing code expects: its storage, and the backend store it reads */
 const store = new Map<string, string>();
 (globalThis as Record<string, unknown>).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) };
+/* and its window, for the stores that listen for the app's events when they load (playlistStore) */
+(globalThis as Record<string, unknown>).window ??= Object.assign(globalThis, { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true });
 const real = { backend: {} as Record<string, unknown> };
 (globalThis as Record<string, unknown>).__realApp = real;
 const setBackend = (e: EngineId, selection: Record<string, string>) => {

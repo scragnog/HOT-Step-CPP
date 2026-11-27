@@ -303,7 +303,7 @@ export const LINKS: { [key: string]: Holding } = {
   'pp.ss.xw': `${SS} > Crossover width`,
   'pp.ss.mix': `${SS} > SA3 amount`,
   'pp.ss.seedf': `${SS} > Follow generation seed`,
-  'pp.ss.seed': { control: `${SS} > Fixed SA3 refine seed`, as: 'number' },
+  'pp.ss.seed': { control: `${SS} > Refine seed`, as: 'number' },
   'pp.lift.on': `${PP} > Spectral Lifter`,
   'pp.lift.den': `${PP} > Spectral Lifter > Denoise Strength`,
   'pp.lift.floor': `${PP} > Spectral Lifter > Noise Floor`,

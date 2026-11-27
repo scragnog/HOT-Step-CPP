@@ -2334,6 +2334,7 @@
    "yue2LyricScheduleBehind",
    "yue2LyricScheduleBias",
    "yue2LyricScheduleLeadSec",
+   "yue2LyricsJson",
    "yue2MaxMinutes",
    "yue2NarCacheRatio",
    "yue2NarChunkSeconds",

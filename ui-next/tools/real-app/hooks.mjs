@@ -14,7 +14,7 @@ import ts from 'typescript';
 
 const STUB = new URL('./stubs.mjs', import.meta.url).href;
 const REACT = new URL('./react.mjs', import.meta.url).href;
-const BARE = new Set(['zustand', 'zod/v4']);
+const BARE = new Set(['zustand', 'zustand/react/shallow', 'zod/v4']);
 const REACTS = new Set(['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client']);
 /* files replaced by stand-ins, matched on their path without extension */
 const REPLACED = ['SettingsPanel', 'backendStore', 'httpClient'];
@@ -22,8 +22,8 @@ const REPLACED = ['SettingsPanel', 'backendStore', 'httpClient'];
 /* In ui/src, what runs as it is; any other import of a ui/src file is a stand-in. The bar's panels run, with the
    stores, the helpers and the types they use; what they draw from elsewhere (shared controls, modals) is an element
    whose props are read, not drawn. */
-const RUNS = [/^stores\//, /^utils\//, /^types/, /^constants/, /^context\/GlobalParamsContext/, /^components\/global-bar\//,
-  /^components\/create\/(createContent|MetadataSection|ContentSection)/, /^components\/shared\/CoverArtSubjectSection/, /^lib\//];
+const RUNS = [/^stores\//, /^app\/appSettings\./, /^utils\//, /^types/, /^constants/, /^context\/GlobalParamsContext/, /^components\/global-bar\//,
+  /^components\/create\/(createContent|MetadataSection|ContentSection)/, /^components\/shared\/(songs\/)?CoverArtSubjectSection/, /^lib\//];
 const STAND_IN_PANELS = /global-bar\/(ModelManagerModal|ProfilesModal|SeedManagerDrawer|MonitorBar|VstChainDropdown|ModelSelect)\b/;
 
 const exists = p => fs.existsSync(p) && !fs.statSync(p).isDirectory();
@@ -34,11 +34,19 @@ function fileOf(spec, parent) {
   return null;
 }
 const uiSrc = file => { const m = /[\\/]ui[\\/]src[\\/](.*)$/.exec(file); return m ? m[1].replace(/\\/g, '/') : null; };
+/* ui/src imports by alias, `@/x` for ui/src/x (ui/tsconfig.app.json paths): the spec as a URL to resolve against */
+const aliased = (spec, parentUrl) => {
+  if (!spec.startsWith('@/') || !parentUrl?.startsWith('file:')) return spec;
+  const m = /^(.*[\\/]ui[\\/]src)[\\/]/.exec(fileURLToPath(parentUrl));
+  return m ? pathToFileURL(path.join(m[1], spec.slice(2))).href : spec;
+};
+const local = spec => spec.startsWith('.') || spec.startsWith('file:');
 
 export async function resolve(spec, ctx, next) {
+  spec = aliased(spec, ctx.parentURL);
   if (REACTS.has(spec)) return { url: REACT, shortCircuit: true };
   if (BARE.has(spec)) return { url: `${STUB}?m=${encodeURIComponent(spec)}`, shortCircuit: true };
-  if (ctx.parentURL && spec.startsWith('.') && ctx.parentURL.startsWith('file:')) {
+  if (ctx.parentURL && local(spec) && ctx.parentURL.startsWith('file:')) {
     const p = fileURLToPath(new URL(spec, ctx.parentURL));
     const name = p.replace(/\.(js|ts|tsx)$/, '').split(/[/\\]/).pop();
     if (REPLACED.includes(name)) return { url: `${STUB}?m=${name}`, shortCircuit: true };
@@ -50,8 +58,9 @@ export async function resolve(spec, ctx, next) {
 /** Whether an import from a ui/src file is replaced by a stand-in: a package other than React, or a ui/src file that
  *  does not run. */
 function standIn(spec, parentFile) {
+  spec = aliased(spec, pathToFileURL(parentFile).href);
   if (REACTS.has(spec) || BARE.has(spec) || spec.startsWith('node:')) return false;
-  if (!spec.startsWith('.')) return true;
+  if (!local(spec)) return true;
   const name = spec.replace(/\.(js|ts|tsx)$/, '').split('/').pop();
   if (REPLACED.includes(name)) return false;
   const f = fileOf(spec, pathToFileURL(parentFile).href);
@@ -67,7 +76,8 @@ function rewrite(code, file) {
   const named = list => list.split(',').map(s => s.trim()).filter(Boolean).map(s => s.replace(/^type\s+/, '').replace(/\s+as\s+/, ': ')).join(', ');
   code = code.replace(/^import\s+([\s\S]+?)\s+from\s+(['"])([^'"]+)\2;?[ \t]*$/gm, (all, clause, _q, spec) => {
     if (!standIn(spec, file)) return all;
-    const key = spec.startsWith('.') ? (uiSrc(fileOf(spec, pathToFileURL(file).href) ?? '') || spec) : spec;
+    const at = aliased(spec, pathToFileURL(file).href);
+    const key = local(at) ? (uiSrc(fileOf(at, pathToFileURL(file).href) ?? '') || spec) : spec;
     const m = `__stub${n++}`, out = [`const ${m} = globalThis.__uiStub(${JSON.stringify(key)});`];
     const star = /^\*\s+as\s+(\w+)$/.exec(clause.trim());
     if (star) return out.concat(`const ${star[1]} = ${m};`).join(' ');
