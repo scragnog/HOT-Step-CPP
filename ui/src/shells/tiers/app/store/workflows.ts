@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // The Workflows panel's and the Drafts list's store (the concept's 32-workflows.js and 35-drafts.js): the user's saved
 // workflows and revisions, the drafts, which workflow and revision are open, and what the panel shows open. It decides
 // nothing about a record: names, cleaning, what a revision holds, "modified", the merge with another tab and every
@@ -141,7 +142,7 @@ export function theyWrote(key: string, text: string | null): void {
     useWf.setState({ drafts: m });
   }
 }
-addEventListener('storage', e => { if (e.key === WF_KEY || e.key === DRAFT_KEY) theyWrote(e.key, e.newValue); });
+tiersListen(window, 'storage', e => { if (e.key === WF_KEY || e.key === DRAFT_KEY) theyWrote(e.key, e.newValue); });
 
 /* ---------------------------------------------------------------- undo: which workflow and revision are open */
 

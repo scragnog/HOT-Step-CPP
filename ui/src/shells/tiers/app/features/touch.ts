@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // Touch on the controls a hand drags (the concept's 19-touch-gesture.js, S-29): under a finger a gesture is either a
 // scroll of the page or a change to the control, never both, and a swipe that happens to start on a control leaves it
 // alone. A mouse or a pen is untouched.
@@ -32,7 +33,7 @@ function arm(x: number, y: number): void {
   finally { synth = false; }
 }
 
-document.addEventListener('pointerdown', e => {
+tiersListen(document, 'pointerdown', e => {
   if (synth || e.pointerType !== 'touch') return;
   const el = (e.target as Element).closest?.(SIDEWAYS + ', ' + UPRIGHT); if (!el) return;
   e.stopImmediatePropagation();
@@ -41,7 +42,7 @@ document.addEventListener('pointerdown', e => {
   if (!g.h) g.timer = window.setTimeout(() => { if (tg === g && !g.scroll) arm(g.x, g.y); }, HOLD);
 }, true);
 /* the moves before the gesture is decided are no one's; after, a scroll is the browser's and a control's move the control's */
-document.addEventListener('pointermove', e => {
+tiersListen(document, 'pointermove', e => {
   if (!tg || e.pointerId !== tg.id || tg.armed) return;
   e.stopImmediatePropagation(); if (tg.scroll) return;
   const dx = e.clientX - tg.x, dy = e.clientY - tg.y; if (Math.hypot(dx, dy) < SLOP) return;
@@ -52,12 +53,12 @@ document.addEventListener('pointermove', e => {
 }, true);
 function teach(g: Gesture): void { if (!g.h && !taught) { taught = true; useDesk.getState().showToast({ text: ui('touch.rest') }); } }
 /* a touch move the control has taken must not also move the page */
-document.addEventListener('touchmove', e => { if (tg?.armed && e.cancelable) e.preventDefault(); }, { capture: true, passive: false });
-document.addEventListener('pointerup', e => {
+tiersListen(document, 'touchmove', e => { if (tg?.armed && e.cancelable) e.preventDefault(); }, { capture: true, passive: false });
+tiersListen(document, 'pointerup', e => {
   if (!tg || e.pointerId !== tg.id) return;
   const g = tg; tg = null; clearTimeout(g.timer);
   /* a tap: the control gets its press now, at the point, then this release */
   if (!g.armed && !g.scroll) { tg = g; arm(e.clientX, e.clientY); tg = null; }
 }, true);
 /* the browser took the touch for a scroll of the page before it travelled far enough to say so */
-document.addEventListener('pointercancel', e => { if (tg && e.pointerId === tg.id) { clearTimeout(tg.timer); if (!tg.armed) teach(tg); tg = null; } }, true);
+tiersListen(document, 'pointercancel', e => { if (tg && e.pointerId === tg.id) { clearTimeout(tg.timer); if (!tg.armed) teach(tg); tg = null; } }, true);

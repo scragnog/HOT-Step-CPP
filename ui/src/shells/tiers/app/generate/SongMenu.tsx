@@ -1,3 +1,4 @@
+import { tiersPage } from '../../host/page.ts';
 // A song card's menu (35-songs.js, overlays/14-song-menu.html #menu): Repaint a region, Reuse its words, the other
 // pages a song can be sent to. It opens above its ⋯ button, right edges together, inside the centre column and never
 // over the go bar; below only when above lacks room (F-28). Arrows, Home and End move in it; Escape closes it and puts
@@ -28,8 +29,8 @@ function place(m: HTMLElement, b: HTMLElement): void {
   m.style.left = '0px'; m.style.top = '0px'; m.style.maxHeight = ''; m.style.overflowY = ''; m.classList.remove('up');
   const h = m.offsetHeight, w = m.offsetWidth, gap = 6;
   let k = room(b);
-  if (k.up < h && k.down < h) { const can = document.documentElement.scrollHeight - innerHeight - scrollY; if (can > 0) { scrollBy({ top: Math.min(can, h - k.down), behavior: 'instant' }); k = room(b); } }
-  const c = document.getElementById('centre')?.getBoundingClientRect(), lo = c ? c.left : 12, hi = c ? c.right : document.documentElement.clientWidth - 12;
+  if (k.up < h && k.down < h) { const can = tiersPage().scrollHeight - innerHeight - tiersPage().scrollTop; if (can > 0) { tiersPage().scrollBy({ top: Math.min(can, h - k.down), behavior: 'instant' }); k = room(b); } }
+  const c = document.getElementById('centre')?.getBoundingClientRect(), lo = c ? c.left : 12, hi = c ? c.right : tiersPage().clientWidth - 12;
   /* neither side has room and the page cannot move: beside its card, level with the button, between the go bar and the
      window's foot (the concept's F-34, inside F-28's bounds), when that is roomier; so it covers neither its card nor
      the go bar (RC-04) */
@@ -39,7 +40,7 @@ function place(m: HTMLElement, b: HTMLElement): void {
     if (tall > Math.max(k.up, k.down)) {
       if (tall < h) { m.style.maxHeight = `${tall}px`; m.style.overflowY = 'auto'; }
       const y = Math.max(ceil, Math.min(k.r.bottom - h, floor - Math.min(h, tall)));
-      m.style.left = `${side + scrollX}px`; m.style.top = `${y + scrollY}px`;
+      m.style.left = `${side + tiersPage().scrollLeft}px`; m.style.top = `${y + tiersPage().scrollTop}px`;
       return;
     }
   }
@@ -47,7 +48,7 @@ function place(m: HTMLElement, b: HTMLElement): void {
   if (fit < h) { m.style.maxHeight = `${Math.max(120, fit)}px`; m.style.overflowY = 'auto'; }
   const mh = Math.min(h, fit < h ? Math.max(120, fit) : h), r = k.r;
   const left = Math.max(lo, Math.min(hi - w, r.right - w)), top = up ? r.top - gap - mh : r.bottom + gap;
-  m.style.left = `${left + scrollX}px`; m.style.top = `${top + scrollY}px`; m.classList.toggle('up', up);
+  m.style.left = `${left + tiersPage().scrollLeft}px`; m.style.top = `${top + tiersPage().scrollTop}px`; m.classList.toggle('up', up);
 }
 
 function Items({ c }: { c: Card }) {

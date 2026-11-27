@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // Generation (docs/09, package 6): the go bar and Latest in their places in the shell, the generation service's songs
 // and queue loaded, Ctrl+Enter, Space for the player, the document's title while songs render, and a warning before
 // leaving while they do (F-37).
@@ -22,7 +23,7 @@ const layerOpen = () => !!topLayer() || !onCreate();
    Modules card included: it is heard before any row's or card's own Enter (F-07); a held key queues once. A field
    whose Enter is its own (register/keys.ts ownEnter: a name being saved or renamed) keeps it, as the concept's stops
    it there (RC-09) */
-addEventListener('keydown', e => {
+tiersListen(window, 'keydown', e => {
   if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented || layerOpen() || enterIsOwn(e.target as Element | null)) return;
   e.preventDefault(); e.stopPropagation();
   if (!e.repeat) generate();

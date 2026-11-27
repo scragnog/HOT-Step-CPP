@@ -1,18 +1,23 @@
 // The Tiers shell: the Create page from ui-next/, imported by scripts/import-tiers.mjs (IMPORT.md). app/, definitions/,
 // derive/ and derive.ts are that import and are never edited here; host/ and this file are the hand-written layer.
 // The root draws the concept's document skeleton (ui-next/index.html) inside .tiers-page, then mounts the page in
-// #app once the skeleton is in the document, because the page portals into it by id.
+// #app once the skeleton is in the document, because the page portals into it by id. The page scrolls itself
+// (host/page.css), and its features' listeners are attached only while it is mounted (host/events.ts).
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import './app/services/mock/index.ts';
 import './host/reset.css';
 import './app/styles/index.ts';
 import './app/i18n/index.ts';
 import './app/load.ts';
+import './host/page.css';
+import { mountListeners } from './host/events.ts';
 import { App } from './app/App.tsx';
 
 export default function TiersShell() {
   const [page, setPage] = useState<HTMLDivElement | null>(null);
+  /* the features' document and window listeners hear the page only while it is mounted (host/events.ts) */
+  useEffect(() => { mountListeners(true); return () => mountListeners(false); }, []);
   return (
     <div className="tiers-page" ref={setPage}>
       <a className="skip" href="#prompt"></a>

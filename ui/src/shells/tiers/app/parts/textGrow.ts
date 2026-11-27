@@ -1,3 +1,4 @@
+import { tiersPage, holdHeight } from '../../host/page.ts';
 // A text box that grows with its text up to a cap, and past the cap shows where you are with a marker instead of a
 // scrollbar (the concept's grow and scrollMark, 19-text-boxes.js): the prompt card's box and the lyric sheet. Drawing
 // only: it measures the box and places the marker; the text is the part's.
@@ -21,12 +22,12 @@ const lineOf = (t: HTMLElement) => +getComputedStyle(t).lineHeight.replace('px',
 /** Sets the box's height for its text, measured at its own height (F-09: in a grid or flex host the host's height would
  *  stretch an auto box), without the page's scroll moving; true when the text runs past the cap. */
 function fit(t: HTMLTextAreaElement, cap: number): boolean {
-  const html = document.documentElement, host = t.parentElement!, x = scrollX, y = scrollY, keep = t.scrollTop, anchor = html.style.overflowAnchor;
-  html.style.overflowAnchor = 'none'; html.style.minHeight = html.scrollHeight + 'px'; host.style.minHeight = host.offsetHeight + 'px';
+  const html = tiersPage(), host = t.parentElement!, x = tiersPage().scrollLeft, y = tiersPage().scrollTop, keep = t.scrollTop, anchor = html.style.overflowAnchor;
+  html.style.overflowAnchor = 'none'; holdHeight(true); host.style.minHeight = host.offsetHeight + 'px';
   const as = t.style.alignSelf; t.style.alignSelf = 'start'; t.style.height = 'auto';
   const h = t.scrollHeight + 2; t.style.height = Math.min(h, cap) + 'px'; t.style.alignSelf = as;
-  host.style.minHeight = ''; html.style.minHeight = ''; html.style.overflowAnchor = anchor;
-  if (scrollX !== x || scrollY !== y) scrollTo(x, y);
+  host.style.minHeight = ''; holdHeight(false); html.style.overflowAnchor = anchor;
+  if (tiersPage().scrollLeft !== x || tiersPage().scrollTop !== y) tiersPage().scrollTo(x, y);
   t.scrollTop = keep;
   return h > cap;
 }

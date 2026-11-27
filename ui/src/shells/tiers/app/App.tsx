@@ -1,3 +1,4 @@
+import { fromPage } from '../host/events.ts';
 // The Create page. The document's skeleton is the concept's (index.html: the skip link, the top bar, #app, the other
 // pages' stand-in and the overlays' containers, in the concept's order), so its stylesheets apply unchanged; React is
 // rooted in #app and draws into the top bar and the overlays through portals. docs/09-architecture.md.
@@ -48,8 +49,9 @@ export function App() {
   }, []);
   /* the page's keys: each feature registers its own (register/keys.ts, src/app/features) */
   useEffect(() => {
-    addEventListener('keydown', dispatchKey);
-    return () => removeEventListener('keydown', dispatchKey);
+    const keys = (e: KeyboardEvent) => { if (fromPage(e)) dispatchKey(e); };
+    addEventListener('keydown', keys);
+    return () => removeEventListener('keydown', keys);
   }, []);
   /* the drawers' scrim, a sibling of #app in the skeleton: shown while a drawer is open, a press on it closes it */
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // The other pages (the concept's 31-screens.js, RC-01): the top bar's Library, Studios, Training and Settings show the
 // stand-in that says the page keeps its own place, with Back to Create where the eye is (F-35); a link that names a page
 // (the brand, Latest's "Open the Library": data-goto) does what that page's button does, and focus goes to the button
@@ -16,7 +17,7 @@ export function Other() {
 }
 fill('overlays', Other);
 
-document.addEventListener('click', e => {
+tiersListen(document, 'click', e => {
   const b = (e.target as Element).closest?.<HTMLElement>('[data-goto], .top [data-nav]'); if (!b) return;
   const name = b.dataset.goto ?? b.dataset.nav!;
   showScreen(name);

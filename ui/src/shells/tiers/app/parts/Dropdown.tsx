@@ -1,3 +1,4 @@
+import { tiersPage } from '../../host/page.ts';
 // The shared dropdown a pick opens (the concept's #dd, 23-dropdown.js), in every variant: a listbox pinned beside its
 // button, never taller than the room it has, drawn into the page's one #dd (index.html) as the concept's is: shown
 // while open, hidden after, with its variant's class, the choice's name and the button's width. Not a part of the
@@ -75,7 +76,7 @@ export function Dropdown({ anchor, p, variant, faces, title, note, close }: Prop
     /* pinned to the window beside its button wherever the page scrolls, never taller than the room it has; the side it
        first opened on is kept, and it closes when its button scrolls out of the window (23-dropdown.js placeDD) */
     const place = () => {
-      const r = b.getBoundingClientRect(), docW = document.documentElement.clientWidth, w = dd.offsetWidth, gap = 8, edge = 12;
+      const r = b.getBoundingClientRect(), docW = tiersPage().clientWidth, w = dd.offsetWidth, gap = 8, edge = 12;
       if (down !== null && (r.bottom < 0 || r.top > innerHeight || !b.isConnected)) { close(false); return; }
       const below = innerHeight - r.bottom - gap - edge, above = r.top - gap - edge - 56;
       if (down === null) down = h <= below || below >= above;

@@ -1,4 +1,5 @@
 import { tiersPage } from '../../host/page.ts';
+import { tiersListen } from '../../host/events.ts';
 // Drag and drop onto the desk (the concept's 30-desk.js, "drag and drop"): a Modules card, a picker drawing, a pedal
 // or a side unit dragged onto the desk is added where its preview stood; a tile dragged by its header moves there.
 // Delegated listeners on the document; what arrives goes through the store's add and move.
@@ -124,7 +125,7 @@ function dragImage(e: DragEvent, src: HTMLElement): void {
   setTimeout(() => wrap.remove(), 0);
 }
 
-document.addEventListener('dragstart', e => {
+tiersListen(document, 'dragstart', e => {
   const el = (e.target as Element).closest?.<HTMLElement>('[data-drag]'); if (!el || !e.dataTransfer) return;
   const id = el.dataset.drag!; dragId = id;
   e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'copyMove';
@@ -139,10 +140,10 @@ document.addEventListener('dragstart', e => {
   }, 0);
 });
 /* a cancelled move: the tile comes back into its place and its neighbours slide aside for it */
-document.addEventListener('dragend', () => { const back = document.querySelector('#bento > .tile.moving'); dragId = null; if (back) slideRoom(clearDrag); else clearDrag(); });
+tiersListen(document, 'dragend', () => { const back = document.querySelector('#bento > .tile.moving'); dragId = null; if (back) slideRoom(clearDrag); else clearDrag(); });
 
 const inCentre = (t: EventTarget | null) => !!(t as Element | null)?.closest?.('#centre');
-document.addEventListener('dragover', e => {
+tiersListen(document, 'dragover', e => {
   if (!dragId || !inCentre(e.target) || !e.dataTransfer) return;
   e.preventDefault(); e.dataTransfer.dropEffect = dragId.startsWith('move:') ? 'move' : 'copy';
   const g = bento(); if (!g) return;
@@ -154,7 +155,7 @@ document.addEventListener('dragover', e => {
   if (!ghost.isConnected) { const gh = ghost; slideRoom(() => g.insertBefore(gh, tail())); dragRects = null; dropBefore = null; }
   if (!dragRects) { const it = lastMeasure()?.items.find(x => x.key === key); dragRects = early?.key === key ? early.rects : it ? deskSlots(g, key, it) : []; early = null; }
   /* the preview stands where the pointer is, else at the nearest place; while the pointer stays inside it, it stays */
-  const px = e.clientX + scrollX, py = e.clientY + scrollY, inside = (s: Place) => px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h;
+  const px = e.clientX + tiersPage().scrollLeft, py = e.clientY + tiersPage().scrollTop, inside = (s: Place) => px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h;
   const cur = dropBefore && dragRects.find(s => s.k === dropBefore!.k);
   if (cur && inside(cur)) return;
   const dist = (s: Place) => Math.hypot(Math.max(s.x - px, 0, px - s.x - s.w), Math.max(s.y - py, 0, py - s.y - s.h));
@@ -165,13 +166,13 @@ document.addEventListener('dragover', e => {
   slideRoom(() => g.insertBefore(gh, at));
 });
 /* a drag that enters a new element is accepted there too */
-document.addEventListener('dragenter', e => { if (dragId && inCentre(e.target)) e.preventDefault(); });
-document.addEventListener('dragleave', e => {
+tiersListen(document, 'dragenter', e => { if (dragId && inCentre(e.target)) e.preventDefault(); });
+tiersListen(document, 'dragleave', e => {
   if (!dragId || !inCentre(e.target) || centre()?.contains(e.relatedTarget as Node | null)) return;
   if (ghost?.isConnected) { const gh = ghost; slideRoom(() => gh.remove()); }
   dropBefore = null;
 });
-document.addEventListener('drop', e => {
+tiersListen(document, 'drop', e => {
   if (!dragId || !inCentre(e.target)) return;
   e.preventDefault();
   const id = dragId, before = dropBefore ? dropBefore.m : null;

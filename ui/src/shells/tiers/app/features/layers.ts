@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // Overlays, one path in and out (the concept's 16-overlays.js): a layer that opens is registered with what opened it,
 // focus goes into it and comes back to its trigger when it closes (or, if the trigger was redrawn, to the same control
 // found again); Escape closes the top layer only; Tab stays inside a modal layer, and leaving a non-modal one (a
@@ -75,7 +76,7 @@ onKey({
 });
 
 /* Tab inside a modal layer goes round it; leaving a popover with Tab closes it and carries on from its button */
-document.addEventListener('keydown', e => {
+tiersListen(document, 'keydown', e => {
   if (e.key !== 'Tab') return;
   const l = topLayer(); if (!l || l.el.id === 'pickerWrap') return;
   /* a toast raised while a modal layer is open joins its cycle while it shows (F-18; the picker's keys do the same) */

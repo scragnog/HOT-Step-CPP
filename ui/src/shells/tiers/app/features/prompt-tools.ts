@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // The prompt card's and the lyric sheet's tools (33-prompt.js, 25-module-lyrics.js), each a named action their nodes
 // list (parts.ts ACTIONS): what each writes, its step's words and what it says after are the core's
 // (src/derive/fields.ts); this applies the step, says it with Undo where the concept offers it, and puts focus where
@@ -87,7 +88,7 @@ defineAction('promptLocked', () => store().say(lockedMsg(ix, desk())));
    it; with no caret in the sheet yet (never clicked into since it was drawn), at the end (G-B-06). With Instrumental on
    the sheet is kept as it is, and says why. The tag is typing in the sheet: one step with the typing around it. */
 const visited = new WeakSet<Element>();
-document.addEventListener('focusin', e => { if ((e.target as Element).matches?.(LYRICS_FIELD)) visited.add(e.target as Element); });
+tiersListen(document, 'focusin', e => { if ((e.target as Element).matches?.(LYRICS_FIELD)) visited.add(e.target as Element); });
 defineAction('insertSectionTag', (tag, from) => {
   const ta = field(LYRICS_FIELD); if (!tag || !ta) return;
   if (ta.readOnly) { tell(msg('lyrics.instrOn')); return; }

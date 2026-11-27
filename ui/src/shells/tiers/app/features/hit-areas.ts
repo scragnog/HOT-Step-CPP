@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // Enlarged hit areas never take a click from a neighbour (the concept's 19-hit-areas.js, A-12): the pads are each small
 // control's ::before (styles/concept/35-states.css), and where two pads overlap (the time signature's arrows beside its
 // picker, a row of chips) the later one in the page is on top. A click that lands on a control only through its pad goes
@@ -23,7 +24,7 @@ function nearestPadded(e: MouseEvent): HTMLElement | null {
   return best !== hit ? best : null;
 }
 
-document.addEventListener('click', e => {
+tiersListen(document, 'click', e => {
   const to = nearestPadded(e); if (!to) return;
   e.preventDefault(); e.stopImmediatePropagation();
   to.focus?.({ preventScroll: true }); to.click();

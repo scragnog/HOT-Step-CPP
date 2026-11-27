@@ -1,4 +1,4 @@
-import { tiersPage } from '../../host/page.ts';
+import { tiersPage, holdHeight } from '../../host/page.ts';
 // The desk's layout on the page: measuring what each tile needs (the concept's deskMeasure) and placing the tiles
 // where the pure layout (pack.ts) puts them (packNow), with the concept's rule for when the widths are kept: a change
 // that leaves the desk's make-up alone (the same tiles, order, tier, engine and window width: a value set, a line
@@ -37,9 +37,9 @@ export const lastMeasure = (): Measured | null => meas;
 
 /** Runs a layout-measuring step without the page height or scroll position moving, even for an instant. */
 export function holdScroll(fn: () => void): void {
-  const html = document.documentElement, x = scrollX, y = scrollY, a = html.style.overflowAnchor;
-  html.style.overflowAnchor = 'none'; html.style.minHeight = html.scrollHeight + 'px';
-  try { fn(); } finally { html.style.minHeight = ''; html.style.overflowAnchor = a; if (scrollX !== x || scrollY !== y) scrollTo(x, y); }
+  const html = tiersPage(), x = tiersPage().scrollLeft, y = tiersPage().scrollTop, a = html.style.overflowAnchor;
+  html.style.overflowAnchor = 'none'; holdHeight(true);
+  try { fn(); } finally { holdHeight(false); html.style.overflowAnchor = a; if (tiersPage().scrollLeft !== x || tiersPage().scrollTop !== y) tiersPage().scrollTo(x, y); }
 }
 
 const packKey = (t: HTMLElement) => t.dataset.m || t.dataset.gm || (t.classList.contains('desk-empty') ? '_empty' : t.className);
@@ -328,7 +328,7 @@ export function deskSlots(g: HTMLElement, key: string, item: PackItem): { k: num
   const all = deskSolveAt(m.cols, rest, item, lead, last); tally('solve', all.length);
   for (let k = lead; k <= last; k++) {
     const items = [...rest.slice(0, k), item, ...rest.slice(k)], res = remember(itemsKey(m.cols, items), all[k - lead]!), p = res.out.find(r => r.i === k)!;
-    out.push({ k: k - lead, x: gr.left + scrollX + p.c * (colW + PACK_GAP), y: gr.top + scrollY + p.y * PACK_ROW, w: p.w * colW + (p.w - 1) * PACK_GAP, h: p.h * PACK_ROW - PACK_GAP });
+    out.push({ k: k - lead, x: gr.left + tiersPage().scrollLeft + p.c * (colW + PACK_GAP), y: gr.top + tiersPage().scrollTop + p.y * PACK_ROW, w: p.w * colW + (p.w - 1) * PACK_GAP, h: p.h * PACK_ROW - PACK_GAP });
   }
   return out;
 }
@@ -349,7 +349,7 @@ export function deskLeaving(): DeskAt | null {
   watchContent(g);
   const ok = m.tiles.map(t => { const k = ks.get(keptKey(t, tier)); return t.parentElement === g && !stale.has(t) && !!k && k.el === t && k.geo === geo && k.look === lookOf(t); });
   const r = g.getBoundingClientRect();
-  return { at, cols: m.cols, geo, items: m.items, looks: m.tiles.map(lookOf), ok, box: { left: r.left + scrollX, top: r.top + scrollY, colW: (width - (m.cols - 1) * PACK_GAP) / m.cols } };
+  return { at, cols: m.cols, geo, items: m.items, looks: m.tiles.map(lookOf), ok, box: { left: r.left + tiersPage().scrollLeft, top: r.top + tiersPage().scrollTop, colW: (width - (m.cols - 1) * PACK_GAP) / m.cols } };
 }
 
 /** Where each child of a desk taken by deskLeaving would stand (or each of `items`, laid out on it), in page pixels, by

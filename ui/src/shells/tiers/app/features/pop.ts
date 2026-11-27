@@ -1,3 +1,5 @@
+import { tiersPage } from '../../host/page.ts';
+import { tiersListen } from '../../host/events.ts';
 // The popover's mechanism (the concept's 17-popover.js; its view is popover.tsx): one floating panel (#pop) that opens
 // from a button, takes focus, gives it back when it closes, and closes on a click outside it, on Escape (layers.ts), on
 // Tab out of it, or when its button is redrawn away or scrolls out of its list. What it holds is drawn by whoever opens
@@ -23,7 +25,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
  *  of them; the go bar, where it is in view, is a floor for anything opened above it. `prefer: 'up'` tries above
  *  first; `over` clears that element's top rather than the anchor's. Works for fixed and absolute layers. */
 export function placeFloat(el: HTMLElement, anchor: HTMLElement, o: PlaceOpts = {}): void {
-  const r = anchor.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = innerHeight, m = 12, gap = 6;
+  const r = anchor.getBoundingClientRect(), vw = tiersPage().clientWidth, vh = innerHeight, m = 12, gap = 6;
   const top0 = Math.max(m, (document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0) + 8);
   el.style.maxHeight = ''; el.classList.remove('capped-float');
   const g = document.querySelector('.gobar')?.getBoundingClientRect();
@@ -35,7 +37,7 @@ export function placeFloat(el: HTMLElement, anchor: HTMLElement, o: PlaceOpts = 
   if (h > room) { el.style.maxHeight = room + 'px'; el.classList.add('capped-float'); }
   const y = up ? upTop - gap - hh : r.bottom + gap, x = clamp(o.alignEnd ? r.right - w : r.left, m, Math.max(m, vw - w - m));
   const fixed = getComputedStyle(el).position === 'fixed';
-  el.style.top = Math.round(y + (fixed ? 0 : scrollY)) + 'px'; el.style.left = Math.round(x + (fixed ? 0 : scrollX)) + 'px'; el.style.right = 'auto';
+  el.style.top = Math.round(y + (fixed ? 0 : tiersPage().scrollTop)) + 'px'; el.style.left = Math.round(x + (fixed ? 0 : tiersPage().scrollLeft)) + 'px'; el.style.right = 'auto';
   el.classList.toggle('up', up);
 }
 
@@ -61,7 +63,7 @@ export const popOpen = (): boolean => !!usePop.getState().body;
 
 
 /* a popover follows its anchor: it closes when the anchor is redrawn away or scrolls out of its list (C-14) */
-document.addEventListener('scroll', () => {
+tiersListen(document, 'scroll', () => {
   const a = usePop.getState().anchor; if (!a) return;
   if (!a.isConnected || !shown(a)) { closePop(false); return; }
   const r = a.getBoundingClientRect(), sc = a.closest('.side-body, #browser, .drafts');
@@ -71,7 +73,7 @@ document.addEventListener('scroll', () => {
 /* a click outside closes it; the toast speaks for what the popover just did, so its Undo does not close it; a button
    that opens a popover of its own toggles it itself */
 const OPENERS = '#ideasBtn, [data-cartadd], [data-plannerpick], [data-additem], #draftsBtn, [data-rowmore], [data-move], [data-refsmore], [data-cartadd2]';
-document.addEventListener('click', e => {
+tiersListen(document, 'click', e => {
   if (!popOpen()) return;
   const t = e.target as Element;
   if (t.closest?.('[data-closepop]') && host()?.contains(t)) { closePop(); return; }
@@ -81,7 +83,7 @@ document.addEventListener('click', e => {
 });
 
 /* a menu in the popover moves with the arrow keys, Home and End (C-13) */
-document.addEventListener('keydown', e => {
+tiersListen(document, 'keydown', e => {
   const el = host(); if (!el || el.hidden || !el.contains(document.activeElement)) return;
   const items = [...el.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')], i = items.indexOf(document.activeElement as HTMLElement);
   if (!items.length || i < 0) return;

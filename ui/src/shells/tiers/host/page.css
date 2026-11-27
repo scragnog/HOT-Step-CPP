@@ -1,0 +1,3 @@
+/* The page scrolls itself: the host locks the document (body overflow: hidden). Its sticky top bar and Generate bar
+   stick within it. After the concept's stylesheets, so this height wins over the concept's html and body heights. */
+[data-shell="tiers"] .tiers-page { position: relative; height: 100vh; height: 100dvh; overflow: auto; }

@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // A tile's moves as a menu (the concept's B-23, 30-desk.js): a tap or click on a tile's grip offers Move to the top,
 // Move earlier, Move later and Move to the end in the popover, so a tile can be placed without a drag or the arrow
 // keys (a finger cannot start the desk's drag and drop). Each move goes to the next place in the order that looks
@@ -56,7 +57,7 @@ export function MoveMenu({ m }: { m: string }) {
 }
 
 /* a press on a grip (the arrow keys on it are the slice's, desk/move.ts) */
-document.addEventListener('click', e => {
+tiersListen(document, 'click', e => {
   const b = (e.target as Element).closest?.<HTMLElement>('#bento [data-move]'); if (!b) return;
   const m = b.dataset.move!;
   openPop(b, () => <MoveMenu m={m} />);

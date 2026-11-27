@@ -1,4 +1,5 @@
 import { tiersPage } from '../../host/page.ts';
+import { tiersListen } from '../../host/events.ts';
 // Tooltips (the concept's 19-tooltip.js, C-31, C-48): one styled tip for the pointer, the keyboard and a held touch,
 // read from the controls' title attributes, which the page has already written in its language.
 //
@@ -62,7 +63,7 @@ function showTip(el: HTMLElement, key = false): void {
   if (sameAsLabel(lines, textOf(t))) return;
   const text = words(t); if (!text || sameAsLabel(lines, text)) return;
   const tip = tipEl(); tip.textContent = text; tip.hidden = false;
-  const r = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight, vw = document.documentElement.clientWidth;
+  const r = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight, vw = tiersPage().clientWidth;
   const side = t.closest('#presetList, #browser'), pr = side?.getBoundingClientRect();
   if (pr && pr.right + 8 + w <= vw - 8) { tip.style.left = (pr.right + 8) + 'px'; tip.style.top = clamp(r.top + r.height / 2 - h / 2, 8, innerHeight - h - 8) + 'px'; }
   else if (pr && pr.left - 8 - w >= 8) { tip.style.left = (pr.left - 8 - w) + 'px'; tip.style.top = clamp(r.top + r.height / 2 - h / 2, 8, innerHeight - h - 8) + 'px'; }
@@ -101,15 +102,15 @@ function hideTip(): void {
 
 /* a control being operated has no tip: a change, the keys that move a value or press a button, a mouse press */
 ['input', 'change'].forEach(ev => document.addEventListener(ev, () => { quiet = performance.now(); hideTip(); }, true));
-document.addEventListener('keydown', e => {
+tiersListen(document, 'keydown', e => {
   if (/^(Arrow|Page|Home|End)/.test(e.key) || ((e.key === 'Enter' || e.key === ' ') && (e.target as Element).closest?.('button'))) { quiet = performance.now(); hideTip(); return; }
   /* a tip the keyboard opened goes on any key but a modifier (F-19) */
   if (e.key === 'Escape' || (byKey && !/^(Shift|Control|Alt|Meta)$/.test(e.key))) hideTip();
 }, true);
-document.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') quiet = performance.now(); }, true);
+tiersListen(document, 'pointerdown', e => { if (e.pointerType !== 'touch') quiet = performance.now(); }, true);
 
 /* the keyboard: a control reached by Tab or an arrow shows its tip after a beat */
-document.addEventListener('focusin', e => {
+tiersListen(document, 'focusin', e => {
   hideTip();
   const el = e.target as HTMLElement;
   if (!tiersPage().classList.contains('kbnav') || el.matches?.('input, textarea')) return;
@@ -120,30 +121,30 @@ document.addEventListener('focusin', e => {
     showTip(el, true);
   }, 450);
 });
-document.addEventListener('focusout', hideTip);
-addEventListener('scroll', hideTip, { passive: true });
+tiersListen(document, 'focusout', hideTip);
+tiersListen(window, 'scroll', hideTip, { passive: true });
 
 /* the pointer */
-document.addEventListener('pointermove', e => {
+tiersListen(document, 'pointermove', e => {
   if (e.pointerType === 'touch') return;
   pointer[0] = e.clientX; pointer[1] = e.clientY;
   /* a keyboard tip gives way to the pointer (F-19) */
   if (byKey && keyAt && (keyAt[0] < 0 || Math.hypot(e.clientX - keyAt[0], e.clientY - keyAt[1]) > 8)) hideTip();
 });
-document.addEventListener('pointerover', e => {
+tiersListen(document, 'pointerover', e => {
   if (e.pointerType === 'touch') return;
   const t = tipFor(e.target); if (t === host) return;
   giveTitle(host); hideTip(); host = t; if (!t) return; holdTitle(t);
   armTip(t, performance.now() - warm < 300 ? 0 : 400, () => host === t);
 });
-document.addEventListener('pointerout', e => {
+tiersListen(document, 'pointerout', e => {
   if (e.pointerType === 'touch' || !host) return;
   if (e.relatedTarget && host.contains(e.relatedTarget as Node)) return;
   giveTitle(host); host = null; hideTip();
 });
 /* a finger: pressing and holding shows the tip; sliding off before lifting is how a press is let go, as everywhere on a
    touch screen, and lifting presses the control as it would have anyway (S-01) */
-document.addEventListener('pointerdown', e => {
+tiersListen(document, 'pointerdown', e => {
   hideTip();
   /* a press gives the title back until the tip shows again (armTip holds it then): the control's title is its
      explanation, and a press is when the page or a reader looks at it again (the concept's controls are redrawn by a

@@ -1,4 +1,5 @@
 import { tiersPage } from '../../host/page.ts';
+import { tiersListen } from '../../host/events.ts';
 // The small motions the concept plays on a change of state, each read from the markup React draws, so no part or shell
 // carries them (the concept's 18-motion.js, 23-dropdown.js, 31-side-panels.js):
 // - an LED switch turned on lights at once and its glow decays (M-14, `.kick`): only when it changes, never on a redraw;
@@ -53,7 +54,7 @@ const find = () => { if (!booted()) { requestAnimationFrame(find); return; } att
 requestAnimationFrame(find); addEventListener('pointerdown', attach, { passive: true, capture: true });
 
 /* a stamp chosen from its list lands on the paper (the concept's thunk, 23-dropdown.js) */
-document.addEventListener('click', e => {
+tiersListen(document, 'click', e => {
   if (!(e.target as Element).closest?.('#dd .opt-stamp')) return;
   const w = document.querySelector('.stamp-wrap:has(> button[aria-expanded="true"])');
   if (w) requestAnimationFrame(() => kick(w, 'thunk', mtime('--t-slow') + 40));
@@ -65,5 +66,5 @@ function stir(): void {
   tiersPage().classList.remove('calm'); clearTimeout(calmT);
   calmT = window.setTimeout(() => { if (tiersPage().classList.contains('running')) stir(); else tiersPage().classList.add('calm'); }, 12000);
 }
-for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'scroll', 'focusin']) addEventListener(ev, stir, { passive: true, capture: true });
+for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'scroll', 'focusin']) tiersListen(window, ev, stir, { passive: true, capture: true });
 stir();

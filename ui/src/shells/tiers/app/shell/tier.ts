@@ -1,4 +1,5 @@
 import { tiersPage } from '../../host/page.ts';
+import { tiersListen } from '../../host/events.ts';
 // A tier change from the view (the concept's setTier, deskAnchor and ringCtls, 31-shell.js, 11-render.js): the desk
 // shows more or less of itself, the place the user was reading stays where it was on screen (Q-14, RC-11), and the
 // controls a link named are rung on arrival.
@@ -35,21 +36,21 @@ const ANCHORS = '#bento > .tile[data-m], .lyr-card';
 const anchorKey = (el: Element) => (el as HTMLElement).dataset.m ? `#bento > .tile[data-m="${(el as HTMLElement).dataset.m}"]` : '.lyr-card';
 /* where the pointer last was over the page (none once it left the window): the tile under it is the one being read */
 let lastPointer: [number, number] | null = null;
-addEventListener('pointermove', e => { lastPointer = [e.clientX, e.clientY]; }, { passive: true, capture: true });
-document.documentElement.addEventListener('pointerleave', () => { lastPointer = null; }, { passive: true });
+tiersListen(window, 'pointermove', e => { lastPointer = [e.clientX, e.clientY]; }, { passive: true, capture: true });
+tiersListen(document.documentElement, 'pointerleave', () => { lastPointer = null; }, { passive: true });
 /** The place the user is reading, taken before the change: the tile focus is in, else the one under the pointer, else
  *  the one nearest under the bars; `put` puts it back where it was on screen (nothing at the top of the page: there is
  *  nothing to keep), and `reader` says which tile it is and where its top stands now. */
 function deskAnchor(): { put: () => void; reader: { key: string; top: number } | null } {
   const none = { put: () => {}, reader: null };
-  if (scrollY < 1) return none;
+  if (tiersPage().scrollTop < 1) return none;
   const line = Math.max(document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0, document.querySelector('.deskbar')?.getBoundingClientRect().bottom ?? 0);
   const under = lastPointer ? document.elementFromPoint(...lastPointer)?.closest(ANCHORS) ?? null : null;
   let el: Element | null = document.activeElement?.closest?.(ANCHORS) ?? under, best = Infinity;
   if (!el) document.querySelectorAll(ANCHORS).forEach(t => { const r = t.getBoundingClientRect(); if (!r.height || r.bottom <= line + 8 || r.top >= innerHeight) return; const d = Math.abs(r.top - line); if (d < best) { best = d; el = t; } });
   if (!el) return none;
   const k = anchorKey(el), top = (el as Element).getBoundingClientRect().top, id = (el as HTMLElement).dataset.m;
-  return { put: () => { const n = document.querySelector(k); if (!n) return; const d = n.getBoundingClientRect().top - top; if (Math.abs(d) > 0.5) scrollTo(scrollX, scrollY + d); }, reader: id ? { key: id, top } : null };
+  return { put: () => { const n = document.querySelector(k); if (!n) return; const d = n.getBoundingClientRect().top - top; if (Math.abs(d) > 0.5) tiersPage().scrollTo(tiersPage().scrollLeft, tiersPage().scrollTop + d); }, reader: id ? { key: id, top } : null };
 }
 
 /* the tiles only one of the two tiers shows, which side is being named, and the tiles left out (held by a staged change:

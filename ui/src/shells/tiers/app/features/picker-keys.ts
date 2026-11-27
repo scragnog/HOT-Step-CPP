@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // The module picker's keys and its opening and closing (the concept's 33-picker.js; its view is picker.tsx): F9 and
 // every "Open the picker" button open it with focus in its filter; Escape clears the filter, then closes it, focus
 // going back to what opened it; F9 closes it and, while it is closing, opens it again (F-29). While it is open its keys
@@ -89,7 +90,7 @@ function move(cur: HTMLElement, dx: number, dy: number): void {
 export const setQuery = (q: string) => usePicker.setState({ q, ...(q.trim() ? { info: { kind: 'first' } as PickerInfo, rove: null } : {}) });
 
 /* the picker's keys, before anything else on the page while it is open */
-document.addEventListener('keydown', e => {
+tiersListen(document, 'keydown', e => {
   if (!pickerOpen() || e.key === 'F9') return;
   const search = document.getElementById('pkSearch') as HTMLInputElement | null; if (!search) return;
   const inSearch = e.target === search, stop = () => { e.preventDefault(); e.stopPropagation(); };
@@ -137,4 +138,4 @@ onKey({
   },
 });
 /* every "Open the picker" button (the Modules panel's head, the empty desk) */
-document.addEventListener('click', e => { if ((e.target as Element).closest?.('[data-openpicker]')) openPicker(); });
+tiersListen(document, 'click', e => { if ((e.target as Element).closest?.('[data-openpicker]')) openPicker(); });

@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // The lead-sheet preview (the concept's 34-score-modal.js, #scoreModal): the named action scorePreview, which the ABC
 // foot runs. With ABC on the sheet it shows that score as written, read from its own header, with Download and Close;
 // without, it asks the planner for one (services/score.ts) and draws it on a staff (the core's scoreModel), with its
@@ -138,5 +139,5 @@ export function ScorePreview() {
 }
 
 /* a press on the scrim closes it, as it closes the Concept notes (C-39) */
-document.getElementById('scoreModal')?.addEventListener('click', e => { if (e.target === e.currentTarget) close(); });
+tiersListen(document, 'click', (e: MouseEvent) => { if ((e.target as Element | null)?.id === 'scoreModal') close(); });
 fill('overlays', ScorePreview);

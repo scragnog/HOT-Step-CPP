@@ -1,4 +1,5 @@
 import { tiersPage } from '../../host/page.ts';
+import { tiersListen } from '../../host/events.ts';
 // The desk's own transition (the concept's transition(), 30-desk.js, M-02): structural changes animate only what
 // changed. When the modules, the board, the engine or (under reduced motion) the tier change, the store tells this
 // file before the page is drawn again; where every tile and pedal stood is taken then, and once the desk has been laid
@@ -164,7 +165,7 @@ export const still = (): void => { pending = null; landing = null; };
 
 /* a drop: the desk is taken as the user sees it, the preview standing where the tile will go (before the drop clears
    it); a module lands from the preview's box, a pedal or unit lands on the board */
-document.addEventListener('drop', e => {
+tiersListen(document, 'drop', e => {
   const g = document.querySelector<HTMLElement>('#bento > .tile.ghost'), id = e.dataTransfer?.getData('text/plain') ?? '';
   if (!g?.isConnected || !moving()) return;
   const move = id.startsWith('move:'), pedal = !move && id.includes(':');

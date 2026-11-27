@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // "N more…" under the Timbre reference's recent tracks (the concept's [data-refsmore], 25-module-timbre.js): the
 // named action moreRefs opens every recent reference in the page's popover, under the button that ran it; one press
 // loads it as the reference (its file state's `load` step, through the node's own binding), closes the list and puts
@@ -25,7 +26,7 @@ const REFS = findRefs();
 
 /* the button a hand pressed last: the list opens under it (a click does not focus a button everywhere) */
 let pressed: HTMLElement | null = null;
-document.addEventListener('click', e => { pressed = (e.target as HTMLElement | null)?.closest?.('button') ?? null; }, true);
+tiersListen(document, 'click', e => { pressed = (e.target as HTMLElement | null)?.closest?.('button') ?? null; }, true);
 defineAction('moreRefs', () => {
   const f = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   const a = pressed?.isConnected ? pressed : f;

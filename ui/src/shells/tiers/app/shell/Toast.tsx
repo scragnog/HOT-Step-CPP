@@ -1,3 +1,4 @@
+import { tiersPage } from '../../host/page.ts';
 // The toasts (36-toast.js): a short stack (F-12). #toast is the newest message; a message it replaces moves up into a
 // copy of its own (.toast-old) that keeps the rest of its time and its action, so a new message never takes another
 // one's Undo away early. At most three show; the oldest plain message goes first, and a plain message never pushes out
@@ -100,7 +101,7 @@ useDesk.subscribe((s, p) => { if (s.toast !== p.toast) shown(s.toast, p.toast); 
 /** The older toasts stand above the newest, 8px apart, each centred on the desk column as the newest is. */
 function placeStack(): void {
   placeToast();
-  const t = hostEl(), vw = document.documentElement.clientWidth, c = document.getElementById('centre')?.getBoundingClientRect();
+  const t = hostEl(), vw = tiersPage().clientWidth, c = document.getElementById('centre')?.getBoundingClientRect();
   const g = document.querySelector('.gobar')?.getBoundingClientRect(), stuck = !!g && g.height > 0 && Math.abs(g.bottom - (innerHeight - dockH())) < 2;
   let y = t && !t.hidden ? innerHeight - t.getBoundingClientRect().top + 8 : stuck ? innerHeight - g!.top + 16 : 24 + dockH();
   for (const o of [...stack.getState().olds].reverse()) {

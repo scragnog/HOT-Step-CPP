@@ -1,3 +1,4 @@
+import { tiersPage } from '../../host/page.ts';
 // A tier change staged by what is in view (docs/09, "Rendering"). Drawing a full desk at the new tier, laying it out and
 // capturing it (it was a View Transition then) took 100-230 ms before anything moved. When the desk has been laid out at the new
 // tier before (taken as that tier was left: desk/layout.ts deskLeaving) and nothing a tile out of view drew there can
@@ -58,7 +59,7 @@ export function planStage(t: Tier, reader: { key: string; top: number } | null):
   /* what is in view is told from where the desk stood when it was left: within a margin, for what stands above it */
   const d = changes(L.s, s), margin = 120, at = reader && places.get(reader.key);
   /* the page scrolls so that the reader's tile keeps its place on screen */
-  const top = (y: number) => y - (at ? at.y - reader!.top : scrollY);
+  const top = (y: number) => y - (at ? at.y - reader!.top : tiersPage().scrollTop);
   const seen = (y: number, h: number) => y + h > -margin && y < innerHeight + margin;
   const holds = new Map<string, Hold>(), items = new Map<string, PackItem>(), lk = new Map<string, string>();
   L.at.items.forEach((it, i) => {

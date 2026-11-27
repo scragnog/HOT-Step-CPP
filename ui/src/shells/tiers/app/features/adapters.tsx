@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // The adapter lists (the concept's [data-cartadd] and [data-plannerpick] popovers, 25-module-adapters.js): the named
 // actions loadAdapter and loadPlannerAdapter open, under the button that ran them, the installed adapters of the next
 // slot's kind or the planner LM adapters, as a grid of cartridges the arrow keys move through (L-22). Choosing one
@@ -38,7 +39,7 @@ const cartsOn = (desk: Desk) => { const n = CARTS ? nodeAt(ix, CARTS.node, desk)
 
 /* the button a hand pressed last: the list opens under it (a click does not focus a button everywhere) */
 let pressed: HTMLElement | null = null;
-document.addEventListener('click', e => { pressed = (e.target as HTMLElement | null)?.closest?.('button') ?? null; }, true);
+tiersListen(document, 'click', e => { pressed = (e.target as HTMLElement | null)?.closest?.('button') ?? null; }, true);
 const toggle = (which: 'slot' | 'planner') => () => {
   const f = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   const a = pressed?.isConnected ? pressed : f;

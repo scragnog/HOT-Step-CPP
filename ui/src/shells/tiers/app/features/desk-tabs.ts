@@ -1,3 +1,4 @@
+import { tiersListen } from '../../host/events.ts';
 // The desk in two tabs (the concept's 10-working-state.js, C-09; RC-08): what store/desk-tabs.ts hears is said here.
 // The desk is written again when the tab is hidden or left (a write the browser refused, or a change not yet written),
 // and a newer desk another tab wrote is offered when this tab is looked at: "Another tab has a newer desk. This one
@@ -28,9 +29,9 @@ function offer(): void {
   useDesk.getState().showToast({ text: msg('desk.other'), action: { label: msg('desk.other.use'), run: useTheirs } });
 }
 
-addEventListener('storage', e => { if (e.key !== DESK_KEY || !e.newValue) return; heard(e.newValue); if (document.hasFocus()) offer(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDesk(); else offer(); });
-addEventListener('focus', offer);
-addEventListener('pagehide', () => { saveDesk(); });
+tiersListen(window, 'storage', e => { if (e.key !== DESK_KEY || !e.newValue) return; heard(e.newValue); if (document.hasFocus()) offer(); });
+tiersListen(document, 'visibilitychange', () => { if (document.visibilityState === 'hidden') saveDesk(); else offer(); });
+tiersListen(window, 'focus', offer);
+tiersListen(window, 'pagehide', () => { saveDesk(); });
 /* a newer desk found at boot (this tab reloaded with its own) is offered once the page is up */
 setTimeout(() => { if (document.hasFocus() || document.visibilityState === 'visible') offer(); }, 0);

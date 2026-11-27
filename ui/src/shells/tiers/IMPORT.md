@@ -27,12 +27,21 @@ generated from it. Do not edit `app/`, `definitions/`, `derive/` or `derive.ts` 
   - `html` and `body` selectors, including their state classes (`running`, `calm`, `kbnav`, `dnd`, `tier-morph`,
     `logs-open`, `scrubbing`, `theme-switching`), become `.tiers-page`;
   - the 51 keyframes are renamed `tiers-<name>`, and the 4 registered properties (`--fp`, `--rw`, `--sa`, `--kp`) become
-    `--tiers-<name>` in the CSS and the code.
-- Code: the calls that put classes, the logs height, the tooltip or the drag image on `<html>` or `<body>` (or read
-  tokens from `<html>`) use `host/page.ts` `tiersPage()` instead. Each file's count of these calls is listed in the
-  script, so a changed count fails the import.
+    `--tiers-<name>` in the CSS and the code;
+  - a selector that would reach a sibling of the page root (`body + .x`) fails the import.
+- Code, counted per file in the script (a changed count fails the import):
+  - the calls that put classes, the logs height, the tooltip or the drag image on `<html>` or `<body>`, or read tokens
+    from `<html>`, use `host/page.ts` `tiersPage()` instead;
+  - the page is its own scroller (the host locks the document's scrolling), so the window's scroll reads and writes
+    (`scrollX`, `scrollY`, `scrollTo`, `scrollBy`, the document's `scrollHeight` and `clientWidth`) are the page's, and
+    the min-height hold during a re-layout holds `#app` (`holdHeight`);
+  - the features' module-level `addEventListener` calls on document and window go through `host/events.ts`
+    `tiersListen`: each hears only events from the page (or the document itself), and all are attached while the page
+    is mounted and removed when it unmounts. A window scroll listener hears the page's scroll.
 - Exact replacements, each of which must match once: `app/shell/TopBar.tsx` takes the host theme switch and loses the
-  concept-notes button.
+  concept-notes button; `App.tsx` answers only keys pressed in the page; the score preview's scrim is heard on the
+  document (the scrim is drawn after the module loads); the toast follows the page's scroll; `focus-ring.ts` quiets
+  script focus only for the page's own elements.
 
 ## Left out
 
@@ -46,7 +55,9 @@ generated from it. Do not edit `app/`, `definitions/`, `derive/` or `derive.ts` 
 
 - `index.tsx`: the shell root. It draws the concept's document skeleton (`ui-next/index.html`) inside `.tiers-page`,
   then mounts the page in `#app` once the skeleton is in the document.
-- `host/page.ts`: the page root that stands in for `<html>` and `<body>`.
+- `host/page.ts`: the page root that stands in for `<html>` and `<body>`, and the page's scroller.
+- `host/events.ts`: the features' document and window listeners, scoped to the mounted page.
+- `host/page.css`: makes the page a scroller of the window's height, after the concept's CSS.
 - `host/Theme.tsx`: the theme switch, on the host's theme.
 - `host/reset.css`: puts the browser's defaults back inside the page, ahead of the concept's CSS. Tailwind's
   preflight would otherwise remove margins the concept relies on, such as the paragraph spacing in the Workflows rail.
@@ -63,5 +74,5 @@ generated from it. Do not edit `app/`, `definitions/`, `derive/` or `derive.ts` 
   keys (`app/kit/storage.ts`, `app/store/stored.ts`, `app/store/desk-tabs.ts`), not through skin storage. Seeds and
   profiles move to the server in a later slice.
 - Language: the page has English tables only, so it stays English whatever the app's language is.
-- `html` rules that only make sense on the document (`scroll-padding`, the thin scrollbar) now sit on `.tiers-page`,
-  where they do nothing.
+- Two MutationObservers (`motion-blocks.ts`, `motion-kicks.ts`) still watch the whole document. They act only on the
+  page's own selectors.
