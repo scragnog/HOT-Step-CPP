@@ -298,7 +298,7 @@ const SHELLS_DIR = path.join(UI, 'src/shells');
 const SHELL_FIXTURES_DIR = path.join(HERE, 'skin-fixtures-shells');
 const inside = (file, dir) => { const r = path.relative(dir, file); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
 const ALLOWED_DIRS = ['src/skin-api', 'src/components/shared/kit'].map(d => path.join(UI, d));
-const ALLOWED_BARE = new Set(['react', 'react/jsx-runtime', 'lucide-react']);
+const ALLOWED_BARE = new Set(['react', 'react/jsx-runtime', 'react-dom', 'zustand', 'i18next', 'react-i18next', 'lucide-react']);
 const walkFiles = (dir, exts) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
   const p = path.join(dir, e.name);
   return e.isDirectory() ? walkFiles(p, exts) : exts.some(x => p.endsWith(x)) ? [p] : [];
@@ -325,17 +325,21 @@ function checkShellCss(file, id, errors) {
   try { root = postcss.parse(fs.readFileSync(file, 'utf8')); }
   catch (e) { errors.push(`${label} parse error (${e.message})`); return; }
   const shellRoot = new RegExp(`^(?:\\.dark\\s+)?\\[data-shell="${id}"\\]$`);
+  // The page root must be an ancestor, not a sibling of the selected element.
+  const shellPage = new RegExp(`^\\[data-shell="${id}"\\]\\s+\\.${id}-page(?:$|\\s+(?!\\s*[+~])|\\s*>)`);
   root.walk(n => {
     if (n.type === 'atrule') {
       const name = n.name.toLowerCase();
       if (name === 'keyframes') { if (!n.params.startsWith(`${id}-`)) errors.push(`${label} @keyframes "${n.params}" must be named "${id}-<name>" (names are global)`); }
-      else if (!['media', 'supports', 'font-face'].includes(name)) errors.push(`${label} @${n.name} is not allowed`);
+      else if (name === 'property') { if (!new RegExp(`^--${id}-[\\w-]+$`).test(n.params)) errors.push(`${label} @property "${n.params}" must be named "--${id}-<name>" (names are global)`); }
+      else if (!['media', 'supports', 'container', 'font-face'].includes(name)) errors.push(`${label} @${n.name} is not allowed`);
     } else if (n.type === 'rule') {
       if (n.parent?.type === 'atrule' && n.parent.name.toLowerCase() === 'keyframes') return;
       for (const sel of splitSelectors(n.selector)) {
         if (shellRoot.test(sel)) continue;
         const bare = sel.replace(/\[[^\]]*\]/g, '[]').replace(/"[^"]*"|'[^']*'/g, '');
-        if (/:root|(^|[\s>+~(,])(html|body)(?![\w-])|\*/.test(bare)) { errors.push(`${label} selector "${sel}" uses :root, html, body or *, which shell CSS may not touch`); continue; }
+        if (/:root|(^|[\s>+~(,])(html|body)(?![\w-])/.test(bare) || (!shellPage.test(sel) && /\*/.test(bare))) { errors.push(`${label} selector "${sel}" uses :root, html, body or *, which shell CSS may not touch`); continue; }
+        if (shellPage.test(sel)) continue;
         // The target is the last compound selector (after the last combinator) and must carry a class:
         // `.a button` or `.a [hidden]` would restyle every such element inside the shell, classic pages
         // included. Parenthesised parts are ignored, so `:is(button)` does not count as a class.
@@ -346,8 +350,8 @@ function checkShellCss(file, id, errors) {
       }
     } else if (n.type === 'decl') {
       const p = n.parent;
-      if (n.prop.startsWith('--') && !(p.type === 'rule' && splitSelectors(p.selector).every(s => shellRoot.test(s)))) {
-        errors.push(`${label} custom property ${n.prop} must be set on [data-shell="${id}"] (or .dark [data-shell="${id}"]) only`);
+      if (n.prop.startsWith('--') && !(p.type === 'rule' && splitSelectors(p.selector).every(s => shellRoot.test(s) || shellPage.test(s)))) {
+        errors.push(`${label} custom property ${n.prop} must be set on the shell root or within [data-shell="${id}"] .${id}-page`);
       }
       if (/@import/i.test(n.value)) errors.push(`${label} ${n.prop} uses @import, which is not allowed`);
       for (const m of n.value.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)) {
@@ -367,7 +371,7 @@ function checkShellImports(file, dir, errors) {
     const ok = spec.startsWith('.')
       ? [dir, ...ALLOWED_DIRS].some(d => inside(path.resolve(path.dirname(file), spec), d))
       : ALLOWED_BARE.has(spec);
-    if (!ok) errors.push(`${label}: imports "${spec}", which is outside the allowed set (own folder, skin-api, react, lucide-react, the kit)`);
+    if (!ok) errors.push(`${label}: imports "${spec}", which is outside the allowed set (own folder, skin-api, approved packages, the kit)`);
   }
 }
 
@@ -399,6 +403,11 @@ for (const dir of subdirs(SHELL_FIXTURES_DIR)) {
   const name = path.basename(dir);
   const want = fs.readFileSync(path.join(dir, 'expect.txt'), 'utf8').trim();
   const errs = checkShell(dir);
+  if (want === 'PASS') {
+    if (errs.length) { failed++; console.error(`FAIL shell fixture ${name}: expected acceptance, got ${errs.join(' | ')}`); }
+    else console.log(`ok   shell fixture ${name} accepted`);
+    continue;
+  }
   const hit = errs.find(e => e.includes(want));
   if (hit) console.log(`ok   shell fixture ${name} rejected: ${hit}`);
   else { failed++; console.error(`FAIL shell fixture ${name}: expected a rejection containing "${want}", got ${errs.length ? errs.join(' | ') : 'none'}`); }

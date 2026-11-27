@@ -1,0 +1,8 @@
+{
+  "id": "bad-shell-page-mixed",
+  "name": "bad-shell-page-mixed",
+  "author": "fixture",
+  "version": "1.0.0",
+  "api": 0,
+  "kind": "shell"
+}

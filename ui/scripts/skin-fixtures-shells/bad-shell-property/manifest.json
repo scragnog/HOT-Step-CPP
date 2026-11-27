@@ -1,0 +1,8 @@
+{
+  "id": "bad-shell-property",
+  "name": "bad-shell-property",
+  "author": "fixture",
+  "version": "1.0.0",
+  "api": 0,
+  "kind": "shell"
+}

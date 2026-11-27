@@ -1,0 +1,1 @@
+uses :root, html, body or *

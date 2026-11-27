@@ -86,8 +86,8 @@ export default defineConfig([
             message: 'A shell may not import from server/src. Types it needs come through skin-api.',
           },
           {
-            regex: '^(?![./])(?!react$)(?!react/jsx-runtime$)(?!lucide-react$)',
-            message: 'A shell may import only react, lucide-react, its own folder, skin-api and the kit.',
+            regex: '^(?![./])(?!react$)(?!react/jsx-runtime$)(?!react-dom$)(?!zustand$)(?!i18next$)(?!react-i18next$)(?!lucide-react$)',
+            message: 'A shell may import only approved packages, its own folder, skin-api and the kit.',
           },
           {
             regex: '(^|/)components/(?!shared/kit/)',

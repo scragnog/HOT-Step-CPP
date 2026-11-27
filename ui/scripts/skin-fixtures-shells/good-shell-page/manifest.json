@@ -1,0 +1,8 @@
+{
+  "id": "good-shell-page",
+  "name": "good-shell-page",
+  "author": "fixture",
+  "version": "1.0.0",
+  "api": 0,
+  "kind": "shell"
+}
