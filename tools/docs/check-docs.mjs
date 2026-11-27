@@ -9,7 +9,7 @@
 //   3. every skill folder is listed in .claude/skills/README.md
 //   4. every relative link and image in a tracked .md resolves (gitignored targets warn)
 //   5. FEATURES.md links to every studio page
-//   6. no new native <select> / checkbox under ui/src (docs/dev/ui-design.md); the
+//   6. no new native <select> / checkbox under ui/src outside shells (docs/dev/ui-design.md); the
 //      files that still have them are listed in ui-primitives-baseline.json, which
 //      only shrinks: --update-ui-baseline rewrites it after a conversion
 // Exit 1 on any failure. Node builtins only.
@@ -131,7 +131,8 @@ if (exists('FEATURES.md')) {
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) walk(p);
+      // Shells follow docs/dev/skins.md and can't import StyledSelect or Toggle.
+      if (e.isDirectory()) { if (rel(p) !== 'ui/src/shells') walk(p); }
       else if (e.name.endsWith('.tsx')) {
         // Comments off first: the shared components describe the native widgets they replace.
         const src = fs.readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
