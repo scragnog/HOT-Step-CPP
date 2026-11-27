@@ -109,7 +109,7 @@ export interface SkinVram { usedMb: number; totalMb: number; freeMb: number }
 export interface SkinLogLine { id: number; ts: number; text: string; source: 'engine' | 'server' }
 
 /** Where openInStudio() can send you. Each reloads into the classic UI for now. */
-export type StudioKind = 'library' | 'cover' | 'stem' | 'midi' | 'repaint';
+export type StudioKind = 'library' | 'cover' | 'stem' | 'midi' | 'repaint' | 'settings';
 
 /** A Create intent: the request a shell builds with intentKit() and sends with generateIntent(). */
 export interface SkinIntent {

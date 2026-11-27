@@ -6,7 +6,7 @@ import { switchShell, resolveShell, CLASSIC } from '../app/shell';
 import { urlForView } from '../app/viewRoutes';
 import { useSkin, themesFor } from '../themes/registry';
 import { useTranslation } from 'react-i18next';
-import { FALLBACK_LANGUAGE, SUPPORTED_LANGUAGES } from '../i18n';
+import hostI18n, { FALLBACK_LANGUAGE, SUPPORTED_LANGUAGES } from '../i18n';
 import type { SkinLanguage, StudioKind, ThemeMode } from './types';
 
 /** Light and dark belong to the host (`hs-theme`, the `.dark` class on <html>, theme-boot.js).
@@ -23,7 +23,7 @@ export function useThemeSkin(): { skin: string | null; setSkin: (id: string | nu
   return { skin, setSkin, available: themesFor('studio').map(t => ({ id: t.id, name: t.name })) };
 }
 
-const VIEW: Record<StudioKind, string> = { library: 'library', cover: 'cover-studio', stem: 'stem-studio', midi: 'midi-studio', repaint: 'repaint' };
+const VIEW: Record<StudioKind, string> = { library: 'library', cover: 'cover-studio', stem: 'stem-studio', midi: 'midi-studio', repaint: 'repaint', settings: 'settings' };
 
 /** Open a song's studio. Reloads into the classic UI for now (it does not carry the song:
  *  the studio opens and the user picks it). Your own shell can replace this later. */
@@ -68,7 +68,8 @@ export const skinStorage = {
 /** The app's display language (Settings > Language). Follow `code` for your own strings; a shell
  *  with no table for a code keeps its own default. `setCode` changes it app-wide. */
 export function useLanguage(): { code: string; setCode: (code: string) => void; available: readonly SkinLanguage[] } {
-  const { i18n } = useTranslation();
+  /* the host's instance, named: a shell may init its own over react-i18next's default */
+  const { i18n } = useTranslation(undefined, { i18n: hostI18n });
   const code = i18n.language?.split('-')[0] || FALLBACK_LANGUAGE;
   return { code, setCode: c => { void i18n.changeLanguage(c); }, available: SUPPORTED_LANGUAGES.map(l => ({ code: l.code, name: l.name })) };
 }

@@ -14,12 +14,16 @@ import './host/page.css';
 import { mountListeners } from './host/events.ts';
 import { App } from './app/App.tsx';
 import { Bridge } from './host/bridge.tsx';
+import { TiersLanguage } from './host/language.tsx';
+import { TiersNav } from './host/nav.tsx';
 
 export default function TiersShell() {
   const [page, setPage] = useState<HTMLDivElement | null>(null);
   /* the features' document and window listeners hear the page only while it is mounted (host/events.ts) */
   useEffect(() => { mountListeners(true); return () => mountListeners(false); }, []);
   return (
+    <TiersNav>
+    <TiersLanguage />
     <div className="tiers-page" ref={setPage}>
       <Bridge />
       <a className="skip" href="#prompt"></a>
@@ -38,5 +42,6 @@ export default function TiersShell() {
       <div className="sr-only" id="say" aria-live="polite"></div>
       <div id="dd" hidden role="listbox"></div>
     </div>
+    </TiersNav>
   );
 }

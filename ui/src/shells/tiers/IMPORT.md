@@ -64,7 +64,9 @@ generated from it. Do not edit `app/`, `definitions/`, `derive/` or `derive.ts` 
   SVG is left out, because `all: revert` would also drop its presentation attributes.
 - `host/nav.tsx` and `host/language.tsx` (S5): the page's navigation, and the page following the app's language.
 - `host/services/`: the real server behind the page's service boundary. `index.ts` registers each service: `generate` is real
-  (S3, ACE only; other engines are refused at submit); the rest are still the simulated server's (`app/services/mock`) until S4.
+  (ACE only; other engines are refused at submit); `models`, `lists`, `adapters` and `logs` are real (a `register*` and a
+  `use*Bridge` each, called from `index.ts` and `bridge.tsx`); `references`, `recording`, `score` and `build` are still the
+  simulated server's (`app/services/mock`).
 - `host/bridge.tsx`: calls the skin-api hooks and feeds the services; `host/player.ts`: an `<audio>` that follows the page's player.
 
 ## Known gaps
