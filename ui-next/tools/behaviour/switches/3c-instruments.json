@@ -166,8 +166,8 @@
   {
    "feature": "3c load told",
    "file": "src/app/render/bind.ts",
-   "find": "if (e && ix.states.get(k)?.s.tells?.includes('load')) useDesk",
-   "replace": "if (e && !ix.states.get(k)?.s.tells?.includes('load')) useDesk"
+   "find": "if (e && state?.tells?.includes('load')) useDesk",
+   "replace": "if (e && !state?.tells?.includes('load')) useDesk"
   },
   {
    "feature": "3c file length",

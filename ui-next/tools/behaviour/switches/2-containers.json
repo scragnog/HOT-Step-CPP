@@ -172,13 +172,13 @@
   {
    "feature": "file choose",
    "file": "src/app/parts/DropZone.tsx",
-   "find": "e.currentTarget.value = ''; if (f) st.load(f.name, f.type); }} />",
-   "replace": "e.currentTarget.value = ''; void f; }} />"
+   "find": "load(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />",
+   "replace": "e.currentTarget.value = ''; }} />"
   },
   {
    "feature": "file drop",
    "file": "src/app/parts/DropZone.tsx",
-   "find": "const f = e.dataTransfer.files[0]; if (f) st.load(f.name, f.type); },",
+   "find": "load(e.dataTransfer.files[0]); },",
    "replace": "void e.dataTransfer; },"
   },
   {
