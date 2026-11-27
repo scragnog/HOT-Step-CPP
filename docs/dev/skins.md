@@ -288,6 +288,7 @@ A `SkinSong` carries `backend`, `seed` (a decimal string) and `generationParams`
 | `useBackends()`, `useActiveBackend()`, `backend.switch(id)` | The generation backends, the active one, and switching. Per-backend settings follow the switch. |
 | `useCapabilities(id?)` | What the backend supports: longest render, bpm and key support, batch size, and its extra controls as `backendParams.<key>` ids. |
 | `useBackendModels(id?)` | Model files by bucket (`dit`, `lm`, `vae`...) and adapters, the file in force per bucket (`selected`), file sizes in bytes where the server has them (`sizes`), and whether the backend holds its own selection (`selectable`). |
+| `backend.selectModels(id, picks)` | Select engine-owned model files with `Record<string, string>` picks. Resolves to `boolean`; this load is outside shell undo. |
 | `useVram()` | `{ usedMb, totalMb, freeMb }`, refreshed while mounted. |
 | `useEngineLog()` | The last 500 log lines; the stream is open only while mounted. |
 
@@ -299,6 +300,9 @@ A `SkinSong` carries `backend`, `seed` (a decimal string) and `generationParams`
 | `useVstPlugins()`, `useVstChain()` | The installed VST3 plugins, and the active chain in order. |
 | `useAdapterFiles(target, folder?)` | `{ files, loading }`. `target` is `dit` (scans `folder`, so pass the `adapterFolder` parameter) or `lm` (the planner-LM adapters). Each file has `target`, `kind` (`safetensors`, `peft`, `lokr`), `size` and `trigger`. |
 | `vocalLanguages()` | The vocal languages a render can sing in, as `{ value, label }`. |
+| `useReferenceTracks()` | Shared references, loading/error state, `refresh()`, `upload(file)` and `remove(name)`; writes refresh the shared catalogue. |
+| `uploadRecording(file)` | Uploads audio and returns `{ fileId, audioUrl, length }`, with length in seconds read from browser metadata. `audioUrl` is the continuation source; `fileId` is the server asset ID. Rejects if the browser cannot read its duration. |
+| `yue2` | YuE2 calls: `generateScore(params)` runs the planner; `planScore(input)` matches an existing ABC score to lyrics. `buildStart(params, lyrics?)`, `buildGet(id)`, `buildPlan(id, revision, upcoming, finished)`, `buildGenerate(id, revision, to, count, caption?, newChords?)`, `buildCancel(id)`, `buildKeep(id, revision, take)`, `buildUndo(id, revision, section?)`, `buildDelete(id, revision, take)`, `buildPreview(id)` and `buildDeleteAll(id)` use the server-owned build session. Use the latest session revision for writes. Preview renders kept takes; to save a song, submit a Create intent with the session's params and `yue2Build: { session: id }`, as classic does. |
 
 **Navigation and storage**
 
@@ -311,7 +315,7 @@ A `SkinSong` carries `backend`, `seed` (a decimal string) and `generationParams`
 | `skinStorage` | The same corner without React, for stores outside components: `get(key, initial)`, `set(key, value)`, `remove(key)`, `keys()`. Same key rule and 64 KB cap. A mounted `useSkinStorage` sees a write made here after its next mount. |
 
 Not in version 0 (ask for it by opening an issue; each addition is reviewed as core code): seeds,
-drafts, presets, mastering controls, reference and recording upload, live-take streaming, the song
+drafts, presets, mastering controls, live-take streaming, the song
 menu actions.
 
 ### Two ways to hold state

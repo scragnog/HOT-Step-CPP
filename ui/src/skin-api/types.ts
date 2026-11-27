@@ -100,7 +100,7 @@ export interface SkinModelCatalogue {
   selected: Readonly<Record<string, string>>;
   /** Bytes per file, by bucket, where the server knows them. */
   sizes: Readonly<Record<string, Readonly<Record<string, number>>>>;
-  /** True when the backend holds its model choice as engine state (backend.selectModels, later). */
+  /** True when the backend holds its model choice as engine state (backend.selectModels). */
   selectable: boolean;
 }
 

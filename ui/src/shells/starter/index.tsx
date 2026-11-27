@@ -15,7 +15,7 @@ import {
   ClassicPage, SKIN_API_VERSION, backend, cancel, generate, generateIntent, intentKit, openClassic, openInStudio, params,
   skinStorage, useActiveBackend, useAdapterFiles, useBackendModels, useBackends, useCapabilities, useEngineLog, useLanguage,
   useParam, useParamHistory, usePlugins, useQueue, useRecentSongs, useSkinStorage, useSongs, useTheme, useThemeSkin, useVram,
-  useVstChain, useVstPlugins, vocalLanguages, type SkinIntent,
+  useVstChain, useVstPlugins, vocalLanguages, useReferenceTracks, uploadRecording, yue2, type SkinIntent,
 } from '../../skin-api';
 import Select from '../../components/shared/kit/Select';
 import { ParamControl } from './ParamControl';
@@ -24,6 +24,11 @@ import './starter.css';
 const TABS = ['create', 'songs', 'engine', 'training', 'midi'] as const;
 type Tab = typeof TABS[number];
 const TUNING = ['inferenceSteps', 'guidanceScale', 'shift'];
+
+// Compile-time examples: commands run only in response to a shell's own user actions.
+const workflowExamples = [backend.selectModels, uploadRecording, yue2.generateScore, yue2.planScore,
+  yue2.buildStart, yue2.buildGet, yue2.buildPlan, yue2.buildGenerate, yue2.buildCancel,
+  yue2.buildKeep, yue2.buildUndo, yue2.buildDelete, yue2.buildPreview, yue2.buildDeleteAll];
 
 const Create: React.FC = () => {
   const [caption, setCaption] = useSkinStorage('caption', '');
@@ -35,6 +40,7 @@ const Create: React.FC = () => {
   const history = useParamHistory();
   const ext = caps?.extensionIds[0]; // a knob this backend declares, if any
   const active0 = useActiveBackend();
+  const references = useReferenceTracks();
 
   return (
     <>
@@ -77,6 +83,7 @@ const Create: React.FC = () => {
         {TUNING.map(id => <ParamControl key={id} id={id} />)}
         {ext && <ParamControl id={ext} />}
         <span className="st-muted">Last: {history.cursor > 0 ? history.steps[history.cursor - 1].label : 'nothing yet'}</span>
+        <span className="st-muted">{references.references.length} references · {workflowExamples.length} workflow commands available</span>
       </section>
 
       <section className="st-panel">

@@ -25,6 +25,9 @@ export function useActiveBackend(): SkinBackend | undefined {
 export const backend = {
   /** Make `id` the active backend. Per-backend settings follow it, as in classic. */
   switch: (id: string): Promise<void> => useBackendStore.getState().switchBackend(id),
+  /** Select engine-owned models outside the shell's undo history. */
+  selectModels: (backendId: string, picks: Record<string, string>): Promise<boolean> =>
+    useBackendStore.getState().selectModels(picks, backendId),
 };
 
 /** What a backend supports. Defaults to the active backend. */
