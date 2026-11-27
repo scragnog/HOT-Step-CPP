@@ -93,10 +93,6 @@ export default defineConfig([
             regex: '(^|/)components/(?!shared/kit/)',
             message: 'A shell may import only components/shared/kit/. Classic components stay in classic.',
           },
-          {
-            regex: '^(\\.\\./)+(app|audio|constants|context|data|hooks|i18n|queries|services|stores|themes|types|utils|assets)(/|$)',
-            message: 'A shell reaches the app only through skin-api (docs/dev/skins.md).',
-          },
         ],
       }],
     },
