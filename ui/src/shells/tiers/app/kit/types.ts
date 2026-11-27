@@ -41,7 +41,7 @@ export interface Gesture { begin(sub?: string): void; end(sub?: string): void }
 export interface StateView extends StateModel {
   apply(step: string, next: string | number | boolean | null | object, slots?: { [slot: string]: string | number }): void;
   /** A file offered to it (chosen or dropped): the core takes it as the `load` step, or refuses it and says why. */
-  load(name: string, type: string): void;
+  load(name: string, type: string, file?: File): void;
 }
 
 export interface PartView extends Omit<PartModel, 'params' | 'state'> {

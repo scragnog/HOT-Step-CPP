@@ -8,6 +8,8 @@ import { useAdaptersBridge } from './services/adapters.ts';
 import { useListsBridge } from './services/lists.ts';
 import { useLogsBridge } from './services/logs.ts';
 import { useModelsBridge } from './services/models.ts';
+import { useRecordingBridge } from './services/recording.ts';
+import { useReferencesBridge } from './services/references.ts';
 import { mountPlayer } from './player.ts';
 
 export function Bridge(): null {
@@ -16,7 +18,7 @@ export function Bridge(): null {
   const { activeId } = useBackends();
   useEffect(() => { feedGenerate(items, songs, loading, activeId); }, [items, songs, loading, activeId]);
   useModelsBridge(); useListsBridge(); useAdaptersBridge(); useLogsBridge();
-  /* feed lines for the other services go here, one per hook */
+  useReferencesBridge(); useRecordingBridge();
   useEffect(() => mountPlayer(), []);
   return null;
 }

@@ -5,6 +5,8 @@
 // load is undone. The simulated server's: services/mock/references.ts.
 
 export interface ReferencesService {
+  /** Saves the original audio and returns its server reference name. */
+  upload?(file: File): Promise<string>;
   /** The recent reference files, newest first. */
   list(): readonly string[];
   /** A file the page was given: it comes first, once. */

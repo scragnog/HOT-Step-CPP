@@ -9,11 +9,19 @@ import { actionWords, applyChoice, bindPart, checkText, fileRefused, partAct, pa
 import { ix } from '../model/index.ts';
 import { useDesk, type Entry } from '../store/desk.ts';
 import { runNamed } from '../register/actions.ts';
+import { service } from '../register/services.ts';
 import { setTierFromView } from '../shell/tier.ts';
 import type { ParamView, PartView } from '../kit/types.ts';
 import { useModel } from './useModel.ts';
 
 const desk = () => useDesk.getState().desk;
+const pendingFiles = new Map<string, File>();
+
+async function uploadSource(file: File, role?: string): Promise<string> {
+  if (role === 'reference') return await service('references').upload?.(file) ?? file.name;
+  if (role === 'recording') return (await service('recording').upload?.(file))?.audioUrl ?? file.name;
+  return file.name;
+}
 
 /** What running an action did, applied: a change is committed, a tier is gone to and rung, a module is added, a
  *  named action is run by the feature that builds it. */
@@ -67,11 +75,29 @@ function actionsOf(def: Definition, node: Node, key: string) {
     },
     /* a file whose state says its load (`tells`) is said with the step's words and Undo (E-23: a recording to continue
        from); any other loads without a toast */
-    load: (k: string, name: string, type: string) => {
+    load: (k: string, name: string, type: string, file?: File) => {
       const no = fileRefused(name, type); if (no) { tell(no); return; }
-      took = null; bound()?.state[k]?.apply('load', name, undefined, { file: name });
-      const e = took as Entry | null;
-      if (e && ix.states.get(k)?.s.tells?.includes('load')) useDesk.getState().showToast({ text: e.words.label, action: { label: { id: 'ui.undo' }, run: () => useDesk.getState().runUndo(e) } });
+      const state = ix.states.get(k)?.s;
+      const load = (value: string) => {
+        took = null; bound()?.state[k]?.apply('load', value, undefined, { file: name });
+        const e = took as Entry | null;
+        if (e && state?.tells?.includes('load')) useDesk.getState().showToast({ text: e.words.label, action: { label: { id: 'ui.undo' }, run: () => useDesk.getState().runUndo(e) } });
+      };
+      if (!file || (state?.role !== 'reference' && state?.role !== 'recording')) {
+        load(name);
+        return;
+      }
+      const before = desk().state[k];
+      pendingFiles.set(k, file);
+      const current = () => pendingFiles.get(k) === file && desk().state[k] === before;
+      void uploadSource(file, state.role).then(value => {
+        if (current()) load(value);
+      }).catch((error: unknown) => {
+        if (current()) tell({ id: 'file.uploadFailed', en: 'Could not upload {name}: {reason}',
+          slots: { name, reason: error instanceof Error ? error.message : String(error) } });
+      }).finally(() => {
+        if (pendingFiles.get(k) === file) pendingFiles.delete(k);
+      });
     },
     batch: (fn: () => void) => { const b = bound(); if (!b) return; open = b; try { b.batch(fn); } finally { open = null; } },
     /* a bespoke part's hand (src/derive/instruments.ts): what it says may offer to undo the step it just took. A hand
@@ -109,6 +135,6 @@ function assemble(m: PartModel, a: ReturnType<typeof actionsOf>): PartView {
     press: (k, shift) => a.press(p.key, k, shift), typed: t => a.typed(p.key, t), toFraction: f => a.toFraction(p.key, f), check: t => a.check(p.key, t),
     scrub: (from, px, shift) => a.scrub(p.key, from, px, shift), along: (f, span, px) => a.along(p.key, f, span, px),
   }));
-  const state = (m.state ?? []).map(st => ({ ...st, apply: (step: string, next: unknown, slots?: { [slot: string]: string | number }) => a.apply(st.key, step, next, slots), load: (name: string, type: string) => a.load(st.key, name, type) }));
+  const state = (m.state ?? []).map(st => ({ ...st, apply: (step: string, next: unknown, slots?: { [slot: string]: string | number }) => a.apply(st.key, step, next, slots), load: (name: string, type: string, file?: File) => a.load(st.key, name, type, file) }));
   return { ...m, params, state, choose: a.choose, run: a.run, batch: a.batch, act: a.act, gesture: a.gesture };
 }

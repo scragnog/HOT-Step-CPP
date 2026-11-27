@@ -31,14 +31,15 @@ export function DropZone(v: PartView) {
   const say = useSay(), st = v.state[0], [over, setOver] = useState(false);
   if (!st) return null;
   const name = typeof st.value === 'string' ? st.value : '', lent = st.lent, slot = v.opts.look === 'slot';
+  const load = (file?: File) => { if (file) st.load(file.name, file.type, file); };
   const over$ = {
     onDragOver: (e: DragEvent<HTMLLabelElement>) => { if (!hasFiles(e) || lent) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setOver(true); },
     onDragLeave: () => setOver(false),
-    onDrop: (e: DragEvent<HTMLLabelElement>) => { if (!hasFiles(e) || lent) return; e.preventDefault(); setOver(false); const f = e.dataTransfer.files[0]; if (f) st.load(f.name, f.type); },
+    onDrop: (e: DragEvent<HTMLLabelElement>) => { if (!hasFiles(e) || lent) return; e.preventDefault(); setOver(false); load(e.dataTransfer.files[0]); },
   };
   const input = lent ? null : (
     <input type="file" accept="audio/*" data-file={st.owner} aria-label={say(ui('drop.choose', { what: st.noun }))}
-      onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) st.load(f.name, f.type); }} />
+      onChange={e => { load(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
   );
   const clear = name && !lent ? (
     <button type="button" className="drop-x" data-fileclear={st.owner} aria-label={say(ui('drop.clear', { what: st.noun }))} title={say(ui('drop.clear.title'))}

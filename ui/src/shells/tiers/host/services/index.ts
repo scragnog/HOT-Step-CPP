@@ -5,6 +5,8 @@ import { registerLists } from './lists.ts';
 import { registerLogs } from './logs.ts';
 import { registerModels } from './models.ts';
 import { registerProfiles } from './profiles.ts';
+import { registerRecording } from './recording.ts';
+import { registerReferences } from './references.ts';
 import { registerSeeds } from './seeds.ts';
 
 registerLists();
@@ -13,4 +15,6 @@ registerAdapters();
 registerLogs();
 registerProfiles();
 registerSeeds();
+registerReferences();
+registerRecording();
 defineService('generate', realGenerate());
