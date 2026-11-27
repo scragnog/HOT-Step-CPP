@@ -5,14 +5,17 @@
 
 export const SKIN_API_VERSION = 0;
 
-export { useTheme, useThemeSkin, openInStudio, openClassic, useSkinStorage, SKIN_STORAGE_LIMIT } from './misc';
+export { useTheme, useThemeSkin, useLanguage, openInStudio, openClassic, useSkinStorage, skinStorage, SKIN_STORAGE_LIMIT } from './misc';
 export { useParam, useParamMeta, params, useParamHistory } from './params';
-export { useSongs, useRecentSongs, useQueue, generate, cancel } from './library';
+export { useSongs, useRecentSongs, useQueue, generate, generateIntent, cancel } from './library';
+export { intentKit } from './intent';
 export { useBackends, useActiveBackend, backend, useCapabilities, useBackendModels, useVram, useEngineLog } from './engine';
+export { usePlugins, useVstPlugins, useVstChain, useAdapterFiles, vocalLanguages } from './catalogue';
 export { ClassicPage } from '../app/ClassicPage';
 
 export type { ClassicPageView } from '../app/ClassicPage';
 export type {
   ThemeMode, ParamId, ParamOption, ParamMeta, ParamHistoryStep, SkinSong, QueueState, SkinQueueItem,
   GenerateRequest, SkinBackend, SkinCapabilities, SkinModelCatalogue, SkinVram, SkinLogLine, StudioKind,
+  SkinIntent, IntentKit, SkinLanguage, SkinOption, SkinPlugin, SkinPlugins, SkinVstPlugin, SkinVstChainEntry, SkinAdapterFile,
 } from './types';

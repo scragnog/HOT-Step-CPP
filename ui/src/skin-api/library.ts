@@ -7,20 +7,28 @@ import { songsOptions, recentSongsOptions } from '../queries/shell-queue/songs';
 import { forceFailQueueItem, getAudioQueueOwner, removeFromAudioQueue, useAudioGenQueueSelector, type AudioQueueItem } from '../stores/audioGenQueueStore';
 import { activeRuntime } from '../app/skinContext';
 import type { Song, UnifiedRecentSong } from '../types';
-import type { GenerateRequest, QueueState, SkinQueueItem, SkinSong } from './types';
+import type { CreateIntent } from '../../../server/src/contracts/resolution';
+import type { GenerateRequest, QueueState, SkinIntent, SkinQueueItem, SkinSong } from './types';
 
 const NO_SONGS: SkinSong[] = [];
+const NO_PARAMS: Readonly<Record<string, unknown>> = {};
+
+const gpOf = (s: Song): Record<string, unknown> => (s.generationParams ?? s.generation_params ?? {}) as Record<string, unknown>;
+const seedOf = (gp: Record<string, unknown>): string => (gp.seed === undefined || gp.seed === null ? '' : String(gp.seed));
 
 const fromSong = (s: Song): SkinSong => ({
   id: s.id, title: s.title, caption: s.caption || s.style || '', lyrics: s.lyrics || '',
   audioUrl: s.audioUrl || s.audio_url || '', coverUrl: s.coverUrl || s.cover_url || '',
   duration: Number(s.duration) || 0, artistName: s.artistName || '',
   createdAt: String(s.createdAt ?? s.created_at ?? ''),
+  backend: s.backend ?? '', seed: seedOf(gpOf(s)), generationParams: gpOf(s),
 });
-const fromRecent = (s: UnifiedRecentSong): SkinSong => ({
+/** The recent-songs feed carries no generation record: it is joined from the library by id (empty until it has loaded). */
+const fromRecent = (s: UnifiedRecentSong, lib?: SkinSong): SkinSong => ({
   id: s.id, title: s.title, caption: s.caption || s.style || '', lyrics: s.lyrics || '',
   audioUrl: s.mastered_audio_url || s.audio_url || '', coverUrl: s.cover_url || '',
   duration: s.duration || 0, artistName: s.artist_name || '', createdAt: s.created_at || '',
+  backend: lib?.backend ?? '', seed: lib?.seed ?? '', generationParams: lib?.generationParams ?? NO_PARAMS,
 });
 
 /** The whole library, newest first. */
@@ -35,7 +43,11 @@ export function useSongs(): { songs: SkinSong[]; loading: boolean } {
 export function useRecentSongs(source = 'all'): { songs: SkinSong[]; loading: boolean } {
   const { token } = useAuth();
   const q = useQuery({ ...recentSongsOptions(source), enabled: !!token });
-  const songs = useMemo(() => q.data?.songs.map(fromRecent) ?? NO_SONGS, [q.data]);
+  const { songs: library } = useSongs();
+  const songs = useMemo(() => {
+    const byId = new Map(library.map(s => [s.id, s]));
+    return q.data?.songs.map(s => fromRecent(s, byId.get(s.id))) ?? NO_SONGS;
+  }, [q.data, library]);
   return { songs, loading: q.isLoading };
 }
 
@@ -60,6 +72,14 @@ export function useQueue(): { items: SkinQueueItem[]; active: number } {
 export function generate(req: GenerateRequest): void {
   if (!activeRuntime) throw new Error('generate() needs a shell rendered by ShellHost');
   activeRuntime.generate({ ...req });
+}
+
+/** Enqueue a Create intent exactly as built (see intentKit()): nothing is merged under it, so
+ *  what the shell sends is what the server resolves. Resolves to the queue item id once the
+ *  server has accepted it; follow it with useQueue(). Call it from a click. */
+export function generateIntent(intent: SkinIntent): Promise<string> {
+  if (!activeRuntime) throw new Error('generateIntent() needs a shell rendered by ShellHost');
+  return activeRuntime.generateIntent(intent as unknown as CreateIntent);
 }
 
 /** Stop a queue item, or drop it if it never started. */

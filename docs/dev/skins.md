@@ -202,8 +202,9 @@ and dark mode. Your shell is only the part you can see. So:
 - Your root component takes no props and is the default export of `index.tsx`.
 - The host puts your shell inside `<div data-shell="<id>">`, which sets font, margin and
   `color-scheme`. Style under that element.
-- You may import: your own folder, `skin-api`, `react`, `lucide-react`, and the kit
-  (`components/shared/kit/`, buttons, panels, sliders; optional).
+- You may import: your own folder, `skin-api`, `react`, `react-dom`, `zustand`, `i18next`,
+  `react-i18next`, `lucide-react`, and the kit (`components/shared/kit/`, buttons, panels, sliders;
+  optional).
 
 ### Adding a shell
 
@@ -241,6 +242,7 @@ Import from `'../../skin-api'`. All names are explicit; types are the API's own.
 | Export | What it does |
 |---|---|
 | `useTheme()` | `{ mode, resolved, setMode, cycle }`. `mode` is `system`, `light` or `dark`; `resolved` is what shows. The host owns it (`hs-theme`, the `.dark` class on `<html>`, `theme-boot.js`): style from `.dark`, never set it yourself. |
+| `useLanguage()` | `{ code, setCode, available }`: the app's display language (`en`, `ru`, `zh`, `ja`, `ko`). Follow `code` for your own strings; a shell with no table for it keeps its default. |
 | `useThemeSkin()` | `{ skin, setSkin, available }`: the kit's colour skins ([Themes](#themes)). Optional; a shell with its own look ignores it. |
 
 **Parameters.** An id is a generation control (`inferenceSteps`, `guidanceScale`, `ditModel`...)
@@ -257,7 +259,8 @@ or `backendParams.<key>` for a knob the active backend declares.
 Rules for parameters:
 
 - Writes go through the same store setters classic uses, so classic sees them and the saved
-  settings stay right. Only the host's undo history records them; do not keep your own.
+  settings stay right. A shell that uses `params` leaves undo to the host history; do not keep your own.
+  A shell that keeps its own values and undo is the second path, below.
 - `editable: false` means a content field (caption, lyrics, bpm, key...). Those travel in
   `generate()`, not `params.set`.
 - A `slider` may have no `min` and `max` yet (`adapterSectionIsolation`, `stableStepSeed`):
@@ -273,6 +276,10 @@ Rules for parameters:
 | `useQueue()` | `{ items, active }`. Each item has `state` (`waiting`, `running`, `done`, `failed`), `stage`, `progress` (0 to 100), `error`, `songId`. |
 | `generate(request)` | Starts a render and returns at once. Call it from a click. Follow it with `useQueue()`. `request.caption` is required. |
 | `cancel(queueItemId)` | Stops an item, or drops it if it never started. |
+| `intentKit()` | What a shell needs to build a Create intent the way classic does: the app's own `resolveGenerationParams` and `createContentParams`, the content and generation defaults, each loaded backend's extensions and longest duration, and the saved Settings flags. Read it at click time, not once at start. |
+| `generateIntent(intent)` | Sends a Create intent exactly as built (nothing is merged under it) and resolves to the queue item id once the server has accepted it. Follow the id in `useQueue()`. Call it from a click. |
+
+A `SkinSong` carries `backend`, `seed` (a decimal string) and `generationParams` (the saved record, `{}` when none). `useRecentSongs()` joins them in from the library by id, so they are empty until the library has loaded.
 
 **Engine**
 
@@ -280,9 +287,18 @@ Rules for parameters:
 |---|---|
 | `useBackends()`, `useActiveBackend()`, `backend.switch(id)` | The generation backends, the active one, and switching. Per-backend settings follow the switch. |
 | `useCapabilities(id?)` | What the backend supports: longest render, bpm and key support, batch size, and its extra controls as `backendParams.<key>` ids. |
-| `useBackendModels(id?)` | Model files by bucket (`dit`, `lm`, `vae`...) and adapters. |
+| `useBackendModels(id?)` | Model files by bucket (`dit`, `lm`, `vae`...) and adapters, the file in force per bucket (`selected`), file sizes in bytes where the server has them (`sizes`), and whether the backend holds its own selection (`selectable`). |
 | `useVram()` | `{ usedMb, totalMb, freeMb }`, refreshed while mounted. |
 | `useEngineLog()` | The last 500 log lines; the stream is open only while mounted. |
+
+**Catalogues** (read-only lists; the chosen values travel as parameters or in an intent)
+
+| Export | What it does |
+|---|---|
+| `usePlugins()` | The Lua plugins the engine loaded: `solvers`, `schedulers`, `guidance`, `postprocess`, each with its declared controls. |
+| `useVstPlugins()`, `useVstChain()` | The installed VST3 plugins, and the active chain in order. |
+| `useAdapterFiles(target, folder?)` | `{ files, loading }`. `target` is `dit` (scans `folder`, so pass the `adapterFolder` parameter) or `lm` (the planner-LM adapters). Each file has `target`, `kind` (`safetensors`, `peft`, `lokr`), `size` and `trigger`. |
+| `vocalLanguages()` | The vocal languages a render can sing in, as `{ value, label }`. |
 
 **Navigation and storage**
 
@@ -290,12 +306,27 @@ Rules for parameters:
 |---|---|
 | `openInStudio(kind, songId)` | `library`, `cover`, `stem`, `midi` or `repaint`: reloads into the classic UI at that page. v0 opens the page; the user picks the song. |
 | `openClassic()` | Reload into classic. |
-| `<ClassicPage view="training-studio" />` | A classic page, lazy-loaded inside your frame, for what you have not built. v0 has one view: `training-studio`. Library and Create need classic's own handlers, so use `openInStudio`. |
+| `<ClassicPage view="..." />` | A classic page, lazy-loaded inside your frame, for what you have not built. Views: `training-studio`, `lyric-studio`, `stem-studio`, `stem-builder`, `midi-studio`, `compare-studio`, `repaint`, `song-builder`. Library, Create, Cover Studio, Storm, Insta-Gen and Settings need classic's own handlers: use `openInStudio` or `openClassic`. |
 | `useSkinStorage(key, initial)` | `[value, set]`: JSON in `hs-skin-<id>-<key>`, 64 KB per value, for layout and preferences. Never songs, drafts, presets or seeds: those live on the server. |
+| `skinStorage` | The same corner without React, for stores outside components: `get(key, initial)`, `set(key, value)`, `remove(key)`, `keys()`. Same key rule and 64 KB cap. A mounted `useSkinStorage` sees a write made here after its next mount. |
 
 Not in version 0 (ask for it by opening an issue; each addition is reviewed as core code): seeds,
-drafts, presets, adapters and plugin lists, VST and mastering controls, stems, MIDI, repaint,
-live-take streaming, the song menu actions.
+drafts, presets, mastering controls, reference and recording upload, live-take streaming, the song
+menu actions.
+
+### Two ways to hold state
+
+- **Host-owned (`params`).** Controls read and write the generation parameters through
+  `useParam` and `params`. Classic sees every write, and the host's undo history records it.
+  This is the default; the starter shell works this way.
+- **Shell-owned (`intentKit` and `generateIntent`).** A shell whose page has its own values and its
+  own undo (named steps, module layout, a desk the host history cannot hold) keeps them itself,
+  builds a Create intent from them with `intentKit()`, and sends it with `generateIntent()`.
+  The shell's values and classic's bar are then separate: a value set in one does not show in the
+  other. What both share is what the server owns: the backend, models, queue and songs. Do not
+  mix the two paths for one control. Keep what only the page needs (layout, desk, undo) in the
+  shell, and anything that has to survive on the server (seeds, profiles, drafts) out of
+  `skinStorage` once a server route exists for it.
 
 ### Shell CSS rules
 
@@ -307,6 +338,12 @@ page shown inside your frame, and a `body { }` rule would restyle the host's ove
   attribute selector (`button`, `[hidden]`).
 - Custom properties (tokens) are set on `[data-shell="<id>"]` only. Dark mode is
   `.dark [data-shell="<id>"]`: the host puts `.dark` on `<html>`.
+- The page rule: a selector that begins `[data-shell="<id>"] .<id>-page` may end in a class-less
+  target, use `*` and set custom properties, all inside that page. This is for a page imported
+  from another codebase, whose CSS cannot be given a class on every element. The page root
+  (`.<id>-page`) must never contain a `ClassicPage`, since these rules would restyle the classic
+  page. `:root`, `html` and `body` stay rejected everywhere.
+- `@container` is allowed. `@property` is allowed when the name starts `--<id>-`.
 - At-rules: `@media`, `@supports`, `@font-face` and `@keyframes <id>-<name>` (keyframe names are
   global, so prefix yours).
 - No `@import`. `url()` is a relative file inside your folder, or `data:`. Absolute and

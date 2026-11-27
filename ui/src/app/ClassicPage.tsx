@@ -1,13 +1,20 @@
 // ClassicPage.tsx — a classic page inside a shell's own frame, for the pages a shell has not
 // built yet. Lazy: the page's code downloads only when the shell renders it. Only pages that
-// take no props are listed; Library and Create need App.tsx handlers, so a shell uses
-// openInStudio() to reload into classic for those.
+// take no props are listed; Library, Create, Cover Studio, Storm, Insta-Gen and Settings
+// need App.tsx handlers, so a shell uses openInStudio() or a reload into classic for those.
 
 import React, { Suspense, lazy } from 'react';
 import { ErrorBoundary } from '@/components/shared/feedback/ErrorBoundary';
 
 const PAGES = {
   'training-studio': lazy(() => import('../components/training-studio/TrainingStudio').then(m => ({ default: m.TrainingStudio }))),
+  'lyric-studio': lazy(() => import('../components/lyric-studio/LyricStudioV2').then(m => ({ default: m.LyricStudioV2 }))),
+  'stem-studio': lazy(() => import('../components/stem-studio/StemStudio').then(m => ({ default: m.StemStudio }))),
+  'stem-builder': lazy(() => import('../components/stem-builder/StemBuilder').then(m => ({ default: m.StemBuilder }))),
+  'midi-studio': lazy(() => import('../components/midi-studio/MidiStudio').then(m => ({ default: m.MidiStudio }))),
+  'compare-studio': lazy(() => import('../components/compare-studio/CompareStudio').then(m => ({ default: m.CompareStudio }))),
+  'repaint': lazy(() => import('../components/repaint-studio/RepaintStudio').then(m => ({ default: m.RepaintStudio }))),
+  'song-builder': lazy(() => import('../components/song-builder/SongBuilder').then(m => ({ default: m.SongBuilder }))),
 } satisfies Record<string, React.ComponentType>;
 
 export type ClassicPageView = keyof typeof PAGES;

@@ -15,6 +15,7 @@ import { useTheme } from '../hooks/useTheme';
 import { RestartingOverlay, ServerOfflineOverlay } from './ServerOverlays';
 import { useAppRuntime } from './useAppRuntime';
 import { setActiveRuntime, type SkinRuntime } from './skinContext';
+import type { CreateIntent } from '../../../server/src/contracts/resolution';
 
 const Runtime: React.FC<{ shellId: string; children: React.ReactNode }> = ({ shellId, children }) => {
   const { token } = useAuth();
@@ -26,7 +27,12 @@ const Runtime: React.FC<{ shellId: string; children: React.ReactNode }> = ({ she
     void requestNotifyPermissionFromGesture(); // first Generate click is a user gesture
     void enqueueSimpleGen(enrichCreateParams(content), token, handleSongCreated);
   }, [token, enrichCreateParams, handleSongCreated]);
-  const runtime = useMemo<SkinRuntime>(() => ({ shellId, generate }), [shellId, generate]);
+  const generateIntent = useCallback(async (intent: CreateIntent) => {
+    if (!token) throw new Error('not signed in');
+    void requestNotifyPermissionFromGesture();
+    return enqueueSimpleGen(intent.params, token, handleSongCreated, intent);
+  }, [token, handleSongCreated]);
+  const runtime = useMemo<SkinRuntime>(() => ({ shellId, generate, generateIntent }), [shellId, generate, generateIntent]);
   useEffect(() => { setActiveRuntime(runtime); return () => setActiveRuntime(null); }, [runtime]);
   const restartCtx = useMemo(() => ({ attempt: updateAttempt, setAttempt: setUpdateAttempt }), [updateAttempt, setUpdateAttempt]);
   // The host owns the document root's colour scheme; the shell root inherits it.

@@ -37,6 +37,12 @@ export interface SkinSong {
   duration: number;
   artistName: string;
   createdAt: string;
+  /** The backend that rendered it ('ace', 'minimax-m3'...); '' when unknown. */
+  backend: string;
+  /** The seed it rendered with, as a decimal string (seeds can pass 2^53); '' when unknown. */
+  seed: string;
+  /** The generation parameters the render used, as saved; {} when none were kept. */
+  generationParams: Readonly<Record<string, unknown>>;
 }
 
 export type QueueState = 'waiting' | 'running' | 'done' | 'failed';
@@ -90,6 +96,12 @@ export interface SkinModelCatalogue {
   /** Model files by bucket (`dit`, `lm`, `vae`...). Buckets differ per backend. */
   buckets: Readonly<Record<string, readonly string[]>>;
   adapters: readonly string[];
+  /** The file in force per bucket (dit, lm...); a bucket with none is absent. */
+  selected: Readonly<Record<string, string>>;
+  /** Bytes per file, by bucket, where the server knows them. */
+  sizes: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** True when the backend holds its model choice as engine state (backend.selectModels, later). */
+  selectable: boolean;
 }
 
 export interface SkinVram { usedMb: number; totalMb: number; freeMb: number }
@@ -98,3 +110,56 @@ export interface SkinLogLine { id: number; ts: number; text: string; source: 'en
 
 /** Where openInStudio() can send you. Each reloads into the classic UI for now. */
 export type StudioKind = 'library' | 'cover' | 'stem' | 'midi' | 'repaint';
+
+/** A Create intent: the request a shell builds with intentKit() and sends with generateIntent(). */
+export interface SkinIntent {
+  kind: 'create';
+  params: Record<string, unknown>;
+  compose: Record<string, unknown>;
+  captionSource?: Record<string, unknown>;
+}
+
+/** What createIntent() needs from the app: the shape of ui-next's RealApp. Read it at click time. */
+export interface IntentKit {
+  resolveGenerationParams(params: Record<string, unknown>, opts: { backendId: string; settings: Record<string, unknown> }): Record<string, unknown>;
+  createContentParams(content: Record<string, unknown>, opts: Record<string, unknown>): Record<string, unknown>;
+  contentDefaults: Readonly<Record<string, unknown>>;
+  generationDefaults: Readonly<Record<string, unknown>>;
+  /** Each loaded backend's declared extensions. */
+  extensions: Readonly<Record<string, readonly { key: string; default?: unknown }[]>>;
+  /** Each loaded backend's longest song in seconds; null when not loaded or unlimited. */
+  durationMax: Readonly<Record<string, number | null>>;
+  settings: { trigger: Record<string, unknown>; request: Record<string, unknown> };
+}
+
+export interface SkinLanguage { code: string; name: string }
+export interface SkinOption { value: string; label: string }
+
+/** A Lua plugin (solver, scheduler, guidance or post-process). */
+export interface SkinPlugin {
+  name: string;
+  display: string;
+  description: string;
+  /** Controls it declares; the host keys them into pluginParams as <name>:<key>. */
+  params: readonly { key: string; type: 'slider' | 'select' | 'toggle' | 'text'; label: string; default?: number | string | boolean; min?: number; max?: number; step?: number; options?: readonly SkinOption[] }[];
+}
+export interface SkinPlugins {
+  solvers: readonly SkinPlugin[];
+  schedulers: readonly SkinPlugin[];
+  guidance: readonly SkinPlugin[];
+  postprocess: readonly SkinPlugin[];
+}
+
+export interface SkinVstPlugin { uid: string; name: string; vendor: string; path: string }
+export interface SkinVstChainEntry extends SkinVstPlugin { enabled: boolean }
+
+/** An adapter file on disk. target is the model it loads into; kind its format (a DiT adapter is always safetensors). */
+export interface SkinAdapterFile {
+  name: string;
+  path: string;
+  size: number;
+  target: 'dit' | 'lm';
+  kind: 'safetensors' | 'peft' | 'lokr';
+  /** Trigger word the adapter carries; '' for none. */
+  trigger: string;
+}

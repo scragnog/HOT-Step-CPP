@@ -1390,6 +1390,7 @@ export function withCreateYue2Pick(request: Record<string, unknown>, oneShot: bo
  * has one (CreatePanel), else a plain Create intent over `params`, which also
  * supply the row's title, caption and lyrics. `oneShot` picks the YuE2 rule in
  * withCreateYue2Pick; a build save passes false to keep its session's dials.
+ * Resolves to the queue item id once the server has accepted the request.
  */
 export async function enqueueSimpleGen(
   params: Record<string, any>,
@@ -1397,7 +1398,7 @@ export async function enqueueSimpleGen(
   onSongCreated?: (song: any) => void,
   intent?: CreateIntent,
   oneShot = !!intent,
-): Promise<void> {
+): Promise<string> {
   const title = (params.title as string) || 'Untitled';
   const id = _genId();
   const item: AudioQueueItem = {
@@ -1444,6 +1445,7 @@ export async function enqueueSimpleGen(
       }
     })();
   }
+  return id;
 }
 
 /** One-time, silent owner decision on load. No pending items goes straight to

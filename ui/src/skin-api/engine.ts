@@ -46,7 +46,13 @@ export function useBackendModels(backendId?: string): SkinModelCatalogue | undef
   const active = useBackendStore(s => s.activeBackendId) || 'ace';
   const id = backendId ?? active;
   const q = useQuery(backendModelsOptions(id));
-  return useMemo(() => q.data && ({ backend: q.data.backend, buckets: q.data.buckets, adapters: q.data.adapters ?? [] }), [q.data]);
+  return useMemo(() => q.data && ({
+    backend: q.data.backend, buckets: q.data.buckets, adapters: q.data.adapters ?? [],
+    selected: Object.fromEntries(Object.entries(q.data.defaults ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== '')),
+    sizes: Object.fromEntries(Object.entries(q.data.meta ?? {}).map(([bucket, files]) =>
+      [bucket, Object.fromEntries(Object.entries(files).flatMap(([file, m]) => typeof m.bytes === 'number' ? [[file, m.bytes]] : []))])),
+    selectable: q.data.selectable,
+  }), [q.data]);
 }
 
 /** GPU memory, refreshed while mounted. */
