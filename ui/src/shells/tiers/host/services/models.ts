@@ -1,0 +1,68 @@
+import { useEffect } from 'react';
+import { useBackendModels, useVram } from '../../../../skin-api';
+import { defineService } from '../../app/register/services.ts';
+import type { ModelCatalogue } from '../../app/services/models.ts';
+import { useDesk } from '../../app/store/desk.ts';
+import type { EngineId } from '../../definitions/types.ts';
+import { listKey, selectionKey, type VramFigures } from '../../derive.ts';
+
+const catalogues: Partial<Record<EngineId, ModelCatalogue>> = {};
+let figures: VramFigures | undefined;
+
+export function registerModels(): void {
+  defineService('models', {
+    catalogue: async engine => catalogues[engine] ?? { buckets: {}, selection: {} },
+    vram: async () => {
+      if (!figures) throw new Error('GPU memory is unavailable');
+      return figures;
+    },
+  });
+}
+
+function useCatalogue(engine: EngineId): void {
+  const models = useBackendModels(engine);
+  useEffect(() => {
+    if (!models) return;
+
+    const previous = catalogues[engine];
+    const buckets = Object.fromEntries(Object.entries(models.buckets).map(([bucket, files]) => [
+      bucket,
+      files.map(file => ({ value: file, label: file, gb: (models.sizes[bucket]?.[file] ?? 0) / 1024 ** 3 })),
+    ]));
+    const selection = Object.fromEntries(Object.keys(buckets).flatMap(bucket => {
+      // ACE reports request defaults under its engine field names.
+      const aceKey = bucket === 'dit' ? 'synth_model' : bucket === 'lm' ? 'lm_model' : bucket;
+      const selected = models.selected[bucket] ?? (engine === 'ace' ? models.selected[aceKey] : undefined);
+      return selected ? [[bucket, selected]] : [];
+    }));
+    catalogues[engine] = { buckets, selection };
+
+    // The desk merges updates by key. Publish empty entries for buckets or defaults the server removed.
+    const bucketNames = new Set([...Object.keys(previous?.buckets ?? {}), ...Object.keys(buckets)]);
+    const selectionNames = new Set([...Object.keys(previous?.selection ?? {}), ...Object.keys(selection)]);
+    useDesk.getState().told({
+      lists: Object.fromEntries([...bucketNames].map(bucket => [
+        listKey({ from: 'models', bucket }, engine), buckets[bucket] ?? [],
+      ])),
+      selection: Object.fromEntries([...selectionNames].map(bucket => [
+        selectionKey(engine, bucket), selection[bucket] ?? '',
+      ])),
+    });
+  }, [engine, models]);
+}
+
+export function useModelsBridge(): void {
+  useCatalogue('ace');
+  useCatalogue('minimax-m3');
+  useCatalogue('yue2');
+  useCatalogue('sa3');
+  useCatalogue('heartmula');
+
+  const totalMb = useVram()?.totalMb;
+  useEffect(() => {
+    if (!totalMb || totalMb < 0) return;
+    // The host reports card capacity. The per-engine estimates require their own source.
+    figures = { card: totalMb / 1024, engines: {} };
+    useDesk.getState().told({ vram: figures });
+  }, [totalMb]);
+}
