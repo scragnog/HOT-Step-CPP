@@ -84,6 +84,12 @@ const EDITS = [
   // focus moved by script is made quiet only for the page's own elements
   ['app/features/focus-ring.ts', "if (pointerLast && !(o && 'focusVisible' in o) && !this.matches?.(TYPED))",
     "if (pointerLast && !(o && 'focusVisible' in o) && !this.matches?.(TYPED) && tiersPage().contains(this))"],
+
+  // what is not wired to the server is not offered (host/wired.ts): engine cards, and modules on a simulated service
+  ['derive/vram.ts', "import { ENGINES, engineName } from '../definitions/engines.ts';", "import { ENGINES, engineName } from '../definitions/engines.ts';\nimport { WIRED_ENGINES } from '../host/wired.ts';"],
+  ['derive/vram.ts', "cards: ENGINES.map(e => {", "cards: ENGINES.filter(e => WIRED_ENGINES.includes(e.id)).map(e => {"],
+  ['app/model/index.ts', "import { gallery } from '../testing/gallery.ts';", "import { HIDDEN_MODULES } from '../../host/wired.ts';\nimport { gallery } from '../testing/gallery.ts';"],
+  ['app/model/index.ts', "d.kind === 'module' && !d.builtIn && !d.source && !d.board).sort", "d.kind === 'module' && !d.builtIn && !d.source && !d.board && !HIDDEN_MODULES.has(d.id)).sort"],
 ];
 
 const rel = p => p.split(path.sep).join('/');

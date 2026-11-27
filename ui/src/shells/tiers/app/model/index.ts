@@ -4,6 +4,7 @@
 import { DEFINITIONS } from '../../definitions/index.ts';
 import type { Definition, ModuleDef } from '../../definitions/types.ts';
 import { boardOrder as coreBoardOrder, indexOf } from '../../derive.ts';
+import { HIDDEN_MODULES } from '../../host/wired.ts';
 import { gallery } from '../testing/gallery.ts';
 import { standIns } from '../testing/standins.ts';
 
@@ -33,7 +34,7 @@ export const UNITS = DEFINITIONS.filter(d => d.kind === 'unit').sort((a, b) => a
 /** Everything the Modules panel offers: the modules (not built in, not a source, not the board), then the pedals,
  *  then the side units. */
 export const OFFERED: readonly Definition[] = [
-  ...DEFINITIONS.filter((d): d is ModuleDef => d.kind === 'module' && !d.builtIn && !d.source && !d.board).sort((a, b) => a.at - b.at),
+  ...DEFINITIONS.filter((d): d is ModuleDef => d.kind === 'module' && !d.builtIn && !d.source && !d.board && !HIDDEN_MODULES.has(d.id)).sort((a, b) => a.at - b.at),
   ...PEDALS, ...UNITS,
 ];
 /** Board order: pedals in chain order, then side units (the core's rule). */

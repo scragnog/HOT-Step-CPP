@@ -10,11 +10,9 @@ import type { RealApp } from '../../derive.ts';
 import { ix } from '../../app/model/index.ts';
 import type { EngineId } from '../../definitions/types.ts';
 import type { GenerateService, Job, Song } from '../../app/services/generate.ts';
+import { WIRED_ENGINES } from '../wired.ts';
 
-/** The engines whose request this service has been checked against the server's. The rest are refused at submit. */
-const WIRED: readonly EngineId[] = ['ace'];
-
-interface Tracked { ids: string[]; engine: EngineId; alive: Set<string>; failed?: string; claimed?: Set<string>; result?: Song[] }
+interface Tracked { ids: string[]; engine: EngineId; alive: Set<string>; failed?: string; result?: Song[] }
 
 let queue: readonly SkinQueueItem[] = [];
 let recent: readonly SkinSong[] = [];
@@ -53,15 +51,16 @@ function view(): Job[] {
     if (!item) { jobs.push({ ...base, status: t.result ? 'done' : 'cancelled', ahead: 0, f: 1, songs: [], ...(t.result ? { result: t.result } : {}) }); continue; }
     if (item.state === 'failed') { jobs.push({ ...base, status: 'failed', ahead: 0, f: 0, songs: [], failed: { why: item.error || 'The server stopped the render.' } }); continue; }
     if (item.state === 'done') {
-      /* the song of the queue item, and the takes beside it: the library's newest not yet claimed by another run */
+      /* a batch is the queue item (take 1) and its sibling rows `<id>:take<n>` (audioGenQueueStore projectTakeSiblings), which
+         appear with the item's songs; each row's song is read from the library, and the run waits until all are in it */
       if (!t.result) {
-        const first = item.songId ? recent.find(s => s.id === item.songId) : undefined;
-        if (!first) { jobs.push({ ...base, status: 'running', ahead: 0, f: 0.99, songs: songs(0.99, item.stage) }); continue; }
-        const taken = new Set([...tracked.values()].flatMap(x => [...(x.claimed ?? [])]));
-        const more = recent.filter(s => s.id !== first.id && !taken.has(s.id) && Date.parse(s.createdAt) >= Date.parse(first.createdAt) - 120000).slice(0, t.ids.length - 1);
-        const rows = [first, ...more];
-        t.claimed = new Set(rows.map(s => s.id));
-        t.result = t.ids.filter(sid => t.alive.has(sid)).map(sid => toSong(rows[Math.min(t.ids.indexOf(sid), rows.length - 1)]!, sid, t.ids.length > 1 ? { take: t.ids.indexOf(sid) + 1, of: t.ids.length } : undefined));
+        const rows = [item, ...queue.filter(i => i.id.startsWith(`${id}:take`)).sort((x, y) => Number(x.id.slice(id.length + 5)) - Number(y.id.slice(id.length + 5)))];
+        const found = rows.map(r => recent.find(s => s.id === r.songId));
+        if (!rows[0]!.songId || found.some((s, i) => rows[i]!.state === 'done' && !s)) { jobs.push({ ...base, status: 'running', ahead: 0, f: 0.99, songs: songs(0.99, item.stage) }); continue; }
+        t.result = t.ids.filter(sid => t.alive.has(sid)).flatMap(sid => {
+          const i = t.ids.indexOf(sid), s = found[i];
+          return s ? [toSong(s, sid, t.ids.length > 1 ? { take: i + 1, of: t.ids.length } : undefined)] : [];
+        });
       }
       jobs.push({ ...base, status: 'done', ahead: 0, f: 1, songs: [], result: t.result });
       continue;
@@ -105,7 +104,7 @@ export function realGenerate(): GenerateService {
       const t: Tracked = { ids, engine: spec.engine, alive: new Set(ids) };
       let id: string;
       try {
-        if (!WIRED.includes(spec.engine)) throw new Error(`${spec.engine} is not wired to the server in this theme yet.`);
+        if (!WIRED_ENGINES.includes(spec.engine)) throw new Error(`${spec.engine} is not wired to the server in this theme yet.`);
         /* the server renders on its active backend, whatever the request names: the page's engine becomes the host's, as
            picking it in classic does */
         if (activeId !== spec.engine) await backend.switch(spec.engine);

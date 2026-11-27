@@ -6,6 +6,7 @@
 
 import type { EngineId, Node, Tier } from '../definitions/types.ts';
 import { ENGINES, engineName } from '../definitions/engines.ts';
+import { WIRED_ENGINES } from '../host/wired.ts';
 import { type Desk, type Index, applies, countOf, has, listKey, modelDefault, resolve, roleKey, valueOf } from './core.ts';
 import { type Msg, type Slot, msg } from './messages.ts';
 import { paramWords, textMsg } from './strings.ts';
@@ -130,7 +131,7 @@ export interface EnginePanelModel {
 export function enginePanelModel(ix: Index, tier: Tier, engine: EngineId): EnginePanelModel {
   const me = ENGINES.find(x => x.id === engine)!;
   return {
-    cards: ENGINES.map(e => {
+    cards: ENGINES.filter(e => WIRED_ENGINES.includes(e.id)).map(e => {
       const tk = roleKey(ix, 'takes', e.id), most = tk ? resolve(ix.params.get(tk)!.p, e.id).range?.[1] ?? 1 : 1;
       return {
         id: e.id, name: e.name,
