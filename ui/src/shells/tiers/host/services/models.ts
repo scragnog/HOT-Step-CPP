@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { useBackendModels, useVram } from '../../../../skin-api';
+import { useEffect, useMemo } from 'react';
+import { useBackendModels, useParam, useVram } from '../../../../skin-api';
 import { defineService } from '../../app/register/services.ts';
 import type { ModelCatalogue } from '../../app/services/models.ts';
 import { useDesk } from '../../app/store/desk.ts';
@@ -19,7 +19,7 @@ export function registerModels(): void {
   });
 }
 
-function useCatalogue(engine: EngineId): void {
+function useCatalogue(engine: EngineId, aceSelection?: ModelCatalogue['selection']): void {
   const models = useBackendModels(engine);
   useEffect(() => {
     if (!models) return;
@@ -29,10 +29,13 @@ function useCatalogue(engine: EngineId): void {
       bucket,
       files.map(file => ({ value: file, label: file, gb: (models.sizes[bucket]?.[file] ?? 0) / 1024 ** 3 })),
     ]));
-    const selection = Object.fromEntries(Object.keys(buckets).flatMap(bucket => {
-      // ACE reports request defaults under its engine field names.
-      const aceKey = bucket === 'dit' ? 'synth_model' : bucket === 'lm' ? 'lm_model' : bucket;
-      const selected = models.selected[bucket] ?? (engine === 'ace' ? models.selected[aceKey] : undefined);
+    const selection = Object.fromEntries(Object.entries(models.buckets).flatMap(([bucket, files]) => {
+      let selected = models.selected[bucket];
+      if (aceSelection) {
+        const aceKey = bucket === 'dit' ? 'synth_model' : bucket === 'lm' ? 'lm_model' : bucket;
+        // Prefer a valid Classic selection, then the server default. Classic also picks an installed file on first use.
+        selected = [aceSelection[bucket], selected, models.selected[aceKey]].find(file => files.includes(file)) ?? files[0];
+      }
       return selected ? [[bucket, selected]] : [];
     }));
     catalogues[engine] = { buckets, selection };
@@ -48,11 +51,16 @@ function useCatalogue(engine: EngineId): void {
         selectionKey(engine, bucket), selection[bucket] ?? '',
       ])),
     });
-  }, [engine, models]);
+  }, [engine, models, aceSelection]);
 }
 
 export function useModelsBridge(): void {
-  useCatalogue('ace');
+  const dit = useParam<string>('ditModel').value;
+  const lm = useParam<string>('lmModel').value;
+  const vae = useParam<string>('vaeModel').value;
+  const embedding = useParam<string>('embeddingModel').value;
+  const aceSelection = useMemo(() => ({ dit, lm, vae, embedding }), [dit, lm, vae, embedding]);
+  useCatalogue('ace', aceSelection);
   useCatalogue('minimax-m3');
   useCatalogue('yue2');
   useCatalogue('sa3');
