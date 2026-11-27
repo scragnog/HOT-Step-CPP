@@ -49,9 +49,15 @@ export function localOptions<T>(name: string, path: string, filters = {}) {
 export const pluginsOptions = () => read<PluginRegistry>(sharedKeys.plugins(), '/plugins');
 export const registryOptions = () => localOptions<ModelRegistry>('registry', '/model-manager/registry');
 export const backendsOptions = () => localOptions<{ backends: BackendInfo[]; activeId: string }>('backends', '/backends');
-export const backendModelsOptions = (backend: string) => read<BackendModelCatalogue>(
-  serverKey('global-models/backend-models', { backend }), `/backends/models?backend=${encodeURIComponent(backend)}`,
-);
+export const backendModelsOptions = (backend: string) => queryOptions({
+  ...read<BackendModelCatalogue>(
+    serverKey('global-models/backend-models', { backend }), `/backends/models?backend=${encodeURIComponent(backend)}`,
+  ),
+  // ACE returns an empty catalogue while ace-server starts.
+  refetchInterval: backend === 'ace' && pollWhile<BackendModelCatalogue>(
+    data => !Object.values(data?.buckets ?? {}).some(files => files.length), 3000,
+  ),
+});
 export const capabilitiesOptions = (backend: string) => queryOptions({
   ...read<BackendCapabilities>(sharedKeys.capabilities(backend), `/capabilities?backend=${encodeURIComponent(backend)}`),
   refetchInterval: pollWhile<BackendCapabilities>(data => !data?.up, 10_000),
