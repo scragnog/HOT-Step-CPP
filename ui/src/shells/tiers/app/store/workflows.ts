@@ -21,6 +21,7 @@ import {
   draftOf, DRAFT_MAX, onOf, type Desk, type Msg, type Open, type RevId, type Saved, type Slot, type StoredDraft,
 } from '../../derive.ts';
 import { engineName } from '../../definitions/engines.ts';
+import { WIRED_ENGINES } from '../../host/wired.ts';
 import { ix } from '../model/index.ts';
 import { defineUndoable } from '../register/undoable.ts';
 import { useDesk, type Entry } from './desk.ts';
@@ -191,6 +192,7 @@ export function openWorkflow(name: string, o: { tier?: boolean; revert?: boolean
  *  engine, every setting it keeps for that engine, its adapters and the content it holds. */
 export function loadRev(id: RevId, user: boolean, revert = false): void {
   const st = useWf.getState(), r = findRevision(st.saved, id, user); if (!r) return;
+  if (!WIRED_ENGINES.includes(r.engine)) { toast(`${engineName(r.engine)} is not wired to the server in this theme yet.`); return; }
   const w = findWorkflow(st.saved, id.workflow)?.w, keepDesk = revert && st.open.workflow === id.workflow;
   const from = now(), moved = onEngine(w && !keepDesk ? laid(from, w) : from, r.engine);
   const to: Plan = { ...moved, desk: loadRevision(ix, moved.desk, r).desk }, unloaded = unloadedFiles(ix, moved.desk, to.desk);

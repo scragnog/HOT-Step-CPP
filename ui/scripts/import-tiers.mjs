@@ -90,6 +90,13 @@ const EDITS = [
   ['derive/vram.ts', "cards: ENGINES.map(e => {", "cards: ENGINES.filter(e => WIRED_ENGINES.includes(e.id)).map(e => {"],
   ['app/model/index.ts', "import { gallery } from '../testing/gallery.ts';", "import { HIDDEN_MODULES } from '../../host/wired.ts';\nimport { gallery } from '../testing/gallery.ts';"],
   ['app/model/index.ts', "d.kind === 'module' && !d.builtIn && !d.source && !d.board).sort", "d.kind === 'module' && !d.builtIn && !d.source && !d.board && !HIDDEN_MODULES.has(d.id)).sort"],
+  // a workflow, a saved desk or a revision cannot bring back what is not wired either
+  ['derive/workflows.ts', "import { FACTORY_REVISIONS, FACTORY_WORKFLOWS } from '../definitions/factory.ts';", "import { FACTORY_REVISIONS, FACTORY_WORKFLOWS } from '../definitions/factory.ts';\nimport { HIDDEN_MODULES } from '../host/wired.ts';"],
+  ['derive/workflows.ts', "return d?.kind === 'module' && !d.builtIn && !d.source; });", "return d?.kind === 'module' && !d.builtIn && !d.source && !HIDDEN_MODULES.has(d.id); });"],
+  ['derive/records.ts', "import { ENGINE_IDS, engineName } from '../definitions/engines.ts';", "import { ENGINE_IDS, engineName } from '../definitions/engines.ts';\nimport { WIRED_ENGINES } from '../host/wired.ts';"],
+  ['derive/records.ts', "const engine: EngineId = ENGINE_IDS.includes(x.engine) ? x.engine : 'ace';", "const engine: EngineId = ENGINE_IDS.includes(x.engine) && WIRED_ENGINES.includes(x.engine) ? x.engine : 'ace';"],
+  ['app/store/workflows.ts', "import { engineName } from '../../definitions/engines.ts';", "import { engineName } from '../../definitions/engines.ts';\nimport { WIRED_ENGINES } from '../../host/wired.ts';"],
+  ['app/store/workflows.ts', "const st = useWf.getState(), r = findRevision(st.saved, id, user); if (!r) return;\n  const w =", "const st = useWf.getState(), r = findRevision(st.saved, id, user); if (!r) return;\n  if (!WIRED_ENGINES.includes(r.engine)) { toast(`${engineName(r.engine)} is not wired to the server in this theme yet.`); return; }\n  const w ="],
 ];
 
 const rel = p => p.split(path.sep).join('/');

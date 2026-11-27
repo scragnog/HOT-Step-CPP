@@ -7,6 +7,8 @@ import { resolveGenerationParams } from '../../../server/src/contracts/resolveGe
 import { createContentFromDraft, createContentParams } from '../components/create/createContent';
 import { DEFAULT_SETTINGS, type AppSettings } from '../app/appSettings';
 import { useBackendStore } from '../stores/backendStore';
+import { useGlobalParamsStore } from '../stores/globalParamsStore';
+import { readParam } from '../app/paramStore';
 import type { IntentKit, SkinJson } from './types';
 
 /** The app's Settings, as saved (`ace-settings`), over their defaults. */
@@ -25,7 +27,12 @@ export function intentKit(): IntentKit {
   const caps = useBackendStore.getState().capabilities;
   const s = readSettings();
   return {
-    resolveGenerationParams: (params, opts) => resolveGenerationParams(params, opts),
+    /* a model the shell leaves unset is the one classic would send: the host's selection */
+    resolveGenerationParams: (params, opts) => {
+      const out = resolveGenerationParams(params, opts) as Record<string, unknown>, g = useGlobalParamsStore.getState() as Record<string, unknown>;
+      for (const k of ['ditModel', 'lmModel', 'vaeModel', 'embeddingModel'] as const) if (!out[k]) out[k] = readParam(g, k);
+      return out;
+    },
     createContentParams: (content, opts) => createContentParams(content as never, opts as never) as Record<string, unknown>,
     contentDefaults: createContentFromDraft({}) as unknown as Record<string, SkinJson>,
     generationDefaults: GENERATION_DEFAULTS as unknown as Record<string, SkinJson>,

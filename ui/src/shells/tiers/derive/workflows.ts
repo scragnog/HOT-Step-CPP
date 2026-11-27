@@ -8,6 +8,7 @@ import type { Draft, EngineId, Json, Revision, Tier, Value, Workflow } from '../
 import { SAVED_VERSION } from '../definitions/types.ts';
 import { ENGINE_IDS, engineName, engineShort } from '../definitions/engines.ts';
 import { FACTORY_REVISIONS, FACTORY_WORKFLOWS } from '../definitions/factory.ts';
+import { HIDDEN_MODULES } from '../host/wired.ts';
 import { RETIRED } from '../definitions/retired.ts';
 import type { Role } from '../definitions/roles.ts';
 import { type Desk, type Index, has, resolve, roleKey } from './core.ts';
@@ -375,7 +376,7 @@ export const mergeSaved = (base: Saved, ours: Saved, theirs: Saved): Saved =>
  *  Pedalboard, and without the Pedalboard there is no board. */
 export function layoutOf(ix: Index, w: Pick<Workflow, 'modules' | 'board'>): { mods: string[]; board: string[] } {
   const id = (x: string) => ix.formerIds.get(x) ?? x, def = (x: string) => ix.defs.find(d => d.id === id(x));
-  const mods = [...new Set(w.modules.map(id))].filter(x => { const d = def(x); return d?.kind === 'module' && !d.builtIn && !d.source; });
+  const mods = [...new Set(w.modules.map(id))].filter(x => { const d = def(x); return d?.kind === 'module' && !d.builtIn && !d.source && !HIDDEN_MODULES.has(d.id); });
   const order = new Map(ix.defs.filter(d => d.kind !== 'module').sort((a, b) => (a.kind === b.kind ? a.at - b.at : a.kind === 'pedal' ? -1 : 1)).map((d, i) => [d.id, i]));
   let board = [...new Set(w.board.map(id))].filter(x => order.has(x)).sort((a, b) => order.get(a)! - order.get(b)!);
   const holder = ix.defs.find(d => d.kind === 'module' && !!d.board);

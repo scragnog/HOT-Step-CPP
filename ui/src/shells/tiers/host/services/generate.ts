@@ -108,7 +108,9 @@ export function realGenerate(): GenerateService {
         /* the server renders on its active backend, whatever the request names: the page's engine becomes the host's, as
            picking it in classic does */
         if (activeId !== spec.engine) await backend.switch(spec.engine);
-        id = await generateIntent(createIntent(ix, spec.desk, intentKit() as unknown as RealApp) as never);
+        const intent = createIntent(ix, spec.desk, intentKit() as unknown as RealApp);
+        /* classic's compose always names the beat intro; Tiers has no control for it */
+        id = await generateIntent({ ...intent, compose: { beatIntro: false, ...intent.compose } } as never);
       } catch (e) {
         id = `refused-${++errors}`; t.failed = e instanceof Error ? e.message : String(e);
       }
