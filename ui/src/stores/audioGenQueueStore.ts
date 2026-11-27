@@ -1389,8 +1389,7 @@ export function withCreateYue2Pick(request: Record<string, unknown>, oneShot: bo
  * song it produces. The server resolves the request: `intent` when the caller
  * has one (CreatePanel), else a plain Create intent over `params`, which also
  * supply the row's title, caption and lyrics. `oneShot` picks the YuE2 rule in
- * withCreateYue2Pick; a build save passes false to keep its session's dials.
- * `keepPick` enqueues the preview as resolved, with no YuE2 pick added (a shell's finished intent).
+ * withCreateYue2Pick; a build save or a shell's finished intent passes false to keep its own dials.
  * Resolves to the queue item id once the server has accepted the request.
  */
 export async function enqueueSimpleGen(
@@ -1399,7 +1398,6 @@ export async function enqueueSimpleGen(
   onSongCreated?: (song: any) => void,
   intent?: CreateIntent,
   oneShot = !!intent,
-  keepPick = false,
 ): Promise<string> {
   const title = (params.title as string) || 'Untitled';
   const id = _genId();
@@ -1422,7 +1420,7 @@ export async function enqueueSimpleGen(
   await ensureQueueOwnerDecided(token);
   if (queueOwner() !== 'server') throw new Error('Audio queue migration is in progress');
   const preview = await generateApi.previewIntent(intent ?? { kind: 'create', params });
-  const request = keepPick ? preview.request as Record<string, unknown> : withCreateYue2Pick(preview.request as Record<string, unknown>, oneShot);
+  const request = withCreateYue2Pick(preview.request as Record<string, unknown>, oneShot);
   await audioQueueApi.enqueue(id, request, { view: item });
   _lastToken = token;
   await refreshServerProjection();

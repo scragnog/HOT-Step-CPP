@@ -19,7 +19,7 @@ const { useBackendStore } = await import('./backendStore.js');
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 
-test('Create enqueue sends the pending picker pick over a reused one; a build save keeps its own dials', async () => {
+test('Create enqueue sends the pending picker pick over a reused one; a build save keeps its own dials; a shell intent gets the pick', async () => {
   localStorage.setItem(OWNER_KEY, 'server');
   const posted: Record<string, unknown>[] = [];
   let release!: () => void;
@@ -56,11 +56,14 @@ test('Create enqueue sends the pending picker pick over a reused one; a build sa
     await enqueueSimpleGen(reused as never, 't', undefined, { kind: 'create', params: reused } as never);
     await enqueueSimpleGen(reused as never, 't');
     await enqueueSimpleGen({ backend: 'ace', title: 'A' } as never, 't');
+    const shell = { backend: 'yue2', title: 'S' };
+    await enqueueSimpleGen(shell as never, 't', undefined, { kind: 'create', params: shell } as never, false);
     release();
     assert.equal(await save, true);
     assert.deepEqual(posted[0].yue2Pick, { lmAdapterAr: 'C:/a/new.safetensors', lmAdapterArScale: 0.6 }, 'one-shot: the pending pick wins');
     assert.deepEqual(posted[1].yue2Pick, { lmAdapterAr: 'C:/a/new.safetensors', lmAdapterArScale: 1 }, 'build save: its own dial, picker path');
     assert.equal(posted[2].yue2Pick, undefined, 'other engines untouched');
+    assert.deepEqual(posted[3].yue2Pick, { lmAdapterAr: 'C:/a/new.safetensors', lmAdapterArScale: 0.6 }, 'shell intent with no pick of its own: the picker pick, as classic');
   } finally {
     release();
     _resetAudioQueueForTests();
