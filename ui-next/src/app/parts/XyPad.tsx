@@ -25,7 +25,7 @@ export function XyPad(v: PartView) {
 
   const xl = v.words.xl ?? px.label, yl = v.words.yl ?? py.label;
   /* while a hand or a key works the pad, and a moment after, its changes animate */
-  const working = (on: boolean) => { const m = motion.current; clearTimeout(m.liveT); if (on) m.live = true; else m.liveT = setTimeout(() => { m.live = false; }, 600); };
+  const working = (on: boolean) => { const m = motion.current; clearTimeout(m.liveT); if (on) m.live = true; else m.liveT = window.setTimeout(() => { m.live = false; }, 600); };
   const setAt = (e: PointerEvent<HTMLDivElement>) => {
     const t = el.current!, r = t.getBoundingClientRect(), [SL, SB] = xyBox(t), W = r.width - SL - 2 * XY_IN, H = r.height - SB - 2 * XY_IN, m = motion.current;
     let ax = (e.clientX - r.left - SL - XY_IN) / W, ay = 1 - (e.clientY - r.top - XY_IN) / H;
@@ -46,7 +46,7 @@ export function XyPad(v: PartView) {
     const m = motion.current; if (!m.dragging) return; m.dragging = false; working(false); v.gesture.end('drag');
     const t = e.currentTarget; t.classList.remove('grab'); t.classList.add('release'); setTimeout(() => t.classList.remove('release'), 420);
   };
-  const nudge = () => { const t = el.current!, m = motion.current; t.classList.add('nudge'); clearTimeout(m.nudge); m.nudge = setTimeout(() => t.classList.remove('nudge'), 900); };
+  const nudge = () => { const t = el.current!, m = motion.current; t.classList.add('nudge'); clearTimeout(m.nudge); m.nudge = window.setTimeout(() => t.classList.remove('nudge'), 900); };
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const axis = AXIS[e.key]; if (axis === undefined) return;
     e.preventDefault();

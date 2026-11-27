@@ -69,6 +69,7 @@ export const isEngineLine = (l: EngineOverride | WordsOverride): l is EngineOver
 export function resolve(p: ParamDef, e: EngineId): ParamDef {
   const line = (p.per || []).find((l): l is EngineOverride => isEngineLine(l) && l.engines.includes(e));
   if (!line) return p;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the rest drops these keys
   const { engines: _e, ...fields } = line;
   return { ...p, ...fields } as ParamDef;
 }
@@ -357,6 +358,7 @@ export function nodeAt(ix: Index, n: Node, desk: Desk): Node | null {
     if (l.engines && !l.engines.includes(desk.engine)) continue;
     if (l.tiers && !l.tiers.includes(desk.tier)) continue;
     if (l.when && !holds(ix, l.when, desk)) continue;
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the rest drops these keys
     const { engines: _e, tiers: _t, when: _w, ...fields } = l;
     out = { ...out, ...fields } as Node;
   }

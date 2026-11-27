@@ -1,0 +1,6 @@
+/* The app's Tailwind preflight reaches the page; the concept was drawn on the browser's defaults. Put those back inside
+   the page, before the concept's stylesheets (every imported rule is more specific or later). SVG is left alone:
+   `all: revert` would also drop its presentation attributes (fill="none"). */
+[data-shell="tiers"] .tiers-page :where(:not(svg, svg *)),
+[data-shell="tiers"] .tiers-page :where(:not(svg, svg *))::before,
+[data-shell="tiers"] .tiers-page :where(:not(svg, svg *))::after { all: revert; }

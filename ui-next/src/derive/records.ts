@@ -126,7 +126,7 @@ const STEPS: { [from: number]: (r: Record<string, unknown>) => Record<string, un
     const out: Record<string, unknown> = { ...r, v: 1 };
     const split = (vals: unknown) => {
       const v: Record<string, unknown> = {}, a: Record<string, unknown> = {};
-      for (const [k, x] of Object.entries(vals && typeof vals === 'object' ? vals : {})) (k.endsWith('.auto') ? (a[k.slice(0, -5)] = x) : (v[k] = x));
+      for (const [k, x] of Object.entries(vals && typeof vals === 'object' ? vals : {})) { if (k.endsWith('.auto')) a[k.slice(0, -5)] = x; else v[k] = x; }
       return { v, a };
     };
     if ('backend' in r) { out.engine = ENG[String(r.backend)] ?? r.backend; delete out.backend; }

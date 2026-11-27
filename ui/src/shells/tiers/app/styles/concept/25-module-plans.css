@@ -1,0 +1,28 @@
+/* Plans and endings. */
+[data-shell="tiers"] .tiers-page .ctl-row .kl, [data-shell="tiers"] .tiers-page .deck-l, [data-shell="tiers"] .tiers-page .endings .kl, [data-shell="tiers"] .tiers-page .ad-g .kl { font: 500 11px var(--mono); color: var(--faint); }
+[data-shell="tiers"] .tiers-page .deck { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px 12px; padding: 10px 12px; border-radius: 12px; background: linear-gradient(#26222d, #18151e); box-shadow: inset 0 1px 0 #ffffff12, 0 3px 0 #0e0c12; color: #ddd8e6; }
+[data-shell="tiers"] .tiers-page .deck-c { display: flex; min-width: 0; }
+[data-shell="tiers"] .tiers-page .deck-l { color: #8d8697; }
+/* a recorder's own lines (Replay, Name) are indented under it */
+[data-shell="tiers"] .tiers-page .deck-l.deck-sub { padding-left: 12px; }
+[data-shell="tiers"] .tiers-page .deck-lcd > .pk-lcdwrap { flex: 1; min-width: 0; }
+[data-shell="tiers"] .tiers-page .deck-lcd .pk-lcd { flex: 1; justify-content: space-between; }
+[data-shell="tiers"] .tiers-page .deck-lcd .pk-lcd > b { overflow: hidden; text-overflow: ellipsis; }
+[data-shell="tiers"] .tiers-page .deck .led-btn { background: #0000004d; border-color: #ffffff22; }
+[data-shell="tiers"] .tiers-page .rec { border: 1px solid #ffffff22; background: #0000004d; color: #c78a95; border-radius: 6px; font: 700 11px var(--mono); padding: 4px 9px; letter-spacing: .06em; }
+[data-shell="tiers"] .tiers-page .rec.on { background: #c0263d; color: #fff; border-color: #ff5b73; box-shadow: 0 0 10px #ff3b5c88; animation: tiers-recBlink 1.6s steps(2) infinite; }
+/* armed is a setting, not work in progress: under reduced motion it is a steady light (B-45) */
+@media (prefers-reduced-motion: reduce) { [data-shell="tiers"] .tiers-page .rec.on { animation: none !important; } }
+@keyframes tiers-recBlink { 50% { box-shadow: none; } }
+[data-shell="tiers"] .tiers-page .deck-why { font: 11px var(--mono); color: #a39cae; }
+[data-shell="tiers"] .tiers-page .deck-name { width: 100%; min-width: 0; text-overflow: ellipsis; }
+[data-shell="tiers"] .tiers-page .deck-name:focus { text-overflow: clip; }
+/* Endings is a caption above its chips, so every chip starts on one left edge (B-44) */
+[data-shell="tiers"] .tiers-page .endings { display: grid; gap: 6px; }
+[data-shell="tiers"] .tiers-page .endings-chips { display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap; }
+[data-shell="tiers"] .tiers-page .endings .led-btn { background: var(--raised); border-color: var(--line); color: var(--muted); }
+[data-shell="tiers"] .tiers-page .endings .led-btn.on { color: var(--fg); }
+/* the plans deck is dark hardware in both themes */
+[data-shell="tiers"] .tiers-page .deck .deck-l { color: #a39cae; }
+[data-shell="tiers"] .tiers-page .deck .rec:not(.on) { color: #e8a3ae; }
+[data-shell="tiers"] .tiers-page .deck-row { flex-wrap: wrap; gap: 6px 8px; align-items: center; }

@@ -1,0 +1,20 @@
+/* Number boxes and tokens. */
+[data-shell="tiers"] .tiers-page .tok { border-bottom: 1px dotted #a6f5bd77; cursor: ew-resize; padding: 0 2px; user-select: none; touch-action: none; border-radius: 2px; outline: none; }
+[data-shell="tiers"] .tiers-page .tok-in { background: none; border: 0; border-bottom: 1px dotted #a6f5bd77; color: var(--lcd-fg); font: inherit; outline: none; padding: 0; field-sizing: content; min-width: 4ch; }
+[data-shell="tiers"] .tiers-page .num { font: inherit; }
+[data-shell="tiers"] .tiers-page .numbox { display: grid; justify-items: center; gap: 3px; }
+[data-shell="tiers"] .tiers-page .numbox .num { width: 62px; height: 46px; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); text-align: center; font: 24px/1 var(--lcdfont); color: var(--fg); cursor: ns-resize; outline: none; box-shadow: inset 0 2px 5px #0003; }
+[data-shell="tiers"] .tiers-page .numbox .num:focus { cursor: text; border-color: var(--hot); box-shadow: 0 0 0 3px var(--hot-soft); }
+[data-shell="tiers"] .tiers-page .numbox .kl { font: 500 11px var(--mono); color: var(--faint); }
+[data-shell="tiers"] .tiers-page .tok-in { width: auto; }
+/* scrub values: terminal green only inside the dark terminals and LCDs; on the page they use the page's ink */
+[data-shell="tiers"] .tiers-page .tok { color: var(--fg); border-bottom-color: color-mix(in srgb, var(--hot) 60%, transparent); }
+[data-shell="tiers"] .tiers-page .tok:hover, [data-shell="tiers"] .tiers-page .tok:focus-visible { background: var(--hot-soft); }
+/* a token is never narrower than three characters, so a one-digit value (Top-K 0) is still a fair target (L-25) */
+[data-shell="tiers"] .tiers-page .tok { display: inline-block; min-width: 3ch; text-align: center; }
+[data-shell="tiers"] .tiers-page .tok:focus-visible { outline: 2px solid var(--hot); outline-offset: 1px; }
+[data-shell="tiers"] .tiers-page .term .tok, [data-shell="tiers"] .tiers-page .lcd .tok { color: var(--lcd-fg); border-bottom-color: #a6f5bd77; }
+[data-shell="tiers"] .tiers-page .term .tok:hover, [data-shell="tiers"] .tiers-page .term .tok:focus-visible, [data-shell="tiers"] .tiers-page .lcd .tok:hover, [data-shell="tiers"] .tiers-page .lcd .tok:focus-visible { background: #a6f5bd1f; }
+[data-shell="tiers"] .tiers-page .term .tok:focus-visible, [data-shell="tiers"] .tiers-page .lcd .tok:focus-visible { outline-color: var(--lcd-fg); }
+/* Sampler rack (D-21): the step box's label and read-out sit on the knobs' baselines */
+[data-shell="tiers"] .tiers-page .numbox .kl { line-height: 1.2; }

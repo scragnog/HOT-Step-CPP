@@ -174,7 +174,7 @@ function sentHere(ix: Index, r: Role, desk: Desk): boolean {
   const k = roleKey(ix, r), w = k ? ix.states.get(k)?.s.wire : undefined;
   return Array.isArray(w) ? w.some(x => typeof x === 'object' && x !== null && 'engines' in x && (x as { engines: string[] }).engines.includes(desk.engine)) : !!w;
 }
-const resolveMax = (ix: Index, desk: Desk): number | undefined => { const k = keyOf(ix, 'length', desk), hit = k ? ix.params.get(k) : undefined; if (!hit) return undefined; const line = (hit.p.per ?? []).find(l => 'engines' in l && l.engines.includes(desk.engine) && 'range' in l) as { range?: [number, number, number] } | undefined; return (line?.range ?? hit.p.range)?.[1]; };
+const resolveMax = (ix: Index, desk: Desk): number | undefined => { const k = keyOf(ix, 'length', desk), hit = k ? ix.params.get(k) : undefined; if (!hit) return undefined; const line = (hit.p.per ?? []).find(l => 'engines' in l && l.engines?.includes(desk.engine) && 'range' in l) as { range?: [number, number, number] } | undefined; return (line?.range ?? hit.p.range)?.[1]; };
 
 /** What a run says it is doing at `f` (0 to 1) of its own song (35-gobar.js stage): planning for the first fifth, then
  *  the steps, then decoding, then each pedal that runs. HeartMuLa writes as it goes (S-11). */

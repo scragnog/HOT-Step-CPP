@@ -1,0 +1,102 @@
+/* Tempo, key and length: the LCD and the key wheel. */
+/* tempo */
+[data-shell="tiers"] .tiers-page .tempo { display: grid; gap: var(--s-4); }
+[data-shell="tiers"] .tiers-page .tempo.solo { grid-template-columns: minmax(0, 1fr); }
+[data-shell="tiers"] .tiers-page .lcd-top { display: flex; align-items: baseline; gap: var(--s-2); }
+[data-shell="tiers"] .tiers-page .lcd-num { min-width: 3ch; }
+[data-shell="tiers"] .tiers-page .lcd-btns { display: flex; gap: 6px; margin-left: auto; }
+/* LCD keys are 24px tall, as the steppers beside LCDs are (E-45) */
+[data-shell="tiers"] .tiers-page .lcd-btns button { background: #ffffff10; border: 1px solid #ffffff22; color: var(--lcd-fg); border-radius: 6px; font: 12px var(--lcdfont); padding: 0 8px; min-height: 24px; }
+[data-shell="tiers"] .tiers-page .lcd-btns button.on { background: var(--lcd-fg); color: var(--lcd); }
+[data-shell="tiers"] .tiers-page .lcd-row { display: flex; gap: var(--s-4); font: 13px var(--lcdfont); flex-wrap: wrap; align-items: center; }
+[data-shell="tiers"] .tiers-page .lcd-row b { color: #fff; }
+[data-shell="tiers"] .tiers-page .wheel path { cursor: pointer; stroke: var(--surface); stroke-width: 1.5; transition: fill var(--t-fast) var(--e-out); }
+[data-shell="tiers"] .tiers-page .wheel text { font: 500 10px var(--body); pointer-events: none; fill: var(--muted); }
+[data-shell="tiers"] .tiers-page .wheel .maj { fill: var(--raised); }
+[data-shell="tiers"] .tiers-page .wheel .min { fill: var(--inset); }
+[data-shell="tiers"] .tiers-page .wheel path:hover { fill: var(--hot-soft); }
+[data-shell="tiers"] .tiers-page .wheel path:active { fill: color-mix(in srgb, var(--hot) 22%, var(--raised)); }
+[data-shell="tiers"] .tiers-page .wheel path.sel { fill: var(--hot); }
+[data-shell="tiers"] .tiers-page .wheel text.sel { fill: var(--hot-ink); font-weight: 700; }
+[data-shell="tiers"] .tiers-page .wheel circle { cursor: pointer; fill: var(--surface); stroke: var(--line); }
+[data-shell="tiers"] .tiers-page .wheel circle.sel { fill: var(--hot); }
+@media (max-width: 760px) {
+  [data-shell="tiers"] .tiers-page .tempo { justify-items: center; }
+  [data-shell="tiers"] .tiers-page .tempo .lcd { width: 100%; }
+}
+[data-shell="tiers"] .tiers-page .lcd-ends { justify-content: space-between; align-items: center; border-top: 1px dashed #a6f5bd26; padding-top: 7px; }
+/* the divider only separates rows: an LCD left with one row has none (G-D-39) */
+[data-shell="tiers"] .tiers-page .lcd > .lcd-ends:first-child { border-top: 0; padding-top: 0; }
+[data-shell="tiers"] .tiers-page .lcd-num.num { background: none; border: 0; color: var(--lcd-fg); font: 44px/1 var(--lcdfont); width: 4ch; padding: 0; cursor: ns-resize; text-shadow: 0 0 10px color-mix(in srgb, var(--lcd-fg) 50%, transparent); outline: none; border-radius: 4px; caret-color: var(--lcd-fg); }
+/* on auto the figure shows what auto stands for, at read-out strength, as Shift and Length do (Q-27) */
+[data-shell="tiers"] .tiers-page .lcd-num.num::placeholder { color: color-mix(in srgb, var(--lcd-fg) 62%, transparent); text-shadow: none; opacity: 1; }
+[data-shell="tiers"] .tiers-page .lcd-num.num:focus { cursor: text; box-shadow: 0 0 0 1px color-mix(in srgb, var(--lcd-fg) 70%, transparent); border-radius: 4px; }
+[data-shell="tiers"] .tiers-page .lcd-num.num:hover:not(:focus) { background: #a6f5bd0f; }
+[data-shell="tiers"] .tiers-page .wheel path:focus, [data-shell="tiers"] .tiers-page .wheel circle:focus { outline: none; }
+[data-shell="tiers"] .tiers-page .wheel circle:focus-visible { stroke: var(--ring); stroke-width: 2; }
+[data-shell="tiers"] .tiers-page .wheel .wring { fill: none; stroke: none; pointer-events: none; }
+[data-shell="tiers"] .tiers-page .wheel:has(path:focus-visible) .wring { stroke: var(--ring); stroke-width: 2; }
+[data-shell="tiers"] .tiers-page .lcd-btns button.armed { background: #ffd27a; color: var(--lcd); }
+/* tempo */
+[data-shell="tiers"] .tiers-page .lcd-pulse { flex: 1; display: flex; gap: 6px; justify-content: center; align-self: center; min-width: 0; }
+[data-shell="tiers"] .tiers-page .lcd-pulse i { width: 16px; height: 8px; border-radius: 2px; background: #a6f5bd1f; animation: tiers-beat calc(var(--beat) * var(--n)) linear infinite; animation-delay: calc(var(--beat) * var(--i)); }
+[data-shell="tiers"] .tiers-page .lcd-pulse i:first-child { width: 22px; }
+[data-shell="tiers"] .tiers-page .lcd-pulse i.idle { animation: none; background: #a6f5bd14; }
+@keyframes tiers-beat { 0%, 10% { background: var(--lcd-fg); box-shadow: 0 0 8px var(--lcd-fg); } 22%, 100% { background: #a6f5bd1f; box-shadow: none; } }
+[data-shell="tiers"] .tiers-page .tempo { grid-template-columns: minmax(0, 1fr) 180px; }
+[data-shell="tiers"] .tiers-page .wheel { width: 180px; height: 180px; }
+[data-shell="tiers"] .tiers-page .wheel text { font-size: 11px; }
+[data-shell="tiers"] .tiers-page .lcd-bars { display: inline-flex; align-items: center; gap: 3px; font: 12px var(--lcdfont); }
+[data-shell="tiers"] .tiers-page .lcd-bars button { background: #ffffff10; border: 1px solid #ffffff22; color: var(--lcd-fg); border-radius: 5px; min-width: 24px; height: 24px; font: 12px var(--lcdfont); padding: 0 5px; }
+[data-shell="tiers"] .tiers-page .lcd-bars button[aria-pressed="true"] { background: var(--lcd-fg); color: var(--lcd); box-shadow: 0 0 8px #a6f5bd66; }
+[data-shell="tiers"] .tiers-page .lcd-bars i { font-style: normal; margin-left: 4px; opacity: .8; }
+[data-shell="tiers"] .tiers-page .lcd-dim { margin-left: auto; font-size: 11px; letter-spacing: .1em; }
+[data-shell="tiers"] .tiers-page .lcd-trim { font: 12px var(--lcdfont); color: var(--lcd-fg); flex-basis: 100%; text-align: right; }
+[data-shell="tiers"] .tiers-page .lcd-trim .tok { color: #fff; }
+/* Auto-trim's two values have names, and their row is always there, kept empty while Auto-trim is off, so turning it on
+   moves nothing (L-27) */
+[data-shell="tiers"] .tiers-page .lcd-trim { display: flex; justify-content: flex-end; gap: var(--s-4); }
+[data-shell="tiers"] .tiers-page .lcd-trim .kl { font: 12px var(--lcdfont); letter-spacing: .04em; color: var(--lcd-fg); text-transform: uppercase; }
+[data-shell="tiers"] .tiers-page .lcd-trim.held { visibility: hidden; }
+/* the KEY caption keeps room for its changed dot before the key it names */
+[data-shell="tiers"] .tiers-page .lcd-row .cdot-lcd { margin-right: 6px; }
+[data-shell="tiers"] .tiers-page .lcd-dim { opacity: .8; }
+[data-shell="tiers"] .tiers-page .lcd-top { flex-wrap: wrap; row-gap: 6px; }
+@container desk (max-width: 539.98px) {
+  [data-shell="tiers"] .tiers-page .tempo { grid-template-columns: minmax(0, 1fr); }
+  [data-shell="tiers"] .tiers-page .tempo .wheel { justify-self: center; }
+}
+/* Tempo LCD (D-20): the three rows start on one 12px margin; the tap meter is a 4-beat strip under "BPM"; the SIG
+   stepper is as tall as its row; LCD and key wheel share a top edge and the wheel ends on the tile's content edge */
+[data-shell="tiers"] .tiers-page .tempo { align-items: start; }
+[data-shell="tiers"] .tiers-page .tempo > .wheel { justify-self: end; }
+[data-shell="tiers"] .tiers-page .lcd-ends > .lcd-btns:first-child { margin-left: 0; }
+[data-shell="tiers"] .tiers-page .lcd-unit { display: grid; gap: 5px; align-self: flex-end; padding-bottom: 5px; }
+[data-shell="tiers"] .tiers-page .lcd-unit > small { line-height: 1; }
+[data-shell="tiers"] .tiers-page .lcd-unit .lcd-pulse { flex: none; justify-content: flex-start; gap: 3px; align-self: start; }
+[data-shell="tiers"] .tiers-page .lcd-unit .lcd-pulse i, [data-shell="tiers"] .tiers-page .lcd-unit .lcd-pulse i:first-child { width: 6px; height: 4px; border-radius: 1px; }
+/* every beat segment is one width; the downbeat is marked by brightness, not size (G-D-26) */
+[data-shell="tiers"] .tiers-page .lcd-unit .lcd-pulse i:first-child { width: 6px; filter: brightness(1.7); }
+[data-shell="tiers"] .tiers-page .lcd-btns [data-tap] { min-width: 64px; text-align: center; }
+[data-shell="tiers"] .tiers-page .lcd-row .pk-lcdwrap { padding: 0 1px; }
+[data-shell="tiers"] .tiers-page .lcd-row .pk-lcdwrap .cyc { height: 22px; }
+[data-shell="tiers"] .tiers-page .chipsw button, [data-shell="tiers"] .tiers-page .lcd-bars > button { transition: background-color var(--t-fast) var(--e-out), color var(--t-fast) var(--e-out), box-shadow var(--t-slow) var(--e-out); }
+/* the time-signature picker and its steppers are 24px tall, the smallest target the page allows (A-12) */
+[data-shell="tiers"] .tiers-page .lcd-row .pk-lcdwrap > * { min-height: 24px; }
+/* beside the key wheel the LCD is as tall as the wheel, its rows spread from the read-out at the top to the key line at
+   the foot, so no empty band is left under a two-row LCD (B-32) */
+[data-shell="tiers"] .tiers-page .tempo:not(.solo) > .lcd { align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; }
+/* folded to one column beside the lyric sheet (B-18): the wheel stands under the LCD */
+[data-shell="tiers"] .tiers-page .tile.narrowed .tempo { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+[data-shell="tiers"] .tiers-page .tile.narrowed .tempo > .lcd { width: 100%; }
+[data-shell="tiers"] .tiers-page .tile.narrowed .tempo > .wheel { justify-self: center; }
+/* the BPM field is as wide as its digits, so BPM sits right after a two-digit tempo (Q-35); AUTO keeps its width */
+[data-shell="tiers"] .tiers-page .lcd-num.num { field-sizing: content; min-width: 2ch; width: auto; max-width: 4ch; }
+[data-shell="tiers"] .tiers-page .lcd-num.num:placeholder-shown { min-width: 4ch; }
+/* a length held for another engine says so under the ruler, as the Takes tile says its held count (S-10) */
+[data-shell="tiers"] .tiers-page .held-note { margin: 0; font: 12px var(--mono); color: var(--muted); }
+/* Beat I/O's bar count stands back with it while Beat I/O is off, as everything that is off does (Q-22); it stays usable */
+[data-shell="tiers"] .tiers-page .lcd-ends:has([data-ledtog="tempo.beatio"][aria-pressed="false"]) .lcd-bars { opacity: .45; }
+/* ... and the chosen bar count is outlined, not lit: nothing on the LCD outshines the switch it waits for (S-13) */
+[data-shell="tiers"] .tiers-page .lcd-ends:has([data-ledtog="tempo.beatio"][aria-pressed="false"]) .lcd-bars button[aria-pressed="true"] { background: none; color: var(--lcd-fg); border-color: var(--lcd-fg); box-shadow: none; }
+[data-shell="tiers"] .tiers-page .lcd-bars { transition: opacity var(--t-fast) var(--e-out); }

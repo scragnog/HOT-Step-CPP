@@ -41,7 +41,7 @@ export const TRANSFORMS = {
       if (s === 'composite') return `composite:${o['sch.a'] ?? 'bong_tangent'}+${o['sch.b'] ?? 'linear'}:${f2(o['sch.x'], 0.5)}:${f2(o['sch.split'], 0.5)}`;
       return s;
     },
-    read: real => {
+    read: (real): Json | undefined => {
       if (typeof real !== 'string') return undefined;
       let m = /^beta:([\d.]+):([\d.]+)$/.exec(real);
       if (m) return { 'samp.sched': 'beta', 'sch.alpha': +m[1]!, 'sch.beta': +m[2]! };
@@ -71,7 +71,7 @@ export const TRANSFORMS = {
   mm3CaptionSource: {
     doc: 'MiniMax-Music3' + "'" + 's caption source, while tracks were handed over: { engine, customCaption, selection: { mode, selectedTitle }, tracks } (server/src/contracts/resolution.ts).',
     packs: ['cap.src', 'prompt.text', 'capTracks'],
-    send: v => {
+    send: (v): Json | undefined => {
       /* the source and the caption apply wherever tracks were handed over; a track has a title and a caption */
       const o = v as { [key: string]: Json | undefined }, tracks = (o.capTracks ?? []) as { title: string; bpm?: number; caption: string }[];
       if (!tracks.length) return undefined;
@@ -87,7 +87,7 @@ export const TRANSFORMS = {
   yue2CaptionSource: {
     doc: 'YuE2' + "'" + 's caption source, while its dataset has tracks: { engine, datasetId, adapterInForce, selection: { mode, selectedName } } (server/src/contracts/resolution.ts).',
     packs: ['cap.src', 'cap.ds', 'capTracks', 'slots'],
-    send: v => {
+    send: (v): Json | undefined => {
       /* the source and the dataset apply wherever the dataset has tracks */
       const o = v as { [key: string]: Json | undefined }, tracks = (o.capTracks ?? []) as Json[];
       if (!tracks.length) return undefined;

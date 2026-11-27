@@ -1,0 +1,35 @@
+// The Tiers shell: the Create page from ui-next/, imported by scripts/import-tiers.mjs (IMPORT.md). app/, definitions/,
+// derive/ and derive.ts are that import and are never edited here; host/ and this file are the hand-written layer.
+// The root draws the concept's document skeleton (ui-next/index.html) inside .tiers-page, then mounts the page in
+// #app once the skeleton is in the document, because the page portals into it by id.
+
+import { useState } from 'react';
+import './app/services/mock/index.ts';
+import './host/reset.css';
+import './app/styles/index.ts';
+import './app/i18n/index.ts';
+import './app/load.ts';
+import { App } from './app/App.tsx';
+
+export default function TiersShell() {
+  const [page, setPage] = useState<HTMLDivElement | null>(null);
+  return (
+    <div className="tiers-page" ref={setPage}>
+      <a className="skip" href="#prompt"></a>
+      <header className="top"></header>
+      <div className="app" id="app">{page ? <App /> : null}</div>
+      <section className="other" id="other" hidden></section>
+      <div className="drawer-scrim" id="drawerScrim" hidden></div>
+      <div className="fl" id="pickerWrap" hidden role="dialog" aria-modal="true"></div>
+      <div id="menu" className="menu" hidden role="menu"></div>
+      <div id="pop" className="pop" hidden></div>
+      <div className="score-modal" id="scoreModal" hidden></div>
+      <div className="eng-panel" id="engPanel" role="dialog" hidden></div>
+      <div className="logs" id="logs" hidden role="region"></div>
+      <div className="player" id="player" hidden></div>
+      <div className="toast" id="toast" hidden></div>
+      <div className="sr-only" id="say" aria-live="polite"></div>
+      <div id="dd" hidden role="listbox"></div>
+    </div>
+  );
+}

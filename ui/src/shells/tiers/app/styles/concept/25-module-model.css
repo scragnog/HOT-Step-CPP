@@ -1,0 +1,7 @@
+/* Model: the hardware row, the VRAM gauge and the Quick size choice. */
+[data-shell="tiers"] .tiers-page .hw { display: grid; gap: 8px; }
+[data-shell="tiers"] .tiers-page .vram { display: flex; height: 12px; border-radius: 3px; overflow: hidden; background: var(--inset); border: 1px solid var(--line); }
+[data-shell="tiers"] .tiers-page .vram i { display: block; height: 100%; }
+[data-shell="tiers"] .tiers-page .vram-cap { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--muted); }
+[data-shell="tiers"] .tiers-page .vram-cap { align-items: center; gap: 8px; }
+[data-shell="tiers"] .tiers-page .hw .pk-model + .pk-model { margin-top: 2px; }

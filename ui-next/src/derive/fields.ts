@@ -121,7 +121,7 @@ export function sheetModel(ix: Index, node: Node, desk: Desk): SheetModel | unde
     tabsLabel: msg('lyrics.tabs'),
     stamp: !!lang && applies(ix, lang, desk) && (desk.tier !== 'quick' || changed(ix, lang, desk)),
     faces: lang && has(ix, lang, desk.engine) ? optionFaces(ix, lang, desk, 'stamp') : [],
-    placeholder: msg('lyrics.placeholder', { more: ph.face.placeholder ? { id: `create.${own(ix, key)!.d.id}.p.${key.replace(/\./g, '-')}.placeholder${(own(ix, key)!.p.per || []).some(l => 'engines' in l && l.engines.includes(desk.engine) && 'placeholder' in l) ? '@' + ((own(ix, key)!.p.per || []).find(l => 'engines' in l && l.engines.includes(desk.engine) && 'placeholder' in l) as { engines: string[] }).engines.join('+') : ''}`, en: ph.face.placeholder } : '' }),
+    placeholder: msg('lyrics.placeholder', { more: ph.face.placeholder ? { id: `create.${own(ix, key)!.d.id}.p.${key.replace(/\./g, '-')}.placeholder${(own(ix, key)!.p.per || []).some(l => 'engines' in l && l.engines?.includes(desk.engine) && 'placeholder' in l) ? '@' + ((own(ix, key)!.p.per || []).find(l => 'engines' in l && l.engines?.includes(desk.engine) && 'placeholder' in l) as { engines: string[] }).engines.join('+') : ''}`, en: ph.face.placeholder } : '' }),
     readOnlyTip: instr ? msg('lyrics.instrTip') : null,
     strip: instr ? [] : secs.map((s, j) => ({ name: s.name, n: s.n, colour: sectionColour(s.name), start: sectionStart(text, j), tip: msg('lyrics.sec.tip', { name: s.name, n: s.n }), aria: msg('lyrics.sec.aria', { name: s.name, n: s.n }), labels: labels[j]! })),
     stripSays: instr ? msg('lyrics.ignored') : secs.length ? null : msg('lyrics.noSections'),

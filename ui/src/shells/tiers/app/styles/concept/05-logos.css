@@ -1,0 +1,30 @@
+/* The five engine logos and their motion, wherever they are drawn (top bar, engine panel, songs, revisions). */
+/* engine marks: still by default; they move while hovered, when their card is chosen, and in the top bar while songs are being made */
+[data-shell="tiers"] .tiers-page .lg { display: block; overflow: visible; }
+[data-shell="tiers"] .tiers-page .lg-ace .lg-spark { transform-origin: 24px 24px; transform-box: view-box; }
+[data-shell="tiers"] .tiers-page .lg-ace .lg-glint { transform-origin: 38px 12px; transform-box: view-box; opacity: 0; scale: .2; }
+[data-shell="tiers"] .tiers-page .lg-mm3 .lg-base { opacity: 1; }
+[data-shell="tiers"] .tiers-page .lg-mm3 .lg-run { stroke: #fff; stroke-width: 1.5; stroke-dasharray: 0 100; opacity: 0; }
+[data-shell="tiers"] .tiers-page .lg-yue .lg-n { transform-box: view-box; }
+[data-shell="tiers"] .tiers-page .lg-sa3 .lg-b1, [data-shell="tiers"] .tiers-page .lg-sa3 .lg-b2 { transform-origin: 24px 40px; transform-box: view-box; }
+[data-shell="tiers"] .tiers-page .lg-sa3 .lg-dome { opacity: .9; }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-ace .lg-spark, [data-shell="tiers"] .tiers-page .lg-live .lg-ace .lg-spark { animation: tiers-aceTwinkle 2.6s cubic-bezier(.5, 0, .2, 1) infinite; }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-ace .lg-glint, [data-shell="tiers"] .tiers-page .lg-live .lg-ace .lg-glint { animation: tiers-aceGlint 2.6s ease-out infinite; }
+@keyframes tiers-aceTwinkle { 0% { rotate: 0deg; scale: 1; } 30% { rotate: 90deg; scale: .78; } 45% { scale: 1.12; } 60%, 100% { rotate: 90deg; scale: 1; } }
+@keyframes tiers-aceGlint { 0%, 32% { opacity: 0; scale: .2; } 44% { opacity: 1; scale: 1.15; rotate: 45deg; } 70%, 100% { opacity: 0; scale: .3; rotate: 90deg; } }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-mm3 .lg-run, [data-shell="tiers"] .tiers-page .lg-live .lg-mm3 .lg-run { opacity: 1; animation: tiers-mmRun 1.9s linear infinite; }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-mm3 .lg-base, [data-shell="tiers"] .tiers-page .lg-live .lg-mm3 .lg-base { opacity: .55; }
+@keyframes tiers-mmRun { 0% { stroke-dasharray: 0 100; stroke-dashoffset: 0; } 50% { stroke-dasharray: 22 100; } 100% { stroke-dasharray: 0 100; stroke-dashoffset: -100; } }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-yue .lg-line, [data-shell="tiers"] .tiers-page .lg-live .lg-yue .lg-line { stroke-dasharray: 100; animation: tiers-yueDraw 2.4s cubic-bezier(.6, 0, .3, 1) infinite; }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-yue .n1, [data-shell="tiers"] .tiers-page .lg-live .lg-yue .n1 { animation: tiers-yueHop 2.4s ease-in-out infinite; animation-delay: .9s; }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-yue .n2, [data-shell="tiers"] .tiers-page .lg-live .lg-yue .n2 { animation: tiers-yueHop 2.4s ease-in-out infinite; animation-delay: 1.05s; }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-yue .n3, [data-shell="tiers"] .tiers-page .lg-live .lg-yue .n3 { animation: tiers-yueHop 2.4s ease-in-out infinite; animation-delay: 1.2s; }
+@keyframes tiers-yueDraw { 0% { stroke-dashoffset: 100; } 35%, 100% { stroke-dashoffset: 0; } }
+@keyframes tiers-yueHop { 0%, 30%, 100% { translate: 0 0; } 12% { translate: 0 -2.6px; } 20% { translate: 0 .4px; } }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-sa3 .lg-b1, [data-shell="tiers"] .tiers-page .lg-live .lg-sa3 .lg-b1 { animation: tiers-saBreath 2.2s ease-in-out infinite alternate; }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-sa3 .lg-b2, [data-shell="tiers"] .tiers-page .lg-live .lg-sa3 .lg-b2 { animation: tiers-saBreath 2.2s ease-in-out infinite alternate-reverse; }
+@keyframes tiers-saBreath { from { scale: 1 .72; } to { scale: 1 1.12; } }
+[data-shell="tiers"] .tiers-page .lg-hm .lg-run { stroke-dasharray: 0 100; opacity: 0; }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-hm .lg-run, [data-shell="tiers"] .tiers-page .lg-live .lg-hm .lg-run { opacity: 1; animation: tiers-hmRun 2.4s linear infinite; }
+[data-shell="tiers"] .tiers-page :is(.anim, .eng-btn:hover, .ep-card:hover, .ep-card[aria-checked="true"]) .lg-hm .lg-base, [data-shell="tiers"] .tiers-page .lg-live .lg-hm .lg-base { opacity: .35; }
+@keyframes tiers-hmRun { 0% { stroke-dasharray: 0 100; stroke-dashoffset: 0; } 50% { stroke-dasharray: 38 100; } 100% { stroke-dasharray: 0 100; stroke-dashoffset: -100; } }
