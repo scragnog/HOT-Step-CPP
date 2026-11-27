@@ -17,11 +17,7 @@ import { TiersNav } from './host/nav.tsx';
 
 // Vite hoists eager glob imports. Register services before loading the features and parts.
 import.meta.glob('./host/services/index.ts', { eager: true });
-// Skip the combined build and recording subscriber until the build service is available.
-import.meta.glob([
-  './app/features/*.{ts,tsx}',
-  '!./app/features/instruments-3c.ts',
-], { eager: true });
+import.meta.glob('./app/features/*.{ts,tsx}', { eager: true });
 import.meta.glob('./app/parts/*.tsx', { eager: true });
 
 export default function TiersShell() {

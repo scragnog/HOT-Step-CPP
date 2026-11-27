@@ -29,6 +29,28 @@ let activeId = '';
 /** The audio of a song the page shows, by the id the page knows it under. */
 export const audioUrlOf = (id: string): string | undefined => urls.get(id);
 
+/** Makes `engine` the server's active backend, as Classic does before it sends anything for it. */
+export async function switchTo(engine: string): Promise<void> {
+  if (activeId !== engine) { await backend.switch(engine); activeId = engine; }
+}
+
+/* queue items another service enqueued (the build's render), waited on until their song is in the library */
+const awaited = new Map<string, { seen: boolean; done: (s: SkinSong) => void; fail: (e: Error) => void }>();
+/** The song a queue item renders, once it is in the library; fails when the render does. Its audio plays in the page. */
+export function rendered(queueId: string): Promise<SkinSong> {
+  return new Promise((done, fail) => { awaited.set(queueId, { seen: false, done, fail }); settle(); });
+}
+function settle(): void {
+  for (const [id, w] of awaited) {
+    const item = queue.find(i => i.id === id);
+    if (!item) { if (w.seen) { awaited.delete(id); w.fail(new Error('The render was cancelled.')); } continue; }
+    w.seen = true;
+    if (item.state === 'failed') { awaited.delete(id); w.fail(new Error(item.error || 'The server stopped the render.')); continue; }
+    const song = item.state === 'done' && item.songId ? recent.find(s => s.id === item.songId) : undefined;
+    if (song) { awaited.delete(id); toSong(song); w.done(song); }
+  }
+}
+
 /** A hue from the song's id: the page draws its art from it. */
 const hueOf = (id: string): number => { let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; };
 const titleFrom = (p: string): string => { const w = p.split(/[,.\n]/)[0]!.replace(/Global Metadata:\s*/, '').trim().split(/\s+/).slice(0, 3).join(' '); return w ? w[0]!.toUpperCase() + w.slice(1) : 'Untitled'; };
@@ -85,6 +107,7 @@ export function feedGenerate(q: readonly SkinQueueItem[], songs: readonly SkinSo
   queue = q; activeId = active; recent = songs;
   if (!songsLoading && !recentLoaded) { recentLoaded = true; for (const f of loaded.splice(0)) f(); }
   if (tracked.size) emit();
+  if (awaited.size) settle();
 }
 
 export function realGenerate(): GenerateService {
@@ -110,7 +133,7 @@ export function realGenerate(): GenerateService {
         if (!WIRED_ENGINES.includes(spec.engine)) throw new Error(`${spec.engine} is not wired to the server in this theme yet.`);
         if (spec.engine === 'minimax-m3' || spec.engine === 'sa3' || spec.engine === 'heartmula') await pendingModelChanges();
         /* Match Classic: select the active backend, including for HeartMuLa's per-job override. */
-        if (activeId !== spec.engine) await backend.switch(spec.engine);
+        await switchTo(spec.engine);
         const intent = createIntent(ix, spec.desk, intentKit() as unknown as RealApp);
         /* classic's compose always names the beat intro; Tiers has no control for it */
         id = await generateIntent({ ...intent, compose: { beatIntro: false, ...intent.compose } } as never);
