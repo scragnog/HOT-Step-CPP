@@ -64,9 +64,8 @@ generated from it. Do not edit `app/`, `definitions/`, `derive/` or `derive.ts` 
   SVG is left out, because `all: revert` would also drop its presentation attributes.
 - `host/nav.tsx` and `host/language.tsx` (S5): the page's navigation, and the page following the app's language.
 - `host/services/`: the real server behind the page's service boundary. `index.ts` registers each service: `generate` is real
-  (ACE only; other engines are refused at submit); `models`, `lists`, `adapters` and `logs` are real (a `register*` and a
-  `use*Bridge` each, called from `index.ts` and `bridge.tsx`); `references`, `recording`, `score` and `build` are still the
-  simulated server's (`app/services/mock`).
+  (ACE only; other engines are refused at submit). `models`, `lists`, `adapters` and `logs` have a `register*` and a
+  `use*Bridge` each. `seeds` and `profiles` use skin-api's shared server records.
 - `host/bridge.tsx`: calls the skin-api hooks and feeds the services; `host/player.ts`: an `<audio>` that follows the page's player.
 
 ## Known gaps
@@ -74,9 +73,17 @@ generated from it. Do not edit `app/`, `definitions/`, `derive/` or `derive.ts` 
 - Fonts: `ui-next/index.html` loads Geist, Bricolage Grotesque, Share Tech Mono and Caveat from Google. A shell cannot,
   so the page uses the concept's metric-matched local fallbacks (Segoe UI or Arial). Text is a little wider and heavier
   than the standalone page. Vendoring the woff2 files here is a follow-up, after a licence check.
-- Storage: the page keeps drafts, revisions, saved workflows and its preferences in `localStorage` under `hotstep.*`
-  keys (`app/kit/storage.ts`, `app/store/stored.ts`, `app/store/desk-tabs.ts`), not through skin storage. Seeds and
-  profiles move to the server in a later slice.
+- Storage. Tiers and Classic share seeds and per-engine profiles. Saving in the Workflows panel writes the active
+  engine's profile. Classic loads the preset fields it supports. Tiers stores and restores the tier, module order,
+  pedalboard and desk settings in its `_tiers` profile metadata. Loading a Classic profile applies its mapped settings
+  to the current Tiers layout. Tiers-only controls without preset fields stay in that metadata. The Tiers panel
+  lists server profiles by engine. Grouped revisions and standalone revision-file import remain in `ui-next`.
+- On first load, Tiers offers to upload records from the old browser store and lets you download the originals. Old
+  workflows without settings upload as layout-only profiles for the last desk's engine (ACE-Step if absent). Old
+  revisions upload as individual profiles for their own engines. Save names that already exist get a numbered suffix
+  unless the same record was already uploaded. Seeds above the server's safe integer limit and records that fail
+  validation stay in the browser originals. Drafts, the desk autosave and preferences still use `hotstep.*` keys.
+  Tiers renames seeds by saving the new name and deleting the old one. The new name must differ by more than letter case.
 - Language: `host/language.tsx` (S5) points the page's i18next instance at the app's language (skin-api
   `useLanguage()`), but the page has an English table only, so its text stays English until someone translates it.
   A language switch is not a bug in the page.

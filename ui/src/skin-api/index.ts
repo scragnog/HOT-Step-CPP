@@ -12,6 +12,7 @@ export { intentKit } from './intent';
 export { useBackends, useActiveBackend, backend, useCapabilities, useBackendModels, useVram, useEngineLog } from './engine';
 export { usePlugins, useVstPlugins, useVstChain, useAdapterFiles, vocalLanguages } from './catalogue';
 export { useReferenceTracks, uploadRecording, yue2 } from './workflows';
+export { savedSeeds, savedProfiles } from './savedRecords';
 export type { SkinRecording, SkinReferenceTrack, Yue2CoverSourceInput, Yue2ScorePlan, Yue2BuildSession, Yue2BuildTake, Yue2Arrangement } from './workflows';
 export { ClassicPage } from '../app/ClassicPage';
 

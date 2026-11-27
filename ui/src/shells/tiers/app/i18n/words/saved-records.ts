@@ -1,0 +1,17 @@
+export const WORDS = {
+  'ui.records.profiles': '{engine} profiles',
+  'ui.records.empty': 'No saved profiles for this engine.',
+  'ui.records.content': 'Include song content',
+  'ui.records.replace': 'Confirm replace',
+  'ui.records.load': 'Load {name}',
+  'ui.records.readError': 'Could not load saved records. Refocus this window to retry.',
+  'ui.records.writeError': 'Could not save the change.',
+  'ui.records.seedRange': 'Shared seeds must be between 0 and 9,007,199,254,740,991.',
+  'ui.records.import': 'Upload saved seeds and workflows from this browser?',
+  'ui.records.upload': 'Upload',
+  'ui.records.close': 'Close',
+  'ui.records.keepLocal': 'Keep in browser',
+  'ui.records.backup': 'Download originals',
+  'ui.records.imported': 'Uploaded {count} saved records. The browser copies are still available.',
+  'ui.records.skipped': '{count} records could not be uploaded. Download the originals to keep them.',
+};

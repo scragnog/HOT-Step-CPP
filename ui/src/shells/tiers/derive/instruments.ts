@@ -460,6 +460,7 @@ const HANDS: { [part: string]: Acts } = {
     random: x => setSeed(x, null),
   },
   savedSeeds: {
+    pick: x => { const n = Number(x.arg); if (Number.isSafeInteger(n) && n >= 0) setSeed(x, n); },
     /* the save form opens on a seed: there is none while each run draws its own */
     open: x => { if (seedOf(x.ix, x.node, x.desk).seed === null) { x.tell(msg('stars.first')); return false; } },
     /* save the seed shown with the form's words (`arg`: name, description, tags), or update it when it is saved */

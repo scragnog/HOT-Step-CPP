@@ -19,6 +19,8 @@ import type { ModelsService } from './models.ts';
 import type { RecordingService } from './recording.ts';
 import type { ReferencesService } from './references.ts';
 import type { ScoreService } from './score.ts';
+import type { SeedsService } from './seeds.ts';
+import type { ProfilesService } from './profiles.ts';
 
 /** Every service, by the name it is registered and asked for under. */
 export interface Services {
@@ -40,4 +42,6 @@ export interface Services {
   score: ScoreService;
   /** The build session (Build by section: yue2CoverApi build*). */
   build: BuildService;
+  seeds: SeedsService;
+  profiles: ProfilesService;
 }

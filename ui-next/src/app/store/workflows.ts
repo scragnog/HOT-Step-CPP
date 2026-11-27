@@ -22,6 +22,7 @@ import {
 import { engineName } from '../../definitions/engines.ts';
 import { ix } from '../model/index.ts';
 import { defineUndoable } from '../register/undoable.ts';
+import { service } from '../register/services.ts';
 import { useDesk, type Entry } from './desk.ts';
 import { readStored, keepAside, tellOnBoot, writeStored } from './stored.ts';
 
@@ -54,7 +55,7 @@ const asOpen = (v: unknown): Open => {
 let base: Saved = emptySaved(), draftBase: StoredDraft[] = [];
 function boot(): Pick<WfStore, 'saved' | 'drafts' | 'open' | 'expanded' | 'fold'> {
   let saved = emptySaved(), drafts: StoredDraft[] = [];
-  const w = readStored(WF_KEY);
+  const w = service('profiles').kind === 'local' ? readStored(WF_KEY) : { v: null, raw: null, bad: false };
   if (w.bad) tellOnBoot(storeUnreadable('wf'));
   else if (w.v != null) {
     const r = readSaved(ix, w.v);
@@ -91,6 +92,7 @@ export function rebootWf(): void { useWf.setState({ ...boot(), info: null, wash:
 /** Writes the lists: storage is read first and merged, so a workflow another tab saved meanwhile is kept, and appears
  *  here. Returns whether the browser took it. */
 export function persistSaved(): boolean {
+  if (service('profiles').kind !== 'local') return false;
   /* the three sides are compared as storage gives them back (keptSaved): a record made here and the same record read
      back are one record, so what this tab deleted or renamed is not taken for the other tab's (RC-02) */
   const got = readStored(WF_KEY), theirs = !got.bad ? readSaved(ix, got.v)?.saved ?? null : null, ours = keptSaved(ix, useWf.getState().saved);
@@ -119,7 +121,7 @@ useWf.subscribe((s, p) => {
 export function theyWrote(key: string, text: string | null): void {
   if (text == null) return;
   let v: unknown; try { v = JSON.parse(text); } catch { return; }
-  if (key === WF_KEY) {
+  if (key === WF_KEY && service('profiles').kind === 'local') {
     const r = readSaved(ix, v); if (!r) return;
     const s = useWf.getState(), was = s.saved, m = mergeSaved(base, keptSaved(ix, was), r.saved);
     base = structuredClone(r.saved);

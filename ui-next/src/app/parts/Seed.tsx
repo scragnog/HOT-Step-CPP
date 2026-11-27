@@ -16,6 +16,7 @@
 import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { definePart, Icon, ui, useSay, type PartView } from '../kit/index.ts';
 import { motionVar, mtime, reduced } from '../kit/motion.ts';
+import { sharedSeedNumber, useServerSeeds } from '../kit/server-seeds.ts';
 
 /* a flip is two folds on one hinge: the old character's top leaf falls, then the new one's bottom leaf lands */
 const FLIP = 55, FOLD = 28;
@@ -116,7 +117,25 @@ const Star = () => <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export function SavedSeeds(v: PartView) {
-  const say = useSay(), m = v.instrument?.stars;
+  const say = useSay(), remote = useServerSeeds();
+  const local = remote.seeds.kind === 'local';
+  const currentSeed = v.state.find(s => s.kind === 'seed')?.value;
+  const [selectedName, setSelectedName] = useState<string>();
+  const [editingSeed, setEditingSeed] = useState<{ seed: number; previous: typeof remote.rows[number] | undefined } | null>(null);
+  const seed = editingSeed?.seed ?? currentSeed;
+  const matching = remote.rows.filter(r => String(r.seed) === String(seed));
+  const previous = editingSeed ? editingSeed.previous : matching.find(r => r.name === selectedName) ?? matching[0];
+  const sharedRows = remote.rows.map(r => ({
+    id: r.name, v: r.seed, name: r.name, desc: r.description, tags: r.tags, star: r.favorite,
+    find: `${r.name} ${r.description} ${r.tags.join(' ')} ${r.seed}`, cur: String(r.seed) === String(currentSeed),
+  })).sort((a, b) => (b.star ? 1 : 0) - (a.star ? 1 : 0));
+  const m = local ? v.instrument?.stars : {
+    rows: sharedRows,
+    form: seed == null ? null : {
+      old: !!previous, name: previous?.name ?? `seed_${seed}`,
+      desc: previous?.description ?? '', tags: previous?.tags.join(', ') ?? '',
+    },
+  };
   const [open, setOpen] = useState(false), [q, setQ] = useState(''), [armed, setArmed] = useState<string | null>(null);
   const form = useRef<HTMLDivElement>(null), saveBtn = useRef<HTMLButtonElement>(null), arm = useRef<ReturnType<typeof setTimeout>>(undefined);
   /* the form arrives from just above (G-D-05) and its name is ready to type over */
@@ -129,10 +148,25 @@ export function SavedSeeds(v: PartView) {
   if (!m) return null;
   const rows = q ? m.rows.filter(r => new RegExp(escape(q), 'i').test(r.find)) : m.rows;
   const back = () => requestAnimationFrame(() => saveBtn.current?.focus({ preventScroll: true }));
-  const cancel = () => { setOpen(false); back(); };
+  const cancel = () => { setOpen(false); setEditingSeed(null); back(); };
   const save = () => {
     const f = (k: string) => form.current?.querySelector<HTMLInputElement>(`[data-smf="${k}"]`)?.value ?? '';
-    v.act('save', { name: f('n'), desc: f('d'), tags: f('t') }); setOpen(false); back();
+    const name = f('n'), description = f('d'), tagText = f('t'), service = remote.seeds;
+    if (service.kind === 'local') {
+      v.act('save', { name, desc: description, tags: tagText });
+      cancel();
+      return;
+    }
+    const number = sharedSeedNumber(seed);
+    if (number === null) {
+      remote.setError(say(ui('records.seedRange')));
+      return;
+    }
+    const tags = tagText.split(',').map(t => t.trim()).filter(Boolean);
+    void remote.mutate(() => service.save({
+      name: name.trim() || `seed_${number}`, seed: number, description: description.trim(), tags,
+      favorite: previous?.favorite ?? false,
+    }, previous)).then(ok => { if (ok) cancel(); });
   };
   const formKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!(e.target as HTMLElement).matches('input')) return;
@@ -142,7 +176,10 @@ export function SavedSeeds(v: PartView) {
   /* delete asks first: the button says so for a moment, and a second press deletes (14-undo.js armed) */
   const del = (key: string) => {
     if (armed !== key) { setArmed(key); clearTimeout(arm.current); arm.current = setTimeout(() => setArmed(null), 2600); return; }
-    setArmed(null); v.act('delete', key);
+    setArmed(null);
+    const service = remote.seeds;
+    if (service.kind === 'local') v.act('delete', key);
+    else void remote.mutate(() => service.remove(key));
   };
   const searchKey = (e: KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Escape' && q) { e.preventDefault(); e.stopPropagation(); setQ(''); } };
   const fm = m.form;
@@ -150,36 +187,59 @@ export function SavedSeeds(v: PartView) {
     <div className="seedmgr">
       <div className="sm-head">
         <span className="kl">{say(ui('stars.title'))}</span>
-        <button ref={saveBtn} type="button" className="sbtn sm-savebtn" data-star="" aria-expanded={open} title={say(ui('stars.save.title'))} onClick={() => { if (v.act('open')) setOpen(true); }}><Star />{say(ui('stars.save'))}</button>
+        <button ref={saveBtn} type="button" className="sbtn sm-savebtn" data-star="" aria-expanded={open} title={say(ui('stars.save.title'))} disabled={!local && (!remote.ready || remote.busy)} onClick={() => {
+          if (!v.act('open')) return;
+          if (!local) {
+            const number = sharedSeedNumber(currentSeed);
+            if (number === null) { remote.setError(say(ui('records.seedRange'))); return; }
+            setEditingSeed({ seed: number, previous });
+          }
+          setOpen(true);
+        }}><Star />{say(ui('stars.save'))}</button>
       </div>
       {open && fm ? (
-        <div ref={form} className="sm-save" role="group" aria-label={say(ui(fm.old ? 'stars.form.update' : 'stars.form.save', { seed: String(v.state.find(s => s.kind === 'seed')?.value ?? '') }))} onKeyDown={formKey}>
+        <div ref={form} className="sm-save" role="group" aria-label={say(ui(fm.old ? 'stars.form.update' : 'stars.form.save', { seed: String(seed ?? '') }))} onKeyDown={formKey}>
           {fm.old ? <span className="sm-was">{say(ui('stars.was'))}</span> : null}
           <label className="sm-f"><span className="kl">{say(ui('stars.name'))}</span><input data-smf="n" type="text" maxLength={40} defaultValue={fm.name} /></label>
           <label className="sm-f"><span className="kl">{say(ui('stars.desc'))}</span><input data-smf="d" type="text" maxLength={120} defaultValue={fm.desc} placeholder={say(ui('stars.optional'))} /></label>
           <label className="sm-f"><span className="kl">{say(ui('stars.tags'))}</span><input data-smf="t" type="text" maxLength={80} defaultValue={fm.tags} placeholder={say(ui('stars.comma'))} /></label>
           <div className="sm-acts">
             <button type="button" className="small-btn sm-cancel" data-smcancel="" onClick={cancel}>{say(ui('stars.cancel'))}</button>
-            <button type="button" className="small-btn primary" data-smsave="" onClick={save}>{say(ui(fm.old ? 'stars.update' : 'stars.saveSeed'))}</button>
+            <button type="button" className="small-btn primary" data-smsave="" disabled={remote.busy} onClick={save}>{say(ui(fm.old ? 'stars.update' : 'stars.saveSeed'))}</button>
           </div>
         </div>
       ) : null}
       <div className="sm-bar">
         <input className="sm-q" data-smq="" type="text" placeholder={say(ui('stars.search'))} value={q} aria-label={say(ui('stars.search.label'))} onChange={e => setQ(e.currentTarget.value)} onKeyDown={searchKey} />
-        <button type="button" className="sbtn" data-smrand="" title={say(ui('stars.random.title'))} onClick={() => v.act('random', Math.random())}>{say(ui('stars.random'))}</button>
+        <button type="button" className="sbtn" data-smrand="" title={say(ui('stars.random.title'))} onClick={() => {
+          if (local) { v.act('random', Math.random()); return; }
+          if (!sharedRows.length) return;
+          const different = sharedRows.filter(r => !r.cur);
+          const pool = different.length ? different : sharedRows;
+          const picked = pool[Math.floor(Math.random() * pool.length)];
+          if (picked) { setSelectedName(picked.id); v.act('pick', picked.v); }
+        }}>{say(ui('stars.random'))}</button>
       </div>
+      {remote.error && <p className="empty-note" role="alert">{remote.error}</p>}
       <div className="stars" data-stars="">
         {rows.length ? rows.map(r => {
-          const k = String(r.v), long = r.desc.length > 44;
+          const k = String(r.v), key = 'id' in r ? String(r.id) : k, long = r.desc.length > 44;
+          const service = remote.seeds;
           return (
-            <div key={k} className={`sm-row${r.star ? ' starred' : ''}${r.cur ? ' cur' : ''}`}>
-              <button type="button" className="sm-star" data-smstar={k} aria-pressed={r.star} aria-label={say(ui(r.star ? 'stars.unstar' : 'stars.star', { name: r.name }))} onClick={() => v.act('star', k)}><Star /></button>
-              <button type="button" className="sm-load" data-loadseed={k} aria-label={say(ui(r.desc ? 'stars.load.desc' : 'stars.load', { name: r.name, seed: k, desc: r.desc }))} title={long ? r.desc : undefined} data-tip-side={long ? 'beside' : undefined} onClick={() => v.act('load', k)}>
+            <div key={key} className={`sm-row${r.star ? ' starred' : ''}${r.cur ? ' cur' : ''}`}>
+              <button type="button" className="sm-star" data-smstar={k} aria-pressed={r.star} aria-label={say(ui(r.star ? 'stars.unstar' : 'stars.star', { name: r.name }))} disabled={remote.busy} onClick={() => {
+                if (service.kind === 'local') v.act('star', k);
+                else void remote.mutate(() => service.favorite(key, !r.star));
+              }}><Star /></button>
+              <button type="button" className="sm-load" data-loadseed={k} aria-label={say(ui(r.desc ? 'stars.load.desc' : 'stars.load', { name: r.name, seed: k, desc: r.desc }))} title={long ? r.desc : undefined} data-tip-side={long ? 'beside' : undefined} onClick={() => {
+                if (!local) setSelectedName(key);
+                v.act(local ? 'load' : 'pick', k);
+              }}>
                 <b>{r.name}</b><small>{k}</small>{r.desc ? <span className="sm-dt">{r.desc}</span> : null}
                 {r.tags.length ? <span className="sm-d">{r.tags.map(t => <i key={t} className="sm-tag">{t}</i>)}</span> : null}
               </button>
-              <button type="button" className={`sm-del${armed === k ? ' armed' : ''}`} data-smdel={k} data-armed={armed === k ? '1' : undefined} aria-label={say(ui('stars.delete', { name: r.name }))} onClick={() => del(k)} onBlur={() => { if (armed === k) setArmed(null); }}>
-                {armed === k ? say(ui('stars.delete.ask')) : <Icon name="x" />}
+              <button type="button" className={`sm-del${armed === key ? ' armed' : ''}`} data-smdel={k} data-armed={armed === key ? '1' : undefined} aria-label={say(ui('stars.delete', { name: r.name }))} onClick={() => del(key)} onBlur={() => { if (armed === key) setArmed(null); }}>
+                {armed === key ? say(ui('stars.delete.ask')) : <Icon name="x" />}
               </button>
             </div>
           );

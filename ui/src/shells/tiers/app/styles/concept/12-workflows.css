@@ -2,6 +2,13 @@
 /* presets */
 [data-shell="tiers"] .tiers-page .pre-group { font: 500 11px var(--mono); color: var(--faint); padding: 14px 8px 4px; }
 [data-shell="tiers"] .tiers-page .empty-note { color: var(--faint); font-size: 13px; padding: 2px 8px 4px; }
+[data-shell="tiers"] .tiers-page .server-record-form, [data-shell="tiers"] .tiers-page .legacy-records { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+[data-shell="tiers"] .tiers-page .server-record-form label { display: grid; flex: 1 1 100%; gap: var(--s-1); }
+[data-shell="tiers"] .tiers-page .server-record-form input { min-width: 0; }
+[data-shell="tiers"] .tiers-page .server-record { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--s-1); padding: 4px 8px; }
+[data-shell="tiers"] .tiers-page .server-record > .server-record-form { display: contents; }
+[data-shell="tiers"] .tiers-page .server-record-name { min-width: 0; overflow-wrap: anywhere; text-align: start; }
+
 /* Rows (C-01, C-04): one height per state, whatever the pointer or focus does, and the name is the last thing to give
    way. The name line ends in the row's note (the revision count, a content mark); the action keys float over the end
    of that line on hover or focus, on the row's own fill, and never enter the layout. A modified row adds one line,

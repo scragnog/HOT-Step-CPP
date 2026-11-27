@@ -21,5 +21,7 @@ defineService('logs', mockLogs());
 defineService('recording', recordings);
 defineService('score', mockScore());
 defineService('build', buildSession);
+defineService('seeds', { kind: 'local' });
+defineService('profiles', { kind: 'local' });
 /* last: the simulated generation server reads the models service's card */
 defineService('generate', mockGenerate());

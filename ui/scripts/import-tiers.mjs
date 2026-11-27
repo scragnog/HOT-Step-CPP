@@ -20,6 +20,7 @@ const GENERATED = ['app', 'definitions', 'derive', 'derive.ts'];
 // Left out: the standalone entry (index.tsx replaces it), the test build's compatibility layer, the concept's design
 // notes (Rob, 2026-11-26) and the theme switch (host/Theme.tsx replaces it, on the host's theme).
 const EXCLUDE = [
+  /^app\/services\/mock\/index\.ts$/, // Standalone registration. The shell loads its own services.
   /^app\/main\.tsx$/,
   /^app\/testing\/compat(\.ts|\/)/,
   /^app\/features\/notes[^/]*$/,

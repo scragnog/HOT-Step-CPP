@@ -19,6 +19,7 @@ import { usePop } from '../store/overlays.ts';
 import { openSave } from './save.ts';
 import { rowSel, useWfView, type RowRef } from './state.ts';
 import { useWfModel } from './useWfModel.ts';
+import { service } from '../register/services.ts';
 import { reduced } from '../kit/motion.ts';
 
 const sel = (r: RowRef) => rowSel(r, e => CONCEPT_ID[e]);
@@ -271,8 +272,10 @@ export function WorkflowList() {
   }, [wash]);
   return (
     <>
-      <div className="pre-group">{say(ui('wf.yours'))}</div>
-      {model.yours.length ? model.yours.map(w => <WorkflowRow key={'u:' + w.name} w={w} tab={tab} tier={tier} />) : <p className="empty-note">{model.empty ? say(model.empty) : null}</p>}
+      {service('profiles').kind === 'local' && <>
+        <div className="pre-group">{say(ui('wf.yours'))}</div>
+        {model.yours.length ? model.yours.map(w => <WorkflowRow key={'u:' + w.name} w={w} tab={tab} tier={tier} />) : <p className="empty-note">{model.empty ? say(model.empty) : null}</p>}
+      </>}
       <div className="pre-group">{say(ui('wf.factory'))}</div>
       {model.factory.map(w => <WorkflowRow key={'f:' + w.name} w={w} tab={tab} tier={tier} />)}
     </>
