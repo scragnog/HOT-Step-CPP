@@ -44,7 +44,7 @@ export const BACKEND_LABELS: Record<Backend, string> = {
 
 export function songBackend(song: Song): Backend {
   const gp = params(song);
-  const raw = String(song.backend || gp?.backend || 'ace');
+  const raw = String(gp?.backend || song.backend || 'ace');
   if (raw === 'minimax-m3' || raw === 'mm3' || raw === 'minimax') return 'minimax-m3';
   if (raw === 'yue2') return 'yue2';
   if (raw === 'sa3' || raw === 'stable-audio-3') return 'sa3';
