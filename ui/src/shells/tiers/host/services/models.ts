@@ -7,6 +7,16 @@ import type { EngineId } from '../../definitions/types.ts';
 import { listKey, selectionKey, type VramFigures } from '../../derive.ts';
 
 const catalogues: Partial<Record<EngineId, ModelCatalogue>> = {};
+const heartmulaFields = {
+  variant: 'heartmulaVariant', global: 'heartmulaGlobalModel', local: 'heartmulaLocalModel',
+  flow: 'heartmulaFlowModel', scalar_decoder: 'heartmulaScalarDecoderModel', lmAdapter: 'heartmulaAdapter',
+} as const;
+
+/** Freeze all selections, including an empty adapter, before the durable queue accepts a job. */
+export function heartmulaSnapshot(selection = catalogues.heartmula?.selection): Record<string, string> {
+  if (!selection) throw new Error('HeartMuLa models are still loading. Try again once they are ready.');
+  return Object.fromEntries(Object.entries(heartmulaFields).map(([bucket, field]) => [field, selection[bucket] ?? '']));
+}
 const ACE_MODEL_PARAMS = {
   dit: 'ditModel',
   lm: 'lmModel',
@@ -55,6 +65,8 @@ function useCatalogue(engine: EngineId, aceSelection?: ModelCatalogue['selection
       }
       return selected ? [[bucket, selected]] : [];
     }));
+    // Some selections (notably the adapter) have no model bucket. Empty selections are restored by heartmulaSnapshot.
+    if (engine === 'heartmula') Object.assign(selection, models.selected);
     catalogues[engine] = { buckets, selection };
 
     // The desk merges updates by key. Publish empty entries for buckets or defaults the server removed.

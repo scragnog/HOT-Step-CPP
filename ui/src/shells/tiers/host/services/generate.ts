@@ -13,6 +13,7 @@ import type { GenerateService, Job, Song } from '../../app/services/generate.ts'
 import { WIRED_ENGINES } from '../wired.ts';
 import { service } from '../../app/register/services.ts';
 import { pendingModelChanges } from '../../app/store/desk.ts';
+import { heartmulaSnapshot } from './models.ts';
 
 interface Tracked { ids: string[]; engine: EngineId; alive: Set<string>; failed?: string; result?: Song[] }
 
@@ -135,8 +136,9 @@ export function realGenerate(): GenerateService {
         /* Match Classic: select the active backend, including for HeartMuLa's per-job override. */
         await switchTo(spec.engine);
         const intent = createIntent(ix, spec.desk, intentKit() as unknown as RealApp);
+        const params = spec.engine === 'heartmula' ? { ...intent.params, ...heartmulaSnapshot() } : intent.params;
         /* classic's compose always names the beat intro; Tiers has no control for it */
-        id = await generateIntent({ ...intent, compose: { beatIntro: false, ...intent.compose } } as never);
+        id = await generateIntent({ ...intent, params, compose: { beatIntro: false, ...intent.compose } } as never);
       } catch (e) {
         id = `refused-${++errors}`; t.failed = e instanceof Error ? e.message : String(e);
       }
