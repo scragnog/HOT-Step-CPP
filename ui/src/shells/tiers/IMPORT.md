@@ -62,6 +62,7 @@ generated from it. Do not edit `app/`, `definitions/`, `derive/` or `derive.ts` 
 - `host/reset.css`: puts the browser's defaults back inside the page, ahead of the concept's CSS. Tailwind's
   preflight would otherwise remove margins the concept relies on, such as the paragraph spacing in the Workflows rail.
   SVG is left out, because `all: revert` would also drop its presentation attributes.
+- `host/nav.tsx` and `host/language.tsx` (S5): the page's navigation, and the page following the app's language.
 - `host/services/`: the real server behind the page's service boundary (S3 and S4). Until those land, `index.tsx`
   registers the simulated server (`app/services/mock`).
 
@@ -73,6 +74,8 @@ generated from it. Do not edit `app/`, `definitions/`, `derive/` or `derive.ts` 
 - Storage: the page keeps drafts, revisions, saved workflows and its preferences in `localStorage` under `hotstep.*`
   keys (`app/kit/storage.ts`, `app/store/stored.ts`, `app/store/desk-tabs.ts`), not through skin storage. Seeds and
   profiles move to the server in a later slice.
-- Language: the page has English tables only, so it stays English whatever the app's language is.
+- Language: `host/language.tsx` (S5) points the page's i18next instance at the app's language (skin-api
+  `useLanguage()`), but the page has an English table only, so its text stays English until someone translates it.
+  A language switch is not a bug in the page.
 - Two MutationObservers (`motion-blocks.ts`, `motion-kicks.ts`) still watch the whole document. They act only on the
   page's own selectors.
