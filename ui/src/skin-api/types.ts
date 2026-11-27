@@ -119,14 +119,16 @@ export interface SkinIntent {
   captionSource?: Record<string, unknown>;
 }
 
+export type SkinJson = string | number | boolean | null | SkinJson[] | { [key: string]: SkinJson };
+
 /** What createIntent() needs from the app: the shape of ui-next's RealApp. Read it at click time. */
 export interface IntentKit {
   resolveGenerationParams(params: Record<string, unknown>, opts: { backendId: string; settings: Record<string, unknown> }): Record<string, unknown>;
   createContentParams(content: Record<string, unknown>, opts: Record<string, unknown>): Record<string, unknown>;
-  contentDefaults: Readonly<Record<string, unknown>>;
-  generationDefaults: Readonly<Record<string, unknown>>;
+  contentDefaults: Readonly<Record<string, SkinJson>>;
+  generationDefaults: Readonly<Record<string, SkinJson>>;
   /** Each loaded backend's declared extensions. */
-  extensions: Readonly<Record<string, readonly { key: string; default?: unknown }[]>>;
+  extensions: Readonly<Record<string, readonly { key: string; default?: SkinJson }[]>>;
   /** Each loaded backend's longest song in seconds; null when not loaded or unlimited. */
   durationMax: Readonly<Record<string, number | null>>;
   settings: { trigger: Record<string, unknown>; request: Record<string, unknown> };

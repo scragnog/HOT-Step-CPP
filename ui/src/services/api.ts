@@ -77,6 +77,7 @@ export function normalizeSong(s: any): Song {
     tags: s.tags || [],
     is_public: s.is_public,
     dit_model: s.dit_model,
+    backend: s.backend,
     generation_params: s.generation_params,
     generationParams: gp,
     metadata_overrides: s.metadata_overrides,

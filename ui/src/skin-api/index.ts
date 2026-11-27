@@ -17,5 +17,5 @@ export type { ClassicPageView } from '../app/ClassicPage';
 export type {
   ThemeMode, ParamId, ParamOption, ParamMeta, ParamHistoryStep, SkinSong, QueueState, SkinQueueItem,
   GenerateRequest, SkinBackend, SkinCapabilities, SkinModelCatalogue, SkinVram, SkinLogLine, StudioKind,
-  SkinIntent, IntentKit, SkinLanguage, SkinOption, SkinPlugin, SkinPlugins, SkinVstPlugin, SkinVstChainEntry, SkinAdapterFile,
+  SkinIntent, IntentKit, SkinJson, SkinLanguage, SkinOption, SkinPlugin, SkinPlugins, SkinVstPlugin, SkinVstChainEntry, SkinAdapterFile,
 } from './types';

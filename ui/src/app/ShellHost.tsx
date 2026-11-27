@@ -30,7 +30,7 @@ const Runtime: React.FC<{ shellId: string; children: React.ReactNode }> = ({ she
   const generateIntent = useCallback(async (intent: CreateIntent) => {
     if (!token) throw new Error('not signed in');
     void requestNotifyPermissionFromGesture();
-    return enqueueSimpleGen(intent.params, token, handleSongCreated, intent);
+    return enqueueSimpleGen(intent.params, token, handleSongCreated, intent, true, true);
   }, [token, handleSongCreated]);
   const runtime = useMemo<SkinRuntime>(() => ({ shellId, generate, generateIntent }), [shellId, generate, generateIntent]);
   useEffect(() => { setActiveRuntime(runtime); return () => setActiveRuntime(null); }, [runtime]);

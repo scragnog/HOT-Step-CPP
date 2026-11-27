@@ -7,7 +7,7 @@ import { resolveGenerationParams } from '../../../server/src/contracts/resolveGe
 import { createContentFromDraft, createContentParams } from '../components/create/createContent';
 import { DEFAULT_SETTINGS, type AppSettings } from '../app/appSettings';
 import { useBackendStore } from '../stores/backendStore';
-import type { IntentKit } from './types';
+import type { IntentKit, SkinJson } from './types';
 
 /** The app's Settings, as saved (`ace-settings`), over their defaults. */
 function readSettings(): AppSettings {
@@ -27,9 +27,9 @@ export function intentKit(): IntentKit {
   return {
     resolveGenerationParams: (params, opts) => resolveGenerationParams(params, opts),
     createContentParams: (content, opts) => createContentParams(content as never, opts as never) as Record<string, unknown>,
-    contentDefaults: createContentFromDraft({}) as unknown as Record<string, unknown>,
-    generationDefaults: GENERATION_DEFAULTS,
-    extensions: Object.fromEntries(Object.entries(caps).map(([id, c]) => [id, c.extensions as readonly { key: string; default?: unknown }[]])),
+    contentDefaults: createContentFromDraft({}) as unknown as Record<string, SkinJson>,
+    generationDefaults: GENERATION_DEFAULTS as unknown as Record<string, SkinJson>,
+    extensions: Object.fromEntries(Object.entries(caps).map(([id, c]) => [id, c.extensions as unknown as readonly { key: string; default?: SkinJson }[]])),
     durationMax: Object.fromEntries(Object.entries(caps).map(([id, c]) => [id, c.core.duration.max ?? null])),
     settings: {
       trigger: { triggerUseFilename: s.triggerUseFilename, triggerPlacement: s.triggerPlacement },
