@@ -3,6 +3,5 @@
 
 /** The engines whose request has been checked against the server's. */
 export const WIRED_ENGINES: readonly string[] = ['ace', 'minimax-m3'];
-/** Modules whose service is still the simulated one: reference tracks (Timbre), the recording (Continue), the score and
- *  the build session (YuE2). */
-export const HIDDEN_MODULES: ReadonlySet<string> = new Set(['timbre', 'cont', 'score', 'build']);
+/** Modules awaiting their YuE2 integration: Continue, score and the build session. */
+export const HIDDEN_MODULES: ReadonlySet<string> = new Set(['cont', 'score', 'build']);
