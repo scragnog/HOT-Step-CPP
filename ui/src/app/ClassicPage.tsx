@@ -4,6 +4,8 @@
 // need App.tsx handlers, so a shell uses openInStudio() or a reload into classic for those.
 
 import React, { Suspense, lazy } from 'react';
+import { I18nextProvider } from 'react-i18next';
+import hostI18n from '../i18n';
 import { ErrorBoundary } from '@/components/shared/feedback/ErrorBoundary';
 
 const PAGES = {
@@ -25,9 +27,12 @@ export const ClassicPage: React.FC<{ view: ClassicPageView; className?: string }
   // `contain` keeps their absolutely positioned bits inside this box.
   return (
     <div className={`classic-page relative flex flex-col overflow-hidden bg-white dark:bg-black text-zinc-900 dark:text-zinc-100 ${className ?? ''}`} style={{ contain: 'layout paint' }}>
-      <ErrorBoundary>
-        <Suspense fallback={null}><Page /></Suspense>
-      </ErrorBoundary>
+      {/* the host's instance: a shell may init its own over react-i18next's default */}
+      <I18nextProvider i18n={hostI18n}>
+        <ErrorBoundary>
+          <Suspense fallback={null}><Page /></Suspense>
+        </ErrorBoundary>
+      </I18nextProvider>
     </div>
   );
 };
