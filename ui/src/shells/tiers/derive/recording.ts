@@ -8,6 +8,7 @@
 //   spanMove(a, z, dur, how)     where a key, a drag or a double-click takes it (B-28, G-B-01)
 
 import type { Node } from '../definitions/types.ts';
+import { recordingSpan, SPAN_FIRST, SPAN_MAX } from '../definitions/modules/cont.ts';
 import { type Desk, type Index, mmss, stateOf } from './core.ts';
 import { EN, type Slot, msg } from './messages.ts';
 import { rulerStep } from './controls.ts';
@@ -23,10 +24,9 @@ Object.assign(EN, {
   'file.long': '{t} long',
 });
 
-/** The longest part YuE2 continues from, the part a new recording starts with, and the shortest a hand can make. */
-export const SPAN_MAX = 30, SPAN_FIRST = 20, SPAN_MIN = 1;
-/** A recording's length while the page has not been told it (the concept's). */
-const UNTOLD = 180;
+export { SPAN_FIRST, SPAN_MAX };
+/** The shortest span a hand can make. */
+export const SPAN_MIN = 1;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 export interface SpanModel {
@@ -43,10 +43,8 @@ export function spanAt(ix: Index, node: Node, desk: Desk): { file: string; dur: 
   const fileKey = node.reads?.[0], key = node.state?.find(k => ix.states.get(k)?.s.kind === 'span');
   const file = fileKey ? stateOf(ix, fileKey, desk) : undefined;
   if (typeof file !== 'string' || !file) return null;
-  const told = desk.sessions?.recording as { [file: string]: number } | undefined, dur = typeof told?.[file] === 'number' && told[file]! > 0 ? told[file]! : UNTOLD;
-  const s = key ? stateOf(ix, key, desk) as { start?: number; end?: number } | undefined : undefined;
-  const ok = s && typeof s.start === 'number' && typeof s.end === 'number' && s.end <= dur && s.end - s.start <= SPAN_MAX;
-  return { file, dur, a: ok ? s.start! : 0, z: ok ? s.end! : Math.min(SPAN_FIRST, dur), key };
+  const { dur, start, end } = recordingSpan(file, key ? stateOf(ix, key, desk) : undefined, desk.sessions?.recording);
+  return { file, dur, a: start, z: end, key };
 }
 
 export function spanModel(ix: Index, node: Node, desk: Desk): SpanModel | undefined {

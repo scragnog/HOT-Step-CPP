@@ -6,6 +6,7 @@
 
 import type { Json, Node } from '../../../definitions/types.ts';
 import { buildAt, scoreLayout } from '../../../derive.ts';
+import { recordingSpan } from '../../../definitions/modules/cont.ts';
 import { defOf, ix } from '../../model/index.ts';
 import { useDesk } from '../../store/desk.ts';
 import { buildSession } from '../../services/mock/build.ts';
@@ -31,10 +32,9 @@ export function install(): void {
   const last: Record<string, string> = {};
   const fresh = (S: Scene, k: string) => !(k in last) || J(S[k]) === last[k];
   onMirror((S: Scene, s) => {
-    const f = s.desk.state[FILE], told = s.desk.sessions?.recording as { [f: string]: number } | undefined;
-    const dur = typeof f === 'string' && told?.[f] ? told[f]! : 180, sp = s.desk.state[SPAN] as { start?: number; end?: number } | undefined;
-    const ok = sp && typeof sp.start === 'number' && typeof sp.end === 'number' && sp.end <= dur;
-    const mirror: Record<string, unknown> = { build: conceptBuild(), contDur: dur, contSel: ok ? [sp.start, sp.end] : [0, Math.min(20, dur)] };
+    const f = s.desk.state[FILE];
+    const { dur, start, end } = recordingSpan(typeof f === 'string' ? f : '', s.desk.state[SPAN], s.desk.sessions?.recording);
+    const mirror: Record<string, unknown> = { build: conceptBuild(), contDur: dur, contSel: [start, end] };
     for (const [k, v] of Object.entries(mirror)) if (fresh(S, k)) { S[k] = v; last[k] = J(v); }
   });
   onScene(S => {

@@ -5,13 +5,14 @@
 // parameter a packing transform lists names it.
 
 import type { Json, Value } from './types.ts';
+import { recordingSpan } from './modules/cont.ts';
 
 export interface Transform {
   doc: string;
   /** A packing transform: the parameters (or state) whose values make the one field. */
   packs?: readonly string[];
   /** The real value, or undefined to send nothing. */
-  send(value: Value | Json | { [key: string]: Value | Json | undefined }): Json | undefined;
+  send(value: Value | Json | { [key: string]: Value | Json | undefined }, sessions: Readonly<Record<string, Json>>): Json | undefined;
   /** The desk value (or, packing, the values) a real value stands for. */
   read(real: Json): Value | Json | { [key: string]: Value | Json } | undefined;
 }
@@ -102,14 +103,17 @@ export const TRANSFORMS = {
   continuation: {
     doc: 'The recording and the part of it to continue from, as YuE2\'s yue2Continuation: { sourceAudioUrl, start, end }.',
     packs: ['contFile', 'contSel'],
-    send: v => {
-      const o = v as { [key: string]: Json | undefined }, span = o.contSel as { start?: number; end?: number } | null | undefined;
-      return typeof o.contFile === 'string' && o.contFile
-        ? { sourceAudioUrl: o.contFile, start: span?.start ?? 0, end: span?.end ?? 30 } : undefined;
+    send: (v, sessions) => {
+      const { contFile, contSel } = v as { [key: string]: Json | undefined };
+      if (typeof contFile !== 'string' || !contFile) return undefined;
+      const { start, end } = recordingSpan(contFile, contSel, sessions.recording);
+      return { sourceAudioUrl: contFile, start, end };
     },
     read: real => {
       const r = real as { sourceAudioUrl?: string; start?: number; end?: number } | null;
-      return r && r.sourceAudioUrl ? { contFile: r.sourceAudioUrl, contSel: { start: r.start ?? 0, end: r.end ?? 30 } } : undefined;
+      if (!r?.sourceAudioUrl) return undefined;
+      // Leave an unspecified end implicit so the desk can resolve it once it knows the recording's length.
+      return { contFile: r.sourceAudioUrl, ...(r.end === undefined ? {} : { contSel: { start: r.start ?? 0, end: r.end } }) };
     },
   },
 } as const satisfies Record<string, Transform>;

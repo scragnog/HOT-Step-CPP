@@ -22,7 +22,8 @@ Edit leaves the score input empty and plans again. Missing scores or settings ca
 recovered, so exact reproduction of those older songs is not guaranteed.
 
 For YuE2, **Continue from recording (experimental)** uploads audio and selects its start
-and end in seconds.
+and end in seconds. The default starts at the beginning and uses up to 10 seconds in
+Classic or 20 seconds in Tiers, limited by the recording's length.
 Choose up to 30 seconds, then Generate. YuE2 tokenizes the recording, uses the selected
 section as the beginning of a new song, and continues composing with score planning off.
 The prefix is synthesized again, so it will differ from the original audio. Listening

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useUpload } from '@/queries/writes';
+import { useMutation } from '@tanstack/react-query';
+import { uploadRecording } from '@/skin-api/workflows';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import type { Yue2Continuation as Section } from '../../../../server/src/contracts/yue2Continuation';
@@ -8,7 +9,7 @@ import { errorMessage } from '@/utils/format/errorMessage';
 
 export const Yue2Continuation: React.FC<{ value?: Section; onChange: (value?: Section) => void }> = ({ value, onChange }) => {
   const { t } = useTranslation();
-  const upload = useUpload<{ audio_url: string }>();
+  const upload = useMutation({ mutationFn: uploadRecording });
   const [error, setError] = useState('');
   const [lastSource, setSource] = useState<Section>({ sourceAudioUrl: '', start: 0, end: 10 });
   const source = value ?? lastSource;
@@ -29,8 +30,9 @@ export const Yue2Continuation: React.FC<{ value?: Section; onChange: (value?: Se
           if (!file) return;
           setError('');
           try {
-            const result = await upload.mutateAsync({ path: '/upload/audio', files: [{ field: 'audio', file }] });
-            update({ sourceAudioUrl: result.audio_url });
+            const { audioUrl, length } = await upload.mutateAsync(file);
+            const end = Math.min(source.end, length);
+            update({ sourceAudioUrl: audioUrl, start: source.start < end ? source.start : 0, end });
           } catch (err) { setError(errorMessage(err)); }
         }} className="w-full text-xs" />
       {source.sourceAudioUrl && <audio controls src={source.sourceAudioUrl} className="w-full" />}

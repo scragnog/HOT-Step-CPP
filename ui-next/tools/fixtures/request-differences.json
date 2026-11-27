@@ -1292,6 +1292,17 @@
    "question": 13
   },
   {
+   "id": "yue2-continuation-default-span",
+   "engines": [
+    "yue2"
+   ],
+   "field": "yue2Continuation",
+   "existing": { "sourceAudioUrl": "C:/refs/contFile.wav", "start": 0, "end": 30 },
+   "definitions": { "sourceAudioUrl": "C:/refs/contFile.wav", "start": 0, "end": 20 },
+   "why": "The comparison gives the Classic control a 30-second span for a synthetic file with no duration. Tiers sends the same default as its waveform, the first 20 seconds when duration is unknown.",
+   "question": 10
+  },
+  {
    "id": "yue2-lyric-timing-gated",
    "engines": [
     "yue2"

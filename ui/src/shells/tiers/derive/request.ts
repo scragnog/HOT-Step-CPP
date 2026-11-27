@@ -90,6 +90,7 @@ export const liveDefs = (ix: Index, desk: Desk): Definition[] => ix.defs.filter(
  *  default) is sent as the model the server has selected for that bucket. */
 export function realState(ix: Index, desk: Desk, fieldDefault: (field: string) => Json | undefined = () => undefined, realDefault: RealDefault = () => undefined): RealState {
   const out: RealState = { params: {}, backendParams: {}, content: {}, body: {}, intent: {}, from: {} };
+  const sessions = desk.sessions ?? {};
   const packed = new Map<string, { to: WireKey; t: Transform; who: string[]; touched: boolean }>();
   const J = (x: unknown) => JSON.stringify(x);
   const emit = (to: WireKey, v: Json, touched: boolean, who: string) => {
@@ -107,7 +108,7 @@ export function realState(ix: Index, desk: Desk, fieldDefault: (field: string) =
     if (w.via) {
       const t = TRANSFORMS[w.via] as Transform;
       if (t.packs) { const g = packed.get(`${w.to}|${w.via}`) || { to: w.to, t, who: [], touched: false }; g.who.push(who); g.touched ||= touched; packed.set(`${w.to}|${w.via}`, g); return; }
-      const v = t.send(raw ?? null); if (v !== undefined) emit(w.to, v, touched, who); return;
+      const v = t.send(raw ?? null, sessions); if (v !== undefined) emit(w.to, v, touched, who); return;
     }
     if (raw === undefined) return;
     let v: Json | undefined = raw;
@@ -140,7 +141,7 @@ export function realState(ix: Index, desk: Desk, fieldDefault: (field: string) =
   for (const { to, t, who, touched } of packed.values()) {
     const vals: { [key: string]: Value | Json | undefined } = {};
     for (const k of t.packs!) vals[k] = ix.params.has(k) ? (applies(ix, k, desk) ? valueOf(ix, k, desk) : undefined) : stateOf(ix, k, desk);
-    const v = t.send(vals); if (v !== undefined) emit(to, v, touched, who.join('+'));
+    const v = t.send(vals, sessions); if (v !== undefined) emit(to, v, touched, who.join('+'));
   }
   return out;
 }

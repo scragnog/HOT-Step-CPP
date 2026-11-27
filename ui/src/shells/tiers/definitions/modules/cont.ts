@@ -1,6 +1,22 @@
 // Module "Continue from recording". Concept: src/js/25-module-cont.js (and its css).
 
-import type { ModuleDef } from '../types.ts';
+import type { Json, ModuleDef } from '../types.ts';
+
+/** The longest part YuE2 accepts and the default length of the selected part. */
+export const SPAN_MAX = 30, SPAN_FIRST = 20;
+/** The concept's placeholder length until the page is told the actual duration. */
+const UNTOLD = 180;
+
+/** Resolve the same recording span for the waveform and the request. */
+export function recordingSpan(file: string, span: unknown, recordings?: Json): { dur: number; start: number; end: number } {
+  const told = (recordings as { [file: string]: number } | undefined)?.[file];
+  const dur = typeof told === 'number' && Number.isFinite(told) && told > 0 ? told : UNTOLD;
+  const { start, end } = (span ?? {}) as { start?: number; end?: number };
+  if (typeof start === 'number' && typeof end === 'number' && start >= 0 && end > start && end <= dur && end - start <= SPAN_MAX) {
+    return { dur, start, end };
+  }
+  return { dur, start: 0, end: Math.min(SPAN_FIRST, dur) };
+}
 
 export const cont = {
   kind: 'module',
