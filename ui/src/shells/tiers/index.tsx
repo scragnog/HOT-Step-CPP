@@ -5,7 +5,7 @@
 // (host/page.css), and its features' listeners are attached only while it is mounted (host/events.ts).
 
 import { useEffect, useState } from 'react';
-import './app/services/mock/index.ts';
+import './host/services/index.ts';
 import './host/reset.css';
 import './app/styles/index.ts';
 import './app/i18n/index.ts';
@@ -13,6 +13,7 @@ import './app/load.ts';
 import './host/page.css';
 import { mountListeners } from './host/events.ts';
 import { App } from './app/App.tsx';
+import { Bridge } from './host/bridge.tsx';
 
 export default function TiersShell() {
   const [page, setPage] = useState<HTMLDivElement | null>(null);
@@ -20,6 +21,7 @@ export default function TiersShell() {
   useEffect(() => { mountListeners(true); return () => mountListeners(false); }, []);
   return (
     <div className="tiers-page" ref={setPage}>
+      <Bridge />
       <a className="skip" href="#prompt"></a>
       <header className="top"></header>
       <div className="app" id="app">{page ? <App /> : null}</div>

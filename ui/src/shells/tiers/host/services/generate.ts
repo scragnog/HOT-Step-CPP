@@ -1,0 +1,129 @@
+// The real generation service (S3), for ACE-Step: the Create request is the core's createIntent finished with the app's
+// own resolver (skin-api intentKit), sent as built by generateIntent. The queue and the songs are the host's, read
+// through skin-api hooks that host/bridge.tsx calls and feeds here (feedGenerate). Songs and runs are the server's:
+// this keeps only the map from the page's ids to the queue item that renders them.
+
+import { backend, cancel, generateIntent, intentKit } from '../../../../skin-api';
+import type { SkinQueueItem, SkinSong } from '../../../../skin-api';
+import { createIntent } from '../../derive.ts';
+import type { RealApp } from '../../derive.ts';
+import { ix } from '../../app/model/index.ts';
+import type { EngineId } from '../../definitions/types.ts';
+import type { GenerateService, Job, Song } from '../../app/services/generate.ts';
+
+/** The engines whose request this service has been checked against the server's. The rest are refused at submit. */
+const WIRED: readonly EngineId[] = ['ace'];
+
+interface Tracked { ids: string[]; engine: EngineId; alive: Set<string>; failed?: string; claimed?: Set<string>; result?: Song[] }
+
+let queue: readonly SkinQueueItem[] = [];
+let recent: readonly SkinSong[] = [];
+let recentLoaded = false;
+const loaded: (() => void)[] = [];
+const tracked = new Map<string, Tracked>();
+const watchers = new Set<(jobs: Job[]) => void>();
+const urls = new Map<string, string>();
+let errors = 0;
+let activeId = '';
+
+/** The audio of a song the page shows, by the id the page knows it under. */
+export const audioUrlOf = (id: string): string | undefined => urls.get(id);
+
+/** A hue from the song's id: the page draws its art from it. */
+const hueOf = (id: string): number => { let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; };
+const titleFrom = (p: string): string => { const w = p.split(/[,.\n]/)[0]!.replace(/Global Metadata:\s*/, '').trim().split(/\s+/).slice(0, 3).join(' '); return w ? w[0]!.toUpperCase() + w.slice(1) : 'Untitled'; };
+
+function toSong(s: SkinSong, id = s.id, take?: { take: number; of: number }): Song {
+  urls.set(id, s.audioUrl);
+  return {
+    id, title: s.title || 'Untitled', ...(take ?? {}), style: s.caption, text: s.caption, dur: s.duration, hue: hueOf(s.id),
+    engine: (s.backend || 'ace') as EngineId, createdAt: Date.parse(s.createdAt) || 0,
+    ...(s.seed !== '' && Number.isFinite(+s.seed) ? { seed: +s.seed } : {}),
+  };
+}
+
+function view(): Job[] {
+  const waiting = queue.filter(i => i.state === 'waiting' && tracked.has(i.id));
+  const jobs: Job[] = [];
+  for (const [id, t] of tracked) {
+    const item = queue.find(i => i.id === id);
+    const base = { id, engine: t.engine, attempts: 0 };
+    const songs = (f: number, stage: string) => [...t.alive].map(sid => ({ id: sid, f, stage, ready: 0 }));
+    if (t.failed !== undefined) { jobs.push({ ...base, status: 'failed', ahead: 0, f: 0, songs: [], failed: { why: t.failed } }); continue; }
+    if (!item) { jobs.push({ ...base, status: t.result ? 'done' : 'cancelled', ahead: 0, f: 1, songs: [], ...(t.result ? { result: t.result } : {}) }); continue; }
+    if (item.state === 'failed') { jobs.push({ ...base, status: 'failed', ahead: 0, f: 0, songs: [], failed: { why: item.error || 'The server stopped the render.' } }); continue; }
+    if (item.state === 'done') {
+      /* the song of the queue item, and the takes beside it: the library's newest not yet claimed by another run */
+      if (!t.result) {
+        const first = item.songId ? recent.find(s => s.id === item.songId) : undefined;
+        if (!first) { jobs.push({ ...base, status: 'running', ahead: 0, f: 0.99, songs: songs(0.99, item.stage) }); continue; }
+        const taken = new Set([...tracked.values()].flatMap(x => [...(x.claimed ?? [])]));
+        const more = recent.filter(s => s.id !== first.id && !taken.has(s.id) && Date.parse(s.createdAt) >= Date.parse(first.createdAt) - 120000).slice(0, t.ids.length - 1);
+        const rows = [first, ...more];
+        t.claimed = new Set(rows.map(s => s.id));
+        t.result = t.ids.filter(sid => t.alive.has(sid)).map(sid => toSong(rows[Math.min(t.ids.indexOf(sid), rows.length - 1)]!, sid, t.ids.length > 1 ? { take: t.ids.indexOf(sid) + 1, of: t.ids.length } : undefined));
+      }
+      jobs.push({ ...base, status: 'done', ahead: 0, f: 1, songs: [], result: t.result });
+      continue;
+    }
+    const f = Math.min(0.99, (item.progress || 0) / 100);
+    jobs.push({ ...base, status: item.state === 'running' ? 'running' : 'queued', ahead: Math.max(0, waiting.indexOf(item)), f, songs: songs(f, item.stage) });
+  }
+  return jobs;
+}
+
+function emit(): void {
+  const v = view();
+  for (const w of watchers) w(v);
+  /* a finished run is told once, then forgotten */
+  for (const j of v) if (j.status !== 'queued' && j.status !== 'running') tracked.delete(j.id);
+}
+
+/** The bridge calls this whenever the queue or the library moves. */
+export function feedGenerate(q: readonly SkinQueueItem[], songs: readonly SkinSong[], songsLoading: boolean, active: string): void {
+  queue = q; activeId = active; recent = songs;
+  if (!songsLoading && !recentLoaded) { recentLoaded = true; for (const f of loaded.splice(0)) f(); }
+  if (tracked.size) emit();
+}
+
+export function realGenerate(): GenerateService {
+  return {
+    songs: async () => {
+      if (!recentLoaded) await new Promise<void>(r => loaded.push(r));
+      return recent.map(s => toSong(s));
+    },
+    draft: ask => ({
+      ...ask,
+      songs: ask.songs.map(x => ({
+        ...x,
+        title: x.title ?? (x.repaints ? `${x.repaints.title} (repainted)` : titleFrom(x.text)),
+        dur: x.dur ?? Math.min(x.most ?? Infinity, 120),
+        hue: x.hue ?? (x.repaints ? (x.repaints.hue + 25) % 360 : Math.round(Math.random() * 360)),
+      })),
+    }),
+    submit: async (spec, ids) => {
+      const t: Tracked = { ids, engine: spec.engine, alive: new Set(ids) };
+      let id: string;
+      try {
+        if (!WIRED.includes(spec.engine)) throw new Error(`${spec.engine} is not wired to the server in this theme yet.`);
+        /* the server renders on its active backend, whatever the request names: the page's engine becomes the host's, as
+           picking it in classic does */
+        if (activeId !== spec.engine) await backend.switch(spec.engine);
+        id = await generateIntent(createIntent(ix, spec.desk, intentKit() as unknown as RealApp) as never);
+      } catch (e) {
+        id = `refused-${++errors}`; t.failed = e instanceof Error ? e.message : String(e);
+      }
+      tracked.set(id, t);
+      /* the page records the job id after this resolves: tell it on the next turn, so it finds the run */
+      setTimeout(emit, 0);
+      return { jobId: id };
+    },
+    cancel: async (jobId, songIds) => {
+      const t = tracked.get(jobId); if (!t) return;
+      for (const s of songIds) t.alive.delete(s);
+      if (!t.alive.size) { cancel(jobId); tracked.delete(jobId); }
+    },
+    live: async () => [...tracked.keys()],
+    watch: fn => { watchers.add(fn); return () => { watchers.delete(fn); }; },
+  };
+}
