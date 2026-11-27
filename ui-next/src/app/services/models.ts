@@ -18,4 +18,6 @@ export interface ModelCatalogue {
 export interface ModelsService {
   catalogue(engine: EngineId): Promise<ModelCatalogue>;
   vram(): Promise<VramFigures>;
+  /** Select server-owned models immediately; absent when the service is simulated. */
+  select?(engine: EngineId, picks: Record<string, string>): Promise<boolean>;
 }

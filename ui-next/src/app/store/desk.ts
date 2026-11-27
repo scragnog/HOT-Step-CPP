@@ -10,8 +10,9 @@ import {
   addTo, applyChange, arrivalChange, boardOrder, deskStep, emptyBook, emptyDesk, engineStep, leavesWith, newOn, onOf as coreOnOf, paramSetter, readDesk, removeFrom, removedWords, savedDeskOf,
   stepWords, switchEngine, msg, keptWords, type Change, type DeskPath, type Desk, type EngineBook, type Msg, type Slot, type StepWords,
 } from '../../derive.ts';
-import { defOf, ix } from '../model/index.ts';
+import { defOf, ix, MODELS } from '../model/index.ts';
 import { undoables } from '../register/undoable.ts';
+import { service } from '../register/services.ts';
 import { keepAside, tellOnBoot } from './stored.ts';
 import { bootDesk, deskRead, writeDesk } from './desk-tabs.ts';
 import { readPref, writePref } from '../kit/storage.ts';
@@ -144,6 +145,7 @@ export interface DeskStore extends Parts {
 
 const UNDO_MAX = 100;
 let gestures = 0;
+let modelChanges: Promise<void> = Promise.resolve();
 
 /** A stored desk's text as the store's parts (null: it cannot be used). */
 export function deskOf(text: string | null): (Parts & { told: Msg | null }) | null {
@@ -226,6 +228,24 @@ export const useDesk = create<DeskStore>()((set, get) => {
 
     commit(c, from) {
       const prev = parts(), desk = applyChange(prev.desk, c), said = c.said;
+      const keys = Object.keys(c.vals);
+      const options = MODELS.params.find(p => p.key === keys[0])?.options;
+      const bucket = options && !Array.isArray(options) && options.from === 'models' ? options.bucket : undefined;
+      const select = prev.desk.engine === 'minimax-m3' && keys.length === 1 && bucket && ['dit', 'lm', 'depth'].includes(bucket) && !Object.keys(c.auto).length && !Object.keys(c.state).length ? service('models').select : undefined;
+      if (select && bucket) {
+        const key = keys[0]!, value = c.vals[key];
+        modelChanges = modelChanges.then(async () => {
+          const selection = Object.fromEntries(Object.entries(get().desk.selection ?? {}).filter(([k]) => k.startsWith('minimax-m3.')).map(([k, v]) => [k.slice('minimax-m3.'.length), v]));
+          selection[bucket] = typeof value === 'string' ? value : '';
+          if (!await select('minimax-m3', selection)) throw new Error('Model selection failed');
+          const current = get().desk;
+          const vals = { ...current.vals };
+          if (current.engine === 'minimax-m3') delete vals[key];
+          set({ desk: { ...current, vals, selection: { ...current.selection, [`minimax-m3.${bucket}`]: selection[bucket]! } } });
+        }).catch(() => get().showToast({ text: { id: 'models.selectFailed', en: 'Could not switch model.' } }));
+        const before = flatOf(prev);
+        return { words: c.words, first: prev.desk, before, after: before, gesture: null, at: Date.now() };
+      }
       return record(prev, { ...prev, desk }, c.words, undefined, from, c.named, undefined, said ? () => notice({ text: said }) : undefined);
     },
     setValue(key, v, label) {
@@ -339,6 +359,9 @@ export const useDesk = create<DeskStore>()((set, get) => {
     },
   };
 });
+
+/** Model changes finish before the host enqueues a render. */
+export const pendingModelChanges = (): Promise<void> => modelChanges;
 
 /* ---------------------------------------------------------------- the autosave
    Everything, on every change of the desk or the engines' book, as the core writes it (savedDeskOf), read back by

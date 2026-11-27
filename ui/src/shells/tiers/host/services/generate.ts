@@ -11,6 +11,8 @@ import { ix } from '../../app/model/index.ts';
 import type { EngineId } from '../../definitions/types.ts';
 import type { GenerateService, Job, Song } from '../../app/services/generate.ts';
 import { WIRED_ENGINES } from '../wired.ts';
+import { service } from '../../app/register/services.ts';
+import { pendingModelChanges } from '../../app/store/desk.ts';
 
 interface Tracked { ids: string[]; engine: EngineId; alive: Set<string>; failed?: string; result?: Song[] }
 
@@ -86,6 +88,7 @@ export function feedGenerate(q: readonly SkinQueueItem[], songs: readonly SkinSo
 }
 
 export function realGenerate(): GenerateService {
+  service('models').select = (engine, picks) => backend.selectModels(engine, picks);
   return {
     songs: async () => {
       if (!recentLoaded) await new Promise<void>(r => loaded.push(r));
@@ -105,6 +108,7 @@ export function realGenerate(): GenerateService {
       let id: string;
       try {
         if (!WIRED_ENGINES.includes(spec.engine)) throw new Error(`${spec.engine} is not wired to the server in this theme yet.`);
+        if (spec.engine === 'minimax-m3') await pendingModelChanges();
         /* the server renders on its active backend, whatever the request names: the page's engine becomes the host's, as
            picking it in classic does */
         if (activeId !== spec.engine) await backend.switch(spec.engine);
