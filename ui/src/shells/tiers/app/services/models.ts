@@ -7,6 +7,13 @@
 import type { EngineId } from '../../definitions/types.ts';
 import type { VramFigures } from '../../derive.ts';
 
+/** Model picker buckets held by the server rather than a desk's undo history. */
+export const SERVER_MODEL_BUCKETS: Partial<Record<EngineId, readonly string[]>> = {
+  'minimax-m3': ['dit', 'lm', 'depth'],
+  sa3: ['dit'],
+  heartmula: ['variant', 'global', 'local', 'flow'],
+};
+
 /** One model file of a bucket. */
 export interface ModelFile { value: string; label: string; gb: number }
 export interface ModelCatalogue {

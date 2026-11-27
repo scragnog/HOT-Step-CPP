@@ -108,10 +108,9 @@ export function realGenerate(): GenerateService {
       let id: string;
       try {
         if (!WIRED_ENGINES.includes(spec.engine)) throw new Error(`${spec.engine} is not wired to the server in this theme yet.`);
-        if (spec.engine === 'minimax-m3') await pendingModelChanges();
-        /* the server renders on its active backend, whatever the request names: the page's engine becomes the host's, as
-           picking it in classic does */
-        if (activeId !== spec.engine) await backend.switch(spec.engine);
+        if (spec.engine === 'minimax-m3' || spec.engine === 'sa3' || spec.engine === 'heartmula') await pendingModelChanges();
+        /* HeartMuLa uses the intent's per-job backendOverride and must not change the active backend. */
+        if (spec.engine !== 'heartmula' && activeId !== spec.engine) await backend.switch(spec.engine);
         const intent = createIntent(ix, spec.desk, intentKit() as unknown as RealApp);
         /* classic's compose always names the beat intro; Tiers has no control for it */
         id = await generateIntent({ ...intent, compose: { beatIntro: false, ...intent.compose } } as never);
