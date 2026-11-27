@@ -101,7 +101,7 @@ function hideTip(): void {
 }
 
 /* a control being operated has no tip: a change, the keys that move a value or press a button, a mouse press */
-['input', 'change'].forEach(ev => document.addEventListener(ev, () => { quiet = performance.now(); hideTip(); }, true));
+['input', 'change'].forEach(ev => tiersListen(document, ev, () => { quiet = performance.now(); hideTip(); }, true));
 tiersListen(document, 'keydown', e => {
   if (/^(Arrow|Page|Home|End)/.test(e.key) || ((e.key === 'Enter' || e.key === ' ') && (e.target as Element).closest?.('button'))) { quiet = performance.now(); hideTip(); return; }
   /* a tip the keyboard opened goes on any key but a modifier (F-19) */

@@ -45,9 +45,10 @@ const toPage = [
   [/(?<![\w.$])scrollX(?![\w$])/g, `${PAGE}.scrollLeft`],
   [/(?<![\w.$])scrollY(?![\w$])/g, `${PAGE}.scrollTop`],
   [/(?<![\w.$])scroll(To|By)\(/g, `${PAGE}.scroll$1(`],
-  [/^document\.documentElement\.addEventListener\(/gm, 'tiersListen(document.documentElement, '],
-  [/^document\.addEventListener\(/gm, 'tiersListen(document, '],
-  [/^((?:for \(.*\) )?)addEventListener\(/gm, '$1tiersListen(window, '],
+  // a listener added anywhere on an unindented line is the module's own, added when it loads
+  [/(?<=^(?:\S[^\n]*)?)(?<![\w.$])document\.documentElement\.addEventListener\(/gm, 'tiersListen(document.documentElement, '],
+  [/(?<=^(?:\S[^\n]*)?)(?<![\w.$])document\.addEventListener\(/gm, 'tiersListen(document, '],
+  [/(?<=^(?:\S[^\n]*)?)(?<![\w.$])addEventListener\(/gm, 'tiersListen(window, '],
 ];
 // the host names a rewritten file may call, and where they live
 const HOST = { tiersPage: 'host/page.ts', holdHeight: 'host/page.ts', tiersListen: 'host/events.ts', fromPage: 'host/events.ts' };
@@ -58,10 +59,10 @@ const PAGE_COUNTS = {
   'app/features/desk-tabs.ts': 4, 'app/features/dnd.tsx': 11, 'app/features/field-undo.ts': 4,
   'app/features/file-drop.ts': 2, 'app/features/focus-ring.ts': 5, 'app/features/generate.tsx': 1,
   'app/features/grip-menu.tsx': 1, 'app/features/hit-areas.ts': 1, 'app/features/layers.ts': 1,
-  'app/features/logs-dock.ts': 2, 'app/features/motion-blocks.ts': 1, 'app/features/motion-kicks.ts': 5,
+  'app/features/logs-dock.ts': 2, 'app/features/motion-blocks.ts': 1, 'app/features/motion-kicks.ts': 6,
   'app/features/motion.ts': 2, 'app/features/picker-keys.ts': 2, 'app/features/pop.ts': 6,
   'app/features/prompt-tools.ts': 1, 'app/features/refs-more.tsx': 1, 'app/features/screens.tsx': 1,
-  'app/features/tooltips.ts': 12, 'app/features/touch.ts': 5, 'app/generate/GoBar.tsx': 1,
+  'app/features/tooltips.ts': 13, 'app/features/touch.ts': 5, 'app/generate/GoBar.tsx': 1,
   'app/generate/SongMenu.tsx': 8, 'app/kit/motion.ts': 1, 'app/parts/Dropdown.tsx': 1, 'app/parts/Repaint.tsx': 1,
   'app/parts/textGrow.ts': 8, 'app/shell/Toast.tsx': 1, 'app/shell/placeToast.ts': 1, 'app/shell/tier.ts': 10,
   'app/store/workflows.ts': 1,
@@ -166,6 +167,7 @@ for (const [r, t0] of files) {
   }
   files.set(r, t);
 }
+if (process.argv.includes('--counts')) process.exit(0); // a diagnostic: it neither checks nor writes
 for (const r of Object.keys(PAGE_COUNTS)) if (!files.has(r)) fail(`${r}: listed for page-root replacements but not imported`);
 for (const [r, find, to] of EDITS) {
   const t = files.get(r);

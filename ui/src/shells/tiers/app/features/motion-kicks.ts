@@ -51,7 +51,7 @@ const attach = () => {
 /* the panels and bars are drawn once and kept; they are found when the page has drawn them, and again on a click (a
    page drawn anew, the Library's stand-in and back) */
 const find = () => { if (!booted()) { requestAnimationFrame(find); return; } attach(); };
-requestAnimationFrame(find); addEventListener('pointerdown', attach, { passive: true, capture: true });
+requestAnimationFrame(find); tiersListen(window, 'pointerdown', attach, { passive: true, capture: true });
 
 /* a stamp chosen from its list lands on the paper (the concept's thunk, 23-dropdown.js) */
 tiersListen(document, 'click', e => {
