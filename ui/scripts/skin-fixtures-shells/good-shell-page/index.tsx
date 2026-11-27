@@ -4,3 +4,5 @@ import 'react-dom/client';
 const prose = 'text import "axios"';
 const object = { from: 'axios' };
 void prose; void object;
+import.meta.glob(['./local/*.ts', '!./local/excluded.ts']);
+import.meta.glob(`./local/*.css`);

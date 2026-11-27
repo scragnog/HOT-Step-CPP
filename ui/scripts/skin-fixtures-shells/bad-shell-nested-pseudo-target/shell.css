@@ -1,0 +1,1 @@
+.a :is(button, .b:not(:is(.c))) { color: red; }

@@ -1,0 +1,8 @@
+{
+  "id": "bad-shell-glob-array",
+  "name": "bad-shell-glob-array",
+  "author": "fixture",
+  "version": "1.0.0",
+  "api": 0,
+  "kind": "shell"
+}

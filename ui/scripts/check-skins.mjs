@@ -374,6 +374,18 @@ function checkShellImports(file, dir, errors) {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) specs.push(node.moduleSpecifier.text);
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) && node.moduleReference.expression && ts.isStringLiteral(node.moduleReference.expression)) specs.push(node.moduleReference.expression.text);
     if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require')) && node.arguments.length && ts.isStringLiteral(node.arguments[0])) specs.push(node.arguments[0].text);
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'glob' && ts.isMetaProperty(node.expression.expression) && node.expression.expression.keywordToken === ts.SyntaxKind.ImportKeyword) {
+      const arg = node.arguments[0];
+      const patterns = arg && ts.isArrayLiteralExpression(arg) ? arg.elements : arg ? [arg] : [];
+      if (!patterns.length) errors.push(`${label}: import.meta.glob requires literal patterns`);
+      for (const pattern of patterns) {
+        if (!ts.isStringLiteral(pattern) && !ts.isNoSubstitutionTemplateLiteral(pattern)) { errors.push(`${label}: import.meta.glob requires literal patterns`); continue; }
+        const glob = pattern.text.replace(/^!/, '');
+        // A wildcard or brace must not hide a later parent traversal or path separator.
+        const magic = glob.search(/[?*{[(!]/);
+        if ((magic >= 0 && /(?:^|\/)\.\.(?:\/|$)|[\\\\]|[{}].*\//.test(glob.slice(magic))) || !glob.startsWith('.') || ![dir, ...ALLOWED_DIRS].some(d => inside(path.resolve(path.dirname(file), glob), d))) errors.push(`${label}: import.meta.glob pattern "${pattern.text}" is outside the allowed set`);
+      }
+    }
     ts.forEachChild(node, visit);
   }
   visit(source);
