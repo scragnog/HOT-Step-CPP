@@ -388,6 +388,7 @@ export function deleteDraft(id: string): void {
 /** Loads a draft: on another engine, the engine switches first; its content replaces the desk's content. */
 export function loadDraft(id: string): void {
   const d = useWf.getState().drafts.find(x => x.id === id); if (!d) return;
+  if (!WIRED_ENGINES.includes(d.engine)) { toast(`${engineName(d.engine)} is not wired to the server in this theme yet.`); return; }
   const from = now(), moved = onEngine(from, d.engine), to: Plan = { ...moved, desk: applyDraft(ix, moved.desk, d) }, t = draftTitle(ix, d);
   const e = desk().deskStep(draftStep('draftLoad', typeof t === 'string' ? t.slice(0, 24) : t, putOf(from, to)), () => apply(to));
   toast(draftLoaded(d, from.desk.engine !== d.engine), undoAction(e));

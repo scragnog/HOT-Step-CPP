@@ -4,7 +4,7 @@
 import type { Draft, EngineId, Json, Revision, SavedDesk, Tier, Value, Workflow } from '../definitions/types.ts';
 import { SAVED_VERSION } from '../definitions/types.ts';
 import { ENGINE_IDS, engineName } from '../definitions/engines.ts';
-import { WIRED_ENGINES } from '../host/wired.ts';
+import { HIDDEN_MODULES, WIRED_ENGINES } from '../host/wired.ts';
 import { RETIRED } from '../definitions/retired.ts';
 import { type Desk, type Index, enginesOf, has, onOf, resolve } from './core.ts';
 import { cleanStates, cleanValues } from './values.ts';
@@ -89,7 +89,7 @@ export function readDesk(ix: Index, raw: unknown): { desk: Desk; book: EngineBoo
   const engine: EngineId = ENGINE_IDS.includes(x.engine) && WIRED_ENGINES.includes(x.engine) ? x.engine : 'ace';
   const tier: Tier = (['quick', 'studio', 'lab'] as const).includes(x.tier) ? x.tier : 'quick';
   const ids = (list: unknown, kind: 'module' | 'board') => (Array.isArray(list) ? list : []).map(id => (typeof id === 'string' ? ix.formerIds.get(id) ?? id : null))
-    .filter((id): id is string => !!id && ix.defs.some(d => d.id === id && (kind === 'module' ? d.kind === 'module' : d.kind !== 'module')));
+    .filter((id): id is string => !!id && ix.defs.some(d => d.id === id && (kind === 'module' ? d.kind === 'module' && !HIDDEN_MODULES.has(d.id) : d.kind !== 'module')));
   const on = onOf(ix, ids(x.modules, 'module'), ids(x.board, 'board'));
   const c = cleanValues(ix, x.vals, x.auto, RETIRED.keys), st = cleanStates(ix, x.state, RETIRED.states);
   const book: EngineBook = { stash: {}, hold: {}, lastOn: {} };
