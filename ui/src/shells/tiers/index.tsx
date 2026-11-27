@@ -5,17 +5,25 @@
 // (host/page.css), and its features' listeners are attached only while it is mounted (host/events.ts).
 
 import { useEffect, useState } from 'react';
-import './host/services/index.ts';
 import './host/reset.css';
 import './app/styles/index.ts';
 import './app/i18n/index.ts';
-import './app/load.ts';
 import './host/page.css';
 import { mountListeners } from './host/events.ts';
 import { App } from './app/App.tsx';
 import { Bridge } from './host/bridge.tsx';
 import { TiersLanguage } from './host/language.tsx';
 import { TiersNav } from './host/nav.tsx';
+
+// Vite hoists eager glob imports. Register services before loading the features and parts.
+import.meta.glob('./host/services/index.ts', { eager: true });
+// Skip startup subscribers for the unavailable build, recording and reference services.
+import.meta.glob([
+  './app/features/*.{ts,tsx}',
+  '!./app/features/instruments-3c.ts',
+  '!./app/features/references.ts',
+], { eager: true });
+import.meta.glob('./app/parts/*.tsx', { eager: true });
 
 export default function TiersShell() {
   const [page, setPage] = useState<HTMLDivElement | null>(null);

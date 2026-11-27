@@ -1,5 +1,5 @@
-import { useEffect, useMemo } from 'react';
-import { useBackendModels, useParam, useVram } from '../../../../skin-api';
+import { useEffect, useEffectEvent, useMemo } from 'react';
+import { params, useBackendModels, useParam, useVram, type SkinModelCatalogue } from '../../../../skin-api';
 import { defineService } from '../../app/register/services.ts';
 import type { ModelCatalogue } from '../../app/services/models.ts';
 import { useDesk } from '../../app/store/desk.ts';
@@ -7,6 +7,12 @@ import type { EngineId } from '../../definitions/types.ts';
 import { listKey, selectionKey, type VramFigures } from '../../derive.ts';
 
 const catalogues: Partial<Record<EngineId, ModelCatalogue>> = {};
+const ACE_MODEL_PARAMS = {
+  dit: 'ditModel',
+  lm: 'lmModel',
+  vae: 'vaeModel',
+  embedding: 'embeddingModel',
+} as const;
 let figures: VramFigures | undefined;
 
 export function registerModels(): void {
@@ -21,6 +27,17 @@ export function registerModels(): void {
 
 function useCatalogue(engine: EngineId, aceSelection?: ModelCatalogue['selection']): void {
   const models = useBackendModels(engine);
+  const selectAceDefaults = useEffectEvent((buckets: SkinModelCatalogue['buckets']) => {
+    if (!aceSelection) return;
+    for (const [bucket, param] of Object.entries(ACE_MODEL_PARAMS)) {
+      const first = buckets[bucket]?.[0];
+      if (first && !aceSelection[bucket]) params.set(param, first);
+    }
+  });
+  useEffect(() => {
+    if (models) selectAceDefaults(models.buckets);
+  }, [models]);
+
   useEffect(() => {
     if (!models) return;
 
