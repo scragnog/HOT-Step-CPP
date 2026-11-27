@@ -1,0 +1,8 @@
+{
+  "id": "bad-shell-dynamic-import",
+  "name": "bad-shell-dynamic-import",
+  "author": "fixture",
+  "version": "1.0.0",
+  "api": 0,
+  "kind": "shell"
+}

@@ -1,0 +1,8 @@
+{
+  "id": "bad-shell-reexport",
+  "name": "bad-shell-reexport",
+  "author": "fixture",
+  "version": "1.0.0",
+  "api": 0,
+  "kind": "shell"
+}

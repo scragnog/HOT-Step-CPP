@@ -3,3 +3,8 @@
 [data-shell="good-shell-page"] .good-shell-page-page :where(*, ::before, ::after) { --local: 1; }
 [data-shell="good-shell-page"] .good-shell-page-page > button { color: red; }
 }
+
+.dark [data-shell="good-shell-page"] .good-shell-page-page .x :is(.a, b em) { color: red; }
+[data-shell="good-shell-page"] .good-shell-page-page.running .x * { --local: 1; }
+[data-shell="good-shell-page"] .good-shell-page-page.kbnav :focus-visible { color: red; }
+@keyframes good-shell-page-spin { to { --good-shell-page-progress: 1; } }

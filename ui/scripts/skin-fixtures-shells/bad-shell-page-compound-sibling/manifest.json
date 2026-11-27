@@ -1,0 +1,8 @@
+{
+  "id": "bad-shell-page-compound-sibling",
+  "name": "bad-shell-page-compound-sibling",
+  "author": "fixture",
+  "version": "1.0.0",
+  "api": 0,
+  "kind": "shell"
+}

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import postcss from 'postcss';
+import ts from 'typescript';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const UI = path.join(HERE, '..');
@@ -298,7 +299,7 @@ const SHELLS_DIR = path.join(UI, 'src/shells');
 const SHELL_FIXTURES_DIR = path.join(HERE, 'skin-fixtures-shells');
 const inside = (file, dir) => { const r = path.relative(dir, file); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
 const ALLOWED_DIRS = ['src/skin-api', 'src/components/shared/kit'].map(d => path.join(UI, d));
-const ALLOWED_BARE = new Set(['react', 'react/jsx-runtime', 'react-dom', 'zustand', 'i18next', 'react-i18next', 'lucide-react']);
+const ALLOWED_BARE = new Set(['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', 'zustand', 'i18next', 'react-i18next', 'lucide-react']);
 const walkFiles = (dir, exts) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
   const p = path.join(dir, e.name);
   return e.isDirectory() ? walkFiles(p, exts) : exts.some(x => p.endsWith(x)) ? [p] : [];
@@ -326,7 +327,7 @@ function checkShellCss(file, id, errors) {
   catch (e) { errors.push(`${label} parse error (${e.message})`); return; }
   const shellRoot = new RegExp(`^(?:\\.dark\\s+)?\\[data-shell="${id}"\\]$`);
   // The page root must be an ancestor, not a sibling of the selected element.
-  const shellPage = new RegExp(`^\\[data-shell="${id}"\\]\\s+\\.${id}-page(?:$|\\s+(?!\\s*[+~])|\\s*>)`);
+  const shellPage = new RegExp(`^(?:\\.dark\\s+)?\\[data-shell="${id}"\\]\\s+\\.${id}-page(?![\\w-])(?:\\.[\\w-]+)*(?=$|\\s|>)(?!\\s*[+~])`);
   root.walk(n => {
     if (n.type === 'atrule') {
       const name = n.name.toLowerCase();
@@ -350,7 +351,8 @@ function checkShellCss(file, id, errors) {
       }
     } else if (n.type === 'decl') {
       const p = n.parent;
-      if (n.prop.startsWith('--') && !(p.type === 'rule' && splitSelectors(p.selector).every(s => shellRoot.test(s) || shellPage.test(s)))) {
+      const keyframes = p.type === 'rule' && p.parent?.type === 'atrule' && p.parent.name.toLowerCase() === 'keyframes' && p.parent.params.startsWith(`${id}-`);
+      if (n.prop.startsWith('--') && !keyframes && !(p.type === 'rule' && splitSelectors(p.selector).every(s => shellRoot.test(s) || shellPage.test(s)))) {
         errors.push(`${label} custom property ${n.prop} must be set on the shell root or within [data-shell="${id}"] .${id}-page`);
       }
       if (/@import/i.test(n.value)) errors.push(`${label} ${n.prop} uses @import, which is not allowed`);
@@ -366,8 +368,17 @@ function checkShellCss(file, id, errors) {
 function checkShellImports(file, dir, errors) {
   const label = path.relative(dir, file).split(path.sep).join('/');
   const src = fs.readFileSync(file, 'utf8');
-  for (const m of src.matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"]([^'"\n]+)['"]/g)) {
-    const spec = m[1].replace(/\?.*$/, '');
+  const source = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const specs = [];
+  function visit(node) {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) specs.push(node.moduleSpecifier.text);
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) && node.moduleReference.expression && ts.isStringLiteral(node.moduleReference.expression)) specs.push(node.moduleReference.expression.text);
+    if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require')) && node.arguments.length && ts.isStringLiteral(node.arguments[0])) specs.push(node.arguments[0].text);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  for (const entry of specs) {
+    const spec = entry.replace(/\?.*$/, '');
     const ok = spec.startsWith('.')
       ? [dir, ...ALLOWED_DIRS].some(d => inside(path.resolve(path.dirname(file), spec), d))
       : ALLOWED_BARE.has(spec);
