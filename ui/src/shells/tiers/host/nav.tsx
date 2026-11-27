@@ -20,9 +20,9 @@ export function TiersNav({ children }: { children: ReactNode }) {
     if (!(target instanceof Element)) return;
     const button = target.closest<HTMLElement>('[data-goto], .top [data-nav]');
     const name = button?.dataset.goto ?? button?.dataset.nav;
-    if (name === 'Library' || name === 'Studios') {
+    if (name === 'Library' || name === 'Studios' || name === 'Settings') {
       event.stopPropagation();
-      openInStudio(name === 'Library' ? 'library' : 'stem', '');
+      openInStudio(name === 'Library' ? 'library' : name === 'Settings' ? 'settings' : 'stem', '');
     }
   };
   return (
