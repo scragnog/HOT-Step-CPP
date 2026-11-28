@@ -77,7 +77,7 @@ export function jobCover(job: GenerationJob): { cover: Yue2CoverSubmission; abc:
   const abc = typeof opts.yue2Abc === 'string' ? opts.yue2Abc : '';
   return { cover, abc };
 }
-import { applyYue2StyleTemplate, splitYue2Tail, type Yue2StyleTemplate } from './style.js';
+import { applyYue2StyleTemplate, splitYue2Tail, stripYue2Bpm, type Yue2StyleTemplate } from './style.js';
 import { instrumentalScore, instrumentalStyle, type InstrumentalMode } from './instrumentalScore.js';
 import type { GenerationJob, StageTiming } from '../../generation/jobTypes.js';
 import type { PollWatchdogOptions } from '../../generation/pollUntilDone.js';
@@ -267,12 +267,16 @@ function yue2StyleForAdapter(
   // composed string is byte-identical to what it was before any of this.
   const supplied = !!(userBpm || userKey);
   const split = supplied ? splitYue2Tail(caption) : { caption, bpm: '', key: '' };
+  // #391: a BPM anywhere else in the caption (text typed after it) would
+  // still reach the model next to the field's. The field wins.
+  const inner = userBpm ? stripYue2Bpm(split.caption) : { caption: split.caption, bpms: [] };
+  const captionBpms = [split.bpm, ...inner.bpms].filter((b) => b && b !== userBpm);
   const bpm = userBpm || split.bpm;
   const key = userKey || split.key;
-  const style = applyYue2StyleTemplate({ trigger, caption: split.caption, template, bpm, key });
+  const style = applyYue2StyleTemplate({ trigger, caption: inner.caption, template, bpm, key });
   if (supplied) {
     const replaced = [
-      userBpm && split.bpm && split.bpm !== userBpm ? `BPM ${split.bpm} -> ${userBpm}` : '',
+      userBpm && captionBpms.length ? `BPM ${[...new Set(captionBpms)].join('/')} -> ${userBpm}` : '',
       userKey && split.key && split.key !== userKey ? `key ${split.key} -> ${userKey}` : '',
     ].filter(Boolean).join(', ');
     notes.push('Style tail: '

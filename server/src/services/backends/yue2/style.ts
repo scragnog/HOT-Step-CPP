@@ -127,6 +127,24 @@ export function splitYue2Tail(caption: string): { caption: string; bpm: string; 
   return { caption: squash(rest), bpm, key };
 }
 
+/** Any "128 BPM" / "128bpm" token, with the separator in front of it. */
+const ANY_BPM_RE = /[\s,]*\b(\d+(?:\.\d+)?)\s*BPM\b/gi;
+
+/**
+ * Remove every BPM token from a caption, not just a trailing one (#391).
+ *
+ * splitYue2Tail only sees a tempo at the very end, so "…, 128 BPM, deep 808
+ * bass" (a tag chip appended after a typed tempo) kept its 128 and the BPM
+ * field's value was appended too: two tempos, and a different plan per
+ * render. The caller runs this only when the BPM field is set, so the field
+ * wins and the caption's own figures are returned for the log.
+ */
+export function stripYue2Bpm(caption: string): { caption: string; bpms: string[] } {
+  const bpms: string[] = [];
+  const rest = caption.replace(ANY_BPM_RE, (_m, n: string) => { bpms.push(n); return ''; });
+  return { caption: squash(rest).replace(/^[, ]+/, ''), bpms };
+}
+
 /**
  * Compose, but tolerate a caption that is already composed.
  *
