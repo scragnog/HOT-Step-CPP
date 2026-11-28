@@ -49,6 +49,7 @@ import { downloadLyricsLrc } from '@/utils/audio/downloadTrack';
 import { useRetranscribe } from '@/stores/retranscribeStore';
 import { BottomSheet, useIsMobile } from '@/components/shared/overlays/BottomSheet';
 import { YUE2_BACKEND_ID } from '@/utils/lyrics/yue2CaptionSource';
+import { useBackendStore } from '@/stores/backendStore';
 import { MeasureMetadataDialog } from '@/components/library/MeasureMetadataDialog';
 import { errorMessage } from '@/utils/format/errorMessage';
 import { emit } from '@/utils/appEvents';
@@ -405,7 +406,8 @@ export const SongActionsMenu: React.FC<SongActionsMenuProps> = ({
   const act = (fn: () => void) => { fn(); close(); };
 
   const gp = song.generationParams as any;
-  const hasStoredScore = (song.backend ?? gp?.backend) === YUE2_BACKEND_ID && !!(gp?.yue2Abc ?? gp?.yue2Request?.abc);
+  const yue2Active = useBackendStore(s => s.activeBackendId === YUE2_BACKEND_ID);
+  const hasStoredScore = yue2Active && (song.backend ?? gp?.backend) === YUE2_BACKEND_ID && !!(gp?.yue2Abc ?? gp?.yue2Request?.abc);
 
   const hasMastered = !!(song.masteredAudioUrl || (song as any).mastered_audio_url);
   // Only YuE2 renders have a lead sheet; probe for it once the menu opens.
