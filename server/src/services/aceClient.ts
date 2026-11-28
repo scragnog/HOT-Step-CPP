@@ -8,7 +8,7 @@
 // requests. All fetch calls need generous timeouts to survive these stalls.
 
 import { config } from '../config.js';
-import { engineCrashSeq } from './aceEngineProcess.js';
+import { engineCrashSeq, isEngineSuspended } from './aceEngineProcess.js';
 
 /** Engine base URL, read per call: the worker the caller is bound to
  *  (engineWorkers.runWithWorker), the primary everywhere else. */
@@ -359,6 +359,8 @@ async function aceFetch(url: string, init?: RequestInit): Promise<Response> {
       const code = String(err?.cause?.code ?? err?.code ?? '');
       const refused = code === 'ECONNREFUSED' || code === 'UND_ERR_CONNECT_TIMEOUT';
       const reset = code === 'ECONNRESET' || code === 'UND_ERR_SOCKET';
+      // Engine stopped on purpose (training pause): nothing will answer, so no retry and no warn.
+      if (refused && isEngineSuspended()) throw err;
       if (!(refused || (reset && method === 'GET')) || attempt >= 3) throw err;
       console.warn(`[aceClient] ${method} ${url}: ${code} (attempt ${attempt}/3, retrying)`);
       await new Promise(r => setTimeout(r, 500 * attempt));

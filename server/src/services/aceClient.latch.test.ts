@@ -46,3 +46,26 @@ test('the latch is per engine: restoring one worker leaves another latched', asy
     globalThis.fetch = real;
   }
 });
+
+test('a refused probe while the engine is suspended fails at once, without retry or warning', async () => {
+  const { stopAceServer, restartAceServer } = await import('./aceEngineProcess.js');
+  const real = globalThis.fetch;
+  const realWarn = console.warn;
+  let calls = 0;
+  const warns: string[] = [];
+  globalThis.fetch = (async () => {
+    calls++;
+    throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+  }) as typeof fetch;
+  console.warn = (m: string) => { warns.push(String(m)); };
+  try {
+    await stopAceServer('Paused for test', 50);
+    await assert.rejects(aceClient.health(1000));
+    assert.equal(calls, 1, 'no retry while suspended');
+    assert.deepEqual(warns, []);
+  } finally {
+    console.warn = realWarn;
+    globalThis.fetch = real;
+    void restartAceServer().catch(() => {});
+  }
+});

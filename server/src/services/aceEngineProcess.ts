@@ -716,6 +716,7 @@ const trainingHolds: Array<() => void> = [];
 export async function suspendEngines(reason: string): Promise<boolean> {
   if (gpuLaneBusy() || gpuLaneDepth() > 0) pushLog(`[Engine] ${reason}: waiting for running GPU work to finish`);
   trainingHolds.push(await holdGpuLane(reason));
+  pushLog(`[Engine] ${reason}: engines stopped; probes stay quiet until resume`);
   return stopAllEngines(reason);
 }
 
@@ -725,6 +726,7 @@ export async function resumeEngines(): Promise<boolean> {
     const [primaryUp] = await Promise.all(engineWorkers().map(w => engineProcess(w).restart()));
     return primaryUp;
   } finally {
+    pushLog('[Engine] pause over: engines restarted');
     trainingHolds.shift()?.();
   }
 }
