@@ -6,6 +6,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { toast } from 'react-toastify';
 import { Zap, ListPlus, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { usePersistedState } from '@/hooks/usePersistedState';
@@ -23,7 +24,7 @@ import { CoverArtSubjectSection } from '@/components/shared/songs/CoverArtSubjec
 import { AiGenerateModal, type AiGenerateResult } from './AiGenerateModal';
 import { Mm3ComposeButton } from './Mm3ComposeButton';
 import { TrainingDraftBar } from './TrainingDraftBar';
-import { applyCreateDraft, createContentParams, createYue2Replay, liveBackendRefusal } from './createContent';
+import { applyCreateDraft, createContentParams, createYue2AdapterSelection, createYue2Replay, liveBackendRefusal, missingYue2AdapterFolder } from './createContent';
 import { useStudioDraftMirror } from '@/services/studioDraftMirror';
 import { StudioDraftPicker } from '@/components/shared/overlays/StudioDraftPicker';
 import { useBackendStore } from '@/stores/backendStore';
@@ -455,6 +456,33 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       setBackendParamFor(YUE2_BACKEND_ID, 'yue2NoiseSeed', gpData.yue2NoiseSeed ?? gpData.yue2Request?.noise_seed ?? gpData.seed);
       setBackendParamFor(YUE2_BACKEND_ID, 'yue2BatchSize', 1);
       setBackendParamFor(YUE2_BACKEND_ID, 'yue2Variations', 1);
+      // The adapter picks and Planner/Composer/NAR strengths live in the global
+      // bar, not in the replay: put the saved ones back so the reuse renders
+      // with the adapter it was made with.
+      const adapterSelection = createYue2AdapterSelection(gpData);
+      if (adapterSelection) {
+        void useBackendStore.getState().selectModels(adapterSelection, YUE2_BACKEND_ID).then(ok => {
+          // The picker lists adapters from the training index and the one scan
+          // folder. A saved adapter from another folder renders fine but is
+          // missing from the list; offer the folder, never switch it silently.
+          if (!ok) return;
+          const known = useBackendStore.getState().models[YUE2_BACKEND_ID]?.lmAdapters ?? [];
+          const folder = missingYue2AdapterFolder(adapterSelection, known);
+          if (!folder) return;
+          toast.info(
+            <div className="flex flex-col gap-1">
+              <span className="break-all">{t('createPanel.yue2AdapterOutsideFolder', 'The adapter of this song is outside the scanned adapter folder, so the picker does not list it: {{folder}}', { folder })}</span>
+              <button
+                className="self-start text-sm font-medium text-pink-500 hover:text-pink-400 underline"
+                onClick={() => { void useBackendStore.getState().selectModels({ lmAdapterFolder: folder }, YUE2_BACKEND_ID); }}
+              >
+                {t('createPanel.yue2AdapterUseFolder', 'Scan this folder')}
+              </button>
+            </div>,
+            { autoClose: false },
+          );
+        });
+      }
       gp.setBatchSize(1);
     } else if (gpData.batchSize) gp.setBatchSize(gpData.batchSize);
     if (gpData.useCotCaption !== undefined) gp.setUseCotCaption(gpData.useCotCaption);

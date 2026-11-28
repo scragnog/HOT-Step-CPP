@@ -24,6 +24,51 @@ export function createYue2Replay(saved: Record<string, unknown>): {
   };
 }
 
+/** The adapter picks and strengths a saved YuE2 song was rendered with, as the
+ *  selection `selectModels` takes (the keys the adapter dropdown commits).
+ *  Reuse restored every other control but dropped `yue2Adapters`, so a reused
+ *  song rendered with whatever adapter and Planner/Composer strength happened
+ *  to be loaded. Only halves the song actually used are returned; an omitted
+ *  slot is left alone server-side. null = nothing to restore. */
+export function createYue2AdapterSelection(saved: Record<string, unknown>): Record<string, string> | null {
+  const halves = saved.yue2Adapters as Record<string, { path?: unknown; scales?: Record<string, unknown> } | undefined> | undefined;
+  if (!halves || typeof halves !== 'object') return null;
+  const dials: Array<[string, string]> = [['global', 'Scale'], ['attn', 'ScaleAttn'], ['mlp', 'ScaleMlp'],
+    ['early', 'ScaleEarly'], ['mid', 'ScaleMid'], ['late', 'ScaleLate'], ['plan', 'ScalePlan'], ['rebase', 'Rebase']];
+  const out: Record<string, string> = {};
+  for (const [slot, Slot] of [['ar', 'Ar'], ['nar', 'Nar']] as const) {
+    const half = halves[slot];
+    if (!half || typeof half.path !== 'string' || !half.path) continue;
+    out[`lmAdapter${Slot}`] = half.path;
+    for (const [key, suffix] of dials) {
+      const v = half.scales?.[key];
+      // '' = follow the master (Planner strength unset).
+      if (typeof v === 'number' && Number.isFinite(v)) out[`lmAdapter${Slot}${suffix}`] = String(v);
+      else if (key === 'plan') out[`lmAdapter${Slot}${suffix}`] = '';
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** The folder to scan so a restored adapter shows up in the picker: the common
+ *  parent of every picked adapter file that is missing from `known` (the
+ *  catalogue's adapter list). null when all picks are already listed. */
+export function missingYue2AdapterFolder(selection: Record<string, string>, known: readonly string[]): string | null {
+  const missing = [selection.lmAdapterAr, selection.lmAdapterNar]
+    .filter((p): p is string => typeof p === 'string' && p.length > 0 && !known.includes(p));
+  if (!missing.length) return null;
+  const sep = missing[0].includes('/') ? '/' : '\\';
+  const dirs = missing.map(p => p.split(sep).slice(0, -1));
+  let common = dirs[0];
+  for (const d of dirs.slice(1)) {
+    let i = 0;
+    while (i < common.length && i < d.length && common[i] === d[i]) i++;
+    common = common.slice(0, i);
+  }
+  const folder = common.join(sep);
+  return folder.length > 0 ? folder : null;
+}
+
 /** LoRA trigger word prepended (unless already typed), beat intro/outro request appended. */
 export function composeCaption(base: string, loraTrigger: string, beatIntro: boolean, introBars: number): string {
   const trigger = loraTrigger.trim();

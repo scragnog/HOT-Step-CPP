@@ -11,7 +11,7 @@ import { createTrainingCreateDraft, mirroredGenerationDraft } from '../../../../
 import { resolveGenerationIntent } from '../../../../server/src/services/generation/intent.js';
 import type { BackendExtensionParam } from '../../../../server/src/services/backends/types.js';
 import type { AuditionPreview, AuditionSideResult } from '../../../../server/src/services/training/types.js';
-import { applyCreateDraft, createContentFromDraft, createContentParams, createDraftBackendRefusal, createYue2Replay, liveBackendRefusal } from './createContent';
+import { applyCreateDraft, createContentFromDraft, createContentParams, createDraftBackendRefusal, createYue2AdapterSelection, missingYue2AdapterFolder, createYue2Replay, liveBackendRefusal } from './createContent';
 import { applyTrainingCreateDraft, type TrainingCreateDraftData } from './trainingCreateDraft';
 import { createDraftMirror } from '@/services/studioDraftMirror';
 
@@ -197,4 +197,28 @@ test('Create Edit restores a continuation without passing it to shared controls 
 test('Create Edit does not carry a Build session marker into one-shot Generate', () => {
   const replay = createYue2Replay({ yue2Build: { session: 'abc' }, yue2Cot: 'full' });
   assert.deepEqual(replay.shared, { yue2Cot: 'full' });
+});
+
+test('Create Edit restores the saved YuE2 adapter picks and strengths', () => {
+  const sel = createYue2AdapterSelection({ yue2Adapters: {
+    ar: { path: '/a/ar.safetensors', scales: { global: 1, attn: 1, mlp: 1, early: 1, mid: 1, late: 1, plan: 0.6, rebase: 0.75 } },
+    nar: { path: '/a/nar.safetensors', scales: { global: 1.4, rebase: 0.75 } },
+  } });
+  assert.equal(sel?.lmAdapterAr, '/a/ar.safetensors');
+  assert.equal(sel?.lmAdapterArScalePlan, '0.6');
+  assert.equal(sel?.lmAdapterArScale, '1');
+  assert.equal(sel?.lmAdapterNar, '/a/nar.safetensors');
+  assert.equal(sel?.lmAdapterNarScale, '1.4');
+  assert.equal(sel?.lmAdapterNarScalePlan, '');
+  assert.equal(createYue2AdapterSelection({ yue2Adapters: {} }), null);
+  assert.equal(createYue2AdapterSelection({}), null);
+});
+
+test('Create Edit offers the folder of a restored adapter the picker does not list', () => {
+  const sel = { lmAdapterAr: '/m/runs/r2/ar.safetensors', lmAdapterNar: '/m/runs/r2/nar.safetensors' };
+  assert.equal(missingYue2AdapterFolder(sel, ['/m/runs/r2/ar.safetensors', '/m/runs/r2/nar.safetensors']), null);
+  assert.equal(missingYue2AdapterFolder(sel, []), '/m/runs/r2');
+  assert.equal(missingYue2AdapterFolder({ lmAdapterAr: '/m/a/ar.safetensors', lmAdapterNar: '/m/b/nar.safetensors' }, []), '/m');
+  assert.equal(missingYue2AdapterFolder({ lmAdapterAr: '', lmAdapterNar: '/m/b/nar.safetensors' }, ['/m/b/nar.safetensors']), null);
+  assert.equal(missingYue2AdapterFolder({ lmAdapterAr: 'C:\\m\\a\\ar.safetensors' }, []), 'C:\\m\\a');
 });
