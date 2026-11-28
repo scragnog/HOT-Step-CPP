@@ -5497,6 +5497,8 @@ static int cmd_train_lm(int argc, char ** argv) {
                 "[train-lm] resuming %s (%s, saved_loss %.4f @ epoch %d) — identity adopted from its log\n",
                 a.init_adapter.c_str(), resume_src.adapter_type.c_str(), resume_src.saved_loss,
                 resume_src.saved_epoch);
+        fprintf(stderr, "[train-lm] --epochs %d is ADDITIONAL: this run's epoch 1 is cumulative epoch %d, cap = cumulative %d\n",
+                a.epochs, resume_src.saved_epoch + 1, resume_src.saved_epoch + a.epochs);
     }
 
     // ── parameterization exclusivity (the train-dit block, dit-train-run.h) ─
@@ -6027,6 +6029,8 @@ static int cmd_train_dit(int argc, char ** argv) {
         fprintf(stderr, "[train-dit] resuming %s (%s, saved ma5 %.4f @ epoch %d) — identity adopted from its log\n",
                 a.init_adapter.c_str(), resume_src.adapter_type.c_str(), resume_src.saved_ma5,
                 resume_src.saved_epoch);
+        fprintf(stderr, "[train-dit] --epochs %d is ADDITIONAL: this run's epoch 1 is cumulative epoch %d, cap = cumulative %d\n",
+                a.epochs, resume_src.saved_epoch + 1, resume_src.saved_epoch + a.epochs);
     }
 
     // ── numeric sanity (the server clamps these too; be defensive) ───────

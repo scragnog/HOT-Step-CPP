@@ -1966,6 +1966,7 @@
     "trainingStudio.train.targetLossHelp": "Training stops as soon as an epoch's average loss reaches this. Max epochs is only a backstop.",
     "trainingStudio.train.maxEpochs": "Max epochs",
     "trainingStudio.train.maxEpochsHelp": "Hard cap. Reached only if the target loss never is.",
+    "trainingStudio.train.maxEpochsResumeHelp": "Resuming: this is ADDITIONAL epochs on top of the earlier run, not a total. The log counts from 1 again; the run reports the earlier epoch count at start. Hard cap, reached only if the target loss never is.",
     "trainingStudio.train.dit.scheduleSummary": "{{steps}} optimizer steps total (effective batch {{effectiveBatch}}, warmup ~{{warmup}} steps)",
     "trainingStudio.train.start": "Start training",
     "trainingStudio.train.advanced": "Advanced",

@@ -376,7 +376,7 @@ export const TrainLmForm: React.FC<Props> = ({
             onChange={(e) => onChange({ epochs: num(e.target.value, 150) })}
             className={FIELD}
           />
-          <span className="text-[11px] text-zinc-500">{t('trainingStudio.train.maxEpochsHelp')}</span>
+          <span className="text-[11px] text-zinc-500">{t(value.resumeFromLatest ? 'trainingStudio.train.maxEpochsResumeHelp' : 'trainingStudio.train.maxEpochsHelp')}</span>
         </label>
       </div>
 
