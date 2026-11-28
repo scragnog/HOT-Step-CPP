@@ -1969,6 +1969,7 @@
     "trainingStudio.train.maxEpochsResumeHelp": "Resuming: this is ADDITIONAL epochs on top of the earlier run, not a total. The log counts from 1 again; the run reports the earlier epoch count at start. Hard cap, reached only if the target loss never is.",
     "trainingStudio.train.dit.scheduleSummary": "{{steps}} optimizer steps total (effective batch {{effectiveBatch}}, warmup ~{{warmup}} steps)",
     "trainingStudio.train.start": "Start training",
+    "trainingStudio.train.cumulativeEpoch": "Epoch {{done}} of {{total}} overall ({{prior}} from the earlier run)",
     "trainingStudio.train.advanced": "Advanced",
     "trainingStudio.train.lmModel": "LM base model",
     "trainingStudio.train.rank": "LoRA rank",

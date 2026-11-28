@@ -18,6 +18,15 @@ import type {
   PreprocessOptions, TrainDitStage, TrainLmStage,
 } from './types.js';
 
+/** Epoch count of the run a resumed ace-train continues from, parsed from its
+ *  `[train-dit|train-lm] resuming <adapter> (... @ epoch S)` stderr line.
+ *  0 when the line is not a resume line. The run's own epochs count from 1
+ *  again, so cumulative progress is S + epoch. */
+export function parseResumeEpoch(line: string): number {
+  const m = /\] resuming .* @ epoch (\d+)/.exec(line);
+  return m ? Number(m[1]) : 0;
+}
+
 /** Model-file extensions stripped when deriving a variant key. */
 const MODEL_EXTENSIONS = ['.gguf', '.safetensors', '.bin', '.pt', '.pth', '.onnx'];
 

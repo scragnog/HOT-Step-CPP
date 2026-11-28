@@ -21,7 +21,7 @@ import { spawn } from 'child_process';
 import { config } from '../../config.js';
 import { pushLog } from '../../routes/logs.js';
 import { resumeEngines, suspendEngines } from '../aceEngineProcess.js';
-import { aceTrainExe, buildTrainDitArgs, type ResolvedTrainDitOptions } from './aceTrain.js';
+import { aceTrainExe, parseResumeEpoch, buildTrainDitArgs, type ResolvedTrainDitOptions } from './aceTrain.js';
 import { getDataset } from './datasetsRepo.js';
 import { refreshPresetsForNewRun } from './lyricStudioExport.js';
 import {
@@ -76,6 +76,8 @@ interface RelayState {
   fatalMessage: string;
   /** A `done` line arrived, i.e. the run reached its own clean end. */
   doneSeen: boolean;
+  /** Epochs of the run being resumed (0 = fresh run). */
+  priorEpochs: number;
 }
 
 function mb(bytes: number): string {
@@ -194,6 +196,7 @@ function relay(job: TrainingJob, ev: Record<string, unknown>, state: RelayState)
         ts: Date.now(),
         epoch: optNum(ev, 'epoch'),
         epochs: optNum(ev, 'epochs'),
+        priorEpochs: state.priorEpochs || undefined,
         loss: optNum(ev, 'loss'),
         ma5: optNum(ev, 'ma5'),
         lr: optNum(ev, 'lr'),
@@ -203,7 +206,7 @@ function relay(job: TrainingJob, ev: Record<string, unknown>, state: RelayState)
         best: ev.best === true ? true : undefined,
       });
       log(job, 'info',
-        `Epoch ${int(ev.epoch)}/${int(ev.epochs)} loss ${flt(ev.loss).toFixed(6)}`
+        `Epoch ${int(ev.epoch)}/${int(ev.epochs)}${state.priorEpochs ? ` (cumulative ${state.priorEpochs + int(ev.epoch)}/${state.priorEpochs + int(ev.epochs)})` : ''} loss ${flt(ev.loss).toFixed(6)}`
         + ` (MA5 ${flt(ev.ma5).toFixed(6)}) lr ${flt(ev.lr).toExponential(3)}`);
       break;
     }
@@ -361,17 +364,18 @@ export async function runTrainDitJob(job: TrainingJob): Promise<void> {
       job.child = child;
 
       const stderrTail: string[] = [];
+      const state: RelayState = { fatalMessage: '', doneSeen: false, priorEpochs: 0 };
       child.stderr?.on('data', (buf: Buffer) => {
         for (const raw of buf.toString('utf-8').split(/[\r\n]+/)) {
           const line = raw.trim();
           if (!line) continue;
           trainerLine(job, line);
+          state.priorEpochs = parseResumeEpoch(line) || state.priorEpochs;
           stderrTail.push(line);
           if (stderrTail.length > 30) stderrTail.shift();
         }
       });
 
-      const state: RelayState = { fatalMessage: '', doneSeen: false };
       const rl = readline.createInterface({ input: child.stdout! });
       rl.on('line', (line) => {
         trainerLine(job, line);

@@ -29,6 +29,8 @@ export const TrainingRunStats: React.FC = () => {
   const job = useActiveTrainingJob();
   const eta = useTrainingStore(s => selectTrainingEta(s, job?.kind));
   const epochs = useTrainingStore(s => selectTrainingEpochs(s, job?.kind));
+  const prior = useTrainingStore(s => s.trainPriorEpochs);
+  const maxEpochs = useTrainingStore(s => s.trainMaxEpochs);
 
   const active = job?.status === 'queued' || job?.status === 'running';
   const now = useNow(!!active);
@@ -79,6 +81,13 @@ export const TrainingRunStats: React.FC = () => {
         <span className="flex items-center gap-1 tabular-nums">
           <Timer size={12} className="flex-shrink-0" />
           {t('trainingStudio.train.elapsed', { time: formatDurationMs(elapsedMs) })}
+        </span>
+      )}
+      {prior > 0 && epochs.length > 0 && (
+        <span className="flex items-center gap-1 tabular-nums">
+          {t('trainingStudio.train.cumulativeEpoch', {
+            done: prior + epochs[epochs.length - 1].epoch, total: prior + maxEpochs, prior,
+          })}
         </span>
       )}
       {perEpochMs > 0 && (

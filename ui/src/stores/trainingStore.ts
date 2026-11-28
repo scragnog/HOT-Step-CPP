@@ -155,6 +155,8 @@ export function blankTrainSeries(): {
   trainMilestones: TrainMilestonePoint[];
   trainTargetLoss: number;
   trainMaxEpochs: number;
+  /** Epochs of the run a resumed job continues from (0 = fresh). */
+  trainPriorEpochs: number;
   trainStepsPerEpoch: number;
   trainPreviews: TrainingPreviewRow[];
 } {
@@ -165,6 +167,7 @@ export function blankTrainSeries(): {
     trainMilestones: [],
     trainTargetLoss: 0,
     trainMaxEpochs: 0,
+    trainPriorEpochs: 0,
     trainStepsPerEpoch: 0,
     trainPreviews: [],
   };
@@ -312,6 +315,7 @@ interface TrainingState {
   /** Epoch cap of the running job: from the start options, then confirmed by the
    *  `epochs` field the engine stamps on every epoch/step metric. */
   trainMaxEpochs: number;
+  trainPriorEpochs: number;
   /** From the one `data` metric — turns a global step number into an epoch
    *  position so the step and epoch layers share one x-axis. */
   trainStepsPerEpoch: number;
@@ -516,6 +520,7 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
   trainMilestones: [],
   trainTargetLoss: 0,
   trainMaxEpochs: 0,
+  trainPriorEpochs: 0,
   trainStepsPerEpoch: 0,
   trainPreviews: [],
 
@@ -1348,6 +1353,9 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
             && typeof ev.epochs === 'number' && ev.epochs > 0
             && ev.epochs !== get().trainMaxEpochs) {
             set({ trainMaxEpochs: ev.epochs });
+          }
+          if (ev.metric === 'epoch' && typeof ev.priorEpochs === 'number' && ev.priorEpochs !== get().trainPriorEpochs) {
+            set({ trainPriorEpochs: ev.priorEpochs });
           }
           // Elapsed time is measured from the first metric frame the job emits
           // (the vram/data frames arrive before step 1), on the SERVER clock, so

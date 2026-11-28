@@ -2142,6 +2142,8 @@ export interface TrainingMetricEvent {
   etaMs?: number;
   ms?: number;
   best?: boolean;
+  /** Resumed runs: epochs of the earlier run. This run's `epoch` counts from 1 again. */
+  priorEpochs?: number;
   // vram
   freeMb?: number;
   totalMb?: number;
