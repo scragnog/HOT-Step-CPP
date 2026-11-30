@@ -367,7 +367,7 @@ static bool lm_write_train_log(const std::string & dir, const LmExportMeta & m) 
     yyjson_mut_obj_add_int(doc, root, "total_ms", (int64_t) m.total_ms);
 
     size_t len  = 0;
-    char * text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY | YYJSON_WRITE_ALLOW_INVALID_UNICODE, &len);
+    char * text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY | YYJSON_WRITE_ALLOW_INVALID_UNICODE | YYJSON_WRITE_INF_AND_NAN_AS_NULL, &len);
     yyjson_mut_doc_free(doc);
     if (!text) {
         return false;

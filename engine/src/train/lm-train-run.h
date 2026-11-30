@@ -2199,6 +2199,17 @@ static int lm_train_stage(const LmTrainArgs & a, LmExportMeta * meta, LmTrainOut
                 rc = 1;
                 break;
             }
+            // A non-finite loss poisons the optimizer state and the epoch mean
+            // (NaN then wins the "best" test and gets exported), so stop here,
+            // before any of that, and leave the last good adapter on disk.
+            if (!std::isfinite(ce)) {
+                char why[192];
+                snprintf(why, sizeof(why), "%s loss is not finite (%g) at epoch %d, micro-step %d; stopping without saving",
+                         is_reg ? "reg" : "training", ce, epoch + 1, t);
+                lm_fatal("numerics", why);
+                rc = 1;
+                break;
+            }
             if (is_reg) {
                 reg_ms_sum += ggml_time_ms() - t_reg0;
                 // Kept out of the style loss on purpose: it is a different

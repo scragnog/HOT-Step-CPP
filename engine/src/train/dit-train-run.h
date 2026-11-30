@@ -2187,6 +2187,16 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
                         rc = 1;
                         break;
                     }
+                    // Same guard as train-lm: a NaN here would win the "best"
+                    // test and be exported, so stop before the optimizer step.
+                    if (!std::isfinite(lv) || !std::isfinite(raw)) {
+                        char why[160];
+                        snprintf(why, sizeof(why), "training loss is not finite (%g) at epoch %d; stopping without saving",
+                                 lv, epoch + 1);
+                        lm_fatal("numerics", why);
+                        rc = 1;
+                        break;
+                    }
                     // `lv` already carries the per-element weights at B > 1 and is
                     // the raw mean at B == 1, so the host multiply only applies to
                     // the single-element case.
