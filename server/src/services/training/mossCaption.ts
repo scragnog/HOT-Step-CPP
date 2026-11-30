@@ -432,7 +432,7 @@ async function runMossCaptionInner(
       const child = execFile(exe, args,
         { timeout: 30 * 60_000, maxBuffer: 32 * 1024 * 1024, signal: opts.signal },
         (error, _stdout, errText) => {
-          if (error) { reject(new Error(`ace-caption failed: ${String(errText || error).slice(0, 400)}`)); return; }
+          if (error) { reject(new Error(`ace-caption failed: ${String(errText || error).trimEnd().slice(-400)}`)); return; }
           resolve(errText || '');
         });
       if (child.stderr) watchMossProgress(child.stderr, opts, audioPath);

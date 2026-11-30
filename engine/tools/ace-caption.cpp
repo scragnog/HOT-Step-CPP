@@ -151,9 +151,13 @@ static bool transcode_to_wav16k(const std::string & ffmpeg, const std::string & 
     }
 #endif
     out_path = std::string(tmpl) + ".wav";
-    const std::string cmd = "\"\"" + ffmpeg + "\" -y -loglevel error -i \"" + src +
-                            "\" -ac 1 -ar 16000 -c:a pcm_s16le \"" + out_path + "\"\"";
+    const std::string cmd = "\"" + ffmpeg + "\" -y -loglevel error -i \"" + src +
+                            "\" -ac 1 -ar 16000 -c:a pcm_s16le \"" + out_path + "\"";
+#ifdef _WIN32
+    const int rc = hs_system("\"" + cmd + "\"");
+#else
     const int rc = hs_system(cmd);
+#endif
     if (rc != 0) {
         fprintf(stderr, "ace-caption: ffmpeg failed (%d) on %s\n", rc, src.c_str());
         return false;
