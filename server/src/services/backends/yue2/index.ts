@@ -1149,6 +1149,25 @@ async function capabilities(): Promise<BackendCapabilities> {
         ],
         visible_when: { key: 'yue2Cot', not_equals: 'off' },
       },
+      {
+        // #401: an adapter's instrumental tracks trained with the lead on
+        // Vocal (sheetsage puts it there), so moving it is off-distribution.
+        key: 'yue2InstrumentalMelody',
+        type: 'select',
+        section: 'Lead sheet',
+        label: 'Instrumental melody',
+        hint: 'A render with no lyrics normally moves the planned Vocal melody onto the instrument '
+            + 'line, so the base model does not hum it. An LM adapter learned its instrumental tracks '
+            + 'with the melody on Vocal, so Auto moves it only when no LM adapter is loaded. Move and '
+            + 'Keep force either way.',
+        default: 'auto',
+        options: [
+          { value: 'auto', label: 'Auto (keep with an LM adapter)' },
+          { value: 'move', label: 'Move to instruments' },
+          { value: 'keep', label: 'Keep on Vocal' },
+        ],
+        visible_when: { key: 'yue2Cot', not_equals: 'off' },
+      },
     ],
   };
 }

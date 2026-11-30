@@ -308,6 +308,17 @@ function yue2StyleForAdapter(
 const yue2InstrumentalMode = (params: Record<string, unknown>): InstrumentalMode =>
   params.yue2InstrumentalMode === 'resting' ? 'resting' : 'overlap';
 
+/** Whether a lyric-less render moves the plan's Vocal melody onto Ins.
+ *  'auto' (the default) moves only without an LM adapter: an adapter learned
+ *  its instrumental tracks with the lead on Vocal (sheetsage writes it there),
+ *  so the moved score is one it never saw (#401), the same reason its style is
+ *  left as composed. Cover Studio's instrumentalise choice always moves. */
+export function yue2MovesMelody(params: Record<string, unknown>, adapted: boolean): boolean {
+  if (params.yue2InstrumentalMelody === 'move' || params.yue2InstrumentalMode !== undefined) return true;
+  if (params.yue2InstrumentalMelody === 'keep') return false;
+  return !adapted;
+}
+
 /** An instrumental render's score: the Vocal melody moved onto Ins
  *  (instrumentalScore.ts), with what happened written to `notes`. */
 function yue2InstrumentalAbc(abc: string, notes: string[], mode: InstrumentalMode): string {
@@ -600,7 +611,9 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
   const abcRaw = typeof params.yue2Abc === 'string' ? params.yue2Abc : '';
   const abcUsed = abcRaw.trim() && cot !== 'off' ? abcRaw : undefined;
   if (abcRaw.trim() && !abcUsed) notes.push('A previewed score was supplied but Chain of Thought is "off" — the score was ignored.');
-  const abc = abcUsed && !lyrics ? yue2InstrumentalAbc(abcUsed, notes, yue2InstrumentalMode(params)) : abcUsed;
+  const moveMelody = !!abcUsed && !lyrics && yue2MovesMelody(params, adapted);
+  const abc = moveMelody ? yue2InstrumentalAbc(abcUsed!, notes, yue2InstrumentalMode(params)) : abcUsed;
+  if (abcUsed && !lyrics && !moveMelody) notes.push('Instrumental: melody kept on Vocal, as the LM adapter trained it');
 
   // C6 lyric schedule: ties each sung lyric block to its score section's
   // timing. Off by default (2026-10-12: condition strength 1 with the old
@@ -1053,7 +1066,10 @@ export async function planYue2Jobs(members: Yue2PreparedJob[], _leadSignal?: Abo
     autoReplan.accepted = yue2PlanUsable(picked.pick.verdict, p.instrumental);
     if (p.replanFlags) autoReplan.clean = picked.clean;
     const notes: string[] = [];
-    m.req.abc = m.req.lyrics ? p.sheets[picked.index] : yue2InstrumentalAbc(p.sheets[picked.index], notes, yue2InstrumentalMode(m.job.params));
+    const adapted = yue2StackFrom(jobPick(m.job).adapters).length > 0;
+    if (m.req.lyrics) m.req.abc = p.sheets[picked.index];
+    else if (yue2MovesMelody(m.job.params, adapted)) m.req.abc = yue2InstrumentalAbc(p.sheets[picked.index], notes, yue2InstrumentalMode(m.job.params));
+    else { m.req.abc = p.sheets[picked.index]; notes.push('Instrumental: melody kept on Vocal, as the LM adapter trained it'); }
     m.abcPlanned = true;
     for (const n of notes) m.log('INFO', `[YuE2] ${n}`);
     m.req.seed = seed;
