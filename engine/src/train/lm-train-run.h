@@ -520,6 +520,9 @@ static int lm_train_stage(const LmTrainArgs & a, LmExportMeta * meta, LmTrainOut
                           : (size_t) ((int64_t) a.lokr_dim * out_k + in_n * (int64_t) a.lokr_dim);
             } else {
                 np += (size_t) in_dim * (size_t) a.rank + (size_t) a.rank * (size_t) out_dim;
+                if (a.dora) {
+                    np += (size_t) out_dim;  // the magnitude vector
+                }
             }
         }
         vm.lora_params = np * (size_t) c.n_layers;
