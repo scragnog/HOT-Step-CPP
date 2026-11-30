@@ -2180,6 +2180,16 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
                     // give.
                     const float share = (float) nb / (float) wlen;
                     const float lg    = (nb == 1) ? (els[0].w * share) : share;
+                    // A non-finite weight (a NaN --t-bias, say) scales the backward
+                    // while the raw loss stays finite, so check it before backward.
+                    if (!std::isfinite(lg)) {
+                        char why[160];
+                        snprintf(why, sizeof(why), "loss weight is not finite (%g) at epoch %d; stopping without saving",
+                                 (double) lg, epoch + 1);
+                        lm_fatal("numerics", why);
+                        rc = 1;
+                        break;
+                    }
 
                     double lv = 0.0, raw = 0.0;
                     if (!micro_batch(els, temb_h, tproj_h, tidx, true, lg, &lv, &raw)) {
@@ -2189,10 +2199,11 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
                     }
                     // Same guard as train-lm: a NaN here would win the "best"
                     // test and be exported, so stop before the optimizer step.
-                    if (!std::isfinite(lv) || !std::isfinite(raw)) {
+                    const double wl = (nb == 1) ? ((double) els[0].w * lv) : (lv * (double) nb);
+                    if (!std::isfinite(lv) || !std::isfinite(raw) || !std::isfinite(wl)) {
                         char why[160];
                         snprintf(why, sizeof(why), "training loss is not finite (%g) at epoch %d; stopping without saving",
-                                 lv, epoch + 1);
+                                 wl, epoch + 1);
                         lm_fatal("numerics", why);
                         rc = 1;
                         break;
@@ -2200,7 +2211,6 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
                     // `lv` already carries the per-element weights at B > 1 and is
                     // the raw mean at B == 1, so the host multiply only applies to
                     // the single-element case.
-                    const double wl = (nb == 1) ? ((double) els[0].w * lv) : (lv * (double) nb);
                     const double wr = (nb == 1) ? lv : (raw * (double) nb);
                     win_loss += wl;
                     win_raw += wr;
@@ -2217,6 +2227,16 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
                 const long long p_o0 = prf.on ? ggml_time_us() : 0;
                 if (!lm_optim_step(&opt, M.sched, &last_stats)) {
                     lm_fatal("vram", "optimizer step failed");
+                    rc = 1;
+                    break;
+                }
+                // A finite loss does not prove finite gradients. Stop before this
+                // step's weights can be exported.
+                if (!std::isfinite(last_stats.grad_norm)) {
+                    char why[160];
+                    snprintf(why, sizeof(why), "gradient norm is not finite (%g) at epoch %d; stopping without saving",
+                             (double) last_stats.grad_norm, epoch + 1);
+                    lm_fatal("numerics", why);
                     rc = 1;
                     break;
                 }

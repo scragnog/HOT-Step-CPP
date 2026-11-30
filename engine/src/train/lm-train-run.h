@@ -2249,6 +2249,16 @@ static int lm_train_stage(const LmTrainArgs & a, LmExportMeta * meta, LmTrainOut
                     rc = 1;
                     break;
                 }
+                // A finite loss does not prove finite gradients. Stop before this
+                // step's weights can be exported.
+                if (!std::isfinite(last_stats.grad_norm)) {
+                    char why[160];
+                    snprintf(why, sizeof(why), "gradient norm is not finite (%g) at epoch %d; stopping without saving",
+                             (double) last_stats.grad_norm, epoch + 1);
+                    lm_fatal("numerics", why);
+                    rc = 1;
+                    break;
+                }
                 // DoRA: A/B just moved, so ||W + s*BA||_col is stale for the
                 // window that starts now. Refreshing AFTER the step (rather
                 // than before the next window's first micro-batch, as the DiT

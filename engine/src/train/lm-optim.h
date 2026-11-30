@@ -709,7 +709,9 @@ static bool lm_optim_step_prodigy(LmOptim * o, ggml_backend_sched_t sched, float
         ggml_backend_tensor_get(o->t_gnorm2, &part, 0, sizeof(float));
         gn2 += (double) part;
     }
-    const float gnorm = (gn2 > 0.0) ? (float) sqrt(gn2) : 0.0f;
+    // A sum of squares is never negative, so sqrt is safe; NaN/Inf must come
+    // through as themselves, not read as 0, or the trainers cannot see them.
+    const float gnorm = (float) sqrt(gn2);
     const float clipf = (o->grad_clip > 0.0f) ? std::min(1.0f, o->grad_clip / (gnorm + 1e-6f)) : 1.0f;
 
     // ── pass 2: m, v, s at d_k + the two reductions ────────────────────────
@@ -1059,7 +1061,7 @@ static bool lm_optim_step(LmOptim * o, ggml_backend_sched_t sched, LmStepStats *
 
     float gn2v = 0.0f;
     ggml_backend_tensor_get(o->t_gnorm2, &gn2v, 0, sizeof(float));
-    const float gnorm = (gn2v > 0.0f) ? sqrtf(gn2v) : 0.0f;
+    const float gnorm = sqrtf(gn2v);  // NaN/Inf stay visible (see the Prodigy path)
 
     out->lr        = lr;
     out->grad_norm = gnorm;
