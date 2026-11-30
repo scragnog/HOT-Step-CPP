@@ -337,6 +337,7 @@ static int lm_train_stage(const LmTrainArgs & a, LmExportMeta * meta, LmTrainOut
         lm_fatal("model-load", "cannot load the LM base " + a.lm_path);
         return 1;
     }
+    g_lm_train_down_scale = lm.ffn_down_scale;  // same backend on the low-VRAM re-load below
     const Qwen3LMConfig & c = lm.cfg;
     const int             H = c.hidden_size, V = c.vocab_size;
     jl("{\"type\":\"model\",\"stage\":\"lm\",\"path\":\"%s\",\"ms\":%lld,\"layers\":%d,\"hidden\":%d,\"vocab\":%d}",

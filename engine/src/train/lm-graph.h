@@ -861,6 +861,13 @@ struct LmKvCapture {
     std::vector<ggml_tensor *> nodes;
 };
 
+// down_proj input scale for every training layer, set once from the loaded
+// LM's ffn_down_scale (qwen3-lm.h): 1/16 on Metal, 1 elsewhere. Metal's
+// matrix-matrix kernel stages the f32 activation as half, and the SwiGLU
+// output has outliers past half's 65504, so without it the very first forward
+// returns inf/NaN. A power of two, so the scale is exact in f32 both ways.
+static float g_lm_train_down_scale = 1.0f;
+
 struct LmLayerOpts {
     bool          cast_weights    = false;    // true when the base is BF16/F16 and
                                               // the per-segment F32 window is live
@@ -1521,7 +1528,13 @@ static ggml_tensor * lm_train_layer(ggml_context * ctx, const Qwen3LMConfig & c,
     ggml_tensor * g  = lm_linear(ctx, ly->gate_proj, qwen3_lora_slot(ll, QW_LORA_GATE), xm, opts);
     ggml_tensor * u  = lm_linear(ctx, ly->up_proj, qwen3_lora_slot(ll, QW_LORA_UP), xm, opts);
     ggml_tensor * ff = ggml_swiglu_split(ctx, g, u);  // fused ggml_swiglu has NO backward
+    if (g_lm_train_down_scale != 1.0f) {
+        ff = ggml_scale(ctx, ff, g_lm_train_down_scale);
+    }
     ggml_tensor * dn = lm_linear(ctx, ly->down_proj, qwen3_lora_slot(ll, QW_LORA_DOWN), ff, opts);
+    if (g_lm_train_down_scale != 1.0f) {
+        dn = ggml_scale(ctx, dn, 1.0f / g_lm_train_down_scale);
+    }
     return ggml_add(ctx, hidden, dn);
 }
 

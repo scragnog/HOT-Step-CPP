@@ -1003,7 +1003,9 @@ on every prefill) stages its f32 input as half. The 1.7B LM's SwiGLU output goes
 half's 65504, which would make `down_proj` return inf and fill the KV cache with NaN.
 `qwen3_build_mlp` therefore takes a `down_scale`: `qw3lm_init_backend` sets it to 1/16
 on Metal and to 1 everywhere else, and the MLP scales the `down_proj` input by it and
-divides the output by it again. If a prefill still produces non-finite logits,
+divides the output by it again. The ACE LM trainer's layer (`lm_train_layer`) applies
+the same scale through `g_lm_train_down_scale`, set from the loaded LM. If a prefill
+still produces non-finite logits,
 `pipeline-lm.cpp` logs `[LM] ERROR: prefill logits are not finite`. On the server
 side, a `/lm` result that comes back without audio codes fails the generation with
 "LM planner returned no audio codes" (`services/backends/ace/generate.ts`) instead of
