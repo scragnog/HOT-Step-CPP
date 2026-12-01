@@ -55,8 +55,9 @@ If the song record is missing, the queue shows the title captured at submission.
 Grid cards, list rows and table titles show small parameter badges. YuE2 shows
 the saved AR adapter scale and VAE variant. ACE-Step shows CFG, solver and
 model quantization when the model filename identifies it. MiniMax-Music3 shows
-flow CFG, adapter scale and model quantization when recorded. Stable Audio 3
-shows its saved guidance and sampler. Missing values stay hidden; settings
+flow CFG, adapter scale and model quantization when recorded. The track's
+**How it was made** panel displays Flow CFG with up to three decimal places.
+Stable Audio 3 shows its saved guidance and sampler. Missing values stay hidden; settings
 from another backend's panel do not appear. A track scored by the Quality
 Evaluator (see [Generation](../generation.md)) also shows its score as a
 percentage, Raw and PP when both versions were scored; hover it for the

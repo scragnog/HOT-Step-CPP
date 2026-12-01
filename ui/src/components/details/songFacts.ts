@@ -190,7 +190,8 @@ function mm3Facts(gp: any): FactGroup[] {
 
   const render: Fact[] = [];
   add(render, 'Steps', num(mm3.steps ?? gp.mm3Steps));
-  add(render, 'Flow CFG', num(mm3.cfg_flow));
+  const flowCfg = mm3.cfg_flow;
+  add(render, 'Flow CFG', num(typeof flowCfg === 'number' ? Number(flowCfg.toFixed(3)) : flowCfg));
   if (mm3.max_frames) add(render, 'Max frames', num(mm3.max_frames), { mono: true });
   if (mm3.prompt_tokens) add(render, 'Prompt tokens', num(mm3.prompt_tokens), { mono: true });
   if (mm3.sample_rate) add(render, 'Sample rate', `${Math.round(Number(mm3.sample_rate) / 1000)} kHz`);

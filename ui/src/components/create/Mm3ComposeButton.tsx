@@ -16,15 +16,17 @@ import { Wand2, Loader2, AlertTriangle, Dices } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { composeMm3Caption, type Mm3ComposeControls, type Mm3ComposeResult } from '@/services/lireekApi';
 import { errorMessage } from '@/utils/format/errorMessage';
+import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 
 interface Mm3ComposeButtonProps {
   /** Current caption box contents — used as the brief. */
   brief: string;
   controls: Mm3ComposeControls;
-  onComposed: (caption: string) => void;
+  composedCaption: string | undefined;
+  onComposed: (caption: string | null) => void;
 }
 
-export const Mm3ComposeButton: React.FC<Mm3ComposeButtonProps> = ({ brief, controls, onComposed }) => {
+export const Mm3ComposeButton: React.FC<Mm3ComposeButtonProps> = ({ brief, controls, composedCaption, onComposed }) => {
   const { t } = useTranslation();
   const [result, setResult] = useState<Mm3ComposeResult | null>(null);
   const [seed, setSeed] = useState(1);
@@ -36,18 +38,17 @@ export const Mm3ComposeButton: React.FC<Mm3ComposeButtonProps> = ({ brief, contr
 
   const composeMut = useMutation({
     mutationFn: (nextSeed: number) => composeMm3Caption(trimmed, controls, nextSeed),
-    onSuccess: (r, nextSeed) => {
-      setResult(r);
-      setSeed(nextSeed);
-      onComposed(r.caption);
-    },
   });
   const busy = composeMut.isPending;
   const error = composeMut.error ? (errorMessage(composeMut.error)) : null;
 
   const run = (nextSeed: number) => {
     if (!trimmed || busy) return;
-    composeMut.mutate(nextSeed);
+    composeMut.mutate(nextSeed, { onSuccess: r => {
+      setResult(r);
+      setSeed(nextSeed);
+      onComposed(r.caption);
+    } });
   };
 
   return (
@@ -74,6 +75,34 @@ export const Mm3ComposeButton: React.FC<Mm3ComposeButtonProps> = ({ brief, contr
           </button>
         )}
       </div>
+
+      {composedCaption !== undefined && (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <ParamLabel label={t('trainingStudio.drawer.mm3Caption')} info={t('mm3Compose.tooltip')} />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                onComposed(null);
+                setResult(null);
+                setSeed(1);
+                composeMut.reset();
+              }}
+              className="text-xs text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 disabled:opacity-40"
+            >
+              {t('common.reset')}
+            </button>
+          </div>
+          <textarea
+            aria-label={t('trainingStudio.drawer.mm3Caption')}
+            value={composedCaption}
+            onChange={event => onComposed(event.target.value)}
+            rows={5}
+            className="w-full resize-vertical rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-800 outline-none focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200"
+          />
+        </div>
+      )}
 
       {error && (
         <p className="text-[11px] text-red-400 flex items-start gap-1">

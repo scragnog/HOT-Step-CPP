@@ -38,7 +38,7 @@ const RECORDED: Record<string, string[]> = {
   'create|b,': ['hs-beat-intro', 'hs-instrumental'],
   'create|n,': ['hs-bpm', 'hs-duration', 'hs-intro-bars'],
   'create|null,o,': ['hs-mm3CaptionSource:x', 'hs-mm3CaptionSources', 'hs-yue2CaptionSource:ds:d1', 'hs-yue2CaptionSource:ds:song:d1:s1',
-    'hs-yue2CaptionSources'],
+    'hs-yue2CaptionSources', 'hs-mm3Composition'],
   'repaint|n,': ['hs-repaint-crossfadeFrames', 'hs-repaint-regionEnd', 'hs-repaint-regionStart'],
   'repaint|s,': ['hs-repaint-lyrics', 'hs-repaint-repaintMode', 'hs-repaint-sourceAssetId', 'hs-repaint-sourceAudioUrl', 'hs-repaint-sourceName',
     'hs-repaint-styleCaption'],

@@ -104,3 +104,14 @@ test('MM3 facts show the launder recipe including a zero seed', () => {
   assert.equal(facts.find(f => f.label === 'Launder seed')?.value, '0');
   assert.equal(facts.find(f => f.label === 'Source caption')?.value, 'acoustic guitar and vocals');
 });
+
+test('MM3 Flow CFG hides float32 noise in saved tracks', () => {
+  const flowCfg = (cfg_flow: unknown) => buildFactGroups({ backend: 'minimax-m3', generationParams: {
+    mm3: { cfg_flow },
+  } } as Song).flatMap(g => g.facts).find(f => f.label === 'Flow CFG')?.value;
+
+  assert.equal(flowCfg(1.7000000476837158), '1.7');
+  assert.equal(flowCfg(1.625), '1.625');
+  assert.equal(flowCfg(0), '0');
+  assert.equal(flowCfg(undefined), undefined);
+});

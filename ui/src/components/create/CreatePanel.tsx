@@ -78,6 +78,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
 
   // ── Content (per-song) ──
   const [caption, setCaption] = usePersistedState('hs-caption', '');
+  const [mm3Composition, setMm3Composition] = usePersistedState<{ brief: string; caption: string } | null>('hs-mm3Composition', null);
   const [lyrics, setLyrics] = usePersistedState('hs-lyrics', '');
   const [negativePrompt, setNegativePrompt] = usePersistedState('hs-negative-prompt', '');
   const [instrumental, setInstrumental] = usePersistedState('hs-instrumental', false);
@@ -125,6 +126,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     ? resolveMm3Caption({ bpm, caption_mm3: mm3Sources!.customCaption }, mm3Sources!.tracks, mm3Sources!)
     : null;
   const mm3CaptionLocked = !!mm3Resolved && mm3Resolved.mode !== 'custom';
+  const matchingMm3Composition = mm3Composition?.brief === caption && typeof mm3Composition.caption === 'string'
+    ? mm3Composition : null;
+  const composedCaption = mm3Mode && !mm3CaptionLocked ? matchingMm3Composition?.caption : undefined;
+  const effectiveCaption = composedCaption?.trim() ? composedCaption : caption;
 
   // The resolved caption IS the caption: the request path sends `caption`
   // unchanged, so nothing server-side needs to know a source was picked. Also
@@ -351,7 +356,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   // The form and its caption choices, mirrored into this browser's server draft.
   const activeBackendId = useBackendStore(s => s.activeBackendId);
   const draft = useStudioDraftMirror('create', token, {
-    'hs-caption': caption, 'hs-lyrics': lyrics, 'hs-negative-prompt': negativePrompt, 'hs-instrumental': instrumental,
+    'hs-caption': caption, 'hs-mm3Composition': matchingMm3Composition,
+    'hs-lyrics': lyrics, 'hs-negative-prompt': negativePrompt, 'hs-instrumental': instrumental,
     'hs-lora-trigger': loraTrigger, 'hs-beat-intro': beatIntro, 'hs-intro-bars': introBars,
     'hs-title': title, 'hs-artist': artist, 'hs-subject': subject, 'hs-bpm': bpm, 'hs-keyScale': keyScale,
     'hs-timeSignature': timeSignature, 'hs-duration': duration, 'hs-vocalLanguage': vocalLanguage,
@@ -365,10 +371,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   const refuseDraft = useMemo(() => liveBackendRefusal(() => useBackendStore.getState().activeBackendId,
     id => useBackendStore.getState().backends.find(b => b.id === id)?.displayName ?? id), []);
   const applyDraft = useCallback((body: { fields: Record<string, unknown> }) => {
+    if (!Object.hasOwn(body.fields, 'hs-mm3Composition')) setMm3Composition(null);
     applyCreateDraft(body, writePersistedState);
     const selection = yue2Ds.datasetId ? body.fields[`hs-yue2CaptionSource:ds:${yue2Ds.datasetId}`] : undefined;
     if (selection && typeof selection === 'object') setYue2Selection(selection as Yue2CaptionSelection);
-  }, [yue2Ds.datasetId]);
+  }, [yue2Ds.datasetId, setMm3Composition]);
   const yue2PreviewScore = useGlobalParamsStore((s: any) => !!s.backendParams?.yue2PreviewScore);
   const yue2AbcSupplied = useGlobalParamsStore((s: any) => typeof s.backendParams?.yue2Abc === 'string' && !!s.backendParams.yue2Abc.trim());
   const [scorePreview, setScorePreview] = useState<{ open: boolean; params: Partial<GenerationParams> | null; data: Yue2ScorePreviewData | null; error: string | null }>(
@@ -536,13 +543,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     // Wildcard auto-expand: reproducible from the DiT seed when it's locked,
     // fresh randomness when the seed is random anyway
     const wcSeed = gpRandomSeed ? randomWildcardSeed() : Number(gpSeed);
-    const resolvedCaption = compose.autoExpand && hasWildcards(caption)
-      ? expandWildcards(caption, wcSeed, 0) : caption;
+    const resolvedCaption = compose.autoExpand && hasWildcards(effectiveCaption)
+      ? expandWildcards(effectiveCaption, wcSeed, 0) : effectiveCaption;
     const resolvedLyrics = compose.autoExpand && hasWildcards(lyrics)
       ? expandWildcards(lyrics, wcSeed, 0) : lyrics;
 
     const params = createContentParams({
-      caption, lyrics, negativePrompt, instrumental, loraTrigger: compose.loraTrigger, beatIntro: compose.beatIntro, introBars,
+      caption: effectiveCaption, lyrics, negativePrompt, instrumental, loraTrigger: compose.loraTrigger, beatIntro: compose.beatIntro, introBars,
       title, artist, subject, bpm, keyScale, timeSignature, duration, vocalLanguage, sourceLatentUrl, yue2Continuation: continuation,
     }, { mm3Mode, yue2Active: activeBackendId === YUE2_BACKEND_ID,
       durationMax: useBackendStore.getState().capabilities[activeBackendId]?.core.duration.max,
@@ -564,7 +571,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
 
   const createIntent = (legacyParams: Partial<GenerationParams>): CreateIntent => ({
     kind: 'create',
-    params: { ...legacyParams, caption, lyrics },
+    params: { ...legacyParams, caption: effectiveCaption, lyrics },
     compose,
     ...(mm3SourcesActive ? { captionSource: {
       engine: 'minimax-m3' as const,
@@ -707,7 +714,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
         onScroll={(e) => { if (e.currentTarget.scrollLeft !== 0) e.currentTarget.scrollLeft = 0; }}
       >
         <ContentSection
-          caption={caption} onCaptionChange={setCaption}
+          caption={caption} onCaptionChange={value => {
+            setCaption(value);
+            setMm3Composition(null);
+          }}
           lyrics={lyrics} onLyricsChange={setLyrics}
           instrumental={instrumental} onInstrumentalChange={setInstrumental}
           title={title} onTitleChange={setTitle}
@@ -785,15 +795,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
             The Dataset row is always reachable in YuE2 mode, even before any
             dataset is chosen, so switching backends never hides the control
             below the fold the way #163 did for the caption source itself. */}
-        {/* MM3 only: turn the plain-English caption into a Structured Caption.
-            Hidden while a dataset caption is locked in — composing would only
-            overwrite a box the user cannot edit. */}
+        {/* A locked dataset caption takes precedence over the composer. */}
         {mm3Mode && !mm3CaptionLocked && (
           <div className="pt-2">
             <Mm3ComposeButton
+              key={caption}
               brief={caption}
               controls={{ bpm, keyScale, timeSignature, duration, vocalLanguage, vocalGender }}
-              onComposed={setCaption}
+              composedCaption={composedCaption}
+              onComposed={value => setMm3Composition(value === null ? null : { brief: caption, caption: value })}
             />
           </div>
         )}

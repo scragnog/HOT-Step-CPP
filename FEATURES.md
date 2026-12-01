@@ -162,7 +162,7 @@ Full manual control of caption, lyrics and music parameters. ACE-Step songs play
 | LoRA trigger box | Prepends a trigger word for adapters that do not record one, without repeating it on reuse. |
 | Beat I/O | Asks for a clean percussive intro and outro of 1 to 8 bars for DJ mixing. |
 | Generate with AI | A configured LLM writes caption, lyrics, title and metadata from a genre and subject. |
-| Compose Caption | MiniMax-Music3 Structured Caption from a plain description, with genre routing and warnings. |
+| Compose Caption | Builds an editable MiniMax-Music3 Structured Caption and keeps the original style description available across engines. |
 | Caption source | On MiniMax-Music3 and YuE2, borrow a training dataset's caption: nearest tempo, a named track, or your own. |
 | Latent import | Continue from a saved `.latent` file, with its embedded metadata. |
 | Backend-aware fields | BPM, duration, key, time signature, vocal gender and language show only where the active backend uses them. |
@@ -192,7 +192,7 @@ Every render and import lands here. Details: [Library](docs/user/studios/library
 | Measure BPM and key | Estimate a track's original audio with Essentia on the CPU, compare saved and measured values, and confirm before replacing metadata. [Details](docs/user/studios/library.md#measure-bpm-and-key) |
 | Editable cover-art prompt | Generate or regenerate cover art from a pre-filled, editable prompt. |
 | A/B compare | Pin two tracks, play them against each other, and open a parameter diff. |
-| Song details | Backend chip, per-backend "How it was made" breakdown, prompt and lyrics. |
+| Song details | Backend chip, per-backend "How it was made" breakdown with rounded MM3 Flow CFG, prompt and lyrics. |
 | Cover lyric drift | Measures sung section timing against vocal notes; sections without lyrics or vocal notes show Instrumental / N/A and leave the scoring count. |
 | Streaming rows | A MiniMax-Music3 render in progress shows in the list and plays before its file exists. |
 | Tagged downloads | Metadata and cover art embedded in downloaded files, in the format chosen in Settings. |
