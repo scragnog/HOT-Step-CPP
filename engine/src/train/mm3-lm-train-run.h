@@ -4108,6 +4108,16 @@ static int mm3_lm_train_main(const MM3LmTrainArgs & a) {
             if (!ok) {
                 fprintf(stderr, "[mm3-lm-train] micro-step failed (lower --max-frames?)\n");
                 rc = 1;
+            } else if (!std::isfinite(ce)) {
+                // Same guard as train-lm: a NaN poisons the optimizer state and
+                // the checkpoints, so stop before the step. The last saved
+                // checkpoint stays on disk.
+                char why[192];
+                snprintf(why, sizeof(why), "%s loss is not finite (%g) at step %d, micro-step %d; stopping without saving",
+                         is_reg ? "reg" : "training", ce, step, micro);
+                fatal_msg = why;
+                fprintf(stderr, "[mm3-lm-train] %s\n", why);
+                rc = 1;
             } else {
                 acc_loss += ce;
                 if (!is_reg) {
@@ -4124,6 +4134,18 @@ static int mm3_lm_train_main(const MM3LmTrainArgs & a) {
 
         if (!lm_optim_step(&opt, sched, &stats)) {
             fprintf(stderr, "[mm3-lm-train] optimizer step failed\n");
+            rc = 1;
+            break;
+        }
+        // A finite loss does not prove finite gradients, and a finite gradient
+        // times a non-finite step size (Prodigy's d, say) poisons the weights
+        // just the same. Stop before this step's weights can be saved.
+        if (!std::isfinite(stats.grad_norm) || !std::isfinite(stats.lr)) {
+            char why[192];
+            snprintf(why, sizeof(why), "optimizer step is not finite (gradient norm %g, lr %g) at step %d; stopping without saving",
+                     (double) stats.grad_norm, (double) stats.lr, step);
+            fatal_msg = why;
+            fprintf(stderr, "[mm3-lm-train] %s\n", why);
             rc = 1;
             break;
         }
@@ -4153,12 +4175,19 @@ static int mm3_lm_train_main(const MM3LmTrainArgs & a) {
         // quantity — cross-entropy against a soft distribution rather than a
         // one-hot code — so plotting the two on one series would draw a curve
         // that means two things. Consumers filter on this flag.
-        jl("{\"type\":\"step\",\"step\":%d,\"totalSteps\":%d,\"loss\":%.6f,\"lr\":%.9g,"
-           "\"gradNorm\":%.6f,\"clipScale\":%.6f,\"ms\":%lld,\"stepMs\":%lld,\"reg\":%s,"
-           "\"depthLoss\":%.6f}",
-           step, a.steps, win, (double) stats.lr, (double) stats.grad_norm, (double) stats.clip,
+        // The stops above keep NaN off this line; null still beats a bare
+        // `nan`, which is not JSON.
+        auto jnum = [](double v) {
+            char b[32];
+            snprintf(b, sizeof(b), "%.6f", v);
+            return std::isfinite(v) ? std::string(b) : std::string("null");
+        };
+        jl("{\"type\":\"step\",\"step\":%d,\"totalSteps\":%d,\"loss\":%s,\"lr\":%.9g,"
+           "\"gradNorm\":%s,\"clipScale\":%.6f,\"ms\":%lld,\"stepMs\":%lld,\"reg\":%s,"
+           "\"depthLoss\":%s}",
+           step, a.steps, jnum(win).c_str(), (double) stats.lr, jnum(stats.grad_norm).c_str(), (double) stats.clip,
            (long long) (now_ms - t_start), (long long) step_ms, is_reg ? "true" : "false",
-           depth.last_loss);
+           jnum(depth.last_loss).c_str());
         jl("{\"type\":\"progress\",\"completed\":%d,\"total\":%d,\"phase\":\"train\"}", step, a.steps);
         if (step == 1 || step % 10 == 0 || step == a.steps) {
             fprintf(stderr, "[mm3-lm-train] step %d/%d loss %.4f lr %.3g |g| %.3f clip %.3f %lld s\n", step,
