@@ -257,15 +257,18 @@ test('backend switch between enqueue and run: the item waits for its engine and 
   assert.equal(h.queue.get(item.id).waiting, null);
 });
 
-test('a switch racing the submit (409) puts the item back to wait; nothing ran', async () => {
+test('a wrong-engine 409 fails once with its visible reason', async () => {
   const h = harness();
   const { item } = h.queue.enqueue({ idempotencyKey: 'k', request: req() }, 'u');
-  h.setReply(() => ({ ok: false, status: 409, body: { error: "Expected backend 'yue2' but the active backend is 'ace'" } }));
+  const error = "Expected backend 'yue2' but the active backend is 'ace'";
+  h.setReply(() => ({ ok: false, status: 409, body: { error, expectedBackend: 'yue2', activeBackend: 'ace' } }));
+  await h.queue.tick();
   await h.queue.tick();
   const it = h.queue.get(item.id);
-  assert.equal(it.status, 'pending');
-  assert.match(it.waiting!, /Expected backend/);
+  assert.equal(it.status, 'failed');
+  assert.equal(it.error, error);
   assert.equal(it.jobId, null);
+  assert.equal(h.submits.length, 1);
 });
 
 test('a request with no engine is pinned to the one active at enqueue', () => {

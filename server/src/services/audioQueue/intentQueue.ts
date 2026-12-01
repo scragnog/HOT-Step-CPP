@@ -499,9 +499,8 @@ export class AudioIntentQueue {
       return false;
     }
     const message = String(result.body?.error ?? `Submit failed (${result.status})`);
-    if (result.status === 409 || result.status === 503) {
-      // Not taken, nothing ran: the engine switched under us, or is not ready.
-      // Back to pending, and say why.
+    if (result.status === 503) {
+      // The engine is not ready; wait and try again.
       this.db.prepare(`UPDATE audio_intents SET status = 'pending', waiting = ?, updated_at = ? WHERE id = ?`).run(message, t, r.id);
       return true;
     }
