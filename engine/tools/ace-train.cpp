@@ -2013,6 +2013,12 @@ static void bwd_apply(std::string & v) {
     }
     ggml_backend_dev_t gpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
     if (gpu && !strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(gpu)), "MTL")) {
+        // An inherited GGML_BACKWARD_MM=1 would still latch mm; "0" is off.
+#ifdef _WIN32
+        _putenv("GGML_BACKWARD_MM=0");
+#else
+        setenv("GGML_BACKWARD_MM", "0", 1);
+#endif
         v = "outprod";
         fprintf(stderr, "[ace-train] --bwd mm: using outprod on %s, Metal's F32 mul_mat rounds "
                         "gradients through half\n", ggml_backend_dev_name(gpu));
