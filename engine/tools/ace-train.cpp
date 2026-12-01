@@ -2000,8 +2000,22 @@ static bool bwd_valid(const std::string & v) {
     return v == "outprod" || v == "mm";
 }
 
-static void bwd_apply(const std::string & v) {
+// Metal is excluded. Its F32 mul_mat (kernel_mul_mm_f32_f32, and the tensor-API
+// path on M5) stages both operands through half tiles. The forward does not mind,
+// but the small backward gradients do: train-dit --bwd mm on an M2 Max was -43% to
+// +6% off CUDA in gradient norm, while outprod (true F32 on Metal) stayed within
+// 0.3% (GH #396). train-dit and train-lm hold F32 weights off CUDA, so outprod
+// runs there. v is rewritten so the run logs the formulation it really used.
+// Same device pick as the trainers' ggml_backend_init_best: the first GPU.
+static void bwd_apply(std::string & v) {
     if (v != "mm") {
+        return;
+    }
+    ggml_backend_dev_t gpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
+    if (gpu && !strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(gpu)), "MTL")) {
+        v = "outprod";
+        fprintf(stderr, "[ace-train] --bwd mm: using outprod on %s, Metal's F32 mul_mat rounds "
+                        "gradients through half\n", ggml_backend_dev_name(gpu));
         return;
     }
 #ifdef _WIN32
