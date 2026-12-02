@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { aceModelsOptions } from '@/queries/global-models/options';
+import { aceModelsOptions, backendModelsOptions } from '@/queries/global-models/options';
 // GlobalParamBar.tsx — Horizontal top bar with hover-to-expand engine config sections
 //
 // Renders 5 sections: Models, Adapters, Generation, LM/Thinking, Post-Processing.
@@ -175,11 +175,11 @@ export const GlobalParamBar: React.FC<{ onOpenMobileNav?: () => void; onOpenMobi
   // section reads as a bug. Their contents are still capability-gated inside.
   const showAdapters = true;
   const showPostProcessing = true;
-  const adaptersSupported = capabilities ? capabilities.features.adapters : assumeAce;
-  // A backend can have adapters without having ACE's adapter STACK: MM3's are
-  // runtime LM LoRAs with their own strength dials and nothing else from that
-  // UI (no merge/runtime modes, no per-section masking, no DiT group scales).
-  // So the cluster has a third state between "ACE's panel" and "not yet".
+  const aceAdaptersSupported = assumeAce && (capabilities?.features.adapters ?? true);
+  const isSa3 = activeBackendId === 'sa3';
+  const sa3Catalogue = useQuery({ ...backendModelsOptions('sa3'), enabled: isSa3 });
+  const sa3Adapters = sa3Catalogue.data?.adapters ?? [];
+  // LM adapters have their own controls and request or engine-state settings.
   const lmAdaptersSupported = !!capabilities && capabilities.features.lmAdapters === true;
   // ...and a second split inside that third state. MM3's LM LoRA rides on the
   // generation request (dials are live per render); YuE2's is merged into the
@@ -189,6 +189,34 @@ export const GlobalParamBar: React.FC<{ onOpenMobileNav?: () => void; onOpenMobi
   const lmAdaptersAreEngineState = lmAdaptersSupported
     && capabilities.features.lmAdapterSelectable === true;
   const heartmulaAdapters = lmAdaptersAreEngineState && activeBackendId === 'heartmula';
+  const adapterBadge = isSa3
+    ? sa3Adapters.length > 0
+      ? <span className="text-[10px] text-emerald-600 dark:text-emerald-400 truncate">
+          {t('globalBar.sa3AdaptersAvailable', '{{count}} available', { count: sa3Adapters.length })}
+        </span>
+      : <UnsupportedBadge />
+    : aceAdaptersSupported ? <AdaptersBadge />
+    : heartmulaAdapters ? <HeartmulaAdapterBadge />
+    : lmAdaptersAreEngineState ? <Yue2LmAdapterBadge />
+    : lmAdaptersSupported ? <Mm3LmAdapterBadge />
+    : <UnsupportedBadge />;
+  const adapterPanel = isSa3
+    ? sa3Catalogue.isError
+      ? <QueryError error={sa3Catalogue.error} onRetry={() => void sa3Catalogue.refetch()} compact />
+      : sa3Adapters.length > 0
+        ? <ul className="space-y-1 text-xs text-zinc-700 dark:text-zinc-300">
+            {sa3Adapters.map(name => <li key={name} className="break-words">{name}</li>)}
+          </ul>
+        : <p className="text-[11px] text-zinc-500">
+            {sa3Catalogue.isPending
+              ? t('globalBar.sa3AdaptersLoading', 'Loading SA3 adapters…')
+              : t('globalBar.sa3AdaptersEmpty', 'No SA3 adapters are available.')}
+          </p>
+    : aceAdaptersSupported ? <AdaptersDropdown />
+    : heartmulaAdapters ? <HeartmulaAdapterDropdown />
+    : lmAdaptersAreEngineState ? <Yue2LmAdapterDropdown />
+    : lmAdaptersSupported ? <Mm3LmAdapterDropdown />
+    : <NotYetPanel feature="Adapters" />;
   // Post-processing is NOT all-or-nothing. The VST chain, reference mastering
   // and StableStep read the sample rate from the audio rather than assuming
   // ACE's 48 kHz, so they work for any backend; only PP-VAE re-encode and
@@ -397,25 +425,13 @@ export const GlobalParamBar: React.FC<{ onOpenMobileNav?: () => void; onOpenMobi
             id="adapters"
             label={t('globalBar.adapters')}
             icon={<Plug size={14} />}
-            badge={adaptersSupported ? <AdaptersBadge />
-                 : heartmulaAdapters ? <HeartmulaAdapterBadge />
-                 : lmAdaptersAreEngineState ? <Yue2LmAdapterBadge />
-                 : lmAdaptersSupported ? <Mm3LmAdapterBadge />
-                 : <UnsupportedBadge />}
+            badge={adapterBadge}
             accentColor="emerald"
             isOpen={openSection === 'adapters'}
             onOpen={() => handleOpen('adapters')}
             onClose={() => handleClose('adapters')}
           >
-            {adaptersSupported
-              ? <AdaptersDropdown />
-              : heartmulaAdapters
-              ? <HeartmulaAdapterDropdown />
-              : lmAdaptersAreEngineState
-              ? <Yue2LmAdapterDropdown />
-              : lmAdaptersSupported
-              ? <Mm3LmAdapterDropdown />
-              : <NotYetPanel feature="Adapters" />}
+            {adapterPanel}
           </BarSection>
           </DiscoPulseWrapper>
           )}
@@ -599,24 +615,12 @@ export const GlobalParamBar: React.FC<{ onOpenMobileNav?: () => void; onOpenMobi
               <SheetSection
                 label={t('globalBar.adapters')}
                 icon={<Plug size={14} />}
-                badge={adaptersSupported ? <AdaptersBadge />
-                     : heartmulaAdapters ? <HeartmulaAdapterBadge />
-                     : lmAdaptersAreEngineState ? <Yue2LmAdapterBadge />
-                     : lmAdaptersSupported ? <Mm3LmAdapterBadge />
-                     : <UnsupportedBadge />}
+                badge={adapterBadge}
                 accentColor="emerald"
                 isOpen={sheetOpenSection === 'adapters'}
                 onToggle={() => toggleSheetSection('adapters')}
               >
-                {adaptersSupported
-                  ? <AdaptersDropdown />
-                  : heartmulaAdapters
-                  ? <HeartmulaAdapterDropdown />
-                  : lmAdaptersAreEngineState
-                  ? <Yue2LmAdapterDropdown />
-                  : lmAdaptersSupported
-                  ? <Mm3LmAdapterDropdown />
-                  : <NotYetPanel feature="Adapters" />}
+                {adapterPanel}
               </SheetSection>
               {showGeneration && (
                 <SheetSection
