@@ -22,7 +22,7 @@ import {
   type Yue2CleanupChoice, type Yue2CleanupPlan, type Yue2JointPreviewRecord, type Yue2RungScore,
   type Yue2TrainedDirection
 } from '@/services/trainingApi';
-import { CheckpointLadder, type CheckpointLadderRung } from './CheckpointLadder';
+import { CheckpointLadder, checkpointRenderKey, useCheckpointRenderState, type CheckpointLadderRung } from './CheckpointLadder';
 import { AlbumScoreBar, BlindRungsToggle, LadderCleanupModal, LadderScoreboard, mib, RungScoreRow, useBlindRungs, type CleanupItemRow } from './LadderReview';
 import type { PreviewTake } from '@/components/training-studio/panels/TrainingPreviewPanel';
 
@@ -144,15 +144,17 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
     scoreAlbumMut.mutate(patch);
   };
 
+  const renderKey = checkpointRenderKey('yue2', datasetId, runId);
+  const { rendering } = useCheckpointRenderState(renderKey);
   const renderMut = useMutation({
+    mutationKey: renderKey,
     mutationFn: (step: number) =>
       renderYue2JointPreviews(datasetId, { run: runId, step, seconds: renderOpts.seconds, takes: renderOpts.takes, arScale: renderOpts.arScale, sampler: yue2SamplerSnapshot(), ...draftOpts }),
-    onSuccess: () => void trainingWritePlan(client, null),
+    onSuccess: () => trainingWritePlan(client, null),
     onError: err => fail(err),
   });
-  const rendering = renderMut.isPending ? (renderMut.variables ?? null) : null;
   const render = (step: number) => {
-    if (!datasetId || !runId) return;
+    if (!datasetId || !runId || client.isMutating({ mutationKey: renderKey, exact: true })) return;
     renderMut.mutate(step);
   };
 

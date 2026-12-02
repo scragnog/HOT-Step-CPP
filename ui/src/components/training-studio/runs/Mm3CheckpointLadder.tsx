@@ -17,6 +17,7 @@ import { cleanupMm3Checkpoint, scoreMm3Album, scoreMm3Rung, selectMm3Checkpoint 
 import { setBackendParamFor } from '@/stores/globalParamsStore';
 import { AlbumScoreBar, BlindRungsToggle, LadderCleanupModal, LadderScoreboard, mib, useBlindRungs, type AlbumPatch, type CleanupItemRow, type RungPatch } from './LadderReview';
 import { mm3Overall, Mm3LadderRows } from './Mm3LadderRows';
+import { checkpointRenderKey, useCheckpointRenderState } from './CheckpointLadder';
 import { MM3_DELETE_CONFIRM } from './ReviewPanel';
 import { TrainingCheckpointLadder } from '@/components/training-studio/panels/TrainingPreviewPanel';
 import { formatDateTime } from '@/utils/format/dateUtils';
@@ -55,14 +56,15 @@ export const Mm3CheckpointLadder: React.FC<{
     : t('trainingStudio.refine.rungStep', 'Step {{step}}', { step });
   const idPrefix = `mm3-rung-${run}`;
 
-  const [renderError, setRenderError] = useState<{ step: number; message: string } | null>(null);
+  const renderKey = checkpointRenderKey('minimax-m3', datasetId, run);
+  const { rendering, renderError } = useCheckpointRenderState(renderKey);
   const [pickError, setPickError] = useState<{ step: number; message: string } | null>(null);
   useEffect(() => { setPickError(null); }, [datasetId, run]);
   const renderMut = useMutation({
+    mutationKey: renderKey,
     mutationFn: (step: number) => renderMm3LadderTake(datasetId, run, step, renderOpts),
-    onMutate: () => { setError(''); setRenderError(null); },
-    onSuccess: refresh,
-    onError: (err, step) => setRenderError({ step, message: errorMessage(err) }),
+    onMutate: () => { setError(''); },
+    onSuccess: () => queryManager.invalidate(client, options.queryKey),
   });
   const reviewedMut = useMutation({
     mutationFn: (complete: boolean) => setMm3ReviewComplete(datasetId, run, complete),
@@ -196,8 +198,10 @@ export const Mm3CheckpointLadder: React.FC<{
     {error && <div className="mt-2 text-[12px] text-rose-500">{error}</div>}
     {labelsPending ? <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-200">
       {t('trainingStudio.refine.labelsPending', 'Blind labels for this run are not in yet — scoring opens once they are.')}
-    </div> : <Mm3LadderRows ladder={ladder} rendering={renderMut.isPending ? renderMut.variables ?? null : null} renderError={renderError}
-      picking={selectMut.isPending} pickError={pickError} onRender={step => renderMut.mutate(step)} onUse={step => selectMut.mutate(step)}
+    </div> : <Mm3LadderRows ladder={ladder} rendering={rendering} renderError={renderError}
+      picking={selectMut.isPending} pickError={pickError} onRender={step => {
+        if (!client.isMutating({ mutationKey: renderKey, exact: true })) renderMut.mutate(step);
+      }} onUse={step => selectMut.mutate(step)}
       review={{ blind, scores, notes: noteDraft, idPrefix, onScore: score, onNote: (step, v) => setNoteDraft(prev => ({ ...prev, [step]: v })) }}
       header={ladder.checkpoints.length > 0 && <>
         <BlindRungsToggle id={`blind-${idPrefix}`} checked={blindRungs} />

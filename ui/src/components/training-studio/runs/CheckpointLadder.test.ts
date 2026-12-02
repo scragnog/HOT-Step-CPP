@@ -2,11 +2,14 @@
 //   (cd server && node --import tsx --test ../ui/src/components/training-studio/CheckpointLadder.test.ts)
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
+import { parseHTML } from 'linkedom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import { CheckpointLadder, type CheckpointLadderRung } from './CheckpointLadder';
+import { CheckpointLadder, checkpointRenderKey, useCheckpointRenderState, type CheckpointLadderRung } from './CheckpointLadder';
 
 await i18n.use(initReactI18next).init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
@@ -29,4 +32,52 @@ test('in use overrides the rung tint; a rung without onUse or weights is listen 
   assert.equal(out.match(/disabled=""/g)?.length, 1);
   assert.equal(html([rung(1), rung(2)], { locked: true }).match(/disabled=""/g)?.length, 4);
   assert.equal(html([]), '');
+});
+
+
+test('a queued or running render stays disabled when the ladder remounts', async () => {
+  const saved = { window: globalThis.window, document: globalThis.document, IS_REACT_ACT_ENVIRONMENT: Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT') };
+  const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
+  Object.assign(globalThis, { window, document, IS_REACT_ACT_ENVIRONMENT: true });
+  const client = new QueryClient();
+  const root = createRoot(document.getElementById('root')!);
+  const key = checkpointRenderKey('yue2', 'dataset', 'run');
+  let complete!: () => void;
+  const request = new Promise<void>(resolve => { complete = resolve; });
+  function Ladder({ run }: { run: string }) {
+    const mutationKey = checkpointRenderKey('yue2', 'dataset', run);
+    const { rendering } = useCheckpointRenderState(mutationKey);
+    const mutation = useMutation({ mutationKey, mutationFn: (_step: number) => request });
+    return createElement(CheckpointLadder, {
+      rungs: [rung(0, { onUse: undefined })], rendering, onRender: step => mutation.mutate(step),
+      picking: false, useLabel: 'Use',
+    });
+  }
+  const show = (run: string | null) => act(async () => {
+    root.render(createElement(QueryClientProvider, { client }, run ? createElement(Ladder, { run }) : null));
+  });
+  const button = () => document.querySelector('button')!;
+  try {
+    await show('run');
+    await act(async () => { button().dispatchEvent(new window.Event('click', { bubbles: true })); });
+    assert.equal(client.isMutating({ mutationKey: key }), 1);
+    await show(null);
+    assert.equal(button(), null);
+    await show('run');
+    assert.equal(button().textContent?.trim(), 'Rendering…');
+    assert.equal(button().hasAttribute('disabled'), true);
+    await show('other-run');
+    assert.equal(button().hasAttribute('disabled'), false);
+    await show('run');
+    assert.equal(button().hasAttribute('disabled'), true);
+    await act(async () => { complete(); await request; });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    assert.equal(button().textContent?.trim(), 'Render');
+    assert.equal(button().hasAttribute('disabled'), false);
+  } finally {
+    complete();
+    await act(async () => root.unmount());
+    client.clear();
+    Object.assign(globalThis, saved);
+  }
 });

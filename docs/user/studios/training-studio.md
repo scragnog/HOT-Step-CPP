@@ -114,6 +114,8 @@ MM3 checkpoint and YuE2 adapter pair along with any ACE-Step adapters.
 
 ## Tips and limits
 
+When a MiniMax-Music3 or YuE2 checkpoint preview is queued or rendering, its button shows **Rendering...** and stays disabled if you switch tabs and return.
+
 ### Updating a training worker
 
 The **Tensor-core unlock** status uses the boot loader log on single-4090 Windows workers. It shows Unknown if the evidence is unavailable, including workers on older software. The unlock can speed up training and rendering. The app reads the log without changing the GPU setting.

@@ -2938,7 +2938,7 @@ export async function renderYue2JointPreviews(
   id: string, body: { run: string; step: number; seconds?: number; seed?: number; takes?: number; arScale?: number; caption?: string; lyrics?: string; odeSteps?: number; narCacheRatio?: number; sampler?: Record<string, number | string> },
 ): Promise<{ run: string; step: number; previews: Yue2JointPreviewRecord[] }> {
   // silent: Yue2LadderReview's render error line is the sole notifier.
-  return localRequest(`/datasets/${encodeURIComponent(id)}/yue2-joint-previews/render`, { method: 'POST', ...jsonBody(body), silent: true });
+  return localRequest(`/datasets/${encodeURIComponent(id)}/yue2-joint-previews/render`, { method: 'POST', ...jsonBody(body), timeout: 0, silent: true });
 }
 
 /** POST /api/training/datasets/:id/yue2-joint-prepare (CPU-only import). */
