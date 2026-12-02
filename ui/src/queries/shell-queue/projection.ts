@@ -13,6 +13,9 @@ import {
   applyServerItems, hasActiveQueueWork, useAudioGenQueueSelector, useAudioQueueOwner,
 } from '@/stores/audioGenQueueStore';
 import { ACTIVE_POLL_MS } from '@/queries/contract';
+import { queryClient } from '@/queries/client';
+import { backendsOptions } from '@/queries/global-models/options';
+import { useBackendStore } from '@/stores/backendStore';
 import { audioQueueItemsOptions } from './queue';
 
 /** The old seven-tick idle backoff, kept as one value. */
@@ -41,6 +44,16 @@ export function useAudioQueueProjection(token?: string): void {
   });
 
   useEffect(() => {
-    if (enabled && data) void applyServerItems(data.items);
+    if (!enabled || !data) return;
+    void applyServerItems(data.items);
+    // The queue moves on to the next engine's songs by itself (GH #414);
+    // re-read the backend list so the engine toggle and its models follow.
+    const engine = data.activeEngine;
+    const store = useBackendStore.getState();
+    if (engine && engine !== store.activeBackendId) {
+      void queryClient.query({ ...backendsOptions(), staleTime: 0 })
+        .then(() => Promise.all([store.fetchCapabilities(engine), store.fetchModels(engine)]))
+        .catch(() => {});
+    }
   }, [enabled, data]);
 }

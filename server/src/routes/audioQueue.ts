@@ -2,7 +2,7 @@
 // (services/audioQueue/intentQueue.ts).
 //
 //   POST /items               enqueue { idempotencyKey, request, meta? }
-//   GET  /items[?status=]     list, oldest first
+//   GET  /items[?status=]     { items (oldest first), activeEngine }
 //   GET  /items/:id
 //   POST /items/:id/cancel
 //   POST /items/:id/retry     failed, cancelled or interrupted only
@@ -15,6 +15,7 @@ import { getUserId } from './auth.js';
 import { getDb } from '../db/database.js';
 import { getActiveBackendId, getBackend } from '../services/backends/registry.js';
 import { cancelGenerationJob, getGenerationJob, submitGeneration } from './generate.js';
+import { switchActiveBackend } from './backends.js';
 import { AudioIntentQueue, AudioQueueError } from '../services/audioQueue/intentQueue.js';
 import { enqueueAudioIntentSchema, importAudioQueueSchema, type AudioIntentStatus } from '../contracts/audioQueue.js';
 import { linkRenderedRecording } from '../services/lireek/recordingLink.js';
@@ -51,7 +52,7 @@ export function createAudioQueueRouter(queue: AudioIntentQueue, userIdOf: (req: 
   router.get('/items', handle(req => {
     const s = typeof req.query.status === 'string' ? req.query.status : undefined;
     if (s && !STATUSES.has(s)) throw new AudioQueueError(400, `Unknown status '${s}'`);
-    return { items: queue.list(s as AudioIntentStatus | undefined) };
+    return { items: queue.list(s as AudioIntentStatus | undefined), activeEngine: queue.activeEngine() };
   }));
   router.get('/items/:id', handle(req => ({ item: queue.get(String(req.params.id)) })));
   router.delete('/items/:id', handle(req => { queue.dismiss(String(req.params.id)); return { removed: true }; }));
@@ -88,6 +89,7 @@ export function audioIntentQueue(): AudioIntentQueue {
     getJob: id => getGenerationJob(id),
     cancelJob: id => cancelGenerationJob(id),
     activeEngine: getActiveBackendId,
+    switchEngine: switchActiveBackend,
     isEngine: id => !!getBackend(id),
     onSucceeded: linkRenderedRecording,
   });

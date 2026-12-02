@@ -12,7 +12,9 @@
 //   - A request is captured once, at enqueue, and submitted unchanged. Its
 //     engine is the engine it was resolved for (expectedBackend). It is only
 //     submitted while that engine is active; after a switch it waits and says
-//     so. The queue never switches engines itself.
+//     so. The queue switches engines only when its own work on the active
+//     engine has just run out and another engine's songs are waiting (it
+//     takes the oldest one's engine). A switch the user makes is left alone.
 //   - Submission is a claim (pending → submitting, one UPDATE) followed by the
 //     submit call, so two executors, or a cancel racing a submit, cannot both
 //     act on one item.
@@ -60,6 +62,9 @@ export interface AudioQueueDeps {
   } | undefined;
   cancelJob: (jobId: string) => boolean;
   activeEngine: () => string;
+  /** Make another engine active (routes/backends.ts's switchActiveBackend).
+   *  Without it the queue never switches. */
+  switchEngine?: (id: string) => boolean;
   isEngine: (id: string) => boolean;
   now?: () => number;
   /** Called once each time an item succeeds, whichever attempt it was (a
@@ -163,6 +168,11 @@ export class AudioIntentQueue {
   private readonly now: () => number;
   private ticking: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
+  /** The engine of this process's latest claim; cleared by the first pass
+   *  that finds nothing of its own in flight. That pass is the moment the
+   *  queue's work ran out, whether its jobs succeeded, failed or were
+   *  cancelled. */
+  private workedOn: string | null = null;
 
   constructor(private readonly deps: AudioQueueDeps) {
     this.db = deps.db;
@@ -385,6 +395,11 @@ export class AudioIntentQueue {
     return { paused: this.paused(), maxInFlight: MAX_IN_FLIGHT, counts };
   }
 
+  /** The engine items are submitted to now; the UI follows it after a switch. */
+  activeEngine(): string {
+    return this.deps.activeEngine();
+  }
+
   // ── Restart ───────────────────────────────────────────────────────────────
 
   /** Run once at startup, before the executor. Never resubmits: an item that
@@ -449,7 +464,20 @@ export class AudioIntentQueue {
       .get(instanceId()) as { n: number }).n;
     const pending = this.db.prepare(`SELECT * FROM audio_intents WHERE status = 'pending' AND (owner_copy IS NULL OR owner_copy = ?) ORDER BY created_at, rowid`)
       .all(copyId()) as Row[];
-    const active = this.deps.activeEngine();
+    let active = this.deps.activeEngine();
+    // The queue's last job on the active engine just ended and nothing else
+    // is queued for it: move on to the oldest waiting song's engine, so a
+    // batch across engines drains unattended (GH #414). Only on that edge,
+    // and only if the user has not picked another engine meanwhile.
+    if (this.workedOn && inFlight() === 0) {
+      const ran = this.workedOn;
+      this.workedOn = null;
+      const next = pending.find(r => r.engine !== active)?.engine;
+      if (ran === active && next && !pending.some(r => r.engine === active) && this.deps.switchEngine?.(next)) {
+        console.log(`[AudioQueue] Nothing left queued for ${active}; switching to ${next} for the songs waiting on it`);
+        active = next;
+      }
+    }
     // ACE songs that go up in this pass reach the generation queue
     // milliseconds apart; telling the first how many follow lets it wait for
     // them and plan them all in one LM pass (backends/ace/lmCoalesce.ts).
@@ -480,6 +508,7 @@ export class AudioIntentQueue {
       WHERE id = ? AND status = 'pending' AND cancel_requested = 0
         AND NOT EXISTS (SELECT 1 FROM audio_queue_state WHERE key = 'paused' AND value = '1')`).run(instanceId(), this.now(), r.id);
     if (claim.changes !== 1) return this.paused();
+    this.workedOn = r.engine;
     let result: Awaited<ReturnType<AudioQueueDeps['submit']>>;
     try {
       const request = JSON.parse(r.request);

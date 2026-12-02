@@ -45,7 +45,9 @@ is the only queue poller: every 1.5 seconds while any row waits or runs, about
 every 10 seconds when the queue is idle (to see work another tab queued). A
 local command refreshes at once. A refresh asked for while one is in flight
 runs again straight after it, so an enqueue that races the poll still appears
-at once.
+at once. When the server queue has switched engines by itself, the poll's
+`activeEngine` differs from the backend store, and the projection re-reads the
+backend list so the engine toggle follows.
 
 A finished render's song is delivered to the library once per page. A
 path claims the delivery only after its song read succeeds, so a failed

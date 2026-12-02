@@ -504,7 +504,11 @@ is pinned to the engine active when it is queued. An item whose `meta.lyricLink`
 Recordings) each time an attempt succeeds, a `retry` included.
 
 An item is submitted only while its engine is active. After a backend switch it stays pending
-with a `waiting` message, and the queue does not switch engines itself. At most `maxInFlight`
+with a `waiting` message. The queue switches engines itself only when its own last job on the
+active engine has ended, nothing else is pending for that engine, and the engine is still the
+one it was rendering on (a switch the user made meanwhile is kept). It then switches to the
+engine of the oldest pending item. `GET /items` returns `{ items, activeEngine }`, so a client
+can follow that switch. At most `maxInFlight`
 (4) items are submitted at once, so YuE2 can still render queued songs as one batch. Pause
 stops new submissions; submitted items carry on.
 

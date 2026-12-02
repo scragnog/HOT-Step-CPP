@@ -571,7 +571,10 @@ re-runs from the Library wait in the same line.
   when it lands at the limit.
 - While the engine is starting or paused for training, queued jobs wait for it rather than
   failing. A song queued for one engine waits, and says so in its row, while another
-  engine is active; the queue never switches engines by itself.
+  engine is active. When the queue finishes its last song for the active engine, it
+  switches to the engine of the oldest waiting song and carries on, so a batch across
+  engines runs to the end unattended. If you pick an engine yourself, the queue leaves
+  it alone until it has finished the songs queued for that engine.
 - YuE2 jobs waiting with matching settings render together as one engine batch when Batch
   Queued Songs is on. See [Backends](backends.md#yue2). The queue boxes those jobs together
   and shows the time the whole batch took, the audio it produced and the ratio of the two;

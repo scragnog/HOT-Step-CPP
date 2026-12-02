@@ -8,7 +8,7 @@ async function call<T>(path: string, body?: unknown, opts: ClientOptions = {}): 
 }
 
 export const audioQueueApi = {
-  list: (opts?: ClientOptions) => call<{ items: AudioIntentItem[] }>('/items', undefined, opts),
+  list: (opts?: ClientOptions) => call<{ items: AudioIntentItem[]; activeEngine?: string }>('/items', undefined, opts),
   state: (opts?: ClientOptions) => call<AudioQueueState>('/state', undefined, opts),
   enqueue: (idempotencyKey: string, request: Record<string, unknown>, meta?: Record<string, unknown>) =>
     call<{ item: AudioIntentItem; created: boolean }>('/items', { idempotencyKey, request, meta }),
