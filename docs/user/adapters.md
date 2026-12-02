@@ -375,6 +375,9 @@ trigger in the file, its run or its dataset) shows a **LoRA trigger word** box i
 word if you know it and it is put at the start of the style prompt for every render with that
 adapter file. It saves when you leave the box or press Enter; clear it to stop.
 
+In Create, the default AR Composer Strength is 0.6 and the default NAR Strength is 1.0.
+Saved and reused settings keep their strength values.
+
 The AR slot splits Strength in two. **Planner Strength** applies while the AR writes the
 score (melody, chords and sections); **Composer Strength** applies while it turns that
 score into audio. Planner Strength follows Composer Strength until you move it, and

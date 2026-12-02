@@ -59,9 +59,7 @@ const inputClasses =
 type SlotKind = 'ar' | 'nar';
 const SLOTS: SlotKind[] = ['ar', 'nar'];
 
-/** Mirrors the engine's Yue2LmAdapterScales: a master, two module-kind dials,
- *  and three depth-band dials, every one defaulting to 1.0 and multiplying
- *  independently. */
+/** A master strength with independent multipliers for module kind and depth. */
 interface Dials {
   scale: number;
   attn: number;
@@ -78,6 +76,7 @@ interface Dials {
 }
 
 const UNITY: Dials = { scale: 1, attn: 1, mlp: 1, early: 1, mid: 1, late: 1, plan: null, rebase: 0.75 };
+const DEFAULT_STRENGTH: Record<SlotKind, number> = { ar: 0.6, nar: 1 };
 
 /** Selection keys the server reads, per slot. Kept in one place because the
  *  spelling has to match backends/yue2/index.ts exactly — a typo here is a
@@ -133,12 +132,12 @@ function useYue2Adapters() {
 
   const dialsFor = (kind: SlotKind): Dials => {
     const k = keysFor(kind);
-    const num = (key: string) => {
+    const num = (key: string, fallback = 1) => {
       const v = Number(defaults[key]);
-      return Number.isFinite(v) && v >= 0 ? v : 1;
+      return Number.isFinite(v) && v >= 0 ? v : fallback;
     };
     return {
-      scale: num(k.scale), attn: num(k.attn), mlp: num(k.mlp),
+      scale: num(k.scale, DEFAULT_STRENGTH[kind]), attn: num(k.attn), mlp: num(k.mlp),
       early: num(k.early), mid: num(k.mid), late: num(k.late),
       plan: defaults[k.plan] === undefined ? null : num(k.plan),
       rebase: Number.isFinite(Number(defaults[k.rebase])) && defaults[k.rebase] !== undefined
@@ -363,7 +362,8 @@ const SlotPanel: React.FC<SlotPanelProps> = ({
               value={draft.plan ?? draft.scale}
               onChange={v => edit({ plan: v })}
               min={0} max={2} step={0.05} showInput
-              defaultValue={UNITY.scale}
+              defaultValue={draft.scale}
+              onReset={() => edit({ plan: null })}
               onCommit={requestCommit}
               disabled={disabled}
             />
@@ -380,7 +380,7 @@ const SlotPanel: React.FC<SlotPanelProps> = ({
             value={draft.scale}
             onChange={v => edit({ scale: v })}
             min={0} max={2} step={0.05} showInput
-            defaultValue={UNITY.scale}
+            defaultValue={DEFAULT_STRENGTH[kind]}
             onCommit={requestCommit}
             disabled={disabled}
           />
@@ -419,8 +419,8 @@ const SlotPanel: React.FC<SlotPanelProps> = ({
             <button
               type="button"
               disabled={disabled}
-              onClick={() => { setDraft(UNITY); requestCommit(); }}
-              title={t('globalBar.yue2AdapterResetHint', 'Back to 1.0 on every dial') as string}
+              onClick={() => { setDraft({ ...UNITY, scale: DEFAULT_STRENGTH[kind] }); requestCommit(); }}
+              title={t('globalBar.yue2AdapterResetHint', 'Restore the default strength settings') as string}
               className="flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors disabled:opacity-40"
             >
               <RotateCcw size={11} />

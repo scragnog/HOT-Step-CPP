@@ -102,10 +102,8 @@ const ADAPTER_FOLDER_SETTING = 'yue2_lm_adapter_folder';
  *  model reload. One order, defined once. */
 export const YUE2_ADAPTER_SLOTS: readonly Yue2LmAdapterKind[] = ['ar', 'nar'];
 
-const YUE2_ADAPTER_DEFAULT_SCALE = 1.0;
-
-function yue2DefaultScales(): Yue2AdapterScales {
-  return { global: YUE2_ADAPTER_DEFAULT_SCALE, attn: 1, mlp: 1, early: 1, mid: 1, late: 1 };
+function yue2DefaultScales(kind?: Yue2LmAdapterKind): Yue2AdapterScales {
+  return { global: kind === 'ar' ? 0.6 : 1, attn: 1, mlp: 1, early: 1, mid: 1, late: 1 };
 }
 
 /** A dial value the engine will accept: finite and not negative. Anything else
@@ -129,9 +127,9 @@ function yue2Rebase(raw: unknown): number {
 // The LM variant rule (re-base decisions here, the companion in training).
 export { yue2LmVariant, yue2AdapterHome };
 
-function yue2ReadScales(key: string): Yue2AdapterScales {
-  const base = yue2DefaultScales();
-  const raw = getSetting(key, '');
+function yue2ReadScales(kind: Yue2LmAdapterKind): Yue2AdapterScales {
+  const base = yue2DefaultScales(kind);
+  const raw = getSetting(SLOT_SCALES_SETTING[kind], '');
   if (!raw) return base;
   try {
     const parsed = JSON.parse(raw) as Partial<Record<keyof Yue2AdapterScales, unknown>>;
@@ -181,10 +179,9 @@ function migrateLegacyAdapterPick(): void {
   const alreadySplit = YUE2_ADAPTER_SLOTS.some(k => getSetting(SLOT_PATH_SETTING[k], ''));
   if (!alreadySplit) {
     const kind = yue2AdapterKindOf(legacy) ?? 'nar';
-    const scales = {
-      ...yue2DefaultScales(),
-      global: yue2Dial(getSetting(LM_ADAPTER_SCALE_SETTING, ''), YUE2_ADAPTER_DEFAULT_SCALE),
-    };
+    const scales = yue2DefaultScales(kind);
+    const legacyScale = getSetting(LM_ADAPTER_SCALE_SETTING, '').trim();
+    if (legacyScale) scales.global = yue2Dial(legacyScale, scales.global);
     setSetting(SLOT_PATH_SETTING[kind], legacy);
     setSetting(SLOT_SCALES_SETTING[kind], JSON.stringify(scales));
     console.log(`[Backends] YuE2 adapter pick migrated into the ${kind.toUpperCase()} slot: `
@@ -213,8 +210,8 @@ export function yue2PersistedSelection(): Yue2PersistedSelection {
     lm: getSetting(LM_TYPE_SETTING, ''),
     vae_variant: getSetting(VAE_VARIANT_SETTING, ''),
     adapters: {
-      ar: { path: getSetting(SLOT_PATH_SETTING.ar, ''), scales: yue2ReadScales(SLOT_SCALES_SETTING.ar) },
-      nar: { path: getSetting(SLOT_PATH_SETTING.nar, ''), scales: yue2ReadScales(SLOT_SCALES_SETTING.nar) },
+      ar: { path: getSetting(SLOT_PATH_SETTING.ar, ''), scales: yue2ReadScales('ar') },
+      nar: { path: getSetting(SLOT_PATH_SETTING.nar, ''), scales: yue2ReadScales('nar') },
     },
   };
 }
@@ -1673,13 +1670,14 @@ export function yue2ResolvePick(
 export function yue2PickFromModels(models: Readonly<Record<string, string>>): Yue2PersistedSelection {
   const slot = (kind: Yue2LmAdapterKind): Yue2PersistedSlot => {
     const key = `lm_adapter_${kind}`;
-    const d = yue2DefaultScales();
+    const adapterPath = models[key] ?? '';
+    const d = yue2DefaultScales(adapterPath ? kind : undefined);
     const num = (k: string, fallback: number) => {
       const v = Number(models[k]);
       return models[k] !== undefined && Number.isFinite(v) ? v : fallback;
     };
     return {
-      path: models[key] ?? '',
+      path: adapterPath,
       scales: {
         global: num(`${key}_scale`, d.global),
         attn: num(`${key}_scale_attn`, d.attn),

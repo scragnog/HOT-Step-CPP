@@ -32,6 +32,38 @@ const defaults: Yue2PersistedSelection = {
   },
 };
 
+test('fresh AR and NAR picks default to 0.6 and 1.0 and keep explicit strengths', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yue2-pick-defaults-'));
+  try {
+    const arFile = path.join(root, 'test-ar.safetensors');
+    fs.writeFileSync(arFile, '');
+    const script = `
+      import assert from 'node:assert/strict';
+      import { initDb } from './src/db/database.js';
+      import { yue2Backend, yue2PersistedSelection, yue2ResolvePick, yue2PickFromModels } from './src/services/backends/yue2/index.js';
+      initDb();
+      const [ar, nar] = process.argv.slice(1);
+      await yue2Backend.selectModel({ lmAdapterAr: ar, lmAdapterNar: nar });
+      const saved = yue2PersistedSelection();
+      assert.equal(saved.adapters.ar.scales.global, 0.6);
+      assert.equal(saved.adapters.nar.scales.global, 1);
+      assert.equal(yue2PickFromModels({ lm_adapter_ar: ar }).adapters.ar.scales.global, 0.6);
+      await yue2Backend.selectModel({ lmAdapterArScale: '1' });
+      assert.equal(yue2ResolvePick({}).adapters.ar.scales.global, 1);
+      const reused = yue2ResolvePick({ yue2Pick: { lmAdapterArScale: 0, lmAdapterNarScale: 0.4 } });
+      assert.equal(reused.adapters.ar.scales.global, 0);
+      assert.equal(reused.adapters.nar.scales.global, 0.4);
+      assert.equal(yue2PickFromModels({ lm_adapter_ar: ar, lm_adapter_ar_scale: '1' }).adapters.ar.scales.global, 1);
+    `;
+    execFileSync(process.execPath, ['--import', 'tsx/esm', '--eval', script, arFile, fileB], {
+      cwd: fileURLToPath(new URL('../../../../', import.meta.url)),
+      env: { ...process.env, DATA_DIR: path.join(root, 'data'), TRAINING_DIR: path.join(root, 'training'),
+        ACESTEPCPP_ADAPTERS: path.join(root, 'adapters') },
+      stdio: 'pipe',
+    });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a job with no pick of its own takes the default at submit', () => {
   const pick = yue2ResolvePick({}, defaults);
   assert.equal(pick.lm, 'q8_0');
