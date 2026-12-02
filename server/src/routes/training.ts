@@ -25,7 +25,7 @@ import { selectYue2Audio, YUE2_AUDIO_EXTS, yue2SeparationAudioDir } from '../ser
 //   GET    /pipeline/:id                                — one pipeline
 //   DELETE /pipeline/:id                                — cancel a pipeline
 //   POST   /pipeline/:id/pause                          — hold at the next stage boundary
-//   POST   /pipeline/clear-failed                       — delete every failed run's record
+//   POST   /pipeline/clear-failed                       — delete the listed ids' records (failed only)
 //   DELETE /pipeline/:id/record[?datasets=1]            — delete an ended run's record (+ the datasets it created)
 //   POST   /pipeline/:id/clone                          — run again as a new pipeline
 //   GET    /pipeline/:id/log                            — text of the run's job logs

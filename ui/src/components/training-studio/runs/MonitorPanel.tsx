@@ -308,7 +308,8 @@ export const MonitorPanel: React.FC = () => {
   const loadDatasets = useTrainingStore(s => s.loadDatasets);
   const [recentOpen, setRecentOpen] = useState(false);
   const [hideFailed, setHideFailed] = useState(false);
-  const [confirmClear, setConfirmClear] = useState(false);
+  // Ids captured when the dialog opens: the poll must not change what gets deleted.
+  const [clearIds, setClearIds] = useState<string[] | null>(null);
   const clearFailedPipelines = useTrainingStore(s => s.clearFailedPipelines);
 
   const activePipeline = pipelines.find(p => p.status === 'running' || p.status === 'paused') ?? null;
@@ -366,7 +367,7 @@ export const MonitorPanel: React.FC = () => {
           {recentOpen && failedCount > 0 && (
             <div className="flex items-center gap-4 text-[11px] text-zinc-500">
               <Toggle size="sm" checked={hideFailed} onChange={setHideFailed} label={t('trainingStudio.monitor.hideFailed')} />
-              <button onClick={() => setConfirmClear(true)} className="text-red-500 hover:underline">
+              <button onClick={() => setClearIds(recent.filter(p => p.status === 'failed').map(p => p.id))} className="text-red-500 hover:underline">
                 {t('trainingStudio.monitor.clearFailed', { count: failedCount })}
               </button>
             </div>
@@ -379,12 +380,12 @@ export const MonitorPanel: React.FC = () => {
         </div>
       )}
       <ConfirmDialog
-        isOpen={confirmClear}
-        title={t('trainingStudio.monitor.clearFailed', { count: failedCount })}
-        message={t('trainingStudio.monitor.clearFailedConfirm', { count: failedCount })}
+        isOpen={clearIds !== null}
+        title={t('trainingStudio.monitor.clearFailed', { count: clearIds?.length ?? 0 })}
+        message={t('trainingStudio.monitor.clearFailedConfirm', { count: clearIds?.length ?? 0 })}
         danger
-        onConfirm={() => { setConfirmClear(false); void clearFailedPipelines(recent.filter(p => p.status === 'failed').map(p => p.id)); }}
-        onCancel={() => setConfirmClear(false)}
+        onConfirm={() => { const ids = clearIds ?? []; setClearIds(null); void clearFailedPipelines(ids); }}
+        onCancel={() => setClearIds(null)}
       />
     </div>
   );
