@@ -1304,6 +1304,17 @@ tokenizer head (`yue2-mert.h`, `yue2-tok-head.h`), MMS_FA forced alignment
 (`yue2-mmsfa.h`, `yue2-ctc-align.h`, also behind `POST /yue2/align`), and
 SheetSage2 (`sheetsage-*.h`).
 
+MMS_FA reads only its 28 labels (a-z, `'`, `*`), so `yue2_cursor_words_of`
+romanises the CTC targets and leaves the word spans as codepoint offsets into
+the original lyrics. Cyrillic (`yue2_romanize_cyrillic`) and Arabic script
+(`yue2_romanize_arabic`: Arabic, Persian and the Urdu letters ٹ ڈ ڑ ں ھ ہ ے) are
+covered. Arabic gets a consonant skeleton in the style of uroman: alef, waw and
+ya keep a letter, short-vowel marks and tatweel drop out, and ayn and hamza
+become an apostrophe, which keeps a word such as `على` as a word of its own. Other scripts
+(Hebrew, Devanagari, CJK and so on) still fail with "no alignable characters".
+`yue2-arabic-align-test` pins the spans and romanised text, including the GH #369
+sample.
+
 YuE2 Cover Studio uses SheetSage2 for inference transcription through
 `ace-train yue2-sheet --melody-only`, not through a `/yue2/` engine route.
 The Node cover boundary creates a private one-source manifest and runs the
