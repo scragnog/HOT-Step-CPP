@@ -176,7 +176,13 @@ export function resolveWrittenSongIntent(intent: WrittenSongIntent, engine: stri
 
   let adapterInForce = false;
   if (engine === YUE2_ENGINE_ID) {
-    const pick = intent.yue2Pick ?? yue2PickAtEnqueue(intent.yue2Defaults, preset);
+    const pick = { ...(intent.yue2Pick ?? yue2PickAtEnqueue(intent.yue2Defaults, preset)) };
+    if (settings.useLmAdapter !== true) {
+      for (const key of Object.keys(pick)) if (key.startsWith('lmAdapter')) delete pick[key];
+      // Empty slots explicitly clear any adapter already resident in the engine.
+      pick.lmAdapterAr = '';
+      pick.lmAdapterNar = '';
+    }
     params.yue2Pick = pick;
     adapterInForce = !!yue2CaptionAdapterPath(pick);
   }
@@ -235,7 +241,7 @@ export function resolveWrittenSongIntent(intent: WrittenSongIntent, engine: stri
     }
   }
 
-  if (settings.useLmAdapter === true) {
+  if (engine === 'ace' && settings.useLmAdapter === true) {
     if (preset?.lm_adapter_path) {
       uiEffects.push({ key: 'hs-lmAdapter', value: preset.lm_adapter_path });
       params.lmAdapter = preset.lm_adapter_path;
@@ -245,8 +251,12 @@ export function resolveWrittenSongIntent(intent: WrittenSongIntent, engine: stri
   }
 
   if (engine === MM3_ENGINE_ID) {
-    const ref = preset?.mm3_adapter_path || '';
-    params.mm3LmAdapter = ref;
+    const ref = settings.useLmAdapter === true ? preset?.mm3_adapter_path || '' : '';
+    if (!ref) {
+      for (const key of Object.keys(params)) {
+        if (key.startsWith('mm3LmAdapter') || key === 'mm3LmMergeGpu') delete params[key];
+      }
+    } else params.mm3LmAdapter = ref;
     uiEffects.push({ key: 'backendParams.mm3LmAdapter', value: ref });
   }
 

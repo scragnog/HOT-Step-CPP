@@ -72,7 +72,7 @@ export function mm3LmAdapterDir(): string {
  *  directory. The reference reaches the server from the browser, so anything
  *  escaping the directory returns null rather than being read. */
 export function resolveMm3LmAdapterPath(ref: string): string | null {
-  if (!ref) return null;
+  if (!ref || /(^|[\\/])artist_token\.safetensors$/i.test(ref)) return null;
   const dir = mm3LmAdapterDir();
   const resolved = path.resolve(dir, ref);
   const rel = path.relative(dir, resolved);
@@ -96,7 +96,7 @@ export function listMm3LmAdapters(): Array<{ file: string } & Mm3LmAdapterMeta> 
       const rel = sub ? path.join(sub, e.name) : e.name;
       if (e.isDirectory() && depth < 2) {
         scan(rel, depth + 1);
-      } else if (e.isFile() && e.name.endsWith('.safetensors')) {
+      } else if (e.isFile() && e.name.endsWith('.safetensors') && e.name.toLowerCase() !== 'artist_token.safetensors') {
         let meta: Mm3LmAdapterMeta = { name: rel };
         try {
           meta = { ...meta, ...JSON.parse(fs.readFileSync(path.join(dir, `${rel}.json`), 'utf-8')) };

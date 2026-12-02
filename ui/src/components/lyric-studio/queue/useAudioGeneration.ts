@@ -181,7 +181,7 @@ export function useAudioGeneration({ profiles, showToast: _showToast }: UseAudio
     // adapter would otherwise keep planning this one. Scales stay where the
     // dropdown left them, mirroring the DiT adapter semantics.
     if (backendId === MM3_BACKEND_ID) {
-      gps.setBackendParam('mm3LmAdapter', preset?.mm3_adapter_path || '');
+      gps.setBackendParam('mm3LmAdapter', lmAdapterEnabled() ? preset?.mm3_adapter_path || '' : '');
     }
 
     // Mastering reference from album preset (does NOT force-enable — respects global toggle).

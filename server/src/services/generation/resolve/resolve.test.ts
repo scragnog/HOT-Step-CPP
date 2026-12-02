@@ -340,19 +340,19 @@ test('written: Master to Album Track turns mastering on and names the album; off
 test('written: MM3 takes the preset adapter or none, auto duration, album-track caption', () => {
   const r = resolveWrittenSongIntent({ ...base, params: { ...snapshot, mm3LmAdapter: 'global' } }, 'minimax-m3',
     { gen, preset: null, mm3Tracks });
-  assert.equal(r.request.mm3LmAdapter, '');
+  assert.equal(r.request.mm3LmAdapter, undefined);
   assert.equal(r.request.duration, -1);
   assert.equal(r.request.caption, 'mid a caption');
   // A song with its own MM3 caption renders with it unless a track is picked.
   const own = resolveWrittenSongIntent(base, 'minimax-m3', { gen: { ...gen, caption_mm3: 'own mm3' }, preset: null, mm3Tracks });
   assert.equal(own.request.caption, 'own mm3');
-  const p =resolveWrittenSongIntent(base, 'minimax-m3', { gen, preset: { mm3_adapter_path: 'mm3.pt' }, mm3Tracks, });
+  const p =resolveWrittenSongIntent({ ...base, settings: { useLmAdapter: true } }, 'minimax-m3', { gen, preset: { mm3_adapter_path: 'mm3.pt' }, mm3Tracks, });
   assert.equal(p.request.mm3LmAdapter, 'mm3.pt');
 });
 
 test('written: YuE2 pick from the preset, dataset caption, Render-as', () => {
   const data: WrittenSongData = { gen, preset: { yue2_ar_adapter_path: 'ar', yue2_nar_adapter_path: '' }, yue2Dataset: { datasetId: 'ds1', tracks: yue2Tracks } };
-  const r = resolveWrittenSongIntent({ ...base, yue2Defaults: { lmAdapterAr: 'old', lmAdapterArScale: 0.9 } }, 'yue2', data);
+  const r = resolveWrittenSongIntent({ ...base, settings: { useLmAdapter: true }, yue2Defaults: { lmAdapterAr: 'old', lmAdapterArScale: 0.9 } }, 'yue2', data);
   assert.deepEqual(r.request.yue2Pick, { lmAdapterAr: 'ar', lmAdapterArScale: 0.9, lmAdapterNar: '' });
   assert.equal(r.request.caption, 'raw b');
   assert.equal(r.provenance.caption.renderingAs, false);
@@ -360,7 +360,7 @@ test('written: YuE2 pick from the preset, dataset caption, Render-as', () => {
   const own = resolveWrittenSongIntent({ ...base, yue2Pick: { lmAdapterAr: '' } }, 'yue2', data);
   assert.equal(own.request.caption, 'ace cap');
   // Render-as: the target album's dataset pick leads even over a song YuE2 caption.
-  const asOther = resolveWrittenSongIntent({ ...base, sourceLyricsSetId: 9 }, 'yue2', { ...data, gen: { ...gen, caption_yue2: 'own yue2' } });
+  const asOther = resolveWrittenSongIntent({ ...base, settings: { useLmAdapter: true }, sourceLyricsSetId: 9 }, 'yue2', { ...data, gen: { ...gen, caption_yue2: 'own yue2' } });
   assert.equal(asOther.request.caption, 'raw b');
   assert.equal(asOther.provenance.caption.renderingAs, true);
   const sameSet = resolveWrittenSongIntent({ ...base, sourceLyricsSetId: 3 }, 'yue2', { ...data, gen: { ...gen, caption_yue2: 'own yue2' } });
@@ -533,4 +533,18 @@ test('create: YuE2 gets no LoRA-trigger prefix; the style template adds the trig
   assert.equal(r.request.caption, 'rock, pop');
   const other = resolveCreateIntent({ kind: 'create', params: { ...createParams, caption: 'pop' }, compose: { loraTrigger: 'rock' } }, 'ace');
   assert.equal(other.request.caption, 'rock, pop');
+});
+
+test('written MM3 preset respects the LM adapter toggle', () => {
+  const data = { gen, preset: { mm3_adapter_path: 'run/adapter.safetensors' } };
+  const off = resolveWrittenSongIntent({ ...base, settings: { useLmAdapter: false } }, 'minimax-m3', data);
+  assert.equal(off.request.mm3LmAdapter, undefined);
+  const on = resolveWrittenSongIntent({ ...base, settings: { useLmAdapter: true } }, 'minimax-m3', data);
+  assert.equal(on.request.mm3LmAdapter, 'run/adapter.safetensors');
+});
+
+test('written YuE2 clears captured adapters when the LM adapter toggle is off', () => {
+  const intent = { ...base, settings: { useLmAdapter: false }, yue2Pick: { lm: 'model', lmAdapterAr: 'ar', lmAdapterArScale: 0.5, lmAdapterNar: 'nar' } };
+  const result = resolveWrittenSongIntent(intent, 'yue2', { gen, preset: null });
+  assert.deepEqual(result.request.yue2Pick, { lm: 'model', lmAdapterAr: '', lmAdapterNar: '' });
 });

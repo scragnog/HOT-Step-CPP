@@ -717,12 +717,21 @@ export const useGlobalParamsStore = create<any>()((set, get) => ({
       ? (s.lmCodesSteps >= s.inferenceSteps ? 1.0 : Math.max(0, s.lmCodesSteps + 0.5) / s.inferenceSteps)
       : s.lmCodesStrength;
 
+    const backendParams = { ...(s.backendParams || {}) };
+    const mm3Selected = backendState.activeBackendId === 'minimax-m3'
+      && typeof backendParams.mm3LmAdapter === 'string' && !!backendParams.mm3LmAdapter
+      && !/(^|[\\/])artist_token\.safetensors$/i.test(backendParams.mm3LmAdapter);
+    if (!mm3Selected) {
+      for (const key of Object.keys(backendParams)) {
+        if (key.startsWith('mm3LmAdapter') || key === 'mm3LmMergeGpu') delete backendParams[key];
+      }
+    }
     return {
       // Backend-declared knobs (capabilities().extensions), flattened alongside
       // the core params. Spread FIRST on purpose: later properties win in an
       // object literal, so a backend can never shadow a core field by picking a
       // colliding key.
-      ...(s.backendParams || {}),
+      ...backendParams,
       ...(backendState.activeBackendId === 'heartmula' ? { backendOverride: 'heartmula' } : {}),
       // Freeze component choices with queued requests, including an explicit
       // empty adapter so a later selection cannot change a base-model job.
@@ -745,8 +754,8 @@ export const useGlobalParamsStore = create<any>()((set, get) => ({
       // lmAdapterScale is emitted UNCONDITIONALLY: like the DiT loraScale, the
       // global strength governs album-preset planner adapters too (the preset
       // supplies only the path).
-      lmAdapter: s.lmAdapter || undefined,
-      lmAdapterScale: s.lmAdapterScale,
+      lmAdapter: backendState.activeBackendId === 'ace' ? s.lmAdapter || undefined : undefined,
+      lmAdapterScale: backendState.activeBackendId === 'ace' ? s.lmAdapterScale : undefined,
       loraPath: primary, loraScale: stack[0]?.scale ?? 1.0,
       // Multi-adapter stack (>1 entry) — sent alongside loraPath; the engine
       // prefers the stack and applies each adapter with its own scale.
