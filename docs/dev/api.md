@@ -676,6 +676,10 @@ Total: <!-- generated:start route-count -->
 | `DELETE` | `/api/training/pipeline/:id` | `server/src/routes/training.ts` |
 | `POST` | `/api/training/pipeline/:id/pause` | `server/src/routes/training.ts` |
 | `POST` | `/api/training/pipeline/:id/resume` | `server/src/routes/training.ts` |
+| `POST` | `/api/training/pipeline/clear-failed` | `server/src/routes/training.ts` |
+| `DELETE` | `/api/training/pipeline/:id/record` | `server/src/routes/training.ts` |
+| `POST` | `/api/training/pipeline/:id/clone` | `server/src/routes/training.ts` |
+| `GET` | `/api/training/pipeline/:id/log` | `server/src/routes/training.ts` |
 | `POST` | `/api/training/yue2-batch` | `server/src/routes/training.ts` |
 | `POST` | `/api/training/heartmula-batch` | `server/src/routes/training.ts` |
 | `POST` | `/api/training/mm3-batch` | `server/src/routes/training.ts` |
