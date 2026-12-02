@@ -90,17 +90,16 @@ export const ArtistPageSidebar: React.FC<ArtistPageSidebarProps> = ({
               <img
                 src={artworkSrc(dUrl)}
                 alt={disguiseArtist(artist.name)}
-                className="w-full aspect-[16/9] object-cover"
+                className="w-full aspect-[16/9] object-contain bg-zinc-900"
                 onError={() => setImageError(true)}
               />
             ) : (
               <div className="w-full aspect-[16/9]" style={{ background: gradient(disguiseArtist(artist.name)) }} />
             );
             })()}
-            <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-transparent to-transparent" />
           </div>
-          <div className="px-4 py-3 -mt-6 relative z-10 flex-shrink-0">
-            <h2 className="text-base font-bold text-white leading-tight">{disguiseArtist(artist.name)}</h2>
+          <div className="px-4 py-3 flex-shrink-0">
+            <h2 className="text-base font-bold text-zinc-900 dark:text-white leading-tight">{disguiseArtist(artist.name)}</h2>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
               {(albumCount ?? 0)} {plural((albumCount ?? 0), 'album')}
             </p>
