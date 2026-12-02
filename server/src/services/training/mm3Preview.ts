@@ -42,6 +42,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { aceClient } from '../aceClient.js';
+import { closeTrainingLog, logTraining } from '../logger.js';
 import { mm3JobDetail, mm3PropsCached, mm3SelectModel, mm3Synth } from '../backends/minimax/client.js';
 import { mm3EffectiveSelection } from '../backends/minimax/index.js';
 import { MM3_LM_ADAPTER_DEFAULT_SCALES } from '../backends/minimax/lmAdapter.js';
@@ -83,7 +84,7 @@ export const MM3_PREVIEW_DEFAULTS = {
 /** Wall-clock bound on one preview render. A 24 s sample measures ~16 s of GPU
  *  plus a 4.8 s warm; 6 minutes is a "the engine is wedged" tripwire, not a
  *  budget. A preview that hangs must never hold a training run hostage. */
-const PREVIEW_DEADLINE_MS = 6 * 60_000;
+const PREVIEW_IDLE_MS = 15 * 60_000;
 const POLL_MS = 1_000;
 
 export interface Mm3PreviewSpec {
@@ -475,17 +476,29 @@ export async function renderMm3Preview(r: Mm3RenderRequest): Promise<TrainingPre
   const jobId = sub.job_id || sub.id;
   if (!jobId) throw new Error('the engine accepted the preview but returned no job id');
 
-  const deadline = Date.now() + PREVIEW_DEADLINE_MS;
+  let lastProgress = Date.now();
+  let progress = '';
   for (;;) {
-    if (Date.now() > deadline) {
-      throw new Error(`preview render did not finish within ${Math.round(PREVIEW_DEADLINE_MS / 60000)} min`);
-    }
     await sleep(POLL_MS);
     const detail = await mm3JobDetail(jobId);
-    if (!detail) continue;
-    if (detail.status === 'done') break;
-    if (detail.status === 'failed' || detail.status === 'cancelled') {
+    if (detail?.status === 'done') break;
+    if (detail?.status === 'failed' || detail?.status === 'cancelled') {
       throw new Error(detail.error || `preview render ${detail.status}`);
+    }
+    if (detail && detail.status !== 'unknown') {
+      const next = JSON.stringify([detail.status, detail.stage, detail.window, detail.step]);
+      if (next !== progress) {
+        progress = next;
+        lastProgress = Date.now();
+      }
+    }
+    if (Date.now() - lastProgress >= PREVIEW_IDLE_MS) {
+      const message = `MM3 preview showed no engine progress for ${PREVIEW_IDLE_MS / 60_000} min`;
+      console.error(`[Training] ${jobId}: ${message}`);
+      logTraining(jobId, 'mm3-preview', `ERROR | ${message}`);
+      closeTrainingLog(jobId);
+      await aceClient.cancelJob(jobId).catch(() => { /* engine may already be gone */ });
+      throw new Error(message);
     }
   }
 

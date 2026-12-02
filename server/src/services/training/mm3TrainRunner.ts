@@ -38,6 +38,7 @@ import {
   trainerLine,
 } from './labelingQueue.js';
 import { planMm3Previews, renderMm3Preview, type Mm3PreviewPlan } from './mm3Preview.js';
+import { TRAINER_IDLE_MS, trainerWatchdog } from './trainerWatchdog.js';
 
 function log(job: TrainingJob, level: 'info' | 'warn' | 'error', message: string): void {
   pushEvent(job, { type: 'log', level, message, ts: Date.now() });
@@ -289,7 +290,6 @@ async function runMm3AceTrain(
   job: TrainingJob,
   kind: 'mm3-codes' | 'mm3-launder' | 'mm3-lm-train',
   args: string[],
-  timeoutMs: number,
   verifyOutput: () => string | null,
   onStep?: (step: number, loss: number | undefined) => void,
 ): Promise<RelayState> {
@@ -344,19 +344,24 @@ async function runMm3AceTrain(
     };
 
     const stderrTail: string[] = [];
-    child.stderr?.on('data', (buf: Buffer) => {
-      for (const raw of buf.toString('utf-8').split(/[\r\n]+/)) {
-        const line = raw.trim();
-        if (!line) continue;
-        record(sinks.console, line);
-        trainerLine(job, line);
-        stderrTail.push(line);
-        if (stderrTail.length > 30) stderrTail.shift();
-      }
+    const watchdog = trainerWatchdog(() => {
+      log(job, 'error', `${kind} printed nothing for ${TRAINER_IDLE_MS / 60_000} min. Stopping the trainer.`);
+      killJobChild(job);
+    });
+    const rlErr = readline.createInterface({ input: child.stderr! });
+    rlErr.on('line', raw => {
+      const line = raw.trim();
+      if (!line) return;
+      watchdog.line(line);
+      record(sinks.console, line);
+      trainerLine(job, line);
+      stderrTail.push(line);
+      if (stderrTail.length > 30) stderrTail.shift();
     });
 
     const rl = readline.createInterface({ input: child.stdout! });
     rl.on('line', (line) => {
+      watchdog.line(line);
       record(sinks.jsonl, line);
       trainerLine(job, line);
       try {
@@ -365,18 +370,12 @@ async function runMm3AceTrain(
       } catch { /* the human log also goes to stdout on some paths — ignore */ }
     });
 
-    let timedOut = false;
-    const killer = setTimeout(() => {
-      timedOut = true;
-      log(job, 'error', `${kind} exceeded its ${Math.round(timeoutMs / 60000)} min budget — stopping.`);
-      killJobChild(job);
-    }, timeoutMs);
-
     const code: number | null = await new Promise<number | null>((resolve, reject) => {
       child.on('error', err => reject(new Error(`Failed to launch ace-train: ${err.message}`)));
       child.on('close', (c, signal) => resolve(signal ? null : c));
     }).finally(() => {
-      clearTimeout(killer);
+      watchdog.stop();
+      rlErr.close();
       try { rl.close(); } catch { /* already closed */ }
       try { sinks.jsonl?.end(); } catch { /* already closed */ }
       try { sinks.console?.end(); } catch { /* already closed */ }
@@ -384,11 +383,11 @@ async function runMm3AceTrain(
     });
 
     if (isCancelled(job)) return st;
-    if (timedOut) {
+    if (watchdog.expired) {
       // Before the exit-code branch: a killed child yields null, which would
       // otherwise surface as "exited with code null". Checkpoints already
       // written survive this.
-      throw new Error(`${kind} timed out after ${Math.round(timeoutMs / 60000)} min and was stopped`
+      throw new Error(`${kind} printed nothing for ${TRAINER_IDLE_MS / 60_000} min and was stopped`
         + (stderrTail.length ? `: ${stderrTail.slice(-3).join(' | ')}` : ''));
     }
     if (code !== 0) {
@@ -427,18 +426,9 @@ export async function runMm3CodesJob(job: TrainingJob): Promise<void> {
     return;
   }
 
-  // Plain codes: DAV + a 169M encoder per track — minutes. Laundered codes
-  // render every track through the flow DiT (~0.7x realtime), so budget by
-  // song at the cover rate instead. Both floors cover a cold model cache.
-  const ds = getDataset(job.datasetId);
-  const songs = Math.max(1, ds?.sampleCount ?? 1);
-  const timeoutMs = opts.launder
-    ? Math.max(60 * 60 * 1000, songs * 6 * 60 * 1000)
-    : Math.max(30 * 60 * 1000, songs * 60 * 1000);
-
   try {
     const args = buildMm3CodesArgs({ ...opts, datasetJson: prepareMm3CodesInput(opts) });
-    await runMm3AceTrain(job, opts.launder ? 'mm3-launder' : 'mm3-codes', args, timeoutMs, () => {
+    await runMm3AceTrain(job, opts.launder ? 'mm3-launder' : 'mm3-codes', args, () => {
       const dir = path.join(opts.outDir, 'codes');
       const n = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.codes')).length : 0;
       return n > 0 ? null : 'mm3-codes finished but wrote no .codes files';
@@ -486,12 +476,11 @@ export async function runMm3CoverEncodeJob(job: TrainingJob): Promise<void> {
     const codesPath = path.join(opts.workDir, 'codes', 'source.codes');
     const kind = launder ? 'mm3-launder' : 'mm3-codes';
     // 359 s: the engine's 9000-frame ceiling, so the plank can always replay.
-    // The launder runs at roughly real time, so 30 min covers it with room.
     // The guide and the launder's condition serve Cover Studio's guided modes.
     const hidDir = path.join(opts.workDir, 'hid');
     await runMm3AceTrain(job, kind, buildMm3CodesArgs({ datasetJson, outDir: opts.workDir, maxDuration: 359, launder, launderSteps, launderSeed,
       guideK: 32, keepHiddens: hidDir }),
-      30 * 60 * 1000, () => (fs.existsSync(codesPath) ? null : `${kind} finished but wrote no codes`));
+      () => (fs.existsSync(codesPath) ? null : `${kind} finished but wrote no codes`));
     if (isCancelled(job) || job.status === 'failed') return;
     const m = resolveMm3TrainModels();
     const file = writeMm3PlankFromCodes(codesPath, job.id, {
@@ -701,8 +690,8 @@ export async function runMm3TrainLmJob(job: TrainingJob): Promise<void> {
     }
 
     // A CONTINUATION starts where the state file left off. Everything below is
-    // then the ordinary segment loop: preview cadence, the timeout budget and
-    // the progress bar all measure against the same step axis the first launch
+    // then the ordinary segment loop. Previews and the progress bar use the
+    // same step count as the first launch,
     // used, because the engine keeps counting from the resumed step rather than
     // restarting at 1.
     // Whether the engine actually wrote a continuation state on its way out.
@@ -763,15 +752,10 @@ export async function runMm3TrainLmJob(job: TrainingJob): Promise<void> {
         }
       };
 
-      // Budget the segment on the steps it can still run, with a 1 h floor so a
-      // cold model load plus a short segment never trips the killer.
-      const remaining = Math.max(1, opts.steps - lastStep);
-      const timeoutMs = Math.max(60 * 60 * 1000, remaining * 20 * 1000);
-
       const args = buildMm3TrainLmArgs({ ...opts, resumeFrom });
       let st: RelayState;
       try {
-        st = await runMm3AceTrain(job, 'mm3-lm-train', args, timeoutMs, verifyOutput, onStep);
+        st = await runMm3AceTrain(job, 'mm3-lm-train', args, verifyOutput, onStep);
       } finally {
         if (minuteTimer) clearTimeout(minuteTimer);
       }

@@ -15,6 +15,7 @@ import { listSa3PreviewRecords, parseSa3PreviewSettings, renderSa3Previews, sa3P
 import { captureSa3Snapshot, clearSa3SegmentExport, sa3NextBound, sa3SnapshotSteps, sa3StateStep } from './sa3Snapshots.js';
 import type { Sa3PreviewSettings } from '../../contracts/training.js';
 import { emitJob, emitProgress, finishJob, isCancelled, killJobChild, pushEvent, releaseJobCleanup, trainerLine, type TrainingJob } from './labelingQueue.js';
+import { TRAINER_IDLE_MS, trainerWatchdog } from './trainerWatchdog.js';
 
 export interface Sa3Run extends Sa3Recipe {
   datasetId: string; adapterName: string; runDir: string; modelsDir: string;
@@ -157,22 +158,29 @@ export async function executeSa3Train(job: TrainingJob, run: Sa3Run, launch = sp
   job.child = child;
   const state: Execution = { done: false, stopped: false, error: '', baseSha256: '', inferenceSha256: '' };
   let cancelTimer: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
   job.cancelChild = () => {
     try { fs.writeFileSync(path.join(run.runDir, 'STOP'), 'stop\n'); }
     catch { killJobChild(job); }
     // Encoding/startup does not observe STOP. Bound cancellation even there.
     cancelTimer ??= setTimeout(() => killJobChild(job), 30_000);
   };
-  const timer = setTimeout(() => { timedOut = true; killJobChild(job); }, 24 * 60 * 60 * 1000);
+  const idleError = `SA3 training printed nothing for ${TRAINER_IDLE_MS / 60_000} min and was stopped`;
+  const watchdog = trainerWatchdog(() => {
+    pushEvent(job, { type: 'log', level: 'error', message: idleError, ts: Date.now() });
+    killJobChild(job);
+  });
   const stderr: string[] = [];
-  child.stderr?.on('data', (buf: Buffer) => {
-    for (const line of buf.toString('utf8').split(/[\r\n]+/).filter(Boolean)) {
-      trainerLine(job, line); stderr.push(line); if (stderr.length > 10) stderr.shift();
-    }
+  const rlErr = readline.createInterface({ input: child.stderr! });
+  rlErr.on('line', line => {
+    if (!line.trim()) return;
+    watchdog.line(line);
+    trainerLine(job, line);
+    stderr.push(line);
+    if (stderr.length > 10) stderr.shift();
   });
   const rl = readline.createInterface({ input: child.stdout! });
   rl.on('line', line => {
+    watchdog.line(line);
     trainerLine(job, line);
     try {
       const ev = JSON.parse(line);
@@ -200,12 +208,12 @@ export async function executeSa3Train(job: TrainingJob, run: Sa3Run, launch = sp
       child.once('error', reject); child.once('close', resolve);
     });
     if (isCancelled(job)) return state;
-    if (timedOut) throw new Error('SA3 training exceeded its 24 hour budget');
+    if (watchdog.expired) throw new Error(idleError);
     if (state.error) throw new Error(state.error);
     if (code !== 0) throw new Error(`SA3 trainer exited with code ${code}: ${stderr.join(' | ')}`);
     return state;
   } finally {
-    clearTimeout(timer); clearTimeout(cancelTimer); rl.close(); job.child = undefined; job.cancelChild = undefined;
+    watchdog.stop(); clearTimeout(cancelTimer); rlErr.close(); rl.close(); job.child = undefined; job.cancelChild = undefined;
   }
 }
 

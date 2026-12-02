@@ -29,11 +29,7 @@ import {
   trainerLine,
 } from './labelingQueue.js';
 import { buildPreprocessManifest, writePreprocessManifest } from './preprocessManifest.js';
-
-/** 2 h floor, 5 min per song — ace-train is a long-running batch, not a request. */
-function preprocessTimeoutMs(sampleCount: number): number {
-  return Math.max(2 * 60 * 60 * 1000, sampleCount * 5 * 60 * 1000);
-}
+import { TRAINER_IDLE_MS, trainerWatchdog } from './trainerWatchdog.js';
 
 function log(job: TrainingJob, level: 'info' | 'warn' | 'error', message: string): void {
   pushEvent(job, { type: 'log', level, message, ts: Date.now() });
@@ -269,18 +265,23 @@ export async function runPreprocessJob(job: TrainingJob): Promise<void> {
       job.child = child;
 
       const stderrTail: string[] = [];
-      child.stderr?.on('data', (buf: Buffer) => {
-        for (const raw of buf.toString('utf-8').split(/[\r\n]+/)) {
-          const line = raw.trim();
-          if (!line) continue;
-          trainerLine(job, line);
-          stderrTail.push(line);
-          if (stderrTail.length > 30) stderrTail.shift();
-        }
+      const watchdog = trainerWatchdog(() => {
+        log(job, 'error', `Preprocessing printed nothing for ${TRAINER_IDLE_MS / 60_000} min. Stopping the trainer.`);
+        killJobChild(job);
+      });
+      const rlErr = readline.createInterface({ input: child.stderr! });
+      rlErr.on('line', raw => {
+        const line = raw.trim();
+        if (!line) return;
+        watchdog.line(line);
+        trainerLine(job, line);
+        stderrTail.push(line);
+        if (stderrTail.length > 30) stderrTail.shift();
       });
 
       const rl = readline.createInterface({ input: child.stdout! });
       rl.on('line', (line) => {
+        watchdog.line(line);
         trainerLine(job, line);
         try {
           const ev = JSON.parse(line) as Record<string, unknown>;
@@ -288,33 +289,23 @@ export async function runPreprocessJob(job: TrainingJob): Promise<void> {
         } catch { /* non-JSON noise */ }
       });
 
-      const timeoutMs = preprocessTimeoutMs(included.length);
-      let timedOut = false;
-      const killer = setTimeout(() => {
-        timedOut = true;
-        console.error(`[Training] Preprocess job ${job.id}: timed out — killing ace-train`);
-        log(job, 'error', `Preprocessing exceeded its ${Math.round(timeoutMs / 60000)} min budget — stopping.`);
-        // Tree kill: ace-train shells out to ffmpeg per song, and a plain
-        // TerminateProcess on the parent leaves the transcode running.
-        killJobChild(job);
-      }, timeoutMs);
-
       const code: number | null = await new Promise<number | null>((resolve, reject) => {
         child.on('error', err => reject(new Error(`Failed to launch ace-train: ${err.message}`)));
         child.on('close', (c, signal) => resolve(signal ? null : c));
       }).finally(() => {
-        clearTimeout(killer);
+        watchdog.stop();
+        rlErr.close();
         try { rl.close(); } catch { /* already closed */ }
         job.child = undefined;
       });
 
       if (isCancelled(job)) return;
-      if (timedOut) {
+      if (watchdog.expired) {
         // Checked BEFORE the exit-code branch: a killed child yields code null,
         // which would otherwise surface as the bare, unattributable message
         // "ace-train exited with code null".
         throw new Error(
-          `Preprocessing timed out after ${Math.round(timeoutMs / 60000)} min and was stopped` +
+          `Preprocessing printed nothing for ${TRAINER_IDLE_MS / 60_000} min and was stopped` +
           (stderrTail.length ? `: ${stderrTail.slice(-3).join(' | ')}` : ''));
       }
       if (code !== 0) {

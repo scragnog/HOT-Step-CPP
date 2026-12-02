@@ -15,6 +15,12 @@ can place individual children elsewhere.
 
 *The complete map of HOT-Step's native training system (Training Studio). Written as the handoff/continuation doc: everything an agent or contributor needs to keep working on this subsystem in a fresh session. Built 2026-07-27/28; measurements are from an RTX 5090 (32 GB, sm_120) unless a passage names another machine.*
 
+## Trainer and MM3 preview inactivity
+
+The ACE-Step preprocess, LM and DiT runners, MM3 codes, laundering and LM runners, and SA3 trainer share the YuE2 child watchdog. A non-blank line on stdout or stderr resets the 60-minute idle timer. A timeout is logged before the child is stopped.
+
+The MM3 preview poll resets its 15-minute idle timer when the engine changes stage, window, step or status. On timeout, it logs against the preview job ID, requests engine cancellation and returns the error to the caller.
+
 ## Stable Audio 3 Medium training
 
 `trainSa3Runner.ts` owns preparation, `ace-train sa3-train`, engine restoration

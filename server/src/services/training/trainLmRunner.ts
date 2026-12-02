@@ -7,7 +7,7 @@
 // The difference from preprocess is scale. LM training owns the whole card for
 // the length of the run (L8: ace-train auto-fits its sequence length to the free
 // VRAM it finds AFTER the engine is gone), so `stopEngine` defaults to true and
-// the timeout budget is hours, not minutes. The adapter is exported every epoch
+// the adapter is exported every epoch
 // (§3.5.4), so a cancelled or timed-out run still leaves a usable directory.
 //
 // Spec: docs/plans/2026-07-27-lm-trainer-implementation.md §2.9, §4.4
@@ -27,12 +27,7 @@ import {
   emitJob, emitProgress, finishJob, isCancelled, killJobChild, pushEvent, type TrainingJob,
   trainerLine,
 } from './labelingQueue.js';
-
-/** 6 h floor, 1 min per song-epoch (§4.4 item 6). LM training is the longest
- *  job the studio runs — a 17-song, 16-epoch 1.7B run is hours of wall time. */
-function trainLmTimeoutMs(sampleCount: number, epochs: number): number {
-  return Math.max(6 * 60 * 60 * 1000, Math.max(0, sampleCount) * Math.max(1, epochs) * 60 * 1000);
-}
+import { TRAINER_IDLE_MS, trainerWatchdog } from './trainerWatchdog.js';
 
 function log(job: TrainingJob, level: 'info' | 'warn' | 'error', message: string): void {
   pushEvent(job, { type: 'log', level, message, ts: Date.now() });
@@ -288,7 +283,7 @@ function relay(job: TrainingJob, ev: Record<string, unknown>, state: RelayState)
   }
 }
 
-/** How many songs the run will see — used only to size the timeout budget. */
+/** How many songs the run will see. */
 function countTensorFiles(dir: string): number {
   try {
     let n = 0;
@@ -379,19 +374,24 @@ export async function runTrainLmJob(job: TrainingJob): Promise<void> {
 
         const stderrTail: string[] = [];
         const state: RelayState = { fatalMessage: '', doneSeen: false, priorEpochs: 0 };
-        child.stderr?.on('data', (buf: Buffer) => {
-          for (const raw of buf.toString('utf-8').split(/[\r\n]+/)) {
-            const line = raw.trim();
-            if (!line) continue;
-            trainerLine(job, line);
-            state.priorEpochs = parseResumeEpoch(line) || state.priorEpochs;
-            stderrTail.push(line);
-            if (stderrTail.length > 30) stderrTail.shift();
-          }
+        const watchdog = trainerWatchdog(() => {
+          log(job, 'error', `LM training printed nothing for ${TRAINER_IDLE_MS / 60_000} min. Stopping the trainer.`);
+          killJobChild(job);
+        });
+        const rlErr = readline.createInterface({ input: child.stderr! });
+        rlErr.on('line', raw => {
+          const line = raw.trim();
+          if (!line) return;
+          watchdog.line(line);
+          trainerLine(job, line);
+          state.priorEpochs = parseResumeEpoch(line) || state.priorEpochs;
+          stderrTail.push(line);
+          if (stderrTail.length > 30) stderrTail.shift();
         });
 
         const rl = readline.createInterface({ input: child.stdout! });
         rl.on('line', (line) => {
+          watchdog.line(line);
           trainerLine(job, line);
           try {
             const ev = JSON.parse(line) as Record<string, unknown>;
@@ -399,32 +399,24 @@ export async function runTrainLmJob(job: TrainingJob): Promise<void> {
           } catch { /* non-JSON noise */ }
         });
 
-        const timeoutMs = trainLmTimeoutMs(songCount, legOpts.epochs);
-        let timedOut = false;
-        const killer = setTimeout(() => {
-          timedOut = true;
-          console.error(`[Training] train-lm job ${job.id}: timed out — killing ace-train`);
-          log(job, 'error', `Training exceeded its ${Math.round(timeoutMs / 60000)} min budget — stopping.`);
-          killJobChild(job);
-        }, timeoutMs);
-
         const code: number | null = await new Promise<number | null>((resolve, reject) => {
           child.on('error', err => reject(new Error(`Failed to launch ace-train: ${err.message}`)));
           child.on('close', (c, signal) => resolve(signal ? null : c));
         }).finally(() => {
-          clearTimeout(killer);
+          watchdog.stop();
+          rlErr.close();
           try { rl.close(); } catch { /* already closed */ }
           job.child = undefined;
         });
 
         if (isCancelled(job)) return;
-        if (timedOut) {
+        if (watchdog.expired) {
           // Checked BEFORE the exit-code branch: a killed child yields code null,
           // which would otherwise surface as "ace-train exited with code null".
           // Every finished epoch is already on disk (§3.5.4), so the partial
           // adapter survives this.
           throw new Error(
-            `LM training${legLabel} timed out after ${Math.round(timeoutMs / 60000)} min and was stopped` +
+            `LM training${legLabel} printed nothing for ${TRAINER_IDLE_MS / 60_000} min and was stopped` +
             (stderrTail.length ? `: ${stderrTail.slice(-3).join(' | ')}` : ''));
         }
         if (code !== 0) {

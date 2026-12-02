@@ -59,6 +59,7 @@ import {
   emitJob, emitProgress, finishJob, isCancelled, killJobChild, pushEvent, type TrainingJob,
   trainerLine,
 } from './labelingQueue.js';
+import { TRAINER_IDLE_MS, trainerWatchdog } from './trainerWatchdog.js';
 
 export function log(job: TrainingJob, level: 'info' | 'warn' | 'error', message: string): void {
   pushEvent(job, { type: 'log', level, message, ts: Date.now() });
@@ -373,7 +374,7 @@ function wantsJsonl(kind: string): boolean {
  *  hung. An hour: a whole-song AR step on Apple Silicon measured ~280 s (#199)
  *  and the NAR trainer prints every 10 steps; model loads and exports are
  *  minutes. */
-export const YUE2_IDLE_MS = 60 * 60 * 1000;
+export const YUE2_IDLE_MS = TRAINER_IDLE_MS;
 
 export async function runYue2AceTrain<S extends RelayState>(
   job: TrainingJob,
@@ -435,13 +436,17 @@ export async function runYue2AceTrain<S extends RelayState>(
     };
     st.onJsonl = (ev) => record(sinks.jsonl, JSON.stringify(ev));
 
+    const watchdog = trainerWatchdog(() => {
+      log(job, 'error', `${kind} printed nothing for ${Math.round(idleMs / 60000)} min. Stopping the trainer.`);
+      killJobChild(job);
+    }, idleMs);
     const stderrTail: string[] = [];
     // BOTH streams go through the same parser. The trainers write to stderr
     // today, but nothing in their contract says a future line cannot land on
     // stdout, and a parser that reads only one of the two would silently stop
     // reporting progress rather than fail.
     const handle = (line: string): void => {
-      armKiller();
+      watchdog.line(line);
       record(sinks.console, line);
       trainerLine(job, line);
       stderrTail.push(line);
@@ -453,27 +458,11 @@ export async function runYue2AceTrain<S extends RelayState>(
     const rlOut = readline.createInterface({ input: child.stdout! });
     rlOut.on('line', l => { const t = l.trim(); if (t) handle(t); });
 
-    // An inactivity watchdog, not a wall-clock budget: every output line resets
-    // it. A total budget has to guess the step time, and a guess calibrated on
-    // CUDA killed healthy Apple Silicon runs at 18% (#196, #199). The trainers
-    // print at least every few steps, so silence is what a hang looks like.
-    let timedOut = false;
-    let killer: NodeJS.Timeout | undefined;
-    function armKiller(): void {
-      clearTimeout(killer);
-      killer = setTimeout(() => {
-        timedOut = true;
-        log(job, 'error', `${kind} printed nothing for ${Math.round(idleMs / 60000)} min — stopping it as hung.`);
-        killJobChild(job);
-      }, idleMs);
-    }
-    armKiller();
-
     const code: number | null = await new Promise<number | null>((resolve, reject) => {
       child.on('error', err => reject(new Error(`Failed to launch ace-train: ${err.message}`)));
       child.on('close', (c, signal) => resolve(signal ? null : c));
     }).finally(() => {
-      clearTimeout(killer);
+      watchdog.stop();
       try { rlErr.close(); } catch { /* already closed */ }
       try { rlOut.close(); } catch { /* already closed */ }
       try { sinks.jsonl?.end(); } catch { /* already closed */ }
@@ -482,7 +471,7 @@ export async function runYue2AceTrain<S extends RelayState>(
     });
 
     if (isCancelled(job)) return st;
-    if (timedOut) {
+    if (watchdog.expired) {
       throw new Error(`${kind} printed nothing for ${Math.round(idleMs / 60000)} min and was stopped as hung`
         + (stderrTail.length ? `: ${stderrTail.slice(-3).join(' | ')}` : ''));
     }

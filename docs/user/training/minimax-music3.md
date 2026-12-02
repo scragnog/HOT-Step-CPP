@@ -77,6 +77,8 @@ When to move off them:
 
 ## VRAM and time
 
+Training and codes export can run for as long as the trainer keeps reporting output. The app stops the trainer after 60 minutes of silence. A checkpoint preview can keep rendering as long as the engine reports progress. If progress stops for 15 minutes, the app requests cancellation and shows the error in Training.
+
 Measured on an RTX 5090 at rank 128: whole-song training peaks at about 29 GB and runs at 6 to 12 seconds per step. Peak memory grows with the longest track in the album: about 25.4 GB at 2000 frames, 26.8 GB at 4000 and 29.1 GB at 9000, so an album of short songs costs less. As shipped this is a 32 GB recipe.
 
 The form estimates the peak for your card and tells you whether it fits, is tight, or is over. Close to the limit, Windows spills into shared memory and steps take several times longer. On a 24 GB card, the levers are a lower rank or turning the acoustic loss off, and neither has been heard under the whole-song recipe. The app's own floor is roughly 11 GB at the smallest usable settings.

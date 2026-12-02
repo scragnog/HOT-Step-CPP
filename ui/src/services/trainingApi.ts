@@ -2715,7 +2715,7 @@ export function getMm3Ladder(id: string, run: string, reqOpts?: ReadOptions): Pr
 export function renderMm3LadderTake(id: string, run: string, step: number,
   opts: { seconds?: number; scaleMlp?: number } = {}): Promise<{ previews: TrainingPreview[] }> {
   return localRequest(`/datasets/${encodeURIComponent(id)}/mm3-previews/render`,
-    { method: 'POST', ...jsonBody({ run, step, ...opts }), timeout: 15 * 60_000, silent: true });
+    { method: 'POST', ...jsonBody({ run, step, ...opts }), timeout: 0, silent: true });
 }
 
 /** Delete an MM3 run folder (and its mirror record). `purge` also unlinks any
@@ -3358,6 +3358,22 @@ export async function pausePipeline(id: string, reqOpts?: TrainingTarget): Promi
 export async function resumePipeline(id: string, reqOpts?: TrainingTarget): Promise<void> {
   await request<{ ok: boolean }>(`/pipeline/${encodeURIComponent(id)}/resume`, { method: 'POST' }, reqOpts);
 }
+
+/** Delete an ended run's history record; `withDatasets` also deletes the datasets it created. */
+export async function deletePipelineRecord(id: string, withDatasets: boolean, reqOpts?: TrainingTarget): Promise<void> {
+  await request<{ ok: boolean }>(`/pipeline/${encodeURIComponent(id)}/record${withDatasets ? '?datasets=1' : ''}`, { method: 'DELETE' }, reqOpts);
+}
+
+export async function clearFailedPipelines(reqOpts?: TrainingTarget): Promise<number> {
+  return (await request<{ removed: number }>('/pipeline/clear-failed', { method: 'POST' }, reqOpts)).removed;
+}
+
+/** "Run again": a new pipeline with the same folders, stages and label options. */
+export async function clonePipeline(id: string, reqOpts?: TrainingTarget): Promise<void> {
+  await request<{ pipeline: PipelineSummary }>(`/pipeline/${encodeURIComponent(id)}/clone`, { method: 'POST' }, reqOpts);
+}
+
+export const pipelineLogUrl = (id: string, target?: TrainingTarget) => `${trainingBase(target?.worker)}/pipeline/${encodeURIComponent(id)}/log`;
 
 // ── YuE2 batch (server-owned, resumable) ───────────────────────────────
 export type Yue2BatchStage = 'prepare' | 'captions' | 'cache' | 'codes' | 'sheet' | 'stems' | 'align' | 'train' | 'refine' | 'nar' | 'finish';
