@@ -1304,7 +1304,7 @@ tokenizer head (`yue2-mert.h`, `yue2-tok-head.h`), MMS_FA forced alignment
 (`yue2-mmsfa.h`, `yue2-ctc-align.h`, also behind `POST /yue2/align`), and
 SheetSage2 (`sheetsage-*.h`).
 
-MMS_FA reads only its 28 labels (a-z, `'`, `*`), so `yue2_cursor_words_of`
+MMS_FA reads only its 28 labels (blank `-`, a-z, `'`), so `yue2_cursor_words_of`
 romanises the CTC targets and leaves the word spans as codepoint offsets into
 the original lyrics. Cyrillic (`yue2_romanize_cyrillic`) and Arabic script
 (`yue2_romanize_arabic`: Arabic, Persian and the Urdu letters ٹ ڈ ڑ ں ھ ہ ے) are

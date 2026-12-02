@@ -34,7 +34,7 @@ int main() {
         }
     }
     // GH #369 reporter's sample: six words, the fifth opens with ayn, and the
-    // comma after the third is not part of any word. Plus Urdu "hai" (heh goal +
+    // comma after the third stays inside that word's span. Plus Urdu "hai" (heh goal +
     // yeh barree), which has no Latin letter of its own.
     const std::string sample =
         "\xd8\xa8" "\xd8\xad" "\xd8\xa8" "\xd9\x83" " " "\xd9\x8a" "\xd8\xa7" " " "\xd8\xba" "\xd8\xa7" "\xd9\x84" "\xd9\x8a" "\xd8\x8c" " " "\xd8\xaf" "\xd8\xa7" "\xd9\x8a" "\xd9\x85" "\xd9\x8b" "\xd8\xa7" " " "\xd8\xb9" "\xd9\x84" "\xd9\x89" " " "\xd8\xa8" "\xd8\xa7" "\xd9\x84" "\xd9\x8a" "\n"
