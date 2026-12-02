@@ -1084,15 +1084,20 @@ inline std::vector<Yue2SheetIntervalRow> yue2_sheet_interval_rows(const std::vec
 
 // rhythm_rows(events) (exports_sheetsage2.py:30-44, doc 21 §6.2). Exact
 // integer arithmetic per doc 21 §6.6 — no floats anywhere in the grid check.
-// Returns false with *err set on the reference's two ValueErrors (off-grid /
-// outside-meter), with the reference's own message text.
+// HOT-Step deviation (GH #413): the reference raises on the first off-grid /
+// outside-meter eighth position and loses the whole song (changing meters
+// make this common). Here such a row is dropped and counted in *n_dropped;
+// the function fails (reference error text for the first bad row) only when
+// rows were dropped and NOTHING valid survived.
 struct Yue2SheetBeatRow { double time; int32_t beat_id; int32_t numerator; int32_t denominator; };
 
 inline bool yue2_sheet_rhythm_rows(const std::vector<Yue2SheetEvent> & events, std::vector<Yue2SheetBeatRow> * out,
-                                    std::string * err) {
+                                    std::string * err, int * n_dropped = nullptr) {
     std::vector<Yue2SheetBeatRow> rows;
     bool have_meter = false;
     int32_t meter_num = 0, meter_den = 0;
+    int dropped = 0;
+    std::string first_err;
     for (const Yue2SheetEvent & e : events) {
         if (e.has_rhythm && e.rhythm_has_meter) {
             have_meter = true;
@@ -1101,23 +1106,29 @@ inline bool yue2_sheet_rhythm_rows(const std::vector<Yue2SheetEvent> & events, s
         }
         if (e.has_rhythm && e.rhythm_has_eighth && have_meter) {
             long long numerator = (long long) e.rhythm_eighth * (long long) meter_den;
-            if (numerator % 8 != 0) {
-                if (err) {
-                    *err = "Eighth position " + std::to_string(e.rhythm_eighth) + " is off the " +
-                           std::to_string(meter_num) + "/" + std::to_string(meter_den) + " beat grid";
-                }
-                return false;
-            }
             long long position = numerator / 8;
-            if (!(position >= 0 && position < meter_num)) {
-                if (err) {
-                    *err = "Eighth position " + std::to_string(e.rhythm_eighth) + " is outside meter (" +
-                           std::to_string(meter_num) + ", " + std::to_string(meter_den) + ")";
+            const char * why = nullptr;
+            if (numerator % 8 != 0) why = " is off the ";
+            else if (!(position >= 0 && position < meter_num)) why = " is outside meter (";
+            if (why) {
+                dropped++;
+                if (first_err.empty()) {
+                    first_err = "Eighth position " + std::to_string(e.rhythm_eighth);
+                    if (numerator % 8 != 0) {
+                        first_err += std::string(why) + std::to_string(meter_num) + "/" + std::to_string(meter_den) + " beat grid";
+                    } else {
+                        first_err += std::string(why) + std::to_string(meter_num) + ", " + std::to_string(meter_den) + ")";
+                    }
                 }
-                return false;
+                continue;
             }
             rows.push_back({e.time, (int32_t) position + 1, meter_num, meter_den});
         }
+    }
+    if (n_dropped) *n_dropped = dropped;
+    if (rows.empty() && dropped > 0) {
+        if (err) *err = first_err;
+        return false;
     }
     if (out) *out = std::move(rows);
     return true;

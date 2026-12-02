@@ -201,6 +201,7 @@ struct NotationInputs {
     // can drop one note and rebuild the MIDI bytes on a retry, without this
     // file duplicating yue2_sheet_notation_notes()'s own vocal/ins split.
     std::vector<Yue2SheetRawNote> vocal_notes, ins_notes;
+    int dropped_rhythm = 0;  // out-of-bar / off-grid rhythm rows dropped (GH #413)
 };
 
 inline NotationInputs build_notation_inputs(const std::vector<Yue2SheetEvent> & events, double duration) {
@@ -208,7 +209,7 @@ inline NotationInputs build_notation_inputs(const std::vector<Yue2SheetEvent> & 
 
     std::vector<Yue2SheetBeatRow> beats;
     std::string                   err;
-    if (!yue2_sheet_rhythm_rows(events, &beats, &err)) {
+    if (!yue2_sheet_rhythm_rows(events, &beats, &err, &out.dropped_rhythm)) {
         out.error = err;
         return out;
     }
@@ -536,6 +537,10 @@ inline bool sheetsage_transcribe(const SheetSageModel & m, const float * mono24,
     }
     out->ms_notation = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tn0).count();
 
+    if (ni.dropped_rhythm > 0) {
+        std::string note = "rhythm: dropped " + std::to_string(ni.dropped_rhythm) + " out-of-bar/off-grid row(s)";
+        repaired = repaired.empty() ? note : note + "; " + repaired;
+    }
     out->ok       = abc_res.ok;
     out->abc      = abc_res.abc;
     out->error    = abc_res.error;
