@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { aceModelsOptions, backendModelsOptions } from '@/queries/global-models/options';
+import { aceModelsOptions, stableStepAdaptersOptions } from '@/queries/global-models/options';
 // GlobalParamBar.tsx — Horizontal top bar with hover-to-expand engine config sections
 //
 // Renders 5 sections: Models, Adapters, Generation, LM/Thinking, Post-Processing.
@@ -11,13 +11,15 @@ import { createPortal } from 'react-dom';
 import { Cpu, Plug, Sliders, Brain, AudioWaveform, Bookmark, AlertTriangle, Download, X, Menu, ChevronDown, Settings, ListMusic } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BarSection, ToggleSwitch, ACCENT_STYLES } from './BarSection';
-import { useGlobalParams, useGlobalParamsStore } from '@/context/GlobalParamsContext';
+import { useGlobalParams } from '@/context/GlobalParamsContext';
+import { useGlobalParamsStore, type Sa3AdapterSelection } from '@/stores/globalParamsStore';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useBackendStore } from '@/stores/backendStore';
 import { ModelManagerModal } from '@/components/model-manager/ModelManagerModal';
 import { ModelsDropdown, ModelsBadge } from './ModelsDropdown';
 import { BackendModelsDropdown, BackendModelsBadge } from './BackendModelsDropdown';
 import { AdaptersDropdown, AdaptersBadge } from './AdaptersDropdown';
+import { Sa3AdapterRows } from './Sa3AdapterRows';
 import { Mm3LmAdapterDropdown, Mm3LmAdapterBadge } from './Mm3LmAdapterDropdown';
 import { Yue2LmAdapterDropdown, Yue2LmAdapterBadge } from './Yue2LmAdapterDropdown';
 import { HeartmulaAdapterDropdown, HeartmulaAdapterBadge } from './HeartmulaAdapterDropdown';
@@ -177,8 +179,13 @@ export const GlobalParamBar: React.FC<{ onOpenMobileNav?: () => void; onOpenMobi
   const showPostProcessing = true;
   const aceAdaptersSupported = assumeAce && (capabilities?.features.adapters ?? true);
   const isSa3 = activeBackendId === 'sa3';
-  const sa3Catalogue = useQuery({ ...backendModelsOptions('sa3'), enabled: isSa3 });
+  const sa3Catalogue = useQuery({ ...stableStepAdaptersOptions(), enabled: isSa3 });
   const sa3Adapters = sa3Catalogue.data?.adapters ?? [];
+  const sa3Selection = useGlobalParamsStore(s => s.sa3Adapters as Sa3AdapterSelection[]);
+  const setSa3Adapters = useGlobalParamsStore(s => s.setSa3Adapters);
+  const sa3ActiveCount = sa3Selection.filter(
+    a => a.enabled && a.scale !== 0 && sa3Adapters.some(entry => entry.name === a.name),
+  ).length;
   // LM adapters have their own controls and request or engine-state settings.
   const lmAdaptersSupported = !!capabilities && capabilities.features.lmAdapters === true;
   // ...and a second split inside that third state. MM3's LM LoRA rides on the
@@ -192,7 +199,7 @@ export const GlobalParamBar: React.FC<{ onOpenMobileNav?: () => void; onOpenMobi
   const adapterBadge = isSa3
     ? sa3Adapters.length > 0
       ? <span className="text-[10px] text-emerald-600 dark:text-emerald-400 truncate">
-          {t('globalBar.sa3AdaptersAvailable', '{{count}} available', { count: sa3Adapters.length })}
+          {t('globalBar.sa3AdaptersActive', '{{count}} active', { count: sa3ActiveCount })}
         </span>
       : <UnsupportedBadge />
     : aceAdaptersSupported ? <AdaptersBadge />
@@ -204,9 +211,7 @@ export const GlobalParamBar: React.FC<{ onOpenMobileNav?: () => void; onOpenMobi
     ? sa3Catalogue.isError
       ? <QueryError error={sa3Catalogue.error} onRetry={() => void sa3Catalogue.refetch()} compact />
       : sa3Adapters.length > 0
-        ? <ul className="space-y-1 text-xs text-zinc-700 dark:text-zinc-300">
-            {sa3Adapters.map(name => <li key={name} className="break-words">{name}</li>)}
-          </ul>
+        ? <Sa3AdapterRows catalogue={sa3Adapters} selection={sa3Selection} onChange={setSa3Adapters} />
         : <p className="text-[11px] text-zinc-500">
             {sa3Catalogue.isPending
               ? t('globalBar.sa3AdaptersLoading', 'Loading SA3 adapters…')

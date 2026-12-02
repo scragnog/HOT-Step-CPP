@@ -23,6 +23,7 @@ import { Accordion } from './AccordionSection';
 import { useAuth } from '@/context/AuthContext';
 import { useVstChainStore } from '@/stores/vstChainStore';
 import { ToggleSwitch } from './BarSection';
+import { Sa3AdapterRows } from './Sa3AdapterRows';
 import { formatReferenceName } from './modelLabels';
 import { VstChainDropdown } from './VstChainDropdown';
 import { useCapabilities } from '@/hooks/useCapabilities';
@@ -221,19 +222,9 @@ export const PostProcessingDropdown: React.FC = () => {
   const stableStepParts = { tokenizer: stableStep.data?.tokenizer ?? true, ggufWeights: stableStep.data?.ggufWeights ?? true };
   const sa3Adapters = useQuery(stableStepAdaptersOptions());
   const stableStepAdapterList = sa3Adapters.data?.adapters ?? [];
-  const ssAdapterState = (name: string) =>
-    (gp.stableStepAdapters ?? []).find((a: any) => a.name === name);
-  const setSsAdapter = (name: string, patch: { enabled?: boolean; scale?: number }) => {
-    const cur: Array<{ name: string; scale: number; enabled: boolean }> = gp.stableStepAdapters ?? [];
-    const existing = cur.find(a => a.name === name);
-    const next = existing
-      ? cur.map(a => (a.name === name ? { ...a, ...patch } : a))
-      : [...cur, { name, scale: 1.0, enabled: false, ...patch }];
-    gp.setStableStepAdapters(next);
-  };
   const [ssAdaptersOpen, setSsAdaptersOpen] = usePersistedState('hs-ssAdaptersOpen', false);
   const ssActiveAdapterCount = (gp.stableStepAdapters ?? [])
-    .filter((a: any) => a.enabled && a.scale !== 0 && stableStepAdapterList.some(l => l.name === a.name))
+    .filter(a => a.enabled && a.scale !== 0 && stableStepAdapterList.some(l => l.name === a.name))
     .length;
 
   const { registry } = usePluginRegistry();
@@ -641,50 +632,8 @@ export const PostProcessingDropdown: React.FC = () => {
                   </p>
                 ) : (
                   <div className="space-y-1.5">
-                    {stableStepAdapterList.map(a => {
-                      const st = ssAdapterState(a.name);
-                      const enabled = !!st?.enabled;
-                      const scale = st?.scale ?? 1.0;
-                      return (
-                        <div key={a.name}
-                             className={`rounded-lg border px-2 py-1.5 ${enabled
-                               ? 'border-sky-400/40 bg-sky-500/5'
-                               : 'border-zinc-300 dark:border-white/10'}`}>
-                          <div className="flex items-center gap-2">
-                            <Toggle
-                              size="sm"
-                              accent="sky"
-                              checked={enabled}
-                              onChange={v => setSsAdapter(a.name, { enabled: v })}
-                              aria-label={`Enable ${a.name}`}
-                            />
-                            <span className="flex-1 text-xs text-zinc-700 dark:text-zinc-300 font-mono truncate"
-                                  title={`${a.name} (${a.sizeMb} MB)`}>
-                              {a.name}
-                            </span>
-                            {enabled && (
-                              <span className="text-[10px] text-zinc-500 tabular-nums">
-                                {formatPercent(scale)}
-                              </span>
-                            )}
-                          </div>
-                          {enabled && (
-                            <ParamLabel label={t('pp.adapterStrength', 'Adapter strength')}
-                              info={t('pp.adapterStrengthInfo', '100% = trained strength; above 100% amplifies the adapter.')}
-                              rootClassName="w-full mt-1">
-                              <input
-                                type="range"
-                                min={0} max={2} step={0.05}
-                                value={scale}
-                                onChange={e => setSsAdapter(a.name, { scale: parseFloat(e.target.value) })}
-                                aria-label={t('pp.adapterStrength', 'Adapter strength')}
-                                className="w-full accent-sky-500"
-                              />
-                            </ParamLabel>
-                          )}
-                        </div>
-                      );
-                    })}
+                    <Sa3AdapterRows catalogue={stableStepAdapterList} selection={gp.stableStepAdapters ?? []}
+                      onChange={gp.setStableStepAdapters} />
                     {ssActiveAdapterCount > 0 && (
                       <p className="text-[10px] text-amber-500/90 leading-relaxed">
                         Adapters run on the GGML backend — the engine switches to it

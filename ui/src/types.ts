@@ -324,6 +324,7 @@ export interface GenerationParams {
   stableStepStrength?: number; // 0.10–0.60 init noise level (default 0.3)
   stableStepBackend?: StableStepBackend; // engine backend (default 'auto')
   stableStepAdapters?: Array<{ name: string; scale: number }>; // DoRA adapters (GGML backend only)
+  sa3Adapters?: Array<{ name: string; scale: number }>; // DoRA adapters for primary SA3 generation
   stableStepPreserveDynamics?: boolean; // envelope-match refined audio to source dynamics
   stableStepVocalPpVae?: boolean; // re-encode the vocal stem through PP-VAE (default off — lossy)
   stableStepVocalTrimDb?: number; // taste trim on the recombined vocal, dB (default 0)

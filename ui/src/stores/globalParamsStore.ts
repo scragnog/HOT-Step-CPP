@@ -28,6 +28,12 @@ export interface AdapterGroupScales {
   proj_in: number;
 }
 
+export type Sa3AdapterSelection = { name: string; scale: number; enabled: boolean };
+
+function enabledSa3Adapters(selection: Sa3AdapterSelection[]) {
+  return selection.filter(a => a.enabled && a.scale !== 0).map(({ name, scale }) => ({ name, scale }));
+}
+
 // -- Per-key localStorage adapter --
 
 function readKey<T>(key: string, fallback: T): T {
@@ -357,6 +363,7 @@ export const useGlobalParamsStore = create<any>()((set, get) => ({
   stableStepBackend: normalizeModelSelection('stableStepBackend', readKey("hs-stableStepBackend", GLOBAL_PARAM_DEFAULTS.stableStepBackend)),
   // StableStep DoRA adapters: [{name, scale, enabled}] — persisted selection
   stableStepAdapters: readKey("hs-stableStepAdapters", GLOBAL_PARAM_DEFAULTS.stableStepAdapters),
+  sa3Adapters: readKey<Sa3AdapterSelection[]>("hs-sa3Adapters", []),
   // Preserve source dynamics: envelope-match refined audio to the source
   stableStepPreserveDynamics: readKey("hs-stableStepPreserveDynamics", GLOBAL_PARAM_DEFAULTS.stableStepPreserveDynamics),
   // PP-VAE re-encode of the vocal stem — OFF by default: the round trip is
@@ -579,7 +586,8 @@ export const useGlobalParamsStore = create<any>()((set, get) => ({
   setStableStepOn: (v: any) => { set({ stableStepOn: v }); writeKey("hs-stableStepOn", v); },
   setStableStepStrength: (v: any) => { set({ stableStepStrength: v }); writeKey("hs-stableStepStrength", v); },
   setStableStepBackend: (v: any) => { const backend = normalizeModelSelection('stableStepBackend', v); set({ stableStepBackend: backend }); writeKey("hs-stableStepBackend", backend); },
-  setStableStepAdapters: (v: any) => { set({ stableStepAdapters: v }); writeKey("hs-stableStepAdapters", v); },
+  setStableStepAdapters: (v: Sa3AdapterSelection[]) => { set({ stableStepAdapters: v }); writeKey("hs-stableStepAdapters", v); },
+  setSa3Adapters: (v: Sa3AdapterSelection[]) => { set({ sa3Adapters: v }); writeKey("hs-sa3Adapters", v); },
   setStableStepPreserveDynamics: (v: any) => { set({ stableStepPreserveDynamics: v }); writeKey("hs-stableStepPreserveDynamics", v); },
   setStableStepVocalPpVae: (v: any) => { set({ stableStepVocalPpVae: v }); writeKey("hs-stableStepVocalPpVae", v); },
   setStableStepVocalTrimDb: (v: any) => { set({ stableStepVocalTrimDb: v }); writeKey("hs-stableStepVocalTrimDb", v); },
@@ -886,9 +894,11 @@ export const useGlobalParamsStore = create<any>()((set, get) => ({
       stableStepBackend: (s.postProcessingEnabled && s.stableStepOn && s.stableStepBackend === 'gguf')
         ? 'gguf' : undefined,
       stableStepAdapters: (s.postProcessingEnabled && s.stableStepOn)
-        ? (s.stableStepAdapters ?? [])
-            .filter((a: any) => a.enabled && a.scale !== 0)
-            .map((a: any) => ({ name: a.name, scale: a.scale }))
+        ? enabledSa3Adapters(s.stableStepAdapters ?? [])
+        : undefined,
+      // An explicit empty list keeps SA3 from falling back to StableStep's selection.
+      sa3Adapters: backendState.activeBackendId === 'sa3'
+        ? enabledSa3Adapters(s.sa3Adapters ?? [])
         : undefined,
       stableStepPreserveDynamics: (s.postProcessingEnabled && s.stableStepOn)
         ? s.stableStepPreserveDynamics !== false : undefined,
