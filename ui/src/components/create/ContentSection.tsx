@@ -167,7 +167,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
 
       {/* LoRA trigger word + Beat intro/outro — compose-time caption helpers */}
       {!yue2Mode && !tagsMode && <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-2">
+        {capabilities?.core.loraTrigger !== false && <div className="flex items-center gap-2">
           <span className="flex items-center gap-1 text-[10px] text-zinc-500 shrink-0 w-20">
             <Plug size={11} />
             <ParamLabel
@@ -183,7 +183,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
             placeholder={t('contentSection.loraTriggerPlaceholder')}
             className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-xs text-zinc-700 dark:text-zinc-300 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 outline-none focus:border-pink-500/30 transition-colors"
           />
-        </div>
+        </div>}
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => onBeatIntroChange(!beatIntro)}
@@ -289,7 +289,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
       </div>
 
       {/* Instrumental toggle */}
-      <div className="flex items-center gap-1.5">
+      {capabilities?.core.vocals !== false && <div className="flex items-center gap-1.5">
         <Music size={14} className="text-zinc-500" />
         <Toggle
           accent="pink"
@@ -299,10 +299,10 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
           info={t('contentSection.instrumentalInfo')}
           defaultValue={false}
         />
-      </div>
+      </div>}
 
       {/* Lyrics */}
-      {!instrumental && (
+      {capabilities?.core.vocals !== false && !instrumental && (
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <label className="text-xs font-medium text-zinc-500 uppercase tracking-wider">

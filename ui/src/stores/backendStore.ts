@@ -58,6 +58,9 @@ export interface BackendCoreCapabilities {
    *  from a server older than the flag has no such field. */
   duration: { max: number; auto?: boolean; editable?: boolean };
   captionSource?: 'none' | 'mm3-tracks' | 'yue2-dataset';
+  /** Omitted means supported for compatibility with older manifests. */
+  vocals?: boolean;
+  loraTrigger?: boolean;
   bpm: boolean;
   keyscale: boolean;
   negativePrompt: boolean;

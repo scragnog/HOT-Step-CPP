@@ -39,6 +39,9 @@ export interface BackendCoreCapabilities {
    *  false means "model-ended" — the UI hides the control and `max` is a
    *  ceiling, never a target (see YuE2/MM3, both auto:true). */
   duration: { max: number; auto: boolean; editable?: boolean };
+  /** Omitted means supported for compatibility with older manifests. */
+  vocals?: boolean;
+  loraTrigger?: boolean;
   bpm: boolean;
   keyscale: boolean;
   negativePrompt: boolean;

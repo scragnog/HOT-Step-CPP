@@ -199,7 +199,7 @@ export const MetadataSection: React.FC<MetadataSectionProps> = ({
 
         {/* Vocal Gender — written into the caption's Vocal Details in MM3 mode,
             and nowhere at all on YuE2 */}
-        {!tagsMode && (capabilities?.core.languageMeans !== 'lyrics' || mm3Mode) && (
+        {capabilities?.core.vocals !== false && !tagsMode && (capabilities?.core.languageMeans !== 'lyrics' || mm3Mode) && (
         <div>
           <ParamLabel
             label={t('metadataSection.vocalGender')}
@@ -230,7 +230,7 @@ export const MetadataSection: React.FC<MetadataSectionProps> = ({
       {/* Language — YuE2 infers it from the lyrics; there is no field for it.
           Kept outside the two-column grid so it stays full width without
           forcing a second column in a narrow Create panel. */}
-      {!tagsMode && (capabilities?.core.languageMeans !== 'lyrics' || mm3Mode) && (
+      {capabilities?.core.vocals !== false && !tagsMode && (capabilities?.core.languageMeans !== 'lyrics' || mm3Mode) && (
       <div>
         <ParamLabel
           label={mm3Mode ? t('metadataSection.lyricsLanguage') : t('metadataSection.vocalLanguage')}

@@ -162,6 +162,8 @@ async function capabilities(): Promise<BackendCapabilities> {
       // auto: false — SA3 has no stop token. The requested duration IS the
       // output length (the engine trims to it exactly).
       duration: { max: SA3_MAX_DURATION_SEC, auto: false },
+      vocals: false,
+      loraTrigger: false,
       bpm: false,
       keyscale: false,
       // No CFG uncond branch (trained at cfg=1) — see sa3-refine.h. A negative

@@ -534,9 +534,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   // YuE2 hides auto-expand, the LoRA trigger and Beat I/O (its adapters
   // carry their trigger), so stored values must not ride along unseen.
   const yue2Ui = activeBackendId === YUE2_BACKEND_ID;
+  const coreCaps = useBackendStore(s => s.capabilities[s.activeBackendId]?.core);
+  const vocalsAvailable = coreCaps?.vocals !== false;
   const compose = yue2Ui || activeBackendId === 'heartmula'
     ? { autoExpand: false, loraTrigger: '', beatIntro: false, introBars }
-    : { autoExpand, loraTrigger, beatIntro, introBars };
+    : { autoExpand, loraTrigger: coreCaps?.loraTrigger === false ? '' : loraTrigger, beatIntro, introBars };
 
   /** The content params a render would send, as Generate assembles them. */
   const assembleParams = () => {
@@ -843,7 +845,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
           disabled={yue2Ui ? !!continuation && (!continuation.sourceAudioUrl || !Number.isFinite(continuation.start)
             || !Number.isFinite(continuation.end) || continuation.start < 0 || continuation.end <= continuation.start
             || continuation.end - continuation.start > 30 || Math.floor(continuation.end * 25) <= Math.floor(continuation.start * 25))
-            : !caption.trim() && !lyrics.trim() && !instrumental}
+            : !caption.trim() && (!vocalsAvailable || (!lyrics.trim() && !instrumental))}
         >
           {activeJobCount > 0 ? (
             <>

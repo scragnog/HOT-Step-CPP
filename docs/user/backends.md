@@ -8,7 +8,8 @@ program is running. Each one turns a text description into stereo audio, but the
 build it differently, accept different inputs, and work with different parts of the app.
 ACE-Step 1.5, MiniMax-Music3 and YuE2 sing the lyrics you give them; Stable Audio 3
 renders from the caption alone.
-Their capability manifests also declare which Create and Lyric Studio caption source
+Create hides lyrics, vocal controls and the typed adapter trigger for Stable Audio 3;
+its DoRA adapter picker remains available. Their capability manifests also declare which Create and Lyric Studio caption source
 picker applies (`none`, MM3 tracks, or YuE2 dataset).
 ACE-Step 1.5 is the default and the only backend that supports every studio.
 YuE2 also supports Cover Studio, through a reviewed lead sheet rather than audio
