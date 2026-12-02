@@ -717,6 +717,14 @@ target_include_directories(yue2-clip-non-finite-test PRIVATE src)
 target_link_libraries(yue2-clip-non-finite-test PRIVATE yyjson)
 link_ggml_backends(yue2-clip-non-finite-test)
 
+# yue2-sheet-rhythm-test: GH #413, out-of-bar rhythm rows are dropped on the
+# repair path and still fail with --no-repair. No model, no GPU. See
+# engine/tools/yue2-sheet-rhythm-test.cpp.
+add_executable(yue2-sheet-rhythm-test tools/yue2-sheet-rhythm-test.cpp)
+target_include_directories(yue2-sheet-rhythm-test PRIVATE src)
+target_link_libraries(yue2-sheet-rhythm-test PRIVATE yyjson)
+link_ggml_backends(yue2-sheet-rhythm-test)
+
 # yue2-head-loss-device-test: the head CE/KL device mode (rows already on the
 # backend, as the joint step's Yue2AitkArHeadRows feeds it) must match the host
 # mode (YUE2_AITK_HEAD_HOST=1) bit for bit. CPU backend only, no checkpoint

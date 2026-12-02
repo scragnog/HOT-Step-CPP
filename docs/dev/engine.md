@@ -1313,6 +1313,12 @@ identity as `yue2Cover`; the engine composes from the score rather than
 conditioning its audio renderer on the recording. Without `--melody-only`,
 `yue2-sheet` retains its full-score training default.
 
+By default a rhythm eighth position outside the current meter (a meter change
+can produce one) is dropped and counted in the source's `abc_repaired` note and
+`abc_sources_repaired`, instead of failing the song; a song whose rhythm rows are
+all bad still fails. `--no-repair` keeps the strict failure
+(`Eighth position N is outside meter (...)`). Regression: `yue2-sheet-rhythm-test`.
+
 The merged `sheetsage2` GGUF can be requantized with
 `quantize sheetsage2-f16.gguf sheetsage2-q8_0.gguf Q8_0`.
 The quantizer preserves mel buffers, learned decoder positions, convolution

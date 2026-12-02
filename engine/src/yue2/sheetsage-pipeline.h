@@ -204,12 +204,13 @@ struct NotationInputs {
     int dropped_rhythm = 0;  // out-of-bar / off-grid rhythm rows dropped (GH #413)
 };
 
-inline NotationInputs build_notation_inputs(const std::vector<Yue2SheetEvent> & events, double duration) {
+inline NotationInputs build_notation_inputs(const std::vector<Yue2SheetEvent> & events, double duration,
+                                          bool drop_bad_rhythm = false) {
     NotationInputs out;
 
     std::vector<Yue2SheetBeatRow> beats;
     std::string                   err;
-    if (!yue2_sheet_rhythm_rows(events, &beats, &err, &out.dropped_rhythm)) {
+    if (!yue2_sheet_rhythm_rows(events, &beats, &err, drop_bad_rhythm ? &out.dropped_rhythm : nullptr)) {
         out.error = err;
         return out;
     }
@@ -508,7 +509,7 @@ inline bool sheetsage_transcribe(const SheetSageModel & m, const float * mono24,
 
     auto tn0 = std::chrono::steady_clock::now();
     yue2_sheet_pipeline_detail::NotationInputs ni = yue2_sheet_pipeline_detail::build_notation_inputs(stitched_so_far,
-                                                                                                       duration);
+                                                                                                       duration, opt.repair);
     if (!ni.ok) {
         out->ok    = false;
         out->error = ni.error;

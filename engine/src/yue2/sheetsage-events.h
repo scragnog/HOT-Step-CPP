@@ -1084,9 +1084,9 @@ inline std::vector<Yue2SheetIntervalRow> yue2_sheet_interval_rows(const std::vec
 
 // rhythm_rows(events) (exports_sheetsage2.py:30-44, doc 21 §6.2). Exact
 // integer arithmetic per doc 21 §6.6 — no floats anywhere in the grid check.
-// HOT-Step deviation (GH #413): the reference raises on the first off-grid /
-// outside-meter eighth position and loses the whole song (changing meters
-// make this common). Here such a row is dropped and counted in *n_dropped;
+// n_dropped == nullptr: strict, the reference's behavior (fail on the first
+// off-grid / outside-meter eighth position). n_dropped != nullptr (HOT-Step,
+// GH #413, the repair path): such a row is dropped and counted instead, and
 // the function fails (reference error text for the first bad row) only when
 // rows were dropped and NOTHING valid survived.
 struct Yue2SheetBeatRow { double time; int32_t beat_id; int32_t numerator; int32_t denominator; };
@@ -1111,6 +1111,14 @@ inline bool yue2_sheet_rhythm_rows(const std::vector<Yue2SheetEvent> & events, s
             if (numerator % 8 != 0) why = " is off the ";
             else if (!(position >= 0 && position < meter_num)) why = " is outside meter (";
             if (why) {
+                if (!n_dropped) {
+                    if (err) {
+                        *err = "Eighth position " + std::to_string(e.rhythm_eighth) +
+                               (numerator % 8 != 0 ? " is off the " + std::to_string(meter_num) + "/" + std::to_string(meter_den) + " beat grid"
+                                                   : " is outside meter (" + std::to_string(meter_num) + ", " + std::to_string(meter_den) + ")");
+                    }
+                    return false;
+                }
                 dropped++;
                 if (first_err.empty()) {
                     first_err = "Eighth position " + std::to_string(e.rhythm_eighth);
