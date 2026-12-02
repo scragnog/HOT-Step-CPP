@@ -25,7 +25,11 @@ import { selectYue2Audio, YUE2_AUDIO_EXTS, yue2SeparationAudioDir } from '../ser
 //   GET    /pipeline/:id                                — one pipeline
 //   DELETE /pipeline/:id                                — cancel a pipeline
 //   POST   /pipeline/:id/pause                          — hold at the next stage boundary
-//   POST   /pipeline/:id/resume                         — continue a paused OR ended/cancelled pipeline
+//   POST   /pipeline/clear-failed                       — delete every failed run's record
+//   DELETE /pipeline/:id/record[?datasets=1]            — delete an ended run's record (+ the datasets it created)
+//   POST   /pipeline/:id/clone                          — run again as a new pipeline
+//   GET    /pipeline/:id/log                            — text of the run's job logs
+//   POST   /pipeline/:id/resume                        — continue a paused OR ended/cancelled pipeline
 //   GET    /defaults                                    — stored per-stage defaults
 //   PUT    /defaults                                    — set per-stage defaults
 //   GET    /jobs                                        — active + finished jobs
@@ -111,7 +115,7 @@ import { listDatasetsWithAssets } from '../services/training/datasetAssets.js';
 import { createDatasetFromFolder, DatasetCreateError } from '../services/training/datasetCreate.js';
 import { detailFor, syncCounters } from '../services/training/datasetDetail.js';
 import {
-  cancelPipeline, getPipeline, hasActivePipeline, listPipelines, pausePipeline, pipelineRunsElsewhere, PIPELINE_STAGES,
+  cancelPipeline, clearFailedPipelines, clonePipeline, deletePipeline, getPipeline, pipelineLogText, hasActivePipeline, listPipelines, pausePipeline, pipelineRunsElsewhere, PIPELINE_STAGES,
   resumePipeline, startPipeline,
 } from '../services/training/pipelineRunner.js';
 import { getTrainingDefaults, setTrainingDefaults } from '../services/training/trainingDefaults.js';
@@ -749,6 +753,69 @@ router.post('/pipeline/:id/pause', (req: Request, res: Response) => {
   }
 });
 
+// History clean-up. DELETE /pipeline/:id/record drops the history record only;
+// ?datasets=1 also deletes the datasets this run CREATED (never a reused one):
+// app-owned data under data/training/datasets/, never the user's audio folders.
+router.post('/pipeline/clear-failed', (_req: Request, res: Response) => {
+  try {
+    res.json({ removed: clearFailedPipelines() });
+  } catch (err: any) {
+    console.error(`[Training] Clear failed pipelines failed: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/pipeline/:id/record', (req: Request, res: Response) => {
+  try {
+    const id = req.params.id as string;
+    const elsewhere = pipelineRunsElsewhere(id);
+    if (elsewhere) { res.status(409).json({ error: elsewhere }); return; }
+    // Check every dataset BEFORE deleting anything, so a block leaves it whole.
+    const doomed: NonNullable<ReturnType<typeof repo.getDataset>>[] = [];
+    if (req.query.datasets === '1') {
+      for (const item of getPipeline(id)?.items ?? []) {
+        if (!item.datasetId || item.reusedExisting) continue;
+        const ds = repo.getDataset(item.datasetId);
+        if (!ds) continue;
+        const block = datasetDeleteBlock(ds);
+        if (block) { res.status(409).json({ error: `${item.name}: ${block}` }); return; }
+        doomed.push(ds);
+      }
+    }
+    const out = deletePipeline(id);
+    if (out.result === 'not_found') { res.status(404).json({ error: 'Pipeline not found' }); return; }
+    if (out.result === 'active') { res.status(409).json({ error: 'Pipeline is still running; cancel it first' }); return; }
+    for (const ds of doomed) purgeDataset(ds);
+    res.json({ ok: true, datasetsDeleted: doomed.length });
+  } catch (err: any) {
+    console.error(`[Training] Pipeline delete failed: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/pipeline/:id/clone', (req: Request, res: Response) => {
+  try {
+    const out = clonePipeline(req.params.id as string);
+    if (out.result === 'not_found') { res.status(404).json({ error: 'Pipeline not found' }); return; }
+    if (out.result === 'busy') { res.status(409).json({ error: 'A pipeline is already running' }); return; }
+    res.status(202).json({ pipeline: out.pipeline });
+  } catch (err: any) {
+    console.error(`[Training] Pipeline clone failed: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/pipeline/:id/log', (req: Request, res: Response) => {
+  try {
+    const text = pipelineLogText(req.params.id as string);
+    if (text === null) { res.status(404).json({ error: 'Pipeline not found' }); return; }
+    res.type('text/plain; charset=utf-8').send(text);
+  } catch (err: any) {
+    console.error(`[Training] Pipeline log failed: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Resume also revives ended/cancelled/restart-recovered pipelines: the runner
 // rebuilds its loop from the persisted record, keeps everything already done,
 // and re-runs the rest (failures retry). 409 only when another pipeline is
@@ -1056,6 +1123,26 @@ router.post('/datasets/:id/rescan', async (req: Request, res: Response) => {
   }
 });
 
+type DatasetRow = NonNullable<ReturnType<typeof repo.getDataset>>;
+
+/** Why `ds` cannot be deleted now, or null. */
+function datasetDeleteBlock(ds: DatasetRow): string | null {
+  if (queue.activeJobForDataset(ds.id)) return 'A job is running for this dataset';
+  if (isInside(datasetDir(ds.slug), ds.sourceDir)) {
+    return 'Dataset source is inside its private cache; move the source before deleting this dataset';
+  }
+  return null;
+}
+
+/** D20: the DB row and data/training/datasets/<slug>/ only. The user's audio,
+ *  sidecars and dataset.json are their files and are never touched. */
+function purgeDataset(ds: DatasetRow): void {
+  repo.deleteDataset(ds.id);
+  deleteLabels(ds.slug);
+  deleteDatasetPreviews(ds.id);
+  console.log(`[Training] Deleted dataset ${ds.slug} (source folder untouched: ${ds.sourceDir})`);
+}
+
 router.delete('/datasets/:id', (req: Request, res: Response) => {
   try {
     const ds = repo.getDataset(req.params.id as string);
@@ -1063,20 +1150,12 @@ router.delete('/datasets/:id', (req: Request, res: Response) => {
       res.status(404).json({ error: 'Dataset not found' });
       return;
     }
-    if (queue.activeJobForDataset(ds.id)) {
-      res.status(409).json({ error: 'A job is running for this dataset' });
+    const block = datasetDeleteBlock(ds);
+    if (block) {
+      res.status(409).json({ error: block });
       return;
     }
-    if (isInside(datasetDir(ds.slug), ds.sourceDir)) {
-      res.status(409).json({ error: 'Dataset source is inside its private cache; move the source before deleting this dataset' });
-      return;
-    }
-    // D20: the DB row and data/training/datasets/<slug>/ only. The user's audio,
-    // sidecars and dataset.json are their files and are never touched.
-    repo.deleteDataset(ds.id);
-    deleteLabels(ds.slug);
-    deleteDatasetPreviews(ds.id);
-    console.log(`[Training] Deleted dataset ${ds.slug} (source folder untouched: ${ds.sourceDir})`);
+    purgeDataset(ds);
     res.json({ ok: true });
   } catch (err: any) {
     console.error(`[Training] Delete dataset failed: ${err.message}`);

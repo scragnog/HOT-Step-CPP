@@ -20,7 +20,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { config } from '../../config.js';
+import { config, LOGS_DIR } from '../../config.js';
 import { createDatasetFromFolder } from './datasetCreate.js';
 import { detailFor } from './datasetDetail.js';
 import * as repo from './datasetsRepo.js';
@@ -275,6 +275,77 @@ export function startPipeline(
   // folder scan, and running it inside the handler would hold up the 202.
   setImmediate(() => { void runPipeline(state); });
   return toSummary(state);
+}
+
+// ── History clean-up: delete, clear failed, run again, log ─────────────
+
+/** The record for `id`, live copy first. */
+function findRecord(id: string): SnapshotFile | undefined {
+  const state = pipelines.get(id);
+  return state ? { ...toSummary(state), specs: state.specs } : readSnapshotFiles().find(p => p.id === id);
+}
+
+/** Drops one ended pipeline's history record (memory + snapshot file). Never
+ *  touches datasets or files; the route does that when asked. 'active' for a
+ *  running or paused one: cancel it first. */
+export function deletePipeline(id: string): { result: 'ok'; pipeline: PipelineSummary } | { result: 'not_found' } | { result: 'active' } {
+  const snap = findRecord(id);
+  if (!snap) return { result: 'not_found' };
+  if (isActive(snap.status)) return { result: 'active' };
+  pipelines.delete(id);
+  // The id comes from a record we just found, so it is one of our own uuids.
+  try { fs.rmSync(path.join(pipelinesDir(), `${snap.id}.json`), { force: true }); }
+  catch (err: any) { console.warn(`[Training] Could not remove pipeline record ${snap.id}: ${err.message}`); }
+  const { specs: _specs, owner: _owner, ...pipeline } = snap;
+  console.log(`[Training] Pipeline ${snap.id} deleted from history`);
+  return { result: 'ok', pipeline };
+}
+
+/** Deletes every history record whose status is 'failed'. Returns how many. */
+export function clearFailedPipelines(): number {
+  const ids = new Set<string>();
+  for (const p of [...[...pipelines.values()].map(toSummary), ...readSnapshots()]) {
+    if (p.status === 'failed') ids.add(p.id);
+  }
+  let n = 0;
+  for (const id of ids) if (deletePipeline(id).result === 'ok') n++;
+  return n;
+}
+
+export type PipelineCloneResult = { result: 'ok'; pipeline: PipelineSummary } | { result: 'not_found' } | { result: 'busy' };
+
+/** "Run again": a brand-new pipeline with the old one's folders, stages and
+ *  label options. Unlike resume it forgets progress, so done items re-run. */
+export function clonePipeline(id: string): PipelineCloneResult {
+  const snap = findRecord(id);
+  if (!snap) return { result: 'not_found' };
+  if (hasActivePipeline()) return { result: 'busy' };
+  const specs = snap.specs && snap.specs.length === snap.items.length
+    ? snap.specs
+    : snap.items.map(i => ({ sourceDir: i.sourceDir, name: i.name }));
+  return { result: 'ok', pipeline: startPipeline(specs, snap.stages, snap.labelOptions) };
+}
+
+/** Text of the per-job log files for `id`'s stages, found by job id in every
+ *  session folder (a restart opens a new one). null: no such pipeline. */
+export function pipelineLogText(id: string): string | null {
+  const snap = findRecord(id);
+  if (!snap) return null;
+  const jobIds = new Set<string>();
+  for (const item of snap.items) for (const s of item.stages) if (s.jobId) jobIds.add(s.jobId);
+  const parts: string[] = [];
+  try {
+    for (const session of fs.readdirSync(LOGS_DIR).sort()) {
+      const dir = path.join(LOGS_DIR, session, 'training');
+      let names: string[];
+      try { names = fs.readdirSync(dir); } catch { continue; }
+      for (const name of names) {
+        if (![...jobIds].some(j => name.endsWith(`_${j}.log`))) continue;
+        parts.push(`===== ${session}/${name} =====\n${fs.readFileSync(path.join(dir, name), 'utf-8')}`);
+      }
+    }
+  } catch { /* logs dir unreadable: report what we have */ }
+  return parts.join('\n') || '(no log files found for this run; they may have been cleaned up)\n';
 }
 
 /** Cancels the running job, then marks everything still pending as cancelled. */
