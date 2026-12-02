@@ -10,7 +10,7 @@ import { manualRenderRequest, renderSa3PreviewCommand, sa3PreviewOptions } from 
 import { generationStatusOptions } from '@/queries/shell-queue/queue';
 import { queryManager } from '@/queries/invalidation';
 import { generateApi } from '@/services/api';
-import type { Sa3PreviewRecord } from '@/services/sa3PreviewApi';
+import { publishSa3Snapshot, type Sa3PreviewRecord } from '@/services/sa3PreviewApi';
 import { getSa3TrainingStatus, type Sa3Recipe, type Sa3TrainingStatus, type StartSa3TrainingRequest, type TrainingJobSummary } from '@/services/trainingApi';
 import { useGlobalParamsStore } from '@/stores/globalParamsStore';
 import { useTrainingStore } from '@/stores/trainingStore';
@@ -137,6 +137,15 @@ export const Sa3TrainCard: React.FC<{ datasetId: string; slug: string }> = ({ da
       } finally { setRendering(null); }
     },
   });
+  const [publishedStep, setPublishedStep] = useState<{ step: number; name: string } | null>(null);
+  const publishMutation = useMutation({
+    mutationFn: async (step: number) => {
+      const { published } = await publishSa3Snapshot(datasetId, { run: viewRun, step }, worker);
+      setPublishedStep({ step, name: published });
+      await queryManager.invalidate(client, sa3StatusOptions(worker, datasetId).queryKey);
+      await adaptersQuery.refetch();
+    },
+  });
   const previewSteps = [...new Set((previewsQuery.data?.previews ?? []).map(p => p.step))].sort((a, b) => a - b);
   const adaptersQuery = useQuery({ ...stableStepAdaptersOptions(), enabled: worker === null });
   const adapters = adaptersQuery.data?.adapters ?? [];
@@ -245,17 +254,22 @@ export const Sa3TrainCard: React.FC<{ datasetId: string; slug: string }> = ({ da
     {!!status?.runs.length && <section className={`${CARD} space-y-3`}>
       <h3 className="text-sm font-bold text-zinc-900 dark:text-white">{t('trainingStudio.sa3.preview.ladder', 'Checkpoint previews')}</h3>
       <StyledSelect accent="amber" value={viewRun} onChange={setPickedRun} options={status.runs.map(r => ({ value: r.run, label: r.run }))} />
-      {(previewsQuery.error || renderMutation.error) && <p role="alert" className="text-xs text-red-500">{previewsQuery.error?.message || renderMutation.error?.message}</p>}
+      {(previewsQuery.error || renderMutation.error || publishMutation.error) && <p role="alert" className="text-xs text-red-500">{previewsQuery.error?.message || renderMutation.error?.message || publishMutation.error?.message}</p>}
       {!previewSteps.length && <p className="text-xs text-zinc-500">{t(previewsQuery.isPending && !!viewRun ? 'trainingStudio.sa3.loading' : 'trainingStudio.sa3.preview.none', 'No previews for this run yet.')}</p>}
       {previewSteps.map(step => {
         const records = (previewsQuery.data?.previews ?? []).filter(p => p.step === step).sort((a, b) => a.promptIndex - b.promptIndex || a.seed - b.seed);
         const failed = records.some(p => p.status === 'failed' || p.status === 'skipped');
         return <TrainingPreviewRung key={step} title={t('trainingStudio.sa3.preview.step', 'Step {{step}}', { step })} takes={previewTakes(records, t)}
           badges={records.some(p => p.final) && <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">{t('trainingStudio.sa3.preview.final', 'final')}</span>}
-          actions={<button type="button" className="px-2 py-1 rounded-lg text-[11px] border border-zinc-300/70 dark:border-white/10 hover:bg-zinc-500/10 disabled:opacity-40"
+          actions={<span className="flex items-center gap-1"><button type="button" className="px-2 py-1 rounded-lg text-[11px] border border-zinc-300/70 dark:border-white/10 hover:bg-zinc-500/10 disabled:opacity-40"
             disabled={busy || rendering !== null} onClick={() => renderMutation.mutate(step)}>
             {rendering === step ? t('trainingStudio.sa3.preview.rendering', 'Rendering…') : failed ? t('trainingStudio.sa3.preview.retry', 'Retry') : t('trainingStudio.sa3.preview.renderMore', 'Render more')}
-          </button>} />;
+          </button>
+          <button type="button" className="px-2 py-1 rounded-lg text-[11px] border border-zinc-300/70 dark:border-white/10 hover:bg-zinc-500/10 disabled:opacity-40"
+            title={t('trainingStudio.sa3.preview.publishInfo', 'Add this step to the SA3 adapter list so you can render with it.')}
+            disabled={publishMutation.isPending || (busy && records.some(p => p.final))} onClick={() => publishMutation.mutate(step)}>
+            {publishedStep?.step === step ? t('trainingStudio.sa3.preview.published', 'Published as {{name}}', { name: publishedStep.name }) : t('trainingStudio.sa3.preview.publish', 'Publish this step')}
+          </button></span>} />;
       })}
     </section>}
     <section className={`${CARD} space-y-3`}>

@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { validateSa3Export } from './adapterLayout.js';
+import { publishSa3Export, validateSa3Export } from './adapterLayout.js';
 
 /** The completed step saved in `<runDir>/state.gguf` (`sa3t.step`), or null
  *  when the run has no state yet. Reads the GGUF metadata only. */
@@ -88,4 +88,14 @@ export function captureSa3Snapshot(runDir: string, step: number, expectedBase: s
  *  the logical final step's export is ever published or reported. */
 export function clearSa3SegmentExport(runDir: string): void {
   for (const name of ['adapter.gguf', 'adapter-raw.gguf']) fs.rmSync(path.join(runDir, name), { force: true });
+}
+
+/** Publish one captured step to the SA3 adapter list as `<name>-step<N>`. The
+ *  snapshot stays where it is and no existing adapter is touched (the name is
+ *  suffixed on a clash). `expectedBase` pins the inference base when the run
+ *  recorded one; otherwise the snapshot's own validated base is used. */
+export function publishSa3Snapshot(runDir: string, step: number, name: string, expectedBase?: string, modelsDir?: string): string {
+  if (!sa3SnapshotSteps(runDir).includes(step)) throw new Error('No captured snapshot at that step');
+  const file = sa3SnapshotPath(runDir, step);
+  return publishSa3Export(file, `${name}-step${step}`, expectedBase || validateSa3Export(file), modelsDir);
 }

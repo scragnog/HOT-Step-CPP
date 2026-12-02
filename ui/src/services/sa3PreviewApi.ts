@@ -25,3 +25,8 @@ export function listSa3Previews(datasetId: string, run: string, target: Sa3Previ
 export function renderSa3Preview(datasetId: string, body: Sa3PreviewRenderRequest, worker: string | null): Promise<Sa3PreviewListResponse> {
   return apiClient.request<Sa3PreviewListResponse>('POST', `${path(datasetId)}/render`, body, { baseURL: base(worker) });
 }
+
+/** Publish one captured step to the SA3 adapter list; resolves with its adapter name. */
+export function publishSa3Snapshot(datasetId: string, body: { run: string; step: number }, worker: string | null): Promise<{ published: string }> {
+  return apiClient.request<{ published: string }>('POST', `/datasets/${encodeURIComponent(datasetId)}/sa3-snapshots/publish`, body, { baseURL: base(worker) });
+}

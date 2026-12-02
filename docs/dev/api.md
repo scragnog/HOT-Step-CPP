@@ -776,6 +776,7 @@ Total: <!-- generated:start route-count -->
 | `GET` | `/api/training/datasets/:id/sa3-previews` | `server/src/routes/training.ts` |
 | `POST` | `/api/training/datasets/:id/sa3-previews/render` | `server/src/routes/training.ts` |
 | `GET` | `/api/training/datasets/:id/sa3-previews/audio` | `server/src/routes/training.ts` |
+| `POST` | `/api/training/datasets/:id/sa3-snapshots/publish` | `server/src/routes/training.ts` |
 | `POST` | `/api/training/datasets/:id/sa3-train` | `server/src/routes/training.ts` |
 | `GET` | `/api/training/datasets/:id/heartmula-status` | `server/src/routes/training.ts` |
 | `POST` | `/api/training/datasets/:id/heartmula-prepare` | `server/src/routes/training.ts` |

@@ -86,6 +86,7 @@ import { selectYue2Audio, YUE2_AUDIO_EXTS, yue2SeparationAudioDir } from '../ser
 //   GET    /datasets/:id/sa3-previews?run=              — SA3 checkpoint-preview records
 //   POST   /datasets/:id/sa3-previews/render            — render or retry one captured SA3 step
 //   GET    /datasets/:id/sa3-previews/audio?run=&file=  — one SA3 preview WAV (Range aware)
+//   POST   /datasets/:id/sa3-snapshots/publish          — publish one captured step to the SA3 adapter list
 //   GET    /datasets/:id/train-dit                      — DiT adapter / variant status
 //   GET    /previews/:previewId/:slot                   — stream a codes preview (Range aware)
 //   POST   /datasets/:id/audition                       — start an A/B codes-audition job
@@ -198,7 +199,7 @@ import { buildGpuEnv, selectedGpuMemoryMB } from '../services/gpuDevices.js';
 import * as queue from '../services/training/labelingQueue.js';
 import { listSa3Runs, resolveSa3Run, sa3Readiness, sa3RunById, SA3_RUN_ID, type Sa3Run } from '../services/training/trainSa3Runner.js';
 import { listSa3PreviewRecords, parseSa3PreviewSettings, renderSa3Previews, sa3PreviewAudioPath, SA3_PREVIEW_DEFAULTS } from '../services/training/sa3Preview.js';
-import { sa3SnapshotSteps } from '../services/training/sa3Snapshots.js';
+import { publishSa3Snapshot, sa3SnapshotSteps } from '../services/training/sa3Snapshots.js';
 import type { Sa3PreviewListResponse } from '../contracts/training.js';
 import {
   buildYue2AitkPrepareArgs, validateYue2AitkPrepareOptions,
@@ -6446,6 +6447,24 @@ router.post('/datasets/:id/sa3-previews/render', async (req: Request, res: Respo
         inferenceDit: path.basename(r.run.inferenceDit), final: step === r.run.steps });
     }, { label: 'sa3 checkpoint preview', family: 'sa3' });
     res.json(sa3PreviewList(ds, r));
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+/** Body: { run, step }. Copies snapshots/step-N.gguf into the SA3 adapter list
+ *  under a new name; the final step is published by the run itself. */
+router.post('/datasets/:id/sa3-snapshots/publish', (req: Request, res: Response) => {
+  const ds = repo.getDataset(String(req.params.id));
+  if (!ds) { res.status(404).json({ error: 'Dataset not found' }); return; }
+  try {
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    if (typeof b.run !== 'string' || !b.run.trim()) { res.status(400).json({ error: 'Publishing a snapshot needs a run' }); return; }
+    const r = sa3PreviewRun(ds, b.run, res);
+    if (!r) return;
+    const step = Number(b.step);
+    if (!Number.isSafeInteger(step) || !sa3SnapshotSteps(r.dir).includes(step)) { res.status(400).json({ error: 'No captured snapshot at that step in that run' }); return; }
+    const published = publishSa3Snapshot(r.dir, step, `${r.run.adapterName}-${path.basename(r.dir)}`,
+      r.run.inferenceSha256 && `stabilityai/stable-audio-3-medium sha256:${r.run.inferenceSha256}`, r.run.modelsDir);
+    res.json({ published });
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
 

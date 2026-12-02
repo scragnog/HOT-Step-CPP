@@ -306,6 +306,18 @@ test('SA3 snapshot capture is write-once and validated', () => {
   assert.deepEqual([0, 3, 4, 5, 9].map(d => snapshots.sa3NextBound(d, 4, 10)), [4, 4, 8, 8, 10]);
 });
 
+test('SA3 publishing a captured step lists it, keeps the snapshot and never overwrites', () => {
+  const dir = fs.mkdtempSync(path.join(root, 'pubstep-')), models = fs.mkdtempSync(path.join(root, 'pubmodels-'));
+  gguf(path.join(dir, 'adapter.gguf'));
+  snapshots.captureSa3Snapshot(dir, 4, identity);
+  assert.throws(() => snapshots.publishSa3Snapshot(dir, 8, 'x', identity, models), /No captured snapshot/);
+  assert.equal(snapshots.publishSa3Snapshot(dir, 4, 'x', undefined, models), 'x-step4');
+  assert.equal(snapshots.publishSa3Snapshot(dir, 4, 'x', identity, models), 'x-step4-2');
+  assert.deepEqual(layout.listSa3Adapters(models).map(a => a.name), ['x-step4', 'x-step4-2']);
+  assert.throws(() => snapshots.publishSa3Snapshot(dir, 4, 'x', identity.replace(hash, 'b'.repeat(64)), models), /provenance/);
+  assert.ok(fs.existsSync(snapshots.sa3SnapshotPath(dir, 4)));
+});
+
 test('SA3 resume recovers a lost capture and renders owed previews first', async () => {
   const f = previewFixture('recover');
   // The server stopped after the segment to 8 exited: step 8 saved but never
