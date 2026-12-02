@@ -137,6 +137,7 @@ export interface Yue2Props {
     vae_legacy?: Yue2PropsFile;
     vae_dec2x?: Yue2PropsFile;
     vae_rs_x3?: Yue2PropsFile;
+    vae_rs_x3_v2?: Yue2PropsFile;
   };
   variants?: {
     lm?: Yue2LmVariants;
@@ -514,8 +515,8 @@ export function yue2AssetReason(props: Yue2Props | null, file: Yue2PropsFile | u
 }
 
 /** The engine's VAE variants (YUE2_VAE_VARIANT_NAME in engine/src/yue2/yue2-model.h).
- *  rs-x3 is Ruach Studio's YuE2-VAE-RS x3 decoder. */
-export const YUE2_VAE_VARIANTS = ['standard', 'legacy', 'dec2x', 'rs-x3'] as const;
+ *  rs-x3 is Ruach Studio's YuE2-VAE-RS x3 decoder (v1); rs-x3-v2 is its second release. */
+export const YUE2_VAE_VARIANTS = ['standard', 'legacy', 'dec2x', 'rs-x3', 'rs-x3-v2'] as const;
 export type Yue2VaeVariant = typeof YUE2_VAE_VARIANTS[number];
 export const isYue2VaeVariant = (v: unknown): v is Yue2VaeVariant =>
   (YUE2_VAE_VARIANTS as readonly unknown[]).includes(v);

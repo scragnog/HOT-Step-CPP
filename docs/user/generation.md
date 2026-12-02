@@ -118,10 +118,12 @@ engine falls back to BF16 and the generation log records the filename it loaded.
 | Text Encoder | Only shown when more than one text encoder is installed. |
 | Get More Models | Opens the Model Manager. |
 
-YuE2 keeps its standard, legacy and rs-x3 VAE choices visible. rs-x3 is Ruach Studio's
-YuE2-VAE-RS x3 decoder: it removes Standard's 100 Hz ripple and the whistle at 6 and
-12 kHz, decodes the same songs, and needs about 0.8 GB more VRAM and a little more time
-(CC BY-NC 4.0, credit Ruach Studio). Missing files or failed metadata
+YuE2 keeps its standard, legacy, rs-x3 and rs-x3-v2 VAE choices visible. rs-x3 is Ruach
+Studio's YuE2-VAE-RS x3 decoder: it removes Standard's 100 Hz ripple and the whistle at 6
+and 12 kHz, decodes the same songs, and needs about 0.8 GB more VRAM and a little more
+time (CC BY-NC 4.0, credit Ruach Studio). rs-x3-v2 is their second release of the same
+decoder: a little less ripple and a weaker 6 kHz line, a little less energy at 4-8 kHz.
+A song saved with rs-x3 keeps decoding with the first release. Missing files or failed metadata
 probes disable the affected choice and show the reason beneath it. Download the model
 in Model Manager or choose an installed VAE. Generation checks the captured model
 selection before planning starts, including files removed while a job was queued.

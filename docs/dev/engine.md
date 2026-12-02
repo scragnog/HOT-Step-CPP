@@ -1134,7 +1134,7 @@ style + lyrics (+ optional ABC) -> tokenizer and prompt assembly (yue2-tokenizer
      prompt in the 24576-token context
   -> NAR stage: mixture-of-transformers flow matching with a midpoint ODE solver
      (yue2-nar-graph.h), optionally chunked (nar_chunk_frames)
-  -> Oobleck VAE decode, "standard", "legacy", "rs-x3" or local "dec2x" variant (yue2-vae-graph.h)
+  -> Oobleck VAE decode, "standard", "legacy", "rs-x3", "rs-x3-v2" or local "dec2x" variant (yue2-vae-graph.h)
   -> stitch; a track that peaks past full scale is scaled to -0.3 dBFS (yue2_peak_scale)
   -> 16-bit WAV (yue2-pipeline.h, yue2-job.h)
 ```
@@ -1256,7 +1256,11 @@ fixture (`04_vae/input_latents.bin`, `04_vae/rs-x3/output_audio{,_full}_planar.b
 upstream kit's stride-5 transposed conv carries `output_padding=1`, so its output is
 1920·T samples against our 1920·T − 64; zero that padding when making the fixture. The
 release ships F32 only: weight-only F16 and BF16 copies miss its 1e-4 verify tolerance
-(5.9e-3 and 5.1e-2). `GET /yue2/props` header-probes any VAE slot that has no file
+(5.9e-3 and 5.1e-2). `rs-x3-v2` (`yue2-vae-rs-x3-v2-f32.gguf`) is the same release's
+second checkpoint (training step 155030, branch x3-hf1), same architecture; build it with
+`--src-vae-rs-x3-v2 YuE2-VAE-RS-x3_v2.safetensors`. The converter checks each file's
+training step, so v1 and v2 cannot land in each other's slot, and VAE discovery accepts
+only a known quant after the stem, so the `rs-x3` slot never picks up the v2 file. `GET /yue2/props` header-probes any VAE slot that has no file
 yet, so a VAE downloaded after startup appears without an engine restart. The
 NAR stage can use Lua solvers and schedulers through `infer_method` and
 `scheduler`. A song's composer (semantic stage) stops at `plan_cutoff` (default 1.5)
