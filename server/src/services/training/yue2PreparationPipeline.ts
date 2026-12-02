@@ -8,6 +8,7 @@ import type { TrainingSnapshot } from '../../contracts/trainingOperation.js';
 import type { Yue2PreparationPayload, Yue2PreparationStage, Yue2PreparationStageStatus,
   Yue2PreparationSummary } from '../../contracts/trainingPreparation.js';
 import { AUDIO_EXTENSIONS, trainingBaseDir } from './paths.js';
+import { readSidecar } from './sidecarIO.js';
 import { getDataset } from './datasetsRepo.js';
 import { activeJobForDataset, cancelJob } from './labelingQueue.js';
 import { hasActivePipeline, registerYue2PreparationActivity } from './pipelineRunner.js';
@@ -16,6 +17,31 @@ import { YUE2_CACHE_LUFS } from './yue2Train.js';
 import { yue2CodesReady, yue2TokenizerSetting } from './yue2Tokenize.js';
 import { pushDataset, workerFetch } from './trainingWorkers.js';
 import { describeOwner, isMine, owner, ownerAlive, type Owner } from '../instance.js';
+
+// Compare original sidecars when staged files are copies or old links.
+export function yue2InstrumentalFlagsStale(manifestPath: string): boolean {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (!Array.isArray(manifest.sources)) return false;
+    let originals = new Map<string, string>();
+    try {
+      const rows = JSON.parse(fs.readFileSync(path.join(path.dirname(manifestPath), '_staged_audio.sources.json'), 'utf8'));
+      if (Array.isArray(rows)) originals = new Map(rows.filter(r => typeof r.name === 'string' && typeof r.source === 'string').map(r => [r.name, r.source]));
+    } catch { /* Legacy manifests have no staging map. */ }
+    return manifest.sources.some((row: { source?: unknown; name?: unknown; instrumental?: unknown }) => {
+      if (typeof row.source !== 'string' || typeof row.instrumental !== 'boolean') return false;
+      const audio = originals.get(typeof row.name === 'string' ? row.name : path.basename(row.source)) ?? row.source;
+      const sidecar = audio.slice(0, audio.length - path.extname(audio).length) + '.txt';
+      if (!fs.existsSync(sidecar)) return false;
+      const meta = readSidecar(sidecar);
+      // Mirrors the engine's tag removal and treatment of non-ASCII as words.
+      const words = (meta.lyrics ?? '').replace(/\[[^\]]*\]/g, '').replace(/[^a-zA-Z\u0080-\uFFFF]+/g, ' ').trim().toLowerCase();
+      const instrumental = ['true', '1', 'yes'].includes((meta.is_instrumental ?? '').toLowerCase())
+        || !words || words === 'instrumental' || words === 'this song is an instrumental';
+      return row.instrumental !== instrumental;
+    });
+  } catch { return false; }
+}
 
 type Snapshot = TrainingSnapshot<Yue2PreparationPayload>;
 type Status = Yue2PreparationSummary['status'];
@@ -363,7 +389,8 @@ export class Yue2PreparationPipeline {
   private body(r: RecordFile, stage: Yue2PreparationStage, a: Yue2PreparationArtifacts): Record<string, unknown> {
     if (stage === 'latents') {
       const lufs = cacheLufs(r.snapshot);
-      return { captionMode: 'yue2', ...(lufs !== undefined ? { loudnessLufs: lufs } : {}) };
+      return { captionMode: 'yue2', ...(a.preprocess.captionsStale ? { force: true } : {}),
+        ...(lufs !== undefined ? { loudnessLufs: lufs } : {}) };
     }
     const form = stage === 'nar' || stage === 'ar' ? r.snapshot.payload.recipes[stage] : undefined;
     const formTrigger = form && Object.hasOwn(form.overrides, 'trigger') ? form.overrides.trigger : undefined;

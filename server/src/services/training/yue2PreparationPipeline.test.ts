@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { TrainingSnapshot } from '../../contracts/trainingOperation.js';
 import type { Yue2PreparationPayload } from '../../contracts/trainingPreparation.js';
-import { sourceRevision, Yue2PreparationPipeline, type Yue2PreparationAdapter,
+import { sourceRevision, yue2InstrumentalFlagsStale, Yue2PreparationPipeline, type Yue2PreparationAdapter,
   type Yue2PreparationArtifacts } from './yue2PreparationPipeline.js';
 
 const artifacts = (): Yue2PreparationArtifacts => ({
@@ -291,4 +291,29 @@ test('sourceRevision ignores macOS junk but sees audio and sidecar changes', () 
     writeFileSync(path.join(dir, 'a.txt'), 'caption changed');
     assert.notEqual(sourceRevision(dir), base);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stale instrumental flags cause Prepare to rewrite the manifest', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'yue2-flags-'));
+  const manifest = path.join(dir, 'yue2_preprocess.json');
+  const audio = path.join(dir, 'track.wav');
+  const writeManifest = (instrumental: boolean) => writeFileSync(manifest, JSON.stringify({ sources: [{ name: 'track.wav', source: audio, instrumental }] }));
+  try {
+    writeFileSync(path.join(dir, 'track.txt'), 'is_instrumental: false\nlyrics: 你好世界');
+    writeManifest(true);
+    assert.equal(yue2InstrumentalFlagsStale(manifest), true);
+    writeManifest(false);
+    assert.equal(yue2InstrumentalFlagsStale(manifest), false);
+    writeFileSync(path.join(dir, 'track.txt'), 'is_instrumental: true\nlyrics: 你好世界');
+    writeManifest(true);
+    assert.equal(yue2InstrumentalFlagsStale(manifest), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const ready = artifacts();
+  ready.preprocess = { done: true, captionModeOk: true, captionsStale: true };
+  const f = fixture({ artifacts: ready });
+  try {
+    const s = await f.runner.start(snapshot(["latents"]), {});
+    await until(() => f.runner.get(s.id)?.status === "done");
+    assert.equal(f.started[0]?.body.force, true);
+  } finally { f.cleanup(); }
 });

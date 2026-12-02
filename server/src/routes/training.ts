@@ -246,6 +246,7 @@ import { trainingOp, TrainingOperationFailure, trainingOperationsRouter } from '
 import '../services/training/recipes/operations.js';
 import '../services/training/review/operations.js';
 import '../services/training/yue2PreparationOperations.js';
+import { yue2InstrumentalFlagsStale } from '../services/training/yue2PreparationPipeline.js';
 import { deleteMm3Run, mm3Ladder, mm3ReviewRows, renderMm3LadderTake, setMm3ReviewComplete } from '../services/training/mm3Ladder.js';
 import { listAllMm3RungScores, mm3RungScoresCsv } from '../services/training/mm3Review.js';
 import { mm3RunOrigin } from '../services/training/yue2Mirror.js';
@@ -5036,7 +5037,8 @@ router.get('/datasets/:id/yue2-ar', (req: Request, res: Response) => {
           // An ACE cut while .yue2.txt planner captions sit beside the audio:
           // it trains on the ACE captions. The chains re-cut it (a manifest
           // rewrite; the latents are reused).
-          captionsStale: !!cache && cache.captionMode !== 'yue2' && countYue2Sidecars(ds.sourceDir).withYue2 > 0,
+          captionsStale: !!cache && ((cache.captionMode !== 'yue2' && countYue2Sidecars(ds.sourceDir).withYue2 > 0)
+            || yue2InstrumentalFlagsStale(manifestPath)),
         },
         tokenize: {
           // `codec_ids_present` is the engine's own flag and says the stage
