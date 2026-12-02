@@ -90,6 +90,8 @@ All targets are defined in `engine/CMakeLists.txt`.
 | `yue2-vae-lifetime-test` | `tests/test-yue2-vae-lifetime.cpp` | YuE2 VAE decoder cache lifetime (see [YuE2](#yue2-plan-compose-render)) |
 | `convrot-graph-probe` | `tools/convrot-graph-probe.cpp` | ConvRot8 under repeated CUDA graph capture and replay (CUDA only, see [ggml-fork.md](ggml-fork.md)) |
 
+For multi-mode `ace-caption` output, the extension is taken from the filename only; an extensionless base gets `.<mode>.txt`, even when a parent directory contains dots.
+
 `-DBUILD_TESTING=ON` adds CTest targets the default build leaves out: `test-monitor-chain`,
 the DoRA fixtures (`dora-common-test`, `dora-runtime-test`, `mm3-dit-dora-test`,
 `sa3-dora-load-test`, `yue2-aitk-dora-test`), the SA3 training gates (`sa3-train-grad-test`
