@@ -190,6 +190,46 @@ static const char * yue2_romanize_cyrillic(uint32_t cp) {
     }
 }
 
+// Arabic-script letters (Arabic plus the Persian and Urdu additions) get a
+// uroman-style consonant skeleton: short vowels are unwritten and diacritics
+// are dropped; the long vowels (alef, waw, ya) keep a letter. Same contract as
+// the Cyrillic table: CTC targets only, spans still index the original lyrics.
+static const char * yue2_romanize_arabic(uint32_t cp) {
+    switch (cp) {
+        case 0x0621: return "'";                                                     // ء
+        case 0x0622: case 0x0623: case 0x0625: case 0x0627: case 0x0649: return "a";  // آ أ إ ا ى
+        case 0x0624: case 0x0648: return "w";                                        // ؤ و
+        case 0x0626: case 0x064A: case 0x06CC: return "y";                           // ئ ي ی
+        case 0x0628: return "b";                                                     // ب
+        case 0x0629: case 0x062D: case 0x0647: return "h";                           // ة ح ه
+        case 0x062A: case 0x0637: return "t";                                        // ت ط
+        case 0x062B: return "th";                                                    // ث
+        case 0x062C: return "j";                                                     // ج
+        case 0x062E: return "kh";                                                    // خ
+        case 0x062F: case 0x0636: return "d";                                        // د ض
+        case 0x0630: return "dh";                                                    // ذ
+        case 0x0631: return "r";                                                     // ر
+        case 0x0632: case 0x0638: return "z";                                        // ز ظ
+        case 0x0633: case 0x0635: return "s";                                        // س ص
+        case 0x0634: return "sh";                                                    // ش
+        case 0x063A: return "gh";                                                    // غ
+        case 0x0641: return "f";                                                     // ف
+        case 0x0642: return "q";                                                     // ق
+        case 0x0643: case 0x06A9: return "k";                                        // ك ک
+        case 0x0644: return "l";                                                     // ل
+        case 0x0645: return "m";                                                     // م
+        case 0x0646: return "n";                                                     // ن
+        case 0x067E: return "p";                                                     // پ
+        case 0x0686: return "ch";                                                    // چ
+        case 0x0698: return "zh";                                                    // ژ
+        case 0x06AF: return "g";                                                     // گ
+        case 0x0640: case 0x0670: return "";                                         // tatweel, dagger alef
+        default:
+            if (cp >= 0x064B && cp <= 0x065F) return "";                             // harakat
+            return nullptr;
+    }
+}
+
 // cursor_prep.py's words_of(): (char0, char1, normalised word) per word, char
 // offsets in CODEPOINTS into the lyrics string, skipping [Section] lines.
 // Normalisation: lowercase, U+2019 -> ', Cyrillic romanised, keep [a-z'],
@@ -240,6 +280,7 @@ static std::vector<Yue2LyricWord> yue2_cursor_words_of(const std::string & lyric
                         } else if (len == 2) {
                             const uint32_t cp = ((uint32_t) (c & 0x1F) << 6) | ((unsigned char) line[i + 1] & 0x3F);
                             if (const char * latin = yue2_romanize_cyrillic(cp)) norm += latin;
+                            else if (const char * ar = yue2_romanize_arabic(cp)) norm += ar;
                         } else if (len == 3 && c == 0xE2 && (unsigned char) line[i + 1] == 0x80 &&
                                    (unsigned char) line[i + 2] == 0x99) {
                             norm.push_back('\'');  // U+2019 -> '

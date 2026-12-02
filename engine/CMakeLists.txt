@@ -1087,6 +1087,9 @@ if(BUILD_TESTING)
     add_executable(yue2-lyrics-instrumental-test tests/test-yue2-lyrics-instrumental.cpp)
     add_test(NAME yue2-lyrics-instrumental COMMAND yue2-lyrics-instrumental-test)
 
+    add_executable(yue2-arabic-align-test tests/test-yue2-arabic-align.cpp)
+    add_test(NAME yue2-arabic-align COMMAND yue2-arabic-align-test)
+
     # MM3 planning-stage VRAM ladder (mm3-vram-fit.h): pure arithmetic.
     add_executable(mm3-vram-fit-test tests/test-mm3-vram-fit.cpp)
     add_test(NAME mm3-vram-fit COMMAND mm3-vram-fit-test)
