@@ -22,6 +22,7 @@ import { queryManager } from '@/queries/invalidation';
 import { PIPELINE_STAGES, pipelineLogUrl, type PipelineItem, type PipelineStage, type PipelineSummary } from '@/services/trainingApi';
 import { useTrainingStore } from '@/stores/trainingStore';
 import { formatDayTime } from '@/utils/format/dateUtils';
+import { Toggle } from '@/components/shared/controls/Toggle';
 import { ConfirmDialog } from '@/components/shared/overlays/ConfirmDialog';
 import { PipelineStageProgress } from '@/components/training-studio/panels/PipelineStageProgress';
 import { CARD } from '@/components/training-studio/lib/yue2CardUi';
@@ -184,10 +185,13 @@ const RecentPipelineRow: React.FC<{ pipeline: PipelineSummary; resumeBlocked: bo
           <div className="font-semibold">{t('trainingStudio.monitor.deleteTitle')}</div>
           <p>{t('trainingStudio.monitor.deleteRecordOnly')}</p>
           {createdDatasets > 0 && (
-            <label className="flex items-start gap-2">
-              <input type="checkbox" checked={alsoDatasets} onChange={e => setAlsoDatasets(e.target.checked)} className="mt-0.5" />
-              <span>{t('trainingStudio.monitor.deleteDatasets', { count: createdDatasets })}</span>
-            </label>
+            <Toggle
+              size="sm"
+              accent="amber"
+              checked={alsoDatasets}
+              onChange={setAlsoDatasets}
+              label={t('trainingStudio.monitor.deleteDatasets', { count: createdDatasets })}
+            />
           )}
           <div className="flex gap-2">
             <button
@@ -361,10 +365,7 @@ export const MonitorPanel: React.FC = () => {
           </button>
           {recentOpen && failedCount > 0 && (
             <div className="flex items-center gap-4 text-[11px] text-zinc-500">
-              <label className="flex items-center gap-1.5">
-                <input type="checkbox" checked={hideFailed} onChange={e => setHideFailed(e.target.checked)} />
-                {t('trainingStudio.monitor.hideFailed')}
-              </label>
+              <Toggle size="sm" checked={hideFailed} onChange={setHideFailed} label={t('trainingStudio.monitor.hideFailed')} />
               <button onClick={() => setConfirmClear(true)} className="text-red-500 hover:underline">
                 {t('trainingStudio.monitor.clearFailed', { count: failedCount })}
               </button>
