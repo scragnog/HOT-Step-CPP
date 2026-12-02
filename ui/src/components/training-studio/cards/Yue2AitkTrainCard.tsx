@@ -1187,22 +1187,7 @@ export const Yue2AitkTrainCard: React.FC<{ datasetId: string; legacyManifest?: s
                 : t('trainingStudio.yue2.method.autoCaptionNone', 'No captioner available: add a Gemini key in Settings → AI Services or install MOSS. Tracks without a .yue2.txt train on the long ACE caption.')}
             />
           </div>
-          {form.method === 'base-matched' && <div className="flex items-center gap-2 h-4">
-            <Toggle
-              size="sm"
-              accent="amber"
-              checked={form.calibrated === true}
-              disabled={!!resumeChoice || active || preparing || starting || yue2RunAllActive}
-              onChange={checked => setForm(previous => ({ ...previous, calibrated: checked }))}
-              aria-label={t('trainingStudio.yue2.method.calibrated', 'Dataset-Calibrated Training')}
-            />
-            <ParamLabel
-              label={t('trainingStudio.yue2.method.calibrated', 'Dataset-Calibrated Training')}
-              className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
-              info={t('trainingStudio.yue2.method.calibratedInfo', 'Experimental. Scales updates and the preset checkpoint interval by the dataset\'s audio minutes divided by 45, between 0.6 and 2 times. A checkpoint interval you enter stays as entered. Applies to new base-matched runs, including batches.')}
-            />
-          </div>}
-          {autoCaption && <div className="flex flex-col gap-2">
+          {autoCaption && <div className="flex flex-col gap-2 ml-6">
             <StyledSelect
               accent="amber"
               value={autoCaption.provider}
@@ -1222,6 +1207,21 @@ export const Yue2AitkTrainCard: React.FC<{ datasetId: string; legacyManifest?: s
               options={gemini.models.map(m => ({ value: m, label: m }))}
               className="w-full"
             />}
+          </div>}
+          {form.method === 'base-matched' && <div className="flex items-center gap-2 h-4">
+            <Toggle
+              size="sm"
+              accent="amber"
+              checked={form.calibrated === true}
+              disabled={!!resumeChoice || active || preparing || starting || yue2RunAllActive}
+              onChange={checked => setForm(previous => ({ ...previous, calibrated: checked }))}
+              aria-label={t('trainingStudio.yue2.method.calibrated', 'Dataset-Calibrated Training')}
+            />
+            <ParamLabel
+              label={t('trainingStudio.yue2.method.calibrated', 'Dataset-Calibrated Training')}
+              className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
+              info={t('trainingStudio.yue2.method.calibratedInfo', 'Experimental. Scales updates and the preset checkpoint interval by the dataset\'s audio minutes divided by 45, between 0.6 and 2 times. A checkpoint interval you enter stays as entered. Applies to new base-matched runs, including batches.')}
+            />
           </div>}
         </div>
       </div>
