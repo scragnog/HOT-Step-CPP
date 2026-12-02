@@ -66,7 +66,7 @@ export interface Sa3SlotResult {
   steps: number;
   seed: number;
   sampler: 'pingpong' | 'euler';
-  adapters: Array<{ name: string; scale: number }>;
+  adapters: Array<{ name: string; scale: number; attn?: number; mlp?: number }>;
   seedB?: number;
   seedBlend?: number;
   guidanceScale?: number;

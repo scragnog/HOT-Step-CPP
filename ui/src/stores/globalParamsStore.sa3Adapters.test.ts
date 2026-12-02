@@ -35,6 +35,9 @@ test('SA3 primary and StableStep refine keep independent adapter selections', ()
   assert.equal(store.getGlobalParams().stableStepAdapters, undefined);
   store.setSa3Adapters([{ name: 'primary', enabled: true, scale: 0 }]);
   assert.deepEqual(store.getGlobalParams().sa3Adapters, []);
+  // Attention/MLP dials ride along only when off 1 (1/1 keeps the old payload).
+  store.setSa3Adapters([{ name: 'primary', enabled: true, scale: 0.6, attn: 0, mlp: 1 }]);
+  assert.deepEqual(store.getGlobalParams().sa3Adapters, [{ name: 'primary', scale: 0.6, attn: 0 }]);
 
   store.setSa3Adapters([]);
   assert.equal(storage.get('hs-sa3Adapters'), '[]');

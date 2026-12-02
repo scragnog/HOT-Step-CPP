@@ -10,6 +10,13 @@
 import { config } from '../config.js';
 import { engineCrashSeq, isEngineSuspended } from './aceEngineProcess.js';
 
+/** SA3 adapter wire entry: name:scale, plus :attn:mlp group dials when either is off 1
+ *  (sa3-dit-ggml.h). Leaving them off at 1/1 keeps the engine cache key unchanged. */
+function sa3AdapterEntry(a: { name: string; scale: number; attn?: number; mlp?: number }): string {
+  const attn = a.attn ?? 1, mlp = a.mlp ?? 1;
+  return attn === 1 && mlp === 1 ? `${a.name}:${a.scale}` : `${a.name}:${a.scale}:${attn}:${mlp}`;
+}
+
 /** Engine base URL, read per call: the worker the caller is bound to
  *  (engineWorkers.runWithWorker), the primary everywhere else. */
 const base = () => config.aceServer.url;
@@ -811,7 +818,7 @@ export const aceClient = {
       backend?: 'auto' | 'gguf';
       /** StableStep DoRA adapters (models/sa3-adapters/<name>.gguf), merged
        *  into the SA3 DiT at load. Forces the GGUF backend engine-side. */
-      adapters?: Array<{ name: string; scale: number }>;
+      adapters?: Array<{ name: string; scale: number; attn?: number; mlp?: number }>;
       /** Windowed envelope match: output follows the source's short-term RMS
        *  envelope (timbre from the refine, dynamics from the source). */
       envMatch?: boolean;
@@ -848,7 +855,7 @@ export const aceClient = {
     params.set('n_tokens', String(opts.nTokens));
     if (opts.backend && opts.backend !== 'auto') params.set('backend', opts.backend);
     if (opts.adapters && opts.adapters.length > 0) {
-      params.set('adapters', opts.adapters.map(a => `${a.name}:${a.scale}`).join(','));
+      params.set('adapters', opts.adapters.map(sa3AdapterEntry).join(','));
     }
     if (opts.envMatch) params.set('env_match', '1');
     if (opts.mix !== undefined) params.set('mix', String(opts.mix));
@@ -929,7 +936,7 @@ export const aceClient = {
       seedBlend?: number;
       outSr?: number;
       backend?: 'auto' | 'onnx' | 'gguf';
-      adapters?: Array<{ name: string; scale: number }>;
+      adapters?: Array<{ name: string; scale: number; attn?: number; mlp?: number }>;
       solver?: string;
       scheduler?: string;
       guidanceMode?: string;
@@ -956,7 +963,7 @@ export const aceClient = {
     if (opts.dumpLatent) params.set('dump_latent', opts.dumpLatent);
     if (opts.backend && opts.backend !== 'auto') params.set('backend', opts.backend);
     if (opts.adapters && opts.adapters.length > 0) {
-      params.set('adapters', opts.adapters.map(a => `${a.name}:${a.scale}`).join(','));
+      params.set('adapters', opts.adapters.map(sa3AdapterEntry).join(','));
     }
     if (opts.steps !== undefined) params.set('steps', String(opts.steps));
     if (opts.sampler) params.set('sampler', opts.sampler);

@@ -28,7 +28,8 @@ export interface AdapterGroupScales {
   proj_in: number;
 }
 
-export type Sa3AdapterSelection = { name: string; scale: number; enabled: boolean };
+// attn / mlp: SA3 per-group strength multipliers (default 1); StableStep ignores them.
+export type Sa3AdapterSelection = { name: string; scale: number; enabled: boolean; attn?: number; mlp?: number };
 
 function primarySa3Selection(selection: Sa3AdapterSelection[]) {
   // Older installs could enable several. Keep the first selected adapter.
@@ -37,7 +38,11 @@ function primarySa3Selection(selection: Sa3AdapterSelection[]) {
 }
 
 function enabledSa3Adapters(selection: Sa3AdapterSelection[]) {
-  return selection.filter(a => a.enabled && a.scale !== 0).map(({ name, scale }) => ({ name, scale }));
+  return selection.filter(a => a.enabled && a.scale !== 0).map(({ name, scale, attn, mlp }) => ({
+    name, scale,
+    ...(attn !== undefined && attn !== 1 ? { attn } : {}),
+    ...(mlp !== undefined && mlp !== 1 ? { mlp } : {}),
+  }));
 }
 
 // -- Per-key localStorage adapter --

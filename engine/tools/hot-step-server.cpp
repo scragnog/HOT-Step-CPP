@@ -4169,10 +4169,12 @@ int main(int argc, char ** argv) {
                 std::string entry = csv.substr(pos, comma - pos);
                 pos = comma + 1;
                 if (entry.empty()) continue;
-                size_t colon = entry.rfind(':');
+                // name[:scale[:attn:mlp]] (sa3-dit-ggml.h)
+                size_t colon = entry.find(':');
                 std::string name  = (colon == std::string::npos) ? entry : entry.substr(0, colon);
-                float       scale = (colon == std::string::npos) ? 1.0f
-                                    : strtof(entry.c_str() + colon + 1, nullptr);
+                Sa3AdapterSpec sp;
+                sa3_adapter_parse_scales(colon == std::string::npos ? nullptr : entry.c_str() + colon + 1, sp);
+                const float scale = sp.scale;
                 // Name sanitation: bare filename stem only (no path traversal)
                 if (name.empty() || name.find('/') != std::string::npos ||
                     name.find('\\') != std::string::npos || name.find("..") != std::string::npos) {
@@ -4186,8 +4188,9 @@ int main(int argc, char ** argv) {
                     return;
                 }
                 adapter_specs.push_back({ path, scale });
+                sp.path = path;
                 if (!adapter_sig.empty()) adapter_sig += ";";
-                adapter_sig += path + "=" + std::to_string(scale);
+                adapter_sig += sa3_adapter_sig_entry(sp);
             }
             if (!adapter_specs.empty()) {
                 if (!have_gguf) {
@@ -4700,10 +4703,12 @@ int main(int argc, char ** argv) {
                 std::string entry = csv.substr(pos, comma - pos);
                 pos = comma + 1;
                 if (entry.empty()) continue;
-                size_t colon = entry.rfind(':');
+                // name[:scale[:attn:mlp]] (sa3-dit-ggml.h)
+                size_t colon = entry.find(':');
                 std::string name  = (colon == std::string::npos) ? entry : entry.substr(0, colon);
-                float       scale = (colon == std::string::npos) ? 1.0f
-                                    : strtof(entry.c_str() + colon + 1, nullptr);
+                Sa3AdapterSpec sp;
+                sa3_adapter_parse_scales(colon == std::string::npos ? nullptr : entry.c_str() + colon + 1, sp);
+                const float scale = sp.scale;
                 if (name.empty() || name.find('/') != std::string::npos ||
                     name.find('\\') != std::string::npos || name.find("..") != std::string::npos) {
                     json_error(res, 400, "Invalid adapter name");
@@ -4716,8 +4721,9 @@ int main(int argc, char ** argv) {
                     return;
                 }
                 adapter_specs.push_back({ path, scale });
+                sp.path = path;
                 if (!adapter_sig.empty()) adapter_sig += ";";
-                adapter_sig += path + "=" + std::to_string(scale);
+                adapter_sig += sa3_adapter_sig_entry(sp);
             }
             if (!adapter_specs.empty()) {
                 if (!have_gguf) {

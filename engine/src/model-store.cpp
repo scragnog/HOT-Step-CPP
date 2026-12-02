@@ -675,7 +675,7 @@ Sa3GgmlRefine * store_require_sa3_ggml(ModelStore * s, const ModelKey & k) {
     }
     Timer           t;
     // Parse the StableStep adapter spec out of adapter_stack:
-    // "path=scale;path=scale;..." (built by the /sa3-refine handler).
+    // "path=scale[:attn:mlp];..." (sa3_adapter_sig_entry).
     std::vector<Sa3AdapterSpec> specs;
     {
         const std::string & sig = k.adapter_stack;
@@ -688,7 +688,7 @@ Sa3GgmlRefine * store_require_sa3_ggml(ModelStore * s, const ModelKey & k) {
             if (eq != std::string::npos && eq > 0) {
                 Sa3AdapterSpec sp;
                 sp.path  = entry.substr(0, eq);
-                sp.scale = strtof(entry.c_str() + eq + 1, nullptr);
+                sa3_adapter_parse_scales(entry.c_str() + eq + 1, sp);
                 specs.push_back(sp);
             }
             pos = semi + 1;

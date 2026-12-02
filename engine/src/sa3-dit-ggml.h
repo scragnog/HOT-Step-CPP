@@ -101,6 +101,7 @@
 #include "ggml-backend.h"
 #include "ggml.h"
 #include "gguf-weights.h"
+#include "hot-step-params.h"  // adapter_determine_group
 #include "yyjson.h"
 
 #include <algorithm>
@@ -298,15 +299,45 @@ static void sa3_dit_parse_config(SA3DiTConfig * c, const char * config_json) {
 // MUST be part of the ModelKey (adapter_stack, hashed/compared for
 // MODEL_SA3_GGML).
 
+//
+// Per-adapter group dials: `attn` multiplies the strength on self- and
+// cross-attention tensors, `mlp` on the feed-forward ones (grouped by the ACE
+// classifier, adapter_determine_group). Everything else (embedders, convs,
+// local embeds) keeps the plain strength. 1/1 is the old behaviour bit for bit.
+// Wire entry: "name[:scale[:attn:mlp]]"; ModelKey entry: "path=scale[:attn:mlp]"
+// (the suffix only when a dial is off 1, so existing cache keys are unchanged).
+
 struct Sa3AdapterSpec {
     std::string path;
     float       scale;
+    float       attn = 1.0f;
+    float       mlp  = 1.0f;
 };
+
+// Parse "<scale>[:<attn>:<mlp>]" (the text after the name or path separator).
+static inline void sa3_adapter_parse_scales(const char * s, Sa3AdapterSpec & sp) {
+    sp.scale = 1.0f; sp.attn = 1.0f; sp.mlp = 1.0f;
+    if (s && *s) sscanf(s, "%f:%f:%f", &sp.scale, &sp.attn, &sp.mlp);
+}
+
+static inline std::string sa3_adapter_sig_entry(const Sa3AdapterSpec & sp) {
+    std::string e = sp.path + "=" + std::to_string(sp.scale);
+    if (sp.attn != 1.0f || sp.mlp != 1.0f) e += ":" + std::to_string(sp.attn) + ":" + std::to_string(sp.mlp);
+    return e;
+}
+
+static inline float sa3_adapter_group_mult(const Sa3AdapterSpec & sp, const std::string & tensor) {
+    const std::string g = adapter_determine_group(tensor);
+    if (g == "self_attn" || g == "cross_attn") return sp.attn;
+    if (g == "mlp") return sp.mlp;
+    return 1.0f;
+}
 
 struct Sa3AdapterSet {
     std::vector<GGUFModel> files;
     std::vector<float>     scales;
     std::vector<std::string> names;
+    std::vector<Sa3AdapterSpec> dials;
 
     bool open(const std::vector<Sa3AdapterSpec> & specs) {
         for (const auto & sp : specs) {
@@ -319,12 +350,13 @@ struct Sa3AdapterSet {
             files.push_back(gf);
             scales.push_back(sp.scale);
             names.push_back(sp.path);
+            dials.push_back(sp);
         }
         return true;
     }
     void close() {
         for (auto & gf : files) gf_close(&gf);
-        files.clear(); scales.clear(); names.clear();
+        files.clear(); scales.clear(); names.clear(); dials.clear();
     }
 };
 
@@ -370,7 +402,7 @@ static struct ggml_tensor * sa3_load_tensor_adapted(WeightCtx * wctx, const GGUF
         hits.push_back({ (const float *) gf_get_data(agf, (name + ".row_scale").c_str()),
                          (const float *) gf_get_data(agf, (name + ".lora_a").c_str()),
                          (const float *) gf_get_data(agf, (name + ".lora_b").c_str()),
-                         r, in, out, ad->scales[i] });
+                         r, in, out, ad->scales[i] * sa3_adapter_group_mult(ad->dials[i], name) });
     }
     if (hits.empty() || base_meta->type != GGML_TYPE_BF16) {
         if (!hits.empty()) {
@@ -489,8 +521,8 @@ static bool sa3_dit_load(SA3DiT * m, const char * gguf_path,
             return false;
         }
         for (size_t i = 0; i < adset.names.size(); i++) {
-            fprintf(stderr, "[SA3-DiT] Adapter: %s (strength %.2f)\n",
-                    adset.names[i].c_str(), adset.scales[i]);
+            fprintf(stderr, "[SA3-DiT] Adapter: %s (strength %.2f, attn %.2f, mlp %.2f)\n",
+                    adset.names[i].c_str(), adset.scales[i], adset.dials[i].attn, adset.dials[i].mlp);
         }
     }
     Sa3AdapterSet * ad = adset.files.empty() ? nullptr : &adset;

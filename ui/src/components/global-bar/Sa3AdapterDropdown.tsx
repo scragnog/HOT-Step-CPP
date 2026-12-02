@@ -117,6 +117,14 @@ export function Sa3AdapterDropdown() {
             value={selected.scale} onChange={scale => setSa3Adapters([{ ...selected, scale }])}
             min={0} max={2} step={0.05} showInput defaultValue={DEFAULT_STRENGTH} />
         )}
+        {selected && (['attn', 'mlp'] as const).map(dial => (
+          <Slider key={dial}
+            label={dial === 'attn' ? t('globalBar.yue2AdapterAttn', 'Attention') : t('globalBar.yue2AdapterMlp', 'MLP')}
+            info={t('globalBar.yue2AdapterGroupHint',
+              'Hold the attention and MLP sites at different strengths. Timbre tends to sit in attention and phrasing in the MLPs, so pulling one back is how you keep half of what an adapter learned.')}
+            value={selected[dial] ?? 1} onChange={v => setSa3Adapters([{ ...selected, [dial]: v }])}
+            min={0} max={2} step={0.05} showInput defaultValue={1} />
+        ))}
         {catalogue.isSuccess && adapters.length === 0 && (
           <p className="text-[11px] text-zinc-500">{t('globalBar.sa3AdaptersEmpty', 'No SA3 adapters are available.')}</p>
         )}

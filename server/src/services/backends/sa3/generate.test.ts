@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   SA3_LOADING_STAGE, sa3RenderStage, resolveSa3Sampler, resolveSa3SeedBlend,
-  prepareSa3Cover, runSa3Generation,
+  prepareSa3Cover, runSa3Generation, mapSa3Adapters,
 } from './generate.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
 
@@ -274,6 +274,26 @@ test('SA3 synth sends the default and full blend, and disables breeding at zero 
     assert.equal(requests[2].searchParams.get('seed_blend'), '1');
     assert.equal(requests[3].searchParams.has('seed_b'), false);
     assert.equal(requests[3].searchParams.has('seed_blend'), false);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('SA3 adapter Attention/MLP dials: 1/1 keeps the old wire, other values reach the engine', async () => {
+  const mapped = mapSa3Adapters({ sa3Adapters: [
+    { name: 'a', scale: 0.6, attn: 1, mlp: 1 }, { name: 'b', scale: 0.5, attn: 0, mlp: 1.5 }, { name: 'c', scale: 1 },
+  ] });
+  assert.deepEqual(mapped, [{ name: 'a', scale: 0.6 }, { name: 'b', scale: 0.5, attn: 0, mlp: 1.5 }, { name: 'c', scale: 1 }]);
+  const { aceClient } = await import('../../aceClient.js');
+  const realFetch = globalThis.fetch;
+  const requests: URL[] = [];
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    requests.push(new URL(String(url)));
+    return new Response(new Uint8Array([1, 2, 3]));
+  }) as typeof fetch;
+  try {
+    await aceClient.submitSa3Synth({ tokens: [1], nTokens: 1, durationSec: 1, adapters: mapped });
+    assert.equal(requests[0].searchParams.get('adapters'), 'a:0.6,b:0.5:0:1.5,c:1');
   } finally {
     globalThis.fetch = realFetch;
   }
