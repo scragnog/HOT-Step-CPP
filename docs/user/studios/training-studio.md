@@ -105,7 +105,7 @@ The ladder shows the dataset name from the Review list as a static heading above
 | Milestone badges (ACE-Step) | Appear in the done summary once a run has saved milestones (Milestone loss step above 0). Click a planner (LM) badge to audition that checkpoint; the sound (DiT) badges are labels only. |
 | Codes audition (ACE-Step) | Same-seed A/B between the base planner and the trained adapter, with an optional DiT render pass. |
 | Send to Lyric Studio (Build step) | Exports the dataset's artist, album and track metadata into Lyric Studio, including Cyrillic names from UTF-8 WAV tags. You can also link trained adapters and a reference track as the album's generation preset. |
-| Monitor queue | Read-only view of the batch pipeline: one row per dataset, a status chip per stage, live progress on whichever stage is currently running. |
+| Monitor queue | View of the batch pipeline: one row per dataset, a status chip per stage, live progress on whichever stage is currently running. Under **Recent pipelines**, each ended run has **Run again** (a new run with the same folders, stages and label options), **Log** (its job logs in a new tab) and **Delete**. Delete removes the history record only; tick the box to also delete the datasets that run created (never reused ones, never your audio folders). **Hide failed** filters the list, and **Clear failed (n)** deletes the records of the failed runs currently listed, after a confirm. |
 
 Instrumental tracks are included in the Lyric Studio export as captions only.
 Vocal tracks without lyrics are skipped. Artist and album names remain editable,

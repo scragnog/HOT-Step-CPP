@@ -461,7 +461,7 @@ interface TrainingState {
   pausePipeline(id: string): Promise<void>;
   resumePipeline(id: string): Promise<void>;
   deletePipelineRecord(id: string, withDatasets: boolean): Promise<void>;
-  clearFailedPipelines(): Promise<void>;
+  clearFailedPipelines(ids: string[]): Promise<void>;
   clonePipeline(id: string): Promise<void>;
 }
 
@@ -1176,7 +1176,7 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
   pausePipeline: (id) => workerCommand(set, get, t => trainingApi.pausePipeline(id, t), 'loadPipelines'),
   resumePipeline: (id) => workerCommand(set, get, t => trainingApi.resumePipeline(id, t), 'loadPipelines'),
   deletePipelineRecord: (id, withDatasets) => workerCommand(set, get, t => trainingApi.deletePipelineRecord(id, withDatasets, t), 'loadPipelines'),
-  clearFailedPipelines: () => workerCommand(set, get, t => trainingApi.clearFailedPipelines(t), 'loadPipelines'),
+  clearFailedPipelines: (ids) => workerCommand(set, get, t => trainingApi.clearFailedPipelines(ids, t), 'loadPipelines'),
   clonePipeline: (id) => workerCommand(set, get, t => trainingApi.clonePipeline(id, t), 'loadPipelines'),
 
   applyStreamEvent: (ev) => {

@@ -3364,8 +3364,8 @@ export async function deletePipelineRecord(id: string, withDatasets: boolean, re
   await request<{ ok: boolean }>(`/pipeline/${encodeURIComponent(id)}/record${withDatasets ? '?datasets=1' : ''}`, { method: 'DELETE' }, reqOpts);
 }
 
-export async function clearFailedPipelines(reqOpts?: TrainingTarget): Promise<number> {
-  return (await request<{ removed: number }>('/pipeline/clear-failed', { method: 'POST' }, reqOpts)).removed;
+export async function clearFailedPipelines(ids: string[], reqOpts?: TrainingTarget): Promise<number> {
+  return (await request<{ removed: number }>('/pipeline/clear-failed', { method: 'POST', ...jsonBody({ ids }) }, reqOpts)).removed;
 }
 
 /** "Run again": a new pipeline with the same folders, stages and label options. */

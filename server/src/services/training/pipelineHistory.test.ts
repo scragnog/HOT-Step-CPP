@@ -29,7 +29,7 @@ test('delete removes an ended record, refuses an active one', () => {
 
 test('clear-failed removes only failed records', () => {
   seed('f1', 'failed'); seed('f2', 'failed'); seed('d', 'done'); seed('c', 'cancelled');
-  assert.equal(runner.clearFailedPipelines(), 2);
+  assert.equal(runner.clearFailedPipelines(['f1', 'f2', 'd', 'c']), 2);   // only failed ones, only the listed ids
   assert.deepEqual(fs.readdirSync(dir).sort(), ['b.json', 'c.json', 'd.json']);
 });
 

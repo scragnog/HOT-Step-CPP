@@ -292,23 +292,23 @@ export function deletePipeline(id: string): { result: 'ok'; pipeline: PipelineSu
   const snap = findRecord(id);
   if (!snap) return { result: 'not_found' };
   if (isActive(snap.status)) return { result: 'active' };
-  pipelines.delete(id);
   // The id comes from a record we just found, so it is one of our own uuids.
-  try { fs.rmSync(path.join(pipelinesDir(), `${snap.id}.json`), { force: true }); }
-  catch (err: any) { console.warn(`[Training] Could not remove pipeline record ${snap.id}: ${err.message}`); }
+  // Remove the file FIRST and let a failure propagate: the record must stay
+  // and no dataset may be purged for a delete that did not happen.
+  fs.rmSync(path.join(pipelinesDir(), `${snap.id}.json`), { force: true });
+  pipelines.delete(id);
   const { specs: _specs, owner: _owner, ...pipeline } = snap;
   console.log(`[Training] Pipeline ${snap.id} deleted from history`);
   return { result: 'ok', pipeline };
 }
 
-/** Deletes every history record whose status is 'failed'. Returns how many. */
-export function clearFailedPipelines(): number {
-  const ids = new Set<string>();
-  for (const p of [...[...pipelines.values()].map(toSummary), ...readSnapshots()]) {
-    if (p.status === 'failed') ids.add(p.id);
-  }
+/** Deletes the given history records, but only those still 'failed': the
+ *  caller confirmed exactly this list. Returns how many were removed. */
+export function clearFailedPipelines(ids: string[]): number {
   let n = 0;
-  for (const id of ids) if (deletePipeline(id).result === 'ok') n++;
+  for (const id of new Set(ids)) {
+    if (findRecord(id)?.status === 'failed' && deletePipeline(id).result === 'ok') n++;
+  }
   return n;
 }
 
@@ -477,6 +477,7 @@ function revivePipeline(snap: SnapshotFile): void {
     id: snap.id,
     status: 'running',
     stages: [...snap.stages],
+    ...(snap.labelOptions ? { labelOptions: snap.labelOptions } : {}),
     items,
     createdAt: snap.createdAt,
     finishedAt: null,

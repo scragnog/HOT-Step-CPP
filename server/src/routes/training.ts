@@ -756,9 +756,10 @@ router.post('/pipeline/:id/pause', (req: Request, res: Response) => {
 // History clean-up. DELETE /pipeline/:id/record drops the history record only;
 // ?datasets=1 also deletes the datasets this run CREATED (never a reused one):
 // app-owned data under data/training/datasets/, never the user's audio folders.
-router.post('/pipeline/clear-failed', (_req: Request, res: Response) => {
+router.post('/pipeline/clear-failed', (req: Request, res: Response) => {
   try {
-    res.json({ removed: clearFailedPipelines() });
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: unknown): x is string => typeof x === 'string') : [];
+    res.json({ removed: clearFailedPipelines(ids) });
   } catch (err: any) {
     console.error(`[Training] Clear failed pipelines failed: ${err.message}`);
     res.status(500).json({ error: err.message });

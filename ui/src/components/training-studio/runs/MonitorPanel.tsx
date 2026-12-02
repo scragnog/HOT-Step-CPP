@@ -383,7 +383,7 @@ export const MonitorPanel: React.FC = () => {
         title={t('trainingStudio.monitor.clearFailed', { count: failedCount })}
         message={t('trainingStudio.monitor.clearFailedConfirm', { count: failedCount })}
         danger
-        onConfirm={() => { setConfirmClear(false); void clearFailedPipelines(); }}
+        onConfirm={() => { setConfirmClear(false); void clearFailedPipelines(recent.filter(p => p.status === 'failed').map(p => p.id)); }}
         onCancel={() => setConfirmClear(false)}
       />
     </div>
