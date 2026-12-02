@@ -295,15 +295,18 @@ struct Yue2Variant {
 // block (tools/yue2-vae-train). Same encoder and latent space as standard.
 // rs-x3: Ruach Studio's YuE2-VAE-RS x3 decoder (3 latent-rate units after
 // conv_in, 6 units per block, 60-frame halo, strict F32), Standard's encoder.
+// rs-x3-v2: the same release's second checkpoint (x3-hf1), same architecture.
 enum Yue2VaeVariant {
     YUE2_VAE_STANDARD = 0,
     YUE2_VAE_LEGACY   = 1,
     YUE2_VAE_DEC2X    = 2,
     YUE2_VAE_RS_X3    = 3,
+    YUE2_VAE_RS_X3_V2 = 4,
     YUE2_VAE_VARIANT_COUNT
 };
 
-static const char * const YUE2_VAE_VARIANT_NAME[YUE2_VAE_VARIANT_COUNT] = { "standard", "legacy", "dec2x", "rs-x3" };
+static const char * const YUE2_VAE_VARIANT_NAME[YUE2_VAE_VARIANT_COUNT] = { "standard", "legacy", "dec2x", "rs-x3",
+                                                                              "rs-x3-v2" };
 
 // Name ("standard", "rs-x3", ...) -> variant. False for an unknown name.
 static bool yue2_vae_variant_from_name(const std::string & s, Yue2VaeVariant * out) {
@@ -316,7 +319,7 @@ static bool yue2_vae_variant_from_name(const std::string & s, Yue2VaeVariant * o
     return false;
 }
 
-static const char * const YUE2_VAE_VARIANT_ERROR = "vae_variant must be \"standard\"|\"legacy\"|\"dec2x\"|\"rs-x3\"";
+static const char * const YUE2_VAE_VARIANT_ERROR = "vae_variant must be \"standard\"|\"legacy\"|\"dec2x\"|\"rs-x3\"|\"rs-x3-v2\"";
 
 // ── The model ────────────────────────────────────────────────────────────────
 
@@ -870,8 +873,10 @@ static void yue2_enumerate_lm(const Yue2Model & m, std::vector<Yue2Variant> * ou
 }
 
 // Find the best-first yue2-<stem>-<quant>.gguf across the search dirs.
+// known_quant: skip names whose tail is not a known quant, so the VAE stem
+// "vae-rs-x3" never picks up yue2-vae-rs-x3-v2-f32.gguf.
 static bool yue2_find_variant(const std::vector<std::string> & search_dirs, const std::string & stem,
-                              std::string * out_path) {
+                              std::string * out_path, bool known_quant = false) {
     const std::string prefix = std::string("yue2-") + stem + "-";
     std::string       best_path;
     int                best_rank = 1 << 30;
@@ -887,6 +892,9 @@ static bool yue2_find_variant(const std::vector<std::string> & search_dirs, cons
             }
             const std::string quant = n.substr(prefix.size(), n.size() - prefix.size() - 5);
             const int         rank  = yue2_quant_rank(quant);
+            if (known_quant && rank >= 1000) {
+                continue;
+            }
             if (rank < best_rank) {
                 best_rank = rank;
                 best_path = dir + YUE2_SEP + n;
@@ -942,7 +950,7 @@ static void yue2_discover_missing_vae(Yue2Model * m) {
     for (int v = 0; v < YUE2_VAE_VARIANT_COUNT; v++) {
         std::string path;
         const std::string stem = std::string("vae-") + YUE2_VAE_VARIANT_NAME[v];
-        if (!m->vae_file[v].found && yue2_find_variant(m->search_dirs, stem, &path)) {
+        if (!m->vae_file[v].found && yue2_find_variant(m->search_dirs, stem, &path, /*known_quant=*/true)) {
             Yue2VaeConfig cfg;  // scratch — the model's own vae_cfg is filled at load time
             yue2_probe_file(path, &m->vae_file[v], /*is_lm=*/false, nullptr, &cfg, &m->meta_errors);
         }

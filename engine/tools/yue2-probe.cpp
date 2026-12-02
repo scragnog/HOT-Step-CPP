@@ -5876,7 +5876,7 @@ int main(int argc, char ** argv) {
         } else if (!strcmp(argv[i], "--vae") && i + 1 < argc) {
             const std::string v = argv[++i];
             if (!yue2_vae_variant_from_name(v, &variant)) {
-                fprintf(stderr, "--vae must be 'standard', 'legacy', 'dec2x' or 'rs-x3', got '%s'\n", v.c_str());
+                fprintf(stderr, "--vae: %s, got '%s'\n", YUE2_VAE_VARIANT_ERROR, v.c_str());
                 return 2;
             }
         } else if (!strcmp(argv[i], "--adapter") && i + 1 < argc) {

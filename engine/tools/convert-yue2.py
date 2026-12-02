@@ -26,6 +26,7 @@
 #   --src-vae-legacy  K:/yue2/models/YuE2-Vae-legacy  (release_variant: "legacy")
 #   --src-vae-rs-x3   YuE2-VAE-RS-x3_v1.safetensors   (Ruach Studio's decoder, goldhub/YuE2-VAE-RS-x3;
 #                                                       needs --src-vae for Standard's encoder and config)
+#   --src-vae-rs-x3-v2 YuE2-VAE-RS-x3_v2.safetensors  (same architecture, second release; same needs)
 #
 # DEPENDENCIES: numpy + gguf (llama.cpp gguf-py). No torch needed -- BF16/F32 are
 # read directly off the safetensors header+mmap, same small reader convert-mm3.py uses.
@@ -119,6 +120,9 @@ VAE_OUTPUT_CLAMP = (-1.0, 1.0)       # pipeline-level post-process, not a decode
 RS_X3_PRE_DILATIONS = (1, 3, 9)
 RS_X3_RES_UNITS = 6
 RS_X3_HALO = 60
+# Each release's training step, as its metadata states (the kit's verify.py STEPS):
+# keeps a v1 file out of the v2 slot and the other way round.
+RS_X3_STEPS = {"rs-x3": "161953", "rs-x3-v2": "155030"}
 RS_X3_ATTRIBUTION = (
     "Decoder: YuE2-VAE-RS x3 by Viktor Zhuromskyy / Ruach Studio "
     "(https://huggingface.co/goldhub/YuE2-VAE-RS-x3, DOI 10.5281/zenodo.24167962), an adaptation "
@@ -280,7 +284,7 @@ class RsX3Source(Source):
 
     UNIT = ("snake1", "conv1", "snake2", "conv2")
 
-    def __init__(self, path):
+    def __init__(self, path, variant):
         super().__init__(path)
         meta = self.file.metadata
         cfg = json.loads(meta.get("config", "{}"))
@@ -288,6 +292,8 @@ class RsX3Source(Source):
                 or cfg.get("extra") != [3] * 6 or cfg.get("pre_mult") != 1.0 or cfg.get("mult") != [1.0] * 6):
             die(f"{path}: not a YuE2-VAE-RS x3 decoder (metadata variant={meta.get('variant')!r} config={cfg})")
         self.step = meta.get("step", "unknown")
+        if self.step != RS_X3_STEPS[variant]:
+            die(f"{path}: training step {self.step}, but {variant} is step {RS_X3_STEPS[variant]}")
 
     def raw_name(self, name):
         m = re.fullmatch(r"decoder\.(.+)\.(weight_g|weight_v|bias|alpha|beta)", name)
@@ -700,7 +706,7 @@ def build_vae(src_dir, bundle, type_, variant, rs_x3_path=None):
     decode_halo = int(cfg.get("decode_halo_frames", VAE_DECODE_HALO_FRAMES))
     dsrc = None
     if rs_x3_path:
-        dsrc = RsX3Source(rs_x3_path)
+        dsrc = RsX3Source(rs_x3_path, variant)
         dec_res_units, required_halo, decode_halo = RS_X3_RES_UNITS, RS_X3_HALO, RS_X3_HALO
     dec_dilations = [VAE_RES_DILATIONS[i % 3] for i in range(dec_res_units)]
     if decode_halo < required_halo:
@@ -865,6 +871,8 @@ def main():
     ap.add_argument("--src-vae-rs-x3", metavar="FILE",
                     help="YuE2-VAE-RS-x3_v1.safetensors (goldhub/YuE2-VAE-RS-x3); writes "
                          "yue2-vae-rs-x3-<type>.gguf with --src-vae's encoder")
+    ap.add_argument("--src-vae-rs-x3-v2", metavar="FILE",
+                    help="YuE2-VAE-RS-x3_v2.safetensors; writes yue2-vae-rs-x3-v2-<type>.gguf, as above")
     ap.add_argument("--tokenizer-dir", metavar="DIR",
                      help="output dir of yue2-tokenizer-convert.py (vocab.json/merges.txt/"
                           "special_tokens.json/pretokenizer.json); if missing, that script "
@@ -930,14 +938,15 @@ def main():
         for flag, srcdir, variant in (("--src-vae", args.src_vae, "standard"),
                                        ("--src-vae-legacy", args.src_vae_legacy, "legacy"),
                                        ("--src-vae-dec2x", args.src_vae_dec2x, "dec2x"),
-                                       ("--src-vae-rs-x3", args.src_vae_rs_x3, "rs-x3")):
+                                       ("--src-vae-rs-x3", args.src_vae_rs_x3, "rs-x3"),
+                                       ("--src-vae-rs-x3-v2", args.src_vae_rs_x3_v2, "rs-x3-v2")):
             if not srcdir:
                 log(f"skip {variant} VAE: {flag} not given")
                 continue
             rs_x3_path = None
-            if variant == "rs-x3":
+            if variant in RS_X3_STEPS:
                 if not args.src_vae:
-                    die("--src-vae-rs-x3 needs --src-vae (Standard's encoder and config)")
+                    die(f"{flag} needs --src-vae (Standard's encoder and config)")
                 rs_x3_path, srcdir = srcdir, args.src_vae
             vae_type = args.type or "f32"
             vae_path = os.path.join(args.out, f"yue2-vae-{variant}-{vae_type}.gguf")
