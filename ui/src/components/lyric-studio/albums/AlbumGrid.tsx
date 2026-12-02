@@ -60,7 +60,7 @@ export const AlbumGrid: React.FC<AlbumGridProps> = ({
     <div className="p-3 sm:p-4 min-[1280px]:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6 min-w-0">
         <div>
-          <h2 className="text-xl font-bold text-white">Albums</h2>
+          <h2 className="text-xl font-bold text-zinc-900 dark:text-white">Albums</h2>
           <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-0.5">{disguiseArtist(artistName)}</p>
         </div>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
