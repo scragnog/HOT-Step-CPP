@@ -64,7 +64,8 @@ the MiniMax-Music3 caption's `Basic Attributes:` line and the YuE2 caption's
 BPM ending from the stored values, and reports caption format problems in its
 reply. `save_profile`
 computes the rule-based stats, such as meter, rhyme, structure blueprints and
-excerpts, from the lyrics itself, so leave those out of `profile_data`.
+excerpts, from the lyrics itself, so leave those out of `profile_data`. It
+computes those stats inside the MCP process without running app startup.
 
 ## Activate in the existing clients
 

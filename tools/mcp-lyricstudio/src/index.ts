@@ -836,7 +836,7 @@ server.tool(
     // and computed from the lyrics — never agent-derived. Without this, MCP-built
     // profiles render "Average verse length: undefined lines" and carry no
     // excerpts or structural vocabulary into generation prompts.
-    // The profiler imports app startup; load it only after database startup guards pass.
+    // Load the pronunciation dictionary only when saving a profile.
     const { recalculateProfileStats } = await import('../../../server/src/services/lireek/profilerService.js');
     const vocalSongs = lyricsSet.songs.filter((song: any) => !song.instrumental && song.lyrics?.trim());
     if (!vocalSongs.length && lyricsSet.songs.some((song: any) => song.instrumental)) {

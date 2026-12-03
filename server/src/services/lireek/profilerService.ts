@@ -1,5 +1,6 @@
 import * as cmuDictRaw from 'cmu-pronouncing-dictionary';
-import type { ChunkCallback } from './llmService.js';
+import type { LLMProvider } from './llm/base.js';
+import type { ChunkCallback } from './llm/types.js';
 
 export interface SongLyrics {
   title: string;
@@ -76,7 +77,6 @@ export interface LyricsProfile {
   [key: string]: any;
 }
 
-import * as llmService from './llmService.js';
 import {
   PROFILE_PROMPT_1,
   PROFILE_PROMPT_2,
@@ -672,11 +672,11 @@ function selectRepresentativeExcerpts(allSongs: SongLyrics[], maxExcerpts = 5): 
 
 const MAX_RETRIES = 2;
 
-async function llmCallWithRetry(providerName: string, modelName: string, sysPrompt: string, usrPrompt: string, label: string, onPhase?: (p:string)=>void, onChunk?: ChunkCallback): Promise<{ raw: string, data: any }> {
+async function llmCallWithRetry(getProvider: () => LLMProvider, modelName: string, sysPrompt: string, usrPrompt: string, label: string, onPhase?: (p:string)=>void, onChunk?: ChunkCallback): Promise<{ raw: string, data: any }> {
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     if (attempt > 1 && onPhase) onPhase(`${label} (retry ${attempt}/${MAX_RETRIES})…`);
     try {
-      const provider = llmService.getProvider(providerName);
+      const provider = getProvider();
       const raw = await provider.call(sysPrompt, usrPrompt, modelName, onChunk);
       const data = extractJson(raw);
       if (data) return { raw, data };
@@ -690,10 +690,10 @@ async function llmCallWithRetry(providerName: string, modelName: string, sysProm
 // buildProfilePrompt + the subject-analysis system prompt live in prompts.ts
 // (the canonical prompt source shared with the MCP server).
 
-async function analyseSongSubjects(songs: SongLyrics[], providerName: string, modelName: string, onChunk?: ChunkCallback): Promise<{song_subjects: Record<string, string>, subject_categories: string[]}> {
+async function analyseSongSubjects(songs: SongLyrics[], getProvider: () => LLMProvider, modelName: string, onChunk?: ChunkCallback): Promise<{song_subjects: Record<string, string>, subject_categories: string[]}> {
   const usrPrompt = buildSubjectAnalysisPrompt(songs);
   
-  const provider = llmService.getProvider(providerName);
+  const provider = getProvider();
   try {
     const raw = await provider.call(SUBJECT_ANALYSIS_PROMPT, usrPrompt, modelName, onChunk);
     const data = extractJson(raw);
@@ -727,7 +727,10 @@ export async function buildProfile(
   }
   songs = lyricSongs(songs);
   if (!songs.length) throw new Error(NO_LYRICS_TO_PROFILE);
-  const effModel = modelName || llmService.getProvider(providerName).defaultModel;
+  // Providers load app config. Keep that dependency out of the MCP stats path.
+  const registry = await import('./llm/registry.js');
+  const getProvider = () => registry.getProvider(providerName);
+  const effModel = modelName || getProvider().defaultModel;
 
   const struct = analyseStructure(songs);
   const rhyme = analyseRhymes(songs);
@@ -757,19 +760,19 @@ export async function buildProfile(
   const raws: string[] = [];
 
   if (onPhase) onPhase("Analysing themes & vocabulary… (1/4)");
-  const res1 = await llmCallWithRetry(providerName, effModel, PROFILE_PROMPT_1, usrPrompt, "Call 1/4", onPhase, onChunk);
+  const res1 = await llmCallWithRetry(getProvider, effModel, PROFILE_PROMPT_1, usrPrompt, "Call 1/4", onPhase, onChunk);
   raws.push(res1.raw); Object.assign(merged, res1.data);
 
   if (onPhase) onPhase("Analysing tone & structure… (2/4)");
-  const res2 = await llmCallWithRetry(providerName, effModel, PROFILE_PROMPT_2, usrPrompt, "Call 2/4", onPhase, onChunk);
+  const res2 = await llmCallWithRetry(getProvider, effModel, PROFILE_PROMPT_2, usrPrompt, "Call 2/4", onPhase, onChunk);
   raws.push(res2.raw); Object.assign(merged, res2.data);
 
   if (onPhase) onPhase("Analysing imagery & signature… (3/4)");
-  const res3 = await llmCallWithRetry(providerName, effModel, PROFILE_PROMPT_3, usrPrompt, "Call 3/4", onPhase, onChunk);
+  const res3 = await llmCallWithRetry(getProvider, effModel, PROFILE_PROMPT_3, usrPrompt, "Call 3/4", onPhase, onChunk);
   raws.push(res3.raw); Object.assign(merged, res3.data);
 
   if (onPhase) onPhase("Analysing song subjects… (4/5)");
-  const subjects = await analyseSongSubjects(songs, providerName, effModel, onChunk);
+  const subjects = await analyseSongSubjects(songs, getProvider, effModel, onChunk);
 
   // Step 5: Generate style caption (non-critical)
   let style_caption = '';
@@ -782,7 +785,7 @@ export async function buildProfile(
       merged.tone_and_mood ? `Tone and mood: ${merged.tone_and_mood}` : '',
       merged.vocabulary_notes ? `Vocabulary: ${merged.vocabulary_notes}` : '',
     ].filter(Boolean).join('\n');
-    const provider = llmService.getProvider(providerName);
+    const provider = getProvider();
     const captionRaw = await provider.call(STYLE_CAPTION_PROMPT, captionUserPrompt, effModel, onChunk);
     // Strip any wrapping quotes or whitespace
     style_caption = captionRaw.replace(/^["'`]+|["'`]+$/g, '').trim();
