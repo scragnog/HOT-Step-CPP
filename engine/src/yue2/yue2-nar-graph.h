@@ -110,11 +110,6 @@
 #include <unordered_map>
 #include <vector>
 
-// 28 layers x ~25 nodes (concat/cast/rope/norm/matmul per layer, no
-// adapter/CFG/cache-write branching) + input-embedding plumbing + output
-// head. Same loose budget posture as YUE2_LM_MAX_NODES.
-#define YUE2_NAR_MAX_NODES 4096
-
 // ── Per-chunk state: the AR-prefix KV cache, reused across all 64 velocity
 //    evaluations of that chunk's ODE solve ──────────────────────────────────
 
@@ -665,7 +660,7 @@ static bool yue2_nar_velocity(const Yue2Model & m, const Yue2NarChunk & chunk, c
     Yue2NarVelocityGraph & g = chunk.velocity_graph;
     if (!g.gf) {
     const size_t ctx_bytes =
-        ggml_tensor_overhead() * (YUE2_NAR_MAX_NODES + 256) + ggml_graph_overhead_custom(YUE2_NAR_MAX_NODES, false);
+        ggml_tensor_overhead() * (yue2_lm_graph_budget(m) + 256) + ggml_graph_overhead_custom(yue2_lm_graph_budget(m), false);
     g.gbuf = (uint8_t *) malloc(ctx_bytes);
     if (!g.gbuf) {
         if (err) *err = "out of host memory allocating the YuE2 NAR compute graph context";
@@ -679,7 +674,7 @@ static bool yue2_nar_velocity(const Yue2Model & m, const Yue2NarChunk & chunk, c
         return false;
     }
     ggml_context * ctx = g.ctx;
-    ggml_cgraph * gf = g.gf = ggml_new_graph_custom(ctx, YUE2_NAR_MAX_NODES, false);
+    ggml_cgraph * gf = g.gf = ggml_new_graph_custom(ctx, yue2_lm_graph_budget(m), false);
 
     ggml_tensor * in_x_nar = g.in_x_nar = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, LD, nar_len, M);
     ggml_set_name(in_x_nar, "yue2_nar_x_nar");
@@ -804,7 +799,7 @@ static bool yue2_nar_velocity(const Yue2Model & m, const Yue2NarChunk & chunk, c
     ggml_build_forward_expand(gf, velocity_out);
 
     BackendPair bp = { yue2_nar_backend(m), m.cpu_backend, strcmp(ggml_backend_name(m.backend), "CPU") != 0 };
-    g.sched = backend_sched_new(bp, YUE2_NAR_MAX_NODES);
+    g.sched = backend_sched_new(bp, yue2_lm_graph_budget(m));
     if (!g.sched || !ggml_backend_sched_alloc_graph(g.sched, g.gf)) {
         yue2_nar_velocity_graph_free(&g);
         if (err) {

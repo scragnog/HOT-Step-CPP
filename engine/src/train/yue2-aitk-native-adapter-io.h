@@ -152,10 +152,9 @@ inline bool yue2_aitk_write_native_split_lokr(const std::vector<Yue2AitkNativeMa
                                               int dim, int factor, float alpha, int64_t steps,
                                               const char * ar_path, const char * nar_path,
                                               const std::string & trigger = {}, float caption_dropout = 0.0f,
-                                              const std::vector<std::pair<std::string, std::string>> & meta = {}) {
+                                              const std::vector<std::pair<std::string, std::string>> & meta = {}, int layers = 28) {
     using namespace yue2_aitk_native_detail;
-    constexpr int layers = 28;
-    if (factors.empty() || dim <= 0 || factor == 0 || !std::isfinite(alpha) || alpha <= 0.0f ||
+    if (layers <= 0 || layers > 4096 || factors.empty() || dim <= 0 || factor == 0 || !std::isfinite(alpha) || alpha <= 0.0f ||
         steps < 0 || !ar_path || !nar_path || std::string(ar_path) == nar_path ||
         exists(ar_path) || exists(nar_path)) return false;
     for (const auto & f : factors) {
@@ -226,11 +225,10 @@ inline bool yue2_aitk_write_native_split(const std::vector<Yue2AitkNativeMatrix>
                                          const char * ar_path, const char * nar_path, const std::string & trigger = {},
                                          float caption_dropout = 0.0f,
                                          const std::vector<std::pair<std::string, std::string>> & meta = {},
-                                         bool dora = false) {
+                                         bool dora = false, int layers = 28) {
     using namespace yue2_aitk_native_detail;
-    constexpr int layers = 28;
     const size_t expected = 2u * layers * 4u * (dora ? 3u : 2u);
-    if (factors.size() != expected || rank <= 0 || !std::isfinite(alpha) || alpha <= 0.0f ||
+    if (layers <= 0 || layers > 4096 || factors.size() != expected || rank <= 0 || !std::isfinite(alpha) || alpha <= 0.0f ||
         steps < 0 || !ar_path || !nar_path || std::string(ar_path) == nar_path ||
         exists(ar_path) || exists(nar_path)) return false;
 
@@ -296,7 +294,7 @@ inline bool yue2_aitk_write_native_split_dora(const std::vector<Yue2AitkNativeMa
                                               int64_t rank, float alpha, int64_t steps,
                                               const char * ar_path, const char * nar_path, const std::string & trigger = {},
                                               float caption_dropout = 0.0f,
-                                              const std::vector<std::pair<std::string, std::string>> & meta = {}) {
+                                              const std::vector<std::pair<std::string, std::string>> & meta = {}, int layers = 28) {
     return yue2_aitk_write_native_split(factors, rank, alpha, steps, ar_path, nar_path, trigger,
-                                        caption_dropout, meta, true);
+                                        caption_dropout, meta, true, layers);
 }

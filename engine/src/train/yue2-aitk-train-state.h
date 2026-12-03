@@ -41,14 +41,16 @@ public:
     // LoRA pairs; rank is then unused and alpha is the LoKr alpha.
     // dora adds a magnitude to every LoRA site; init_dora must run next.
     bool initialize(ggml_backend_t backend, uint32_t seed = kDefaultSeed, std::string * error = nullptr, bool cursor = false,
-                    int64_t rank = 32, float alpha = 32.0f, int lokr_dim = 0, int lokr_factor = 0, bool dora = false) {
+                    int64_t rank = 32, float alpha = 32.0f, int lokr_dim = 0, int lokr_factor = 0, bool dora = false, int layers = kLayers) {
         reset();
         if (!backend) return fail(error, "backend is null");
+        if (layers <= 0 || layers > 4096) return fail(error, "invalid model layer count");
+        layers_ = layers;
         if (dora && lokr_dim > 0) return fail(error, "DoRA and LoKr are exclusive");
         if (rank < 1 || rank > 65536) return fail(error, "rank must be within [1, 65536]");
         if (!std::isfinite(alpha) || alpha <= 0.0f) return fail(error, "alpha must be finite and positive");
         if (lokr_dim < 0 || lokr_dim > 65536) return fail(error, "lokr dim must be within [1, 65536]");
-        ggml_init_params params{}; params.mem_size = 2048*ggml_tensor_overhead()+4096; params.no_alloc = true;
+        ggml_init_params params{}; params.mem_size = ((size_t)layers_ * 64 + 256)*ggml_tensor_overhead()+4096; params.no_alloc = true;
         ctx_ = ggml_init(params); if (!ctx_) return fail(error, "failed to create train-state context");
         backend_ = backend; seed_ = seed; init_policy_ = "native-v1"; rank_ = rank; alpha_ = alpha;
         lokr_dim_ = lokr_dim; lokr_factor_ = lokr_factor; dora_ = dora;
@@ -56,15 +58,15 @@ public:
         if (lokr_dim > 0) {
             std::string why;
             if (!yue2_aitk_lokr_slices_ok(dims, lokr_factor, &why)) { reset(); return fail(error, why); }
-            if (!yue2_aitk_make_expert_adapters_lokr(ctx_, dims, kLayers, lokr_dim, lokr_factor, alpha, &ar_, "ar") ||
-                !yue2_aitk_make_expert_adapters_lokr(ctx_, dims, kLayers, lokr_dim, lokr_factor, alpha, &nar_, "nar")) {
+            if (!yue2_aitk_make_expert_adapters_lokr(ctx_, dims, layers_, lokr_dim, lokr_factor, alpha, &ar_, "ar") ||
+                !yue2_aitk_make_expert_adapters_lokr(ctx_, dims, layers_, lokr_dim, lokr_factor, alpha, &nar_, "nar")) {
                 reset(); return fail(error, "failed to allocate AR/NAR LoKr adapters");
             }
-        } else if (!yue2_aitk_make_expert_adapters(ctx_, dims, kLayers, rank, alpha, &ar_, "ar", dora) ||
-                   !yue2_aitk_make_expert_adapters(ctx_, dims, kLayers, rank, alpha, &nar_, "nar", dora)) {
+        } else if (!yue2_aitk_make_expert_adapters(ctx_, dims, layers_, rank, alpha, &ar_, "ar", dora) ||
+                   !yue2_aitk_make_expert_adapters(ctx_, dims, layers_, rank, alpha, &nar_, "nar", dora)) {
             reset(); return fail(error, "failed to allocate AR/NAR adapters");
         }
-        slots_.reserve(2u * kLayers * kSites * 3u);
+        slots_.reserve(2u * layers_ * kSites * 3u);
         if (!build_slots(nar_, "diffusion_model", 0, error) || !build_slots(ar_, "text_encoders", 1, error)) { reset(); return false; }
         if (cursor) {
             auto * parameter=ggml_new_tensor_2d(ctx_,GGML_TYPE_F32,2048,2048);
@@ -108,6 +110,7 @@ public:
         if (w0sq_ctx_) { ggml_free(w0sq_ctx_); w0sq_ctx_ = nullptr; }
         w0sq_.clear(); dora_ = false;
         backend_ = nullptr;
+        layers_ = 0;
     }
 
     bool initialized() const { return initialized_; }
@@ -144,7 +147,7 @@ public:
     // replacing it; the sum is read back on the host, so the first micro-step
     // of an update must upload without it.
     bool upload_gradients(bool nar, int layer, const Yue2AitkBlockBackwardHost & g, std::string * error = nullptr, bool accumulate = false) {
-        if (!initialized_ || layer < 0 || layer >= kLayers) return fail(error, "train state is not initialized or layer is invalid");
+        if (!initialized_ || layer < 0 || layer >= layers_) return fail(error, "train state is not initialized or layer is invalid");
         const std::vector<size_t> & indices = layer_slots_[nar ? 0 : 1][static_cast<size_t>(layer)];
         if (g.params.size() != indices.size()) return fail(error, "gradient count mismatch");
         for (size_t i = 0; i < indices.size(); ++i) {
@@ -167,7 +170,7 @@ public:
     // The device gradient slots of one layer, in yue2_aitk_layer_params order,
     // for block graphs that write their gradients in place (S2b).
     const std::vector<ggml_tensor *> * gradient_tensors(bool nar, int layer) const {
-        if (!initialized_ || layer < 0 || layer >= kLayers) return nullptr;
+        if (!initialized_ || layer < 0 || layer >= layers_) return nullptr;
         return &layer_grads_[nar ? 0 : 1][static_cast<size_t>(layer)];
     }
 
@@ -307,16 +310,16 @@ public:
         }
         if (is_lokr()) {
             if (!yue2_aitk_write_fused_lokr(factors, lokr_dim_, lokr_factor_, alpha_, steps, output_path)) return fail(error, "fused-LoKr export failed");
-            if ((ar_path || nar_path) && !yue2_aitk_write_native_split_lokr(factors, lokr_dim_, lokr_factor_, alpha_, steps, ar_path, nar_path, trigger, caption_dropout, meta)) return fail(error, "native AR/NAR LoKr export failed");
+            if ((ar_path || nar_path) && !yue2_aitk_write_native_split_lokr(factors, lokr_dim_, lokr_factor_, alpha_, steps, ar_path, nar_path, trigger, caption_dropout, meta, layers_)) return fail(error, "native AR/NAR LoKr export failed");
             return true;
         }
         if (dora_) {
-            if (!yue2_aitk_write_fused_dora(factors, rank_, alpha_, steps, output_path)) return fail(error, "fused-DoRA export failed");
-            if ((ar_path || nar_path) && !yue2_aitk_write_native_split_dora(factors, rank_, alpha_, steps, ar_path, nar_path, trigger, caption_dropout, meta)) return fail(error, "native AR/NAR DoRA export failed");
+            if (!yue2_aitk_write_fused_dora(factors, rank_, alpha_, steps, output_path, layers_)) return fail(error, "fused-DoRA export failed");
+            if ((ar_path || nar_path) && !yue2_aitk_write_native_split_dora(factors, rank_, alpha_, steps, ar_path, nar_path, trigger, caption_dropout, meta, layers_)) return fail(error, "native AR/NAR DoRA export failed");
             return true;
         }
-        if (!yue2_aitk_write_fused_lora(factors, rank_, alpha_, steps, output_path)) return fail(error, "fused-LoRA export failed");
-        if ((ar_path || nar_path) && !yue2_aitk_write_native_split(factors, rank_, alpha_, steps, ar_path, nar_path, trigger, caption_dropout, meta)) return fail(error, "native AR/NAR export failed");
+        if (!yue2_aitk_write_fused_lora(factors, rank_, alpha_, steps, output_path, layers_)) return fail(error, "fused-LoRA export failed");
+        if ((ar_path || nar_path) && !yue2_aitk_write_native_split(factors, rank_, alpha_, steps, ar_path, nar_path, trigger, caption_dropout, meta, false, layers_)) return fail(error, "native AR/NAR export failed");
         return true;
     }
 
@@ -333,6 +336,7 @@ private:
         int factor = 0;
         std::vector<float> host;
     };
+    int layers_ = 0;
     ggml_context * ctx_ = nullptr;
     ggml_backend_t backend_ = nullptr;
     ggml_backend_buffer_t buffer_ = nullptr;
@@ -410,7 +414,7 @@ private:
     }
     bool ensure_w0sq(std::string * error) {
         if (w0sq_buffer_) return true;
-        ggml_init_params ip{}; ip.mem_size = (2 * kLayers * kSites + 4) * ggml_tensor_overhead(); ip.no_alloc = true;
+        ggml_init_params ip{}; ip.mem_size = (2 * layers_ * kSites + 4) * ggml_tensor_overhead(); ip.no_alloc = true;
         w0sq_ctx_ = ggml_init(ip);
         if (!w0sq_ctx_) return fail(error, "DoRA norm context failed");
         for (const Yue2AitkExpertAdapters * expert : {&nar_, &ar_})
@@ -666,12 +670,12 @@ private:
 
     bool build_slots(const Yue2AitkExpertAdapters & expert, const char * prefix, int expert_index, std::string * error) {
         static const char * names[kSites] = {"self_attn.qkv_proj", "self_attn.o_proj", "mlp.gate_up_proj", "mlp.down_proj"};
-        if (expert.layers.size() != static_cast<size_t>(kLayers)) return fail(error, "adapter layer count mismatch");
+        if (expert.layers.size() != static_cast<size_t>(layers_)) return fail(error, "adapter layer count mismatch");
         auto & per_layer = layer_slots_[static_cast<size_t>(expert_index)];
         auto & grads = layer_grads_[static_cast<size_t>(expert_index)];
-        per_layer.assign(static_cast<size_t>(kLayers), {});
-        grads.assign(static_cast<size_t>(kLayers), {});
-        for (int layer=0; layer<kLayers; ++layer) for (int s=0; s<kSites; ++s) {
+        per_layer.assign(static_cast<size_t>(layers_), {});
+        grads.assign(static_cast<size_t>(layers_), {});
+        for (int layer=0; layer<layers_; ++layer) for (int s=0; s<kSites; ++s) {
             std::vector<Yue2AitkSiteParam> params;
             const Yue2AitkFusedLora & site = yue2_aitk_site(expert.layers[static_cast<size_t>(layer)], s);
             yue2_aitk_site_params(site, &params);

@@ -777,7 +777,7 @@ static int run_impl(Config config, std::string * error) {
             return 0;
         }
         if (!state.initialize(backend.value, static_cast<uint32_t>(config.seed), error,cursor_weight>0,config.rank,config.alpha,
-                              lokr ? config.lokr_dim : 0, lokr ? config.lokr_factor : 0, dora)) return 1;
+                              lokr ? config.lokr_dim : 0, lokr ? config.lokr_factor : 0, dora, (int)model.ar().layers.size())) return 1;
         if (dora) {
             if (!state.init_dora(model, error)) return 1;
             std::fprintf(stderr, "[yue2-aitk] adapter dora: rank %d alpha %.4g, %zu trainable parameters, norm pass %.0f ms\n",

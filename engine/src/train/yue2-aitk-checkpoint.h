@@ -59,11 +59,13 @@ public:
 
     const std::vector<Yue2AitkCheckpointRecord> & records() const { return records_; }
     const STFile & mapped_file() const { return file_; }
+    int layer_count() const { return layer_count_; }
 
 private:
     STFile file_{};
     std::vector<Yue2AitkCheckpointRecord> records_;
     bool resources_open_ = false;
+    int layer_count_ = 0;
 
     static bool set_error(std::string * out, const std::string & text) {
         if (out) *out = text;
@@ -284,8 +286,27 @@ private:
         const int64_t site_rows[] = { 4096, 2048, 12288, 2048 };
         const int64_t site_cols[] = { 2048, 2048, 2048, 6144 };
         const char * experts[] = { "text_encoders.model.layers", "model.diffusion_model.model.layers" };
+        int depths[2] = {};
+        for (const STEntry & e : file_.entries) {
+            for (int tower = 0; tower < 2; ++tower) {
+                const std::string prefix = std::string(experts[tower]) + ".";
+                if (e.name.compare(0, prefix.size(), prefix) != 0) continue;
+                size_t p = prefix.size(), end = p;
+                while (end < e.name.size() && e.name[end] >= '0' && e.name[end] <= '9') ++end;
+                if (end == p || end == e.name.size() || e.name[end] != '.' ||
+                    (end - p > 1 && e.name[p] == '0')) { *why = "invalid layer index: " + e.name; return false; }
+                size_t index = 0;
+                for (size_t i = p; i < end; ++i) {
+                    index = index * 10 + (size_t)(e.name[i] - '0');
+                    if (index >= file_.entries.size()) { *why = "layer index out of range"; return false; }
+                }
+                depths[tower] = (std::max)(depths[tower], (int)index + 1);
+            }
+        }
+        if (!depths[0] || depths[0] != depths[1]) { *why = "ConvRot tower depths differ or are empty"; return false; }
+        layer_count_ = depths[0];
         for (const char * expert : experts) {
-            for (int layer = 0; layer < 28; ++layer) {
+            for (int layer = 0; layer < layer_count_; ++layer) {
                 for (int site = 0; site < 4; ++site) {
                     std::string base = std::string(expert) + "." + std::to_string(layer) + "." + sites[site];
                     if (!validate_triple(base, site_rows[site], site_cols[site], why)) return false;
@@ -303,7 +324,7 @@ private:
         }
         size_t marker_count = 0;
         for (const STEntry & e : file_.entries) if (e.name.size() >= 12 && e.name.compare(e.name.size() - 12, 12, ".comfy_quant") == 0) marker_count++;
-        if (marker_count != 229 || records_.size() != 229) {
+        if (marker_count != (size_t)layer_count_ * 8 + 5 || records_.size() != (size_t)layer_count_ * 8 + 5) {
             *why = "ConvRot inventory count mismatch";
             return false;
         }

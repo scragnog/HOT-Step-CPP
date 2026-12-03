@@ -1436,6 +1436,10 @@ static inline ggml_backend_t yue2_nar_backend(const Yue2Model & m) {
 // explicitly. Only ordinary tensors are mapped to the legacy named slots.
 static bool yue2_bind_convrot_lm(Yue2Model * m, std::vector<std::string> * errs) {
     const auto & a = *m->convrot;
+    if (a.ar().layers.size() != m->lm_cfg.block_count || a.nar().layers.size() != m->lm_cfg.block_count) {
+        errs->push_back("ConvRot checkpoint depth does not match GGUF configuration");
+        return false;
+    }
     auto ordinary = [&](const std::string & name) -> ggml_tensor * {
         ggml_tensor * t = a.ordinary(name.c_str());
         if (!t) errs->push_back("ConvRot tensor missing: " + name);
@@ -1843,6 +1847,9 @@ static bool yue2_load_parts(Yue2Model * m, bool want_ar, bool want_nar, bool wan
                 ok = m->convrot->load(m->convrot_path.c_str(), m->backend,
                                       yue2_aitk_load_embedding_bf16, &why);
                 if (!ok) errs.push_back(why);
+                // The GGUF supplies tokenizer and architecture defaults; the
+                // ConvRot checkpoint supplies its own validated tower depth.
+                if (ok) m->lm_cfg.block_count = (uint32_t)m->convrot->ar().layers.size();
                 if (ok) ok = yue2_bind_convrot_lm(m, &errs);
                 if (ok && m->companion_enabled) {
                     // ConvRot generation has its own graph; the companion is
@@ -1858,7 +1865,7 @@ static bool yue2_load_parts(Yue2Model * m, bool want_ar, bool want_nar, bool wan
                     bool has_ar = false, has_nar = false;
                     for (const auto & spec : m->lm_adapter_want) {
                         auto adapter = std::make_unique<Yue2ConvRotAdapter>();
-                        if (!adapter->load(spec, m->backend, &why)) {
+                        if (!adapter->load(spec, m->backend, (int)m->convrot->ar().layers.size(), &why)) {
                             ok = false;
                             errs.push_back(why);
                             break;
@@ -1866,8 +1873,9 @@ static bool yue2_load_parts(Yue2Model * m, bool want_ar, bool want_nar, bool wan
                         const bool nar = adapter->nar();
                         has_nar |= nar;
                         has_ar |= !nar;
-                        m->lm_adapter_merged.push_back({spec.path, nar ? "nar" : "ar", 196});
-                        m->lm_adapter_tensors += 196;
+                        const int adapter_sites = (int)m->convrot->ar().layers.size() * 7;
+                        m->lm_adapter_merged.push_back({spec.path, nar ? "nar" : "ar", adapter_sites});
+                        m->lm_adapter_tensors += adapter_sites;
                         m->vram_lm += adapter->bytes();
                         m->convrot_adapters.push_back(std::move(adapter));
                     }

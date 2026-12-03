@@ -41,7 +41,7 @@ public:
         sites_ = {};
     }
 
-    bool load(const Yue2AdapterSpec & spec, ggml_backend_t backend, std::string * err) {
+    bool load(const Yue2AdapterSpec & spec, ggml_backend_t backend, int layers, std::string * err) {
         reset();
         STFile st = {};
         if (!st_open(&st, spec.path.c_str())) return fail(err, "cannot open ConvRot adapter: " + spec.path);
@@ -55,18 +55,19 @@ public:
         else if (md.format == "yue2-nar-lora-v1") nar_ = true;
         else return reject("ConvRot requires a native split AR or NAR adapter");
         if (md.rank <= 0 || md.rank > 4096 || !std::isfinite(md.alpha) || md.alpha <= 0 ||
-            st.entries.size() != 28u * 7u * 2u || !backend)
+            layers <= 0 || layers > 4096 || st.entries.size() != (size_t)layers * 7u * 2u || !backend)
             return reject("invalid ConvRot adapter inventory or metadata");
-        ggml_init_params ip = { ggml_tensor_overhead() * (28u * 7u * 2u + 16u), nullptr, true };
+        ggml_init_params ip = { ggml_tensor_overhead() * ((size_t)layers * 7u * 2u + 16u), nullptr, true };
         ctx_ = ggml_init(ip);
         if (!ctx_) return reject("cannot allocate ConvRot adapter tensor metadata");
 
         struct Pending { ggml_tensor * tensor; const STEntry * entry; };
         std::vector<Pending> pending;
-        pending.reserve(28u * 7u * 2u);
+        pending.reserve((size_t)layers * 7u * 2u);
+        sites_.resize((size_t)layers);
         static const char * names[] = { "attn_q", "attn_k", "attn_v", "attn_output",
                                         "ffn_gate", "ffn_up", "ffn_down" };
-        for (int layer = 0; layer < 28; ++layer) {
+        for (int layer = 0; layer < layers; ++layer) {
             for (int s = 0; s < YUE2_CR_SITE_COUNT; ++s) {
                 const std::string module = "yue2.blk." + std::to_string(layer) + "." +
                     (nar_ ? "nar_" : "") + names[s];
@@ -93,7 +94,7 @@ public:
                 if (!slot.a || !slot.b) return reject("cannot allocate ConvRot adapter tensor at " + module);
                 const Yue2LoraGroup group = s <= YUE2_CR_O ? YUE2_GRP_ATTN : YUE2_GRP_FFN;
                 slot.scale = (md.alpha / (float) md.rank) *
-                    yue2_adapter_effective(spec.scales, group, layer, 28);
+                    yue2_adapter_effective(spec.scales, group, layer, layers);
                 if (!std::isfinite(slot.scale)) return reject("nonfinite ConvRot adapter scale");
                 ggml_set_name(slot.a, (module + ".lora_A.weight").c_str());
                 ggml_set_name(slot.b, (module + ".lora_B.weight").c_str());
@@ -117,5 +118,5 @@ private:
     bool nar_ = false;
     ggml_context * ctx_ = nullptr;
     ggml_backend_buffer_t buffer_ = nullptr;
-    std::array<std::array<Yue2ConvRotLora, YUE2_CR_SITE_COUNT>, 28> sites_{};
+    std::vector<std::array<Yue2ConvRotLora, YUE2_CR_SITE_COUNT>> sites_;
 };

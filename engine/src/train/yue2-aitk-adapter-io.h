@@ -82,12 +82,11 @@ namespace yue2_aitk_adapter_io_detail {
 // site, `.lora_magnitude_vector.weight` (F32 [out] in the file, rows=1 in the
 // slot inventory), so the expected inventory grows from 448 to 672.
 inline bool write_fused(const std::vector<Yue2AitkF32Matrix> &factors, int64_t rank,
-                        float alpha, int64_t steps, const char *output_path, bool dora) {
-    constexpr int kLayers = 28;
+                        float alpha, int64_t steps, const char *output_path, bool dora, int layers) {
     constexpr int kSites = 4;
     const size_t per_site = dora ? 3u : 2u;
-    const size_t kTensorCount = 2u * kLayers * kSites * per_site;
-    if (!output_path || !*output_path || output_exists(output_path) ||
+    const size_t kTensorCount = 2u * (size_t)layers * kSites * per_site;
+    if (layers <= 0 || layers > 4096 || !output_path || !*output_path || output_exists(output_path) ||
         factors.size() != kTensorCount || rank <= 0 || rank > 65536 ||
         steps < 0 || !std::isfinite(alpha) || alpha <= 0.0f) {
         return false;
@@ -99,7 +98,7 @@ inline bool write_fused(const std::vector<Yue2AitkF32Matrix> &factors, int64_t r
     tensors.reserve(factors.size());
 
     for (const char *expert : {"diffusion_model", "text_encoders"}) {
-        for (int layer = 0; layer < kLayers; ++layer) {
+        for (int layer = 0; layer < layers; ++layer) {
             for (const char *site : {"self_attn.qkv_proj", "self_attn.o_proj",
                                      "mlp.gate_up_proj", "mlp.down_proj"}) {
                 const std::string prefix = std::string(expert) + ".model.layers." +
@@ -168,8 +167,8 @@ inline bool yue2_aitk_write_fused_lora(
     int64_t                              rank,
     float                                alpha,
     int64_t                              steps,
-    const char *                         output_path) {
-    return yue2_aitk_adapter_io_detail::write_fused(factors, rank, alpha, steps, output_path, false);
+    const char *                         output_path, int layers = 28) {
+    return yue2_aitk_adapter_io_detail::write_fused(factors, rank, alpha, steps, output_path, false, layers);
 }
 
 // DoRA twin: 672 factors (A, B, magnitude per site). A/B stay BF16; the
@@ -180,8 +179,8 @@ inline bool yue2_aitk_write_fused_dora(
     int64_t                              rank,
     float                                alpha,
     int64_t                              steps,
-    const char *                         output_path) {
-    return yue2_aitk_adapter_io_detail::write_fused(factors, rank, alpha, steps, output_path, true);
+    const char *                         output_path, int layers = 28) {
+    return yue2_aitk_adapter_io_detail::write_fused(factors, rank, alpha, steps, output_path, true, layers);
 }
 
 // The LoKr twin. No reference trainer defines a fused LoKr layout, so this

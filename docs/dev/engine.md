@@ -1681,7 +1681,12 @@ Other adapter paths:
 - YuE2 adapters merge at load (`yue2-adapter.h`): AR (composer) and NAR files in
   LoRA, LoKr or DoRA form (`yue2-{ar,nar}-{lora,lokr,dora}-v1`), chosen with
   `POST /yue2/select-model`. On a ConvRot INT8 base the LoRA factors are applied at
-  runtime instead (`yue2-convrot-adapter.h`).
+  runtime instead (`yue2-convrot-adapter.h`). ConvRot checkpoint depth comes from
+  its validated AR and NAR tensor inventories; split adapters must match that depth.
+  The 28-layer base has 229 quantized records and 196 sites per adapter; a
+  38-layer base has 309 records and 266 sites. The ConvRot discovery path currently
+  uses the filename `yue2_3b_int8_convrot.safetensors` and a HOT-Step GGUF for
+  tokenizer and architecture settings. Native yue2.cpp GGUFs are not supported.
 - SA3 `dora-rows-v1` adapters from `models/sa3-adapters` merge at load
   (`sa3-dit-ggml.h`).
 

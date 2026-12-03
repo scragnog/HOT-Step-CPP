@@ -22,7 +22,7 @@ struct Inv {
 };
 
 // Distinct values everywhere so a misplaced row cannot match by accident.
-static Inv make_inventory(bool dora) {
+static Inv make_inventory(bool dora, int layers = 28) {
     Inv inv;
     inv.store.reserve(700);
     float seed = 0.001f;
@@ -32,7 +32,7 @@ static Inv make_inventory(bool dora) {
         inv.m.push_back({name, rows, cols, inv.store.back().data()});
     };
     for (const char * expert : {"diffusion_model", "text_encoders"}) {
-        for (int layer = 0; layer < 28; ++layer) {
+        for (int layer = 0; layer < layers; ++layer) {
             for (const char * site : kSites) {
                 int64_t in = 0, out = 0;
                 yue2_aitk_adapter_io_detail::site_dims(site, &in, &out);
@@ -251,6 +251,18 @@ int main() {
         assert(!yue2_aitk::yue2_aitk_read_resume(P("trunc.resume").c_str(), &bad_r));
         fs::remove(P("trunc.resume"));
     }
+
+    // A deeper inventory must preserve the last layer in both split towers,
+    // and a 28-layer request must reject it rather than silently truncating.
+    const Inv deep = make_inventory(false, 38);
+    assert(!yue2_aitk_write_native_split(deep.m, kRank, 8.0f, 1, P("bad-ar").c_str(), P("bad-nar").c_str()));
+    assert(yue2_aitk_write_fused_lora(deep.m, kRank, 8.0f, 1, P("deep-fused").c_str(), 38));
+    assert(yue2_aitk_write_native_split(deep.m, kRank, 8.0f, 1, P("deep-ar").c_str(), P("deep-nar").c_str(), {}, 0.0f, {}, false, 38));
+    StFile deep_ar, deep_nar;
+    assert(read_st(P("deep-ar"), &deep_ar) && read_st(P("deep-nar"), &deep_nar));
+    assert(deep_ar.t.size() == 38 * 7 * 2 && deep_nar.t.size() == 38 * 7 * 2);
+    assert(deep_ar.t.count("yue2.blk.37.attn_q.lora_A.weight") == 1);
+    assert(deep_nar.t.count("yue2.blk.37.nar_ffn_down.lora_B.weight") == 1);
 
     fs::remove_all(dir);
     std::puts("PASS test-yue2-aitk-dora-io");

@@ -91,9 +91,10 @@ public:
         std::string why;
         checkpoint_ = std::make_unique<Yue2AitkCheckpoint>();
         if (!checkpoint_->open(checkpoint_path, &why)) { reset(); return fail(error, why); }
-        if (checkpoint_->records().size() != 229) {
+        const int layers = checkpoint_->layer_count();
+        if (checkpoint_->records().size() != (size_t)layers * 8 + 5) {
             reset();
-            return fail(error, "validated ConvRot inventory is not 229 records");
+            return fail(error, "validated ConvRot inventory count mismatch");
         }
         bool have_embedding = false;
         for (const auto & record : checkpoint_->records())
@@ -104,8 +105,8 @@ public:
         }
         embedding_loader_ = embedding_loader;
         stats_.embedding_pending = 1;
-        const size_t ordinary_count = required_ordinary_names().size();
-        const size_t descriptor_count = 2 * 228 + ordinary_count + (embedding_loader ? 1 : 0) + 32;
+        const size_t ordinary_count = required_ordinary_names(layers).size();
+        const size_t descriptor_count = 2 * ((size_t)layers * 8 + 4) + ordinary_count + (embedding_loader ? 1 : 0) + 32;
         ggml_init_params params{};
         params.mem_size = ggml_tensor_overhead() * descriptor_count + 4096;
         params.no_alloc = true;
@@ -114,7 +115,7 @@ public:
             reset();
             return fail(error, "failed to allocate GGML metadata context");
         }
-        ar_.layers.resize(28); nar_.layers.resize(28);
+        ar_.layers.resize(layers); nar_.layers.resize(layers);
         if (!load_convrot_sites(error) || !load_ordinary(error)) { reset(); return false; }
         if (embedding_loader) {
             embedding_tensor_ = ggml_new_tensor_2d(ctx_, GGML_TYPE_BF16, 2048, 184704);
@@ -159,8 +160,8 @@ public:
         for (const char * n : { "token_embd.weight", "output.weight", "output_norm.weight", "vae2llm.weight",
                                 "llm2vae.weight", "time_embd.0.weight", "time_embd.1.weight", "latent_pos_embed.weight" })
             if (!meta(n)) return fail(error, std::string("GGUF base has no ") + n + " (not a YuE2 LM GGUF?)");
-        if (!meta("blk.27.nar_ffn_down.weight") || meta("blk.28.attn_q.weight"))
-            return fail(error, "GGUF base is not a 28-layer YuE2 LM");
+        const uint32_t layers = gf_get_u32(gf, "yue2.block_count");
+        if (!layers || layers > 4096) return fail(error, "invalid YuE2 GGUF block count");
         backend_ = backend;
         wctx_init(&wctx_, 1024);
         auto load = [&](const std::string & n) -> ggml_tensor * { return meta(n) ? gf_load_tensor(&wctx_, gf, n) : nullptr; };
@@ -183,8 +184,8 @@ public:
             if (t) ordinary_.push_back({ ours, t });
             return t;
         };
-        ar_.layers.resize(28); nar_.layers.resize(28);
-        for (int i = 0; i < 28; ++i) {
+        ar_.layers.resize(layers); nar_.layers.resize(layers);
+        for (int i = 0; i < (int)layers; ++i) {
             const std::string b = "blk." + std::to_string(i) + ".";
             for (int e = 0; e < 2; ++e) {
                 const std::string g = b + (e ? "nar_" : "");
@@ -431,10 +432,10 @@ private:
         return true;
     }
 
-    static std::vector<std::string> required_ordinary_names() {
+    static std::vector<std::string> required_ordinary_names(int layers) {
         std::vector<std::string> names;
         for (const char * prefix : {"text_encoders.model.layers.", "model.diffusion_model.model.layers."})
-            for (int i = 0; i < 28; ++i) {
+            for (int i = 0; i < layers; ++i) {
                 std::string p = std::string(prefix) + std::to_string(i) + ".";
                 names.push_back(p + "input_layernorm.weight");
                 names.push_back(p + "post_attention_layernorm.weight");
@@ -501,15 +502,15 @@ private:
             size_t layer_end = record.name.find('.', layer_start);
             if (layer_start == std::string::npos || layer_end == std::string::npos) return fail(error, "invalid layer name: " + record.name);
             int layer = std::stoi(record.name.substr(layer_start, layer_end - layer_start));
-            if (layer < 0 || layer >= 28) return fail(error, "layer index out of range");
+            if (layer < 0 || layer >= (int)expert->layers.size()) return fail(error, "layer index out of range");
             switch (site) { case 0: dst = &expert->layers[layer].qkv; break; case 1: dst = &expert->layers[layer].output; break; case 2: dst = &expert->layers[layer].gate_up; break; default: dst = &expert->layers[layer].down; break; }
             if (!add_convrot(record, dst, error)) return false;
         }
-        return stats_.convrot_linears == 228 ? true : fail(error, "native ConvRot upload count is not 228");
+        return stats_.convrot_linears == ar_.layers.size() * 8 + 4 ? true : fail(error, "native ConvRot upload count mismatch");
     }
 
     bool load_ordinary(std::string * error) {
-        for (const std::string & name : required_ordinary_names()) {
+        for (const std::string & name : required_ordinary_names((int)ar_.layers.size())) {
             const STEntry * ep = st_find(checkpoint_->mapped_file(), name.c_str());
             if (!ep) return fail(error, "required ordinary BF16 tensor is missing: " + name);
             const STEntry & e = *ep;
