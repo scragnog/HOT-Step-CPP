@@ -1084,32 +1084,60 @@ inline std::vector<Yue2SheetIntervalRow> yue2_sheet_interval_rows(const std::vec
 
 // rhythm_rows(events) (exports_sheetsage2.py:30-44, doc 21 §6.2). Exact
 // integer arithmetic per doc 21 §6.6 — no floats anywhere in the grid check.
-// n_dropped == nullptr: strict, the reference's behavior (fail on the first
-// off-grid / outside-meter eighth position). n_dropped != nullptr (HOT-Step,
-// GH #413, the repair path): such a row is dropped and counted instead, and
-// the function fails (reference error text for the first bad row) only when
-// rows were dropped and NOTHING valid survived.
+// n_dropped == nullptr keeps the reference's strict grid check. Repair mode
+// keeps overflow in complete, consecutive bars and drops other invalid rows.
 struct Yue2SheetBeatRow { double time; int32_t beat_id; int32_t numerator; int32_t denominator; };
 
+// The notation stage already infers the numerator from consecutive beats
+// between downbeats. Find a complete run before letting overflow reach it.
+inline long long yue2_sheet_complete_bar_beats(const std::vector<Yue2SheetEvent> & events, size_t downbeat,
+                                                int32_t meter_num, int32_t meter_den) {
+    if (meter_num <= 0 || meter_den <= 0) return 0;
+    long long beats = 1;
+    double previous_time = events[downbeat].time;
+    for (size_t i = downbeat + 1; i < events.size(); ++i) {
+        const Yue2SheetEvent & e = events[i];
+        if (!e.has_rhythm) continue;
+        if (e.rhythm_has_eighth && e.rhythm_eighth == 0) {
+            return e.time > previous_time ? beats : 0;
+        }
+        if (e.rhythm_has_meter && (e.rhythm_meter_num != meter_num || e.rhythm_meter_den != meter_den)) return 0;
+        if (!e.rhythm_has_eighth) continue;
+        if (!(e.time > previous_time) || (long long) e.rhythm_eighth * meter_den != 8 * beats) return 0;
+        previous_time = e.time;
+        ++beats;
+    }
+    return 0;
+}
+
 inline bool yue2_sheet_rhythm_rows(const std::vector<Yue2SheetEvent> & events, std::vector<Yue2SheetBeatRow> * out,
-                                    std::string * err, int * n_dropped = nullptr) {
+                                    std::string * err, int * n_dropped = nullptr, int * n_retained = nullptr) {
     std::vector<Yue2SheetBeatRow> rows;
     bool have_meter = false;
     int32_t meter_num = 0, meter_den = 0;
     int dropped = 0;
+    int retained = 0;
+    long long complete_bar_beats = 0;
     std::string first_err;
-    for (const Yue2SheetEvent & e : events) {
+    for (size_t i = 0; i < events.size(); ++i) {
+        const Yue2SheetEvent & e = events[i];
         if (e.has_rhythm && e.rhythm_has_meter) {
             have_meter = true;
             meter_num = e.rhythm_meter_num;
             meter_den = e.rhythm_meter_den;
         }
         if (e.has_rhythm && e.rhythm_has_eighth && have_meter) {
+            if (n_dropped && e.rhythm_eighth == 0) {
+                complete_bar_beats = yue2_sheet_complete_bar_beats(events, i, meter_num, meter_den);
+            }
             long long numerator = (long long) e.rhythm_eighth * (long long) meter_den;
             long long position = numerator / 8;
             const char * why = nullptr;
             if (numerator % 8 != 0) why = " is off the ";
-            else if (!(position >= 0 && position < meter_num)) why = " is outside meter (";
+            else if (!(position >= 0 && position < meter_num)) {
+                if (position >= 0 && position < complete_bar_beats && position < INT32_MAX) ++retained;
+                else why = " is outside meter (";
+            }
             if (why) {
                 if (!n_dropped) {
                     if (err) {
@@ -1134,6 +1162,7 @@ inline bool yue2_sheet_rhythm_rows(const std::vector<Yue2SheetEvent> & events, s
         }
     }
     if (n_dropped) *n_dropped = dropped;
+    if (n_retained) *n_retained = retained;
     if (rows.empty() && dropped > 0) {
         if (err) *err = first_err;
         return false;

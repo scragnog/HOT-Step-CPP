@@ -202,6 +202,7 @@ struct NotationInputs {
     // file duplicating yue2_sheet_notation_notes()'s own vocal/ins split.
     std::vector<Yue2SheetRawNote> vocal_notes, ins_notes;
     int dropped_rhythm = 0;  // out-of-bar / off-grid rhythm rows dropped (GH #413)
+    int retained_rhythm = 0;  // overflow kept in complete bars (GH #413)
 };
 
 inline NotationInputs build_notation_inputs(const std::vector<Yue2SheetEvent> & events, double duration,
@@ -210,7 +211,8 @@ inline NotationInputs build_notation_inputs(const std::vector<Yue2SheetEvent> & 
 
     std::vector<Yue2SheetBeatRow> beats;
     std::string                   err;
-    if (!yue2_sheet_rhythm_rows(events, &beats, &err, drop_bad_rhythm ? &out.dropped_rhythm : nullptr)) {
+    if (!yue2_sheet_rhythm_rows(events, &beats, &err, drop_bad_rhythm ? &out.dropped_rhythm : nullptr,
+                                &out.retained_rhythm)) {
         out.error = err;
         return out;
     }
@@ -540,6 +542,10 @@ inline bool sheetsage_transcribe(const SheetSageModel & m, const float * mono24,
 
     if (ni.dropped_rhythm > 0) {
         std::string note = "rhythm: dropped " + std::to_string(ni.dropped_rhythm) + " out-of-bar/off-grid row(s)";
+        repaired = repaired.empty() ? note : note + "; " + repaired;
+    }
+    if (ni.retained_rhythm > 0) {
+        std::string note = "rhythm: kept " + std::to_string(ni.retained_rhythm) + " overflow beat(s) in complete bars";
         repaired = repaired.empty() ? note : note + "; " + repaired;
     }
     out->ok       = abc_res.ok;

@@ -1,6 +1,5 @@
-// yue2-sheet-rhythm-test.cpp -- GH #413. A rhythm eighth position outside the
-// current meter (4/4 -> 3/4 with eighth 8) must not kill the song on the
-// repair path (default): the row is dropped, counted, and ABC is produced.
+// yue2-sheet-rhythm-test.cpp -- GH #413. Repair keeps consecutive overflow in
+// complete bars and drops ambiguous outliers before producing ABC.
 // With drop_bad_rhythm=false (`--no-repair`) the reference failure stays.
 // Header-only, no model or GPU.
 
@@ -55,6 +54,35 @@ int main() {
     NotationInputs allbad = build_notation_inputs(bad, duration, true);
     CHECK(!allbad.ok && allbad.error == "Eighth position 8 is outside meter (4, 4)",
           "only bad rows: still fails even with dropping on");
+
+    // The decoder declares 4/4 throughout. Downbeats bound every tested bar.
+    std::vector<Yue2SheetEvent> mixed = { key, note };
+    double t = 0.0;
+    for (int count : {4, 5, 4, 2, 4, 3, 4}) {
+        for (int i = 0; i < count; ++i, t += 0.5) {
+            mixed.push_back(rhythm(t, i == 0 ? 4 : 0, 4, 2 * i));
+        }
+    }
+    mixed.push_back(rhythm(t, 4, 4, 0));
+    NotationInputs mixed_inputs = build_notation_inputs(mixed, t, true);
+    CHECK(mixed_inputs.ok && mixed_inputs.dropped_rhythm == 0 && mixed_inputs.retained_rhythm == 1 &&
+          mixed_inputs.beat_rows.size() == mixed.size() - 2, "mixed meter keeps every beat");
+    if (mixed_inputs.ok) {
+        Yue2SheetAbcResult r = yue2_sheet_notation_generate(mixed_inputs.melody_midi_bytes, mixed_inputs.beat_rows,
+            mixed_inputs.chord_rows, mixed_inputs.key_rows, mixed_inputs.structure_rows, true);
+        CHECK(r.ok && r.abc.find("\nM:5/4\n") != std::string::npos &&
+              r.abc.find("\nM:2/4\n") != std::string::npos &&
+              r.abc.find("\nM:3/4\n") != std::string::npos, "ABC emits the long and short meter changes");
+        if (!r.ok) printf("  abc error: %s\n", r.error.c_str());
+    }
+    NotationInputs mixed_strict = build_notation_inputs(mixed, t, false);
+    CHECK(!mixed_strict.ok && mixed_strict.error == "Eighth position 8 is outside meter (4, 4)",
+          "no-repair path still rejects a complete overlong bar");
+
+    // Now skip beat 4 in the overlong span. A following downbeat alone is insufficient.
+    mixed.erase(mixed.begin() + 9);
+    NotationInputs gapped = build_notation_inputs(mixed, t, true);
+    CHECK(gapped.ok && gapped.dropped_rhythm == 1, "gapped overlong bar still drops the outlier");
 
     printf("%s\n", g_fail ? "SOME FAILED" : "ALL PASS");
     return g_fail ? 1 : 0;

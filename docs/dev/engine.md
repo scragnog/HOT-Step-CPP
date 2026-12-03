@@ -1330,10 +1330,12 @@ identity as `yue2Cover`; the engine composes from the score rather than
 conditioning its audio renderer on the recording. Without `--melody-only`,
 `yue2-sheet` retains its full-score training default.
 
-By default a rhythm eighth position outside the current meter (a meter change
-can produce one) is dropped and counted in the source's `abc_repaired` note and
-`abc_sources_repaired`, instead of failing the song; a song whose rhythm rows are
-all bad still fails. `--no-repair` keeps the strict failure
+By default, `yue2-sheet` keeps consecutive overflow beats when the run starts
+at a downbeat and reaches the next downbeat on the same beat grid. The ABC
+writer uses that full beat count for the meter, as it already does for shorter
+bars. Ambiguous overflow and off-grid rows are dropped. Both kinds of repair
+are recorded in `abc_repaired` and counted in `abc_sources_repaired`. A song
+whose rhythm rows are all bad still fails. `--no-repair` keeps the strict failure
 (`Eighth position N is outside meter (...)`). Regression: `yue2-sheet-rhythm-test`.
 
 The merged `sheetsage2` GGUF can be requantized with
