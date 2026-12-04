@@ -46,7 +46,7 @@ inline bool fail(std::string * e, const std::string & s) { if (e) *e = s; return
 
 inline bool read_manifest(const std::filesystem::path & p, std::string * text, std::string * e) {
     std::error_code ec; const auto n = std::filesystem::file_size(p, ec);
-    if (ec || n > 16u * 1024u * 1024u) return fail(e, "Legacy YuE2 manifest is missing or exceeds 16 MiB");
+    if (ec || n > (std::uintmax_t) 1024u * 1024u * 1024u) return fail(e, "Legacy YuE2 manifest is missing or exceeds 1 GiB");
     std::ifstream f(p, std::ios::binary);
     if (!f) return fail(e, "cannot open Legacy YuE2 manifest");
     text->assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
