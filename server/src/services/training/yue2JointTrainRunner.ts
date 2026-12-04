@@ -41,11 +41,28 @@ export function yue2ConvRotCheckpoint(): string {
 
 export interface Yue2JointBase { id: string; file: string; bytes: number; convrot: boolean; runnable: boolean }
 
+/** Every installed yue2_<name>_int8_convrot.safetensors, with the engine's LM
+ *  type as id: 'convrot' for the 3B, '<name>-convrot' (underscores as dashes)
+ *  otherwise. Mirrors yue2_enumerate_convrot in engine/src/yue2/yue2-model.h. */
+export function yue2ConvRotCheckpoints(): { id: string; file: string }[] {
+  let names: string[] = [];
+  try { names = fs.readdirSync(yue2ModelDir()); } catch { return []; }
+  return names.flatMap(n => {
+    const m = /^yue2_(.+)_int8_convrot\.safetensors$/.exec(n);
+    if (!m) return [];
+    const id = m[1] === '3b' ? YUE2_JOINT_CONVROT : `${m[1].replace(/_/g, '-')}-convrot`;
+    return [{ id, file: path.join(yue2ModelDir(), n) }];
+  }).sort((a, b) => Number(b.id === YUE2_JOINT_CONVROT) - Number(a.id === YUE2_JOINT_CONVROT) || a.id.localeCompare(b.id));
+}
+
 export function yue2JointBases(backend: EngineGpuBackend = engineGpuBackend()): Yue2JointBase[] {
   const convrotRuns = backend === 'cuda' || backend === 'unknown';
   const out: Yue2JointBase[] = [];
-  const cr = yue2ConvRotCheckpoint();
-  if (fs.existsSync(cr)) out.push({ id: YUE2_JOINT_CONVROT, file: cr, bytes: fs.statSync(cr).size, convrot: true, runnable: convrotRuns });
+  for (const c of yue2ConvRotCheckpoints()) {
+    let bytes = 0;
+    try { bytes = fs.statSync(c.file).size; } catch { continue; }
+    out.push({ id: c.id, file: c.file, bytes, convrot: true, runnable: convrotRuns });
+  }
   for (const b of availableYue2Bases()) out.push({ id: b.id, file: b.file, bytes: b.bytes, convrot: false, runnable: true });
   return out;
 }

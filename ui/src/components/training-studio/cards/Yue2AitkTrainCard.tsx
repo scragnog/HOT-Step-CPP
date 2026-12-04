@@ -1329,7 +1329,7 @@ export const Yue2AitkTrainCard: React.FC<{ datasetId: string; legacyManifest?: s
             onChange={value => set('base', value)}
             options={bases.filter(b => b.runnable).map(b => ({
               value: b.id,
-              label: `${b.convrot ? t('trainingStudio.yue2.method.baseConvrot', 'ConvRot int8') : `GGUF ${b.id}`} · ${formatDecimal((b.bytes / 1e9), 1)} GB`,
+              label: `${b.convrot ? `${t('trainingStudio.yue2.method.baseConvrot', 'ConvRot int8')}${b.id === 'convrot' ? '' : ` ${b.id.replace(/-convrot$/, '')}`}` : `GGUF ${b.id}`} ·${formatDecimal((b.bytes / 1e9), 1)} GB`,
             }))}
           />
         </label>

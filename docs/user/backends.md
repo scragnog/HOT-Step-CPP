@@ -401,6 +401,13 @@ The packs:
 | YuE2 Full Precision | BF16 | ~7.9 GB |
 | YuE2 INT8 ConvRot (CUDA) | ConvRot checkpoint plus the Q8_0 GGUF; needs an NVIDIA GPU with BF16 support (Ampere or newer) | ~8.5 GB |
 
+The Ruach Studio fine-tunes have packs of their own. YuE2-RS-FTW 4.6B (~5.4 GB) is a
+larger model, 38 layers against the 3B's 28, so it needs about 1 GB more VRAM and renders
+more slowly. Its GGUFs are the files Ruach Studio released for yue2.cpp, used as they are;
+a GGUF you download yourself works when you rename it `yue2-lm-<name>-<quant>.gguf` (for
+example `yue2-lm-rs-ftw-4.6b-Q8_0.gguf`) in the `yue2` folder. Its INT8 ConvRot file
+shows in the LM picker as **rs-ftw-4.6b INT8 ConvRot (CUDA)**.
+
 Training packs (Artist (AR) Training, Joint Training, Minted Regulariser) are separate.
 See [Training YuE2 adapters](training/yue2.md).
 

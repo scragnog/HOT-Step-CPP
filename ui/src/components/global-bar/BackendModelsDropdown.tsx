@@ -85,6 +85,11 @@ const Yue2SheetTranscriberRow: React.FC = () => {
 /** Friendly names for the buckets we know about. Unknown buckets fall back to
  *  their raw key rather than being hidden — a backend that grows a bucket
  *  should show up in the UI without a matching edit here. */
+// YuE2 ConvRot LM types: 'convrot' (the 3B) or '<variant>-convrot'.
+const isConvRot = (opt: string) => opt === 'convrot' || opt.endsWith('-convrot');
+const convRotLabel = (opt: string): string | undefined => !isConvRot(opt) ? undefined
+  : opt === 'convrot' ? 'INT8 ConvRot (CUDA)' : `${opt.slice(0, -'-convrot'.length)} INT8 ConvRot (CUDA)`;
+
 const BUCKET_LABELS: Record<string, string> = {
   lm: 'Language Model',
   synth: 'Synth / Flow Model',
@@ -192,19 +197,19 @@ export const BackendModelsDropdown: React.FC = () => {
               value={current}
               onChange={(v) => void onPick(bucket, v)}
               options={options}
-              formatOf={(opt) => activeBackendId === 'yue2' && bucket === 'lm' && opt === 'convrot'
+              formatOf={(opt) => activeBackendId === 'yue2' && bucket === 'lm' && isConvRot(opt)
                 ? 'safetensors' : 'gguf'}
               // Short, fixed list — a filter box would be furniture.
               filterable={false}
               disabled={busy !== null || !catalogue.selectable}
               disabledReason={(opt) => meta[opt]?.disabledReason}
               formatLabel={(opt) =>
-                `${opt === 'convrot' ? 'INT8 ConvRot (CUDA)' : opt}${meta[opt]?.bytes ? ` — ${formatBytes(meta[opt].bytes)}` : ''}`}
+                `${convRotLabel(opt) ?? opt}${meta[opt]?.bytes ? ` — ${formatBytes(meta[opt].bytes)}` : ''}`}
               placeholder={busy === bucket ? 'Switching…' : 'Select model…'}
               variantLabel={(v) => v === '' ? t('globalBar.standardVariant', 'Standard')
-                : v === 'convrot' ? 'INT8 ConvRot (CUDA)' : v}
+                : convRotLabel(v) ?? v}
               quantLabel={(opt) =>
-                `${splitModel(opt).quant || (opt === 'convrot' ? 'INT8' : opt)}${meta[opt]?.bytes ? ` — ${formatBytes(meta[opt].bytes)}` : ''}`}
+                `${splitModel(opt).quant || (isConvRot(opt) ? 'INT8' : opt)}${meta[opt]?.bytes ? ` — ${formatBytes(meta[opt].bytes)}` : ''}`}
             />
             {meta[current]?.label && (
               <p className="text-[10px] text-zinc-500 mt-1.5 font-mono truncate">{meta[current].label}</p>

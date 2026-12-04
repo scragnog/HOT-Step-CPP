@@ -21,7 +21,8 @@ The older Legacy seven-stage trainer was removed from the Training Studio on 202
 
 - A GPU the app's build supports: CUDA (NVIDIA) or Vulkan (AMD, Intel, NVIDIA). On a Vulkan build Joint Training trains on a GGUF base and runs several times slower than on CUDA; roughly 4 to 5 minutes per update of 4 songs on an RTX 4090 over Vulkan, against about 1 minute over CUDA.
 - A base model, picked with **Base model** on the Joint Training card:
-  - **ConvRot int8** (`yue2_3b_int8_convrot.safetensors`) is the checkpoint the recipe was tuned and ear-tested on. It needs a CUDA build, and it is the default there.
+  - **ConvRot int8** (`yue2_3b_int8_convrot.safetensors`) is the checkpoint the recipe was tuned and ear-tested on. It needs a CUDA build, and it is the default there. Other ConvRot files in the models folder, such as the 4.6B's `yue2_rs_ftw_4.6b_int8_convrot.safetensors`, are listed as **ConvRot int8** followed by the model name (the recipe was not tuned on them).
+  - A native yue2.cpp GGUF (the 4.6B's own `.gguf` files) generates but cannot be a training base; use that model's ConvRot file.
   - **GGUF** is any installed `yue2-lm-*.gguf`, on any build. bf16 is full precision; the quantized files hold the base in less memory (Q4_K_M is about 2 GB) and trained within about 1% of bf16's first-step loss. On a build without CUDA the default is bf16 when it is installed.
   The adapter a run produces works with every base at generation time.
 - The YuE2 Joint Training Pack, installed from the Model Manager. The card warns if model paths are missing.

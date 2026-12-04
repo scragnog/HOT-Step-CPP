@@ -524,7 +524,10 @@ export const isYue2VaeVariant = (v: unknown): v is Yue2VaeVariant =>
 export const yue2VaeFile = (props: Yue2Props | null | undefined, v: Yue2VaeVariant): Yue2PropsFile | undefined =>
   props?.files?.[`vae_${v.replace(/-/g, '_')}` as keyof NonNullable<Yue2Props['files']>];
 
-export type Yue2AssetPick = Pick<Yue2SynthRequest, 'lm_type' | 'plan_only' | 'semantic_only'> & { vae_variant?: string };
+/** A ConvRot LM type: 'convrot' (the 3B) or '<variant>-convrot' (yue2_<variant>_int8_convrot.safetensors). */
+export const yue2IsConvRot = (lm: string): boolean => lm === 'convrot' || lm.endsWith('-convrot');
+
+export type Yue2AssetPick =Pick<Yue2SynthRequest, 'lm_type' | 'plan_only' | 'semantic_only'> & { vae_variant?: string };
 
 /** Validate the captured pick, before planning can spend any GPU time. */
 export function yue2ValidateAssets(props: Yue2Props | null, pick: Yue2AssetPick): void {
@@ -533,10 +536,12 @@ export function yue2ValidateAssets(props: Yue2Props | null, pick: Yue2AssetPick)
     if (reason) throw new Error(`Cannot start generation: YuE2 ${label} ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`);
   };
   const lm = pick.lm_type;
-  if (lm === 'convrot') {
+  if (lm && yue2IsConvRot(lm)) {
     // ConvRot still uses the GGUF for configuration and tokenization.
     requireAsset('base LM', props?.files?.lm);
-    requireAsset('ConvRot LM', props?.files?.convrot);
+    const variant = props?.variants?.lm?.available.find(v => v.type === lm);
+    requireAsset('ConvRot LM', props?.variants?.lm?.selected === lm || (lm === 'convrot' && !variant) ? props?.files?.convrot
+      : variant ? { found: true, name: variant.filename } : { found: false });
   } else if (lm && props?.variants?.lm) {
     const variant = props.variants.lm.available.find(v => v.type === lm);
     const file = props.variants.lm.selected === lm ? props.files?.lm

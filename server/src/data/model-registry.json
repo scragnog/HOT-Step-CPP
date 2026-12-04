@@ -358,6 +358,16 @@
       ]
     },
     {
+      "id": "yue2-rs-ftw-4-6b",
+      "family": "yue2",
+      "name": "YuE2-RS-FTW 4.6B (Ruach Studio)",
+      "description": "Ruach Studio's YuE2-RS-FTW-4.6B (Q8_0 LM, 38 layers) plus the standard VAE (fine-tunes render without the companion decoder adapter). Larger and slower than the 3B packs: about 1 GB more weights than a 3B Q8_0, and a KV cache a third bigger. ~5.4 GB total. License: CC BY-NC-SA 4.0 (the fine-tune's own licence, share-alike), unlike the CC BY-NC of the base YuE2 packs. Credit: Ruach Studio, goldhub/YuE2-RS-FTW-4.6B.",
+      "fileIds": [
+        "yue2-lm-rs-ftw-4.6b-Q8_0",
+        "yue2-vae-standard-f32"
+      ]
+    },
+    {
       "id": "yue2-compact-imatrix",
       "family": "yue2",
       "name": "YuE2 Compact (imatrix)",
@@ -6601,6 +6611,104 @@
       "companions": [
         {
           "filename": "LICENSE-YuE2-RS-TW",
+          "repoPath": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "yue2-lm-rs-ftw-4.6b-BF16",
+      "filename": "yue2-lm-rs-ftw-4.6b-bf16.gguf",
+      "role": "yue2",
+      "family": "yue2",
+      "subdir": "yue2",
+      "repoPath": "YuE2-RS-FTW-4.6B-BF16.gguf",
+      "displayName": "YuE2-RS-FTW 4.6B LM (BF16)",
+      "scale": null,
+      "variant": "lm",
+      "quant": "BF16",
+      "sizeBytes": 9179529344,
+      "sha256": "9cc8ee351c25691dcdadb00463213c19778b95955d7fa9ce81c70482710792ab",
+      "repo": "goldhub/YuE2-RS-FTW-4.6B",
+      "description": "YuE2 autoregressive language model, 4.6B. Source precision, as released. Needs one of the VAE decoders below; this file is ~9.2 GB. Ruach Studio's YuE2-RS-FTW-4.6B: YuE2-3B grown to 38 layers in both towers and trained further, as released in yue2.cpp's native GGUF layout (goldhub/YuE2-RS-FTW-4.6B), loaded as is. Licensed CC BY-NC-SA 4.0 (share-alike), not the CC BY-NC of the base YuE2 files. Credit: Ruach Studio, and m-a-p for YuE2-3B.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE-YuE2-RS-FTW",
+          "repoPath": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "yue2-lm-rs-ftw-4.6b-Q8_0",
+      "filename": "yue2-lm-rs-ftw-4.6b-q8_0.gguf",
+      "role": "yue2",
+      "family": "yue2",
+      "subdir": "yue2",
+      "repoPath": "YuE2-RS-FTW-4.6B-Q8_0.gguf",
+      "displayName": "YuE2-RS-FTW 4.6B LM (Q8_0)",
+      "scale": null,
+      "variant": "lm",
+      "quant": "Q8_0",
+      "sizeBytes": 4880144704,
+      "sha256": "58705d9cbb406b136275850a6a8d51a95c9d65f34941644b2f74573b13da1785",
+      "repo": "goldhub/YuE2-RS-FTW-4.6B",
+      "description": "YuE2 autoregressive language model, 4.6B. 8-bit, as released; norms and biases stay F32. Needs one of the VAE decoders below; this file is ~4.9 GB. Ruach Studio's YuE2-RS-FTW-4.6B: YuE2-3B grown to 38 layers in both towers and trained further, as released in yue2.cpp's native GGUF layout (goldhub/YuE2-RS-FTW-4.6B), loaded as is. Licensed CC BY-NC-SA 4.0 (share-alike), not the CC BY-NC of the base YuE2 files. Credit: Ruach Studio, and m-a-p for YuE2-3B.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE-YuE2-RS-FTW",
+          "repoPath": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "yue2-lm-rs-ftw-4.6b-Q6_K",
+      "filename": "yue2-lm-rs-ftw-4.6b-Q6_K.gguf",
+      "role": "yue2",
+      "family": "yue2",
+      "subdir": "yue2",
+      "repoPath": "YuE2-RS-FTW-4.6B-Q6_K.gguf",
+      "displayName": "YuE2-RS-FTW 4.6B LM (Q6_K)",
+      "scale": null,
+      "variant": "lm",
+      "quant": "Q6_K",
+      "sizeBytes": 3769449792,
+      "sha256": "45ace6c6c502cbb09347c5add901b7d078e9625ff9a5f37c00ee4a2bac752720",
+      "repo": "goldhub/YuE2-RS-FTW-4.6B",
+      "description": "YuE2 autoregressive language model, 4.6B. 6-bit K-quant, as released. Quant quality is not benchmarked here. Needs one of the VAE decoders below; this file is ~3.8 GB. Ruach Studio's YuE2-RS-FTW-4.6B: YuE2-3B grown to 38 layers in both towers and trained further, as released in yue2.cpp's native GGUF layout (goldhub/YuE2-RS-FTW-4.6B), loaded as is. Licensed CC BY-NC-SA 4.0 (share-alike), not the CC BY-NC of the base YuE2 files. Credit: Ruach Studio, and m-a-p for YuE2-3B.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE-YuE2-RS-FTW",
+          "repoPath": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "yue2-rs-ftw-4.6b-convrot-checkpoint",
+      "filename": "yue2_rs_ftw_4.6b_int8_convrot.safetensors",
+      "role": "yue2",
+      "family": "yue2",
+      "subdir": "yue2",
+      "repoPath": "comfyui/yue2_rs_ftw_4.6b_int8_convrot.safetensors",
+      "displayName": "YuE2-RS-FTW 4.6B INT8 ConvRot Checkpoint",
+      "scale": null,
+      "variant": "aitk-joint-trainer",
+      "quant": "INT8 ConvRot",
+      "sizeBytes": 4969432504,
+      "sha256": "32c533641b167e07fea60d5c7a78db996d68a37d4cf7e34d08d1927bf9d3b089",
+      "repo": "goldhub/YuE2-RS-FTW-4.6B",
+      "description": "The 4.6B as an INT8 ConvRot single file, for Joint Training and CUDA generation (pick rs-ftw-4.6b INT8 ConvRot in the YuE2 LM picker, or as the Joint Training base). Generation also needs a YuE2 LM GGUF for configuration and text tokenization (the 4.6B GGUF when installed) and a VAE GGUF. Requires a CUDA build and an NVIDIA GPU with BF16 support (Ampere or newer). Ruach Studio's YuE2-RS-FTW-4.6B: YuE2-3B grown to 38 layers in both towers and trained further, as released in yue2.cpp's native GGUF layout (goldhub/YuE2-RS-FTW-4.6B), loaded as is. Licensed CC BY-NC-SA 4.0 (share-alike), not the CC BY-NC of the base YuE2 files. Credit: Ruach Studio, and m-a-p for YuE2-3B.",
+      "tags": [
+        "training",
+        "generation",
+        "cuda",
+        "convrot",
+        "aitk"
+      ],
+      "companions": [
+        {
+          "filename": "LICENSE-YuE2-RS-FTW",
           "repoPath": "LICENSE"
         }
       ]

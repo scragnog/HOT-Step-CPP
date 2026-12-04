@@ -73,6 +73,16 @@ test('an explicit LM pick checks its own asset rather than a different resident 
   assert.throws(() => yue2ValidateAssets(props, { lm_type: 'q8_0' }), /LM \(q8_0\) not installed/);
 });
 
+test('a variant ConvRot pick checks its own checkpoint, not the 3B one', () => {
+  const props = manifest();
+  props.files!.convrot = { found: false };
+  props.variants = { lm: { selected: 'q8_0', requested: '', available: [
+    { type: 'rs-ftw-4.6b-convrot', filename: 'yue2_rs_ftw_4.6b_int8_convrot.safetensors', bytes: 1 }] } };
+  assert.doesNotThrow(() => yue2ValidateAssets(props, { lm_type: 'rs-ftw-4.6b-convrot' }));
+  assert.throws(() => yue2ValidateAssets(props, { lm_type: 'other-convrot' }), /ConvRot LM not installed/);
+  assert.throws(() => yue2ValidateAssets(props, { lm_type: 'convrot' }), /ConvRot LM not installed/);
+});
+
 test('disk checks catch deletion after discovery, empty files and directories', (t) => {
   const root = fs.mkdtempSync(path.resolve('.tmp-yue2-assets-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
