@@ -5,6 +5,8 @@ Linux release on a Colab GPU and gives you a link to the normal web UI. The free
 
 [Open in Colab](https://colab.research.google.com/github/scragnog/HOT-Step-CPP/blob/master/colab/HOT-Step.ipynb)
 
+For headless renders on Kaggle, see [Running on Kaggle](kaggle.md).
+
 ## Workflow
 
 1. Open the notebook and set **Runtime > Change runtime type** to a GPU.
