@@ -161,7 +161,7 @@ The overlays in the repo show both ends: `skeuo` restyles class by class, and
 `phosphor`, `neon`, `ivory` and `retro` are a palette plus a few class rules.
 
 The picker is **Settings > Skin** in classic. It sets `html[data-skin]` at once and
-saves `hs-skin`; the default is no skin.
+saves `hs-skin`. With no saved pick classic wears `skeuo`; picking Default saves `hs-skin = none` (no skin). Studio's "no skin" removes the key instead, and `dropForeignSkin` strips skeuo there.
 
 `check-skins.mjs` enforces, for overlays:
 

@@ -697,7 +697,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             onChange={(v) => {
               const html = document.documentElement;
               if (v) html.setAttribute('data-skin', v); else html.removeAttribute('data-skin');
-              try { if (v) localStorage.setItem(SKIN_KEY, v); else localStorage.removeItem(SKIN_KEY); } catch { /* storage blocked: this session only */ }
+              try { localStorage.setItem(SKIN_KEY, v || 'none'); } catch { /* storage blocked: this session only */ }
               setSkin(v);
             }}
             defaultValue=""
