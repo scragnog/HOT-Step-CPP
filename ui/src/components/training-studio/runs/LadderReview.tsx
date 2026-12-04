@@ -123,18 +123,19 @@ export type CleanupItemRow = { key: keyof Yue2CleanupChoice; label: string; item
 export const LadderCleanupModal: React.FC<{
   title: string; intro: string; items: CleanupItemRow[]; blind: boolean; idPrefix: string;
   choice: Yue2CleanupChoice; onChoice: (choice: Yue2CleanupChoice) => void;
-  cleaning: boolean; onClose: () => void; onCleanup: (choice: Yue2CleanupChoice) => void;
-}> = ({ title, intro, items, blind, idPrefix, choice, onChoice, cleaning, onClose, onCleanup }) => {
+  cleaning: boolean; planning?: boolean; children?: React.ReactNode; onClose: () => void; onCleanup: (choice: Yue2CleanupChoice) => void;
+}> = ({ title, intro, items, blind, idPrefix, choice, onChoice, cleaning, planning, children, onClose, onCleanup }) => {
   const { t } = useTranslation();
   const totalBytes = items.reduce((s, i) => s + (choice[i.key] && i.item ? i.item.bytes : 0), 0);
   const keepAll: Yue2CleanupChoice = { caches: false, otherCheckpoints: false, otherRuns: false, resume: false, otherPreviews: false };
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => !cleaning && onClose()}>
-    <div className="w-full max-w-xl rounded-xl border border-zinc-300/70 dark:border-white/10 bg-white dark:bg-zinc-900 p-5 shadow-xl" onClick={e => e.stopPropagation()}>
+    <div className="max-h-full w-full max-w-xl overflow-y-auto rounded-xl border border-zinc-300/70 dark:border-white/10 bg-white dark:bg-zinc-900 p-5 shadow-xl" onClick={e => e.stopPropagation()}>
       <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{title}</div>
       <p className="mt-1 text-[12px] text-zinc-600 dark:text-zinc-400">{intro}</p>
+      {children}
       <div className="mt-3 flex flex-col gap-2">
         {items.map(i => <label key={i.key} className="flex items-start gap-3 text-xs text-zinc-700 dark:text-zinc-300">
-          <Toggle id={`cleanup-${idPrefix}-${i.key}`} checked={!!choice[i.key] && !!i.item?.count} onChange={v => onChoice({ ...choice, [i.key]: v })} />
+          <Toggle id={`cleanup-${idPrefix}-${i.key}`} checked={!!choice[i.key] && !!i.item?.count} disabled={cleaning || planning} onChange={v => onChoice({ ...choice, [i.key]: v })} />
           <span className={`flex-1 ${!i.item?.count ? 'opacity-50' : ''}`}>{i.label}<span className="ml-2 text-zinc-500 tabular-nums">{i.item ? `${i.item.count} · ${mib(i.item.bytes)}` : ''}</span>
             {!blind && i.item?.detail?.length ? <span className="block text-[10px] text-zinc-500 truncate">{i.item.detail.join(', ')}</span> : null}</span>
         </label>)}
@@ -143,7 +144,7 @@ export const LadderCleanupModal: React.FC<{
         <span className="text-[11px] text-zinc-500 tabular-nums">{t('trainingStudio.refine.cleanupTotal', 'About {{size}} to free', { size: mib(totalBytes) })}</span>
         <div className="flex gap-2">
           <button type="button" disabled={cleaning} onClick={() => onCleanup(keepAll)} className="px-3 py-1.5 rounded-lg text-xs border border-zinc-300/70 dark:border-white/10 hover:bg-zinc-500/10">{t('trainingStudio.refine.cleanupSkip', 'Keep everything')}</button>
-          <button type="button" disabled={cleaning || totalBytes === 0} onClick={() => onCleanup(choice)} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-500 text-white hover:bg-red-400 disabled:opacity-40">{cleaning ? t('trainingStudio.refine.cleaning', 'Cleaning…') : t('trainingStudio.refine.cleanupGo', 'Delete selected')}</button>
+          <button type="button" disabled={cleaning || planning || totalBytes === 0} onClick={() => onCleanup(choice)} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-500 text-white hover:bg-red-400 disabled:opacity-40">{cleaning ? t('trainingStudio.refine.cleaning', 'Cleaning…') : t('trainingStudio.refine.cleanupGo', 'Delete selected')}</button>
         </div>
       </div>
     </div>

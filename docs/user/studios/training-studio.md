@@ -73,6 +73,8 @@ recipe, an untouched field keeps following it and only fields you actually chang
 MiniMax-Music3 records each dataset's chosen checkpoint even without an album preset. **Use this checkpoint** keeps that rung highlighted after reload and opens cleanup after every successful pick. A failed pick shows its error beside the clicked rung. Cleanup and run deletion protect the recorded checkpoint and any checkpoint an album preset uses.
 
 YuE2 Joint Training keeps its loss graph and step count visible with **Blind rungs** enabled. The **Review** tab lists unscored checkpoint ladders even when previews are disabled or have not finished rendering. Open a run to render previews and score its rungs.
+
+In YuE2 ladder cleanup, choose AR and NAR from different rungs. The disk estimate updates as you change the picks.
 The ladder shows the dataset name from the Review list as a static heading above its rungs.
 
 ## Controls

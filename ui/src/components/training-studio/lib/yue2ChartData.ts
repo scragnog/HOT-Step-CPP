@@ -29,6 +29,14 @@ export function smoothBest(points: Array<{ ep: number; loss: number }>, window: 
   return best === undefined ? undefined : points[best - Math.floor(window / 2)].ep;
 }
 
+export function yue2NarBestStep(history: readonly Yue2Point[], frozen?: number): number | undefined {
+  const firstFrozen = history.findIndex(p => p.frozen);
+  const minStep = frozen ?? (firstFrozen < 0 ? undefined : history[Math.max(0, firstFrozen - 1)].step);
+  const values = history.filter(p => Number.isFinite(p.narMse)).map(p => ({ ep: p.step, loss: p.narMse! }));
+  const window = Math.min(51, Math.max(5, Math.round(values.length / 25)));
+  return smoothBest(values, window, minStep);
+}
+
 /** Merge sparse checkpoint meters and replayed steps without inventing history. */
 export function reduceYue2Metric(previous: Yue2Point[], item: TrainingMetricEvent, cap = 2000): Yue2Point[] {
   if (item.metric !== 'step' || !Number.isFinite(item.step)) return previous;

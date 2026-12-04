@@ -208,11 +208,19 @@ Review is local-only. It reads and writes this machine's run index, including ru
 | `GET /api/training/yue2-review` | Read only | `{ rows }`, every YuE2 joint run with complete rung checkpoints, across datasets, newest first. A row's `datasetId` and `refineRun` name its ladder. |
 | `GET /api/training/ops/review/ladder/:datasetId/:runId` | Read only | [`ReviewLadderResponse`](../../server/src/contracts/trainingReview.ts): the rungs with scores (`facts`), the best rung, and the revisions to echo. |
 | `POST /api/training/ops/review/select` | Links the rung's checkpoints as the dataset's adapter (a side effect), unless already linked | `{ linked: true, alreadyLinked, plan }`. `plan` previews what cleanup would delete; nothing is deleted. |
-| `POST /api/training/ops/review/cleanup` | Deletes what `choice` selects (caches, other checkpoints, other runs, resume state, other previews) | `{ freedBytes, done, finishError? }` |
+| `POST /api/training/ops/review/cleanup` | Validates the linked rung and finalizes the selected AR/NAR pair. Deletes the caches, checkpoints, runs, resume state and previews selected by `choice`. | `{ freedBytes, done, finishError? }` |
 | `POST /api/training/ops/review/decision` | With `narFurther`, may start decoder training | `{ outcome: 'skip' }`, `{ outcome: 'reject', worker? }` for a mirrored worker run, or `{ outcome: 'chain', jobId }` with the new job. |
 | `POST /api/training/ops/review/finish-batch` | Queues a finish batch for one or more scored ladders | `{ batch, selections }` |
 | `POST /api/training/ops/review/draft` | Creates a Create draft that mirrors one audition render. Needs a token. | `{ draftId, revision }`. Repeating the idempotency key returns the same draft. |
 | `GET /api/training/ops/review/draft/:id` | Read only. Needs a token. | `{ draft }`, a workflow document; 404 when not found. |
+
+The cleanup payload may include `arStep` and `narStep` from the reviewed run. Each defaults to `step`.
+The server rechecks the review and dataset revisions, the linked adapter and the chosen weight files
+under the run lock. When checkpoint pruning is selected, the final adapter lives in the NAR checkpoint.
+A different AR inode replaces the NAR rung's original AR hard link and invalidates that rung's resume
+file. The cleanup estimate counts only inodes whose last link will be removed. Preview pruning keeps
+the previews from `narStep`. If every cleanup option is off, the operation keeps the original adapter.
+
 
 The pick commands (`select`, `cleanup`, `decision`) take a payload of `{ datasetId, runId, runRevision, reviewRevision, step, checkpointDir, blindLabel? }`. `cleanup` adds `choice`, and `decision` adds `narFurther` and `nar` ([`trainingReview.ts`](../../server/src/contracts/trainingReview.ts)). The command needs:
 

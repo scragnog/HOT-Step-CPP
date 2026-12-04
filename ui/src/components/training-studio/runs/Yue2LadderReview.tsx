@@ -11,6 +11,8 @@
 // RefinePanel; the scoring maths mirrors server/src/services/training/
 // yue2BestRung.ts, so change both together.
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
+import { StyledSelect } from '@/components/shared/controls/StyledSelect';
+import { yue2NarBestStep } from '@/components/training-studio/lib/yue2ChartData';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { Yue2PreviewTrackPicker } from './Yue2PreviewTrackPicker';
 import { yue2SamplerSnapshot } from '@/stores/globalParamsStore';
@@ -29,7 +31,7 @@ import { CheckpointLadder, checkpointRenderKey, useCheckpointRenderState, type C
 import { AlbumScoreBar, BlindRungsToggle, LadderCleanupModal, LadderScoreboard, mib, RungScoreRow, useBlindRungs, type CleanupItemRow } from './LadderReview';
 import type { PreviewTake } from '@/components/training-studio/panels/TrainingPreviewPanel';
 
-import { cleanupReviewRung, pickFromLadder, selectReviewRung, type ReviewPick } from '@/services/trainingReviewApi';
+import { cleanupReviewRung, getReviewCleanupPlan, pickFromLadder, selectReviewRung, type ReviewCleanupSteps, type ReviewPick } from '@/services/trainingReviewApi';
 import { errorMessage } from '@/utils/format/errorMessage';
 import { formatDecimal } from '@/utils/format/format';
 import { byNumber } from '@/utils/sort';
@@ -182,21 +184,31 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
   // Cleanup modal after a rung is chosen: what else can go, with sizes.
   const [picked, setPicked] = useState('');
   const [cleanup, setCleanup] = useState<{ pick: ReviewPick; plan: Yue2CleanupPlan; blind: boolean; blindLabel: string } | null>(null);
+  const [steps, setSteps] = useState<ReviewCleanupSteps>();
   const [choice, setChoice] = useState<Yue2CleanupChoice>({ caches: true, otherCheckpoints: true, otherRuns: true, resume: true, otherPreviews: true });
   const [cleanupNote, setCleanupNote] = useState('');
   // The ladder is re-read hard (staleTime 0) so a rung added or removed since
   // render cannot be linked; the blind reveal values are captured at click
   // time and travel as variables.
   const selectMut = useMutation({
-    mutationFn: async ({ pickRun, dir, step }: { pickRun: string; dir: string; step: number; blind: boolean; blindLabel: string }) => {
+    mutationFn: async ({ pickRun, dir, step, blind }: { pickRun: string; dir: string; step: number; blind: boolean; blindLabel: string }) => {
       const fresh = await client.query({ ...runQueries.ladder(datasetId, pickRun), staleTime: 0 });
       const pick = pickFromLadder(fresh, step);
       if (pick.checkpointDir !== dir) throw new Error('The selected checkpoint changed. Reload the ladder.');
-      return { pick, ...(await selectReviewRung(pick)) };
+      if (!blind) delete pick.blindLabel;
+      const result = await selectReviewRung(pick);
+      const history = blind ? undefined : await client.query(runQueries.gateHistory(datasetId, pickRun)).catch(() => undefined);
+      const arBest = history?.readings.reduce<{ ep: number; loss: number } | undefined>(
+        (best, reading) => !best || reading.loss < best.loss ? reading : best, undefined)?.ep;
+      const narBest = history && yue2NarBestStep(history.steps, history.frozenAt);
+      const nearest = (at: number | undefined) => at === undefined ? step : fresh.facts.reduce(
+        (best, fact) => Math.abs(fact.step - at) < Math.abs(best - at) ? fact.step : best, step);
+      return { pick, ...result, steps: { arStep: nearest(arBest), narStep: nearest(narBest) } };
     },
     onSuccess: (r, v) => {
       void trainingWritePlan(client, null, resourceKey('training-data/dataset', undefined, r.pick.datasetId));
       setPicked(v.dir); onPicked?.(v.dir);
+      setSteps(r.steps);
       setCleanup({ pick: r.pick, plan: r.plan, blind: v.blind, blindLabel: v.blindLabel });
     },
     onError: err => fail(err),
@@ -204,7 +216,7 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
   const finishPick = (pickRun: string, dir: string, step: number) => {
     selectMut.mutate({ pickRun, dir, step, blind: !!blind, blindLabel: blind ? labelFor(step) : '' });
   };
-  useImperativeHandle(ref, () => ({ finishPick }), [datasetId]);
+  useImperativeHandle(ref, () => ({ finishPick }));
   const [usingStep, setUsingStep] = useState<number | null>(null);
   const pickRung = async (dir: string, step: number) => {
     if (!runId) return;
@@ -216,9 +228,12 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
     finally { setUsingStep(null); }
   };
   const cleanupMut = useMutation({
-    mutationFn: ({ pick, over }: { pick: ReviewPick; over: Yue2CleanupChoice; blind: boolean; blindLabel: string }) => cleanupReviewRung(pick, over),
+    mutationFn: ({ pick, over, steps }: { pick: ReviewPick; over: Yue2CleanupChoice; steps?: ReviewCleanupSteps; keptDir: string; blind: boolean; blindLabel: string }) =>
+      cleanupReviewRung(pick, over, steps),
     onSuccess: (r, v) => {
       void trainingWritePlan(client, null, resourceKey('training-data/dataset', undefined, v.pick.datasetId));
+      setPicked(v.keptDir);
+      onPicked?.(v.keptDir);
       if (r.finishError) { fail(r.finishError); return; }
       setCleanupNote(`${t('trainingStudio.refine.cleanupDone', 'Removed {{what}}; about {{size}} freed.', { what: r.done.join(', ') || 'nothing', size: mib(r.freedBytes) })}${v.blind ? ` ${t('trainingStudio.refine.blindReveal', 'Rung {{label}} was step {{step}}.', { label: v.blindLabel, step: v.pick.step })}` : ''}`);
       setCleanup(null);
@@ -226,10 +241,29 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
     onError: err => fail(err),
   });
   const cleaning = cleanupMut.isPending;
+  const changedPair = !!(cleanup && steps && (steps.arStep !== cleanup.pick.step || steps.narStep !== cleanup.pick.step));
+  const pairPlan = useQuery({
+    queryKey: ['yue2-cleanup-plan', cleanup?.pick.datasetId, cleanup?.pick.runId, cleanup?.pick.reviewRevision, cleanup?.pick.step, steps],
+    enabled: changedPair,
+    queryFn: ({ signal }) => getReviewCleanupPlan(cleanup!.pick, steps!, { signal }),
+    retry: false,
+  });
+  const plan = changedPair ? pairPlan.data : cleanup?.plan;
+  const planning = changedPair && (!plan || pairPlan.isFetching);
   const doCleanup = (over: Yue2CleanupChoice) => {
-    if (!cleanup) return;
-    cleanupMut.mutate({ pick: cleanup.pick, over, blind: cleanup.blind, blindLabel: cleanup.blindLabel });
+    if (!cleanup || !steps) return;
+    const keepingEverything = !Object.values(over).some(Boolean);
+    if (!keepingEverything && (!plan || planning || (changedPair && pairPlan.isError))) return;
+    const keptDir = keepingEverything ? cleanup.pick.checkpointDir
+      : over.otherCheckpoints || steps.arStep === steps.narStep ? plan!.keep : '';
+    cleanupMut.mutate({ pick: cleanup.pick, over, steps: keepingEverything ? undefined : steps,
+      keptDir, blind: cleanup.blind, blindLabel: cleanup.blindLabel });
   };
+  const cleanupSteps = (cleanup?.blind ? visibleLadder : ladder).map(c => ({
+    value: c.step, label: cleanup?.blind
+      ? t('trainingStudio.refine.blindRung', 'Rung {{label}}', { label: labelFor(c.step) || '?' })
+      : t('trainingStudio.refine.rungStep', 'Step {{step}}', { step: c.step }),
+  }));
 
   // Per-rung facts shared by the ladder cards and the scoreboard: this
   // rung's previews, its replan load, and its overall score (null unless
@@ -268,21 +302,40 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
     return a.step - b.step;
   });
   const items: CleanupItemRow[] = cleanup ? [
-    { key: 'caches', label: t('trainingStudio.refine.cleanCaches', 'Vocal stems and other backends\' caches (MM3, ACE) for this dataset. The YuE2 latents, codes, lead sheets and prepared set are kept: small, and slow to rebuild'), item: cleanup.plan.caches },
-    { key: 'otherCheckpoints', label: t('trainingStudio.refine.cleanCheckpoints', 'The other checkpoints in this run'), item: cleanup.plan.otherCheckpoints },
-    { key: 'otherRuns', label: t('trainingStudio.refine.cleanRuns', 'All other joint runs for this dataset'), item: cleanup.plan.otherRuns },
-    { key: 'resume', label: t('trainingStudio.refine.cleanResume', 'This rung\'s resume file (the adapter files stay)'), item: cleanup.plan.resume },
-    { key: 'otherPreviews', label: t('trainingStudio.refine.cleanPreviews', 'Previews from the other rungs'), item: cleanup.plan.otherPreviews },
+    { key: 'caches', label: t('trainingStudio.refine.cleanCaches', 'Vocal stems and other backends\' caches (MM3, ACE) for this dataset. The YuE2 latents, codes, lead sheets and prepared set are kept: small, and slow to rebuild'), item: plan?.caches },
+    { key: 'otherCheckpoints', label: t('trainingStudio.refine.cleanCheckpointsPair', 'Other checkpoint files in this run'), item: plan?.otherCheckpoints },
+    { key: 'otherRuns', label: t('trainingStudio.refine.cleanRuns', 'All other joint runs for this dataset'), item: plan?.otherRuns },
+    { key: 'resume', label: t('trainingStudio.refine.cleanResumePair', 'Resume file for the kept checkpoint'), item: plan?.resume },
+    { key: 'otherPreviews', label: t('trainingStudio.refine.cleanPreviews', 'Previews from the other rungs'), item: plan?.otherPreviews },
   ] : [];
   return (
     <>
       {run && datasetName && <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100 break-words">{datasetName}</h3>}
       {cleanup && <LadderCleanupModal idPrefix={idPrefix} items={items} blind={cleanup.blind} choice={choice} onChoice={setChoice}
-        cleaning={cleaning} onClose={() => setCleanup(null)} onCleanup={doCleanup}
+        cleaning={cleaning} planning={planning || (changedPair && pairPlan.isError)} onClose={() => setCleanup(null)} onCleanup={doCleanup}
         title={cleanup.blind
           ? t('trainingStudio.refine.blindCleanupTitle', 'Rung {{label}} is now the adapter. Clean up around it?', { label: cleanup.blindLabel })
           : t('trainingStudio.refine.cleanupTitle', 'Step {{step}} is now the adapter. Clean up around it?', { step: cleanup.pick.step })}
-        intro={`${t('trainingStudio.refine.cleanupIntro', 'Everything below is app-generated and can be rebuilt. Source audio, sidecars, captions, labels and this rung\'s adapter files are never touched. Your rung scores are kept.')} ${!cleanup.blind ? t('trainingStudio.refine.cleanupMovesAnyway', 'Either way the adapter\'s run folder moves to yue2-joint-adapters\\refined.') : ''}`} />}
+        intro={t('trainingStudio.refine.cleanupPairIntro', 'Choose the planner and decoder to keep when you delete selected files. Keep everything leaves the current adapter in use.')}>
+        {steps && <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="min-w-0">
+            <ParamLabel label={t('trainingStudio.refine.cleanupArStep', 'AR step')}
+              info={t('trainingStudio.refine.cleanupArInfo', 'Checkpoint for the planner that writes the token plan for the song.')} />
+            <StyledSelect value={steps.arStep} options={cleanupSteps} accent="amber" disabled={cleaning}
+              aria-label={t('trainingStudio.refine.cleanupArStep', 'AR step')}
+              onChange={arStep => setSteps({ ...steps, arStep })} />
+          </div>
+          <div className="min-w-0">
+            <ParamLabel label={t('trainingStudio.refine.cleanupNarStep', 'NAR step')}
+              info={t('trainingStudio.refine.cleanupNarInfo', 'Checkpoint for the decoder that turns the plan into audio.')} />
+            <StyledSelect value={steps.narStep} options={cleanupSteps} accent="amber" disabled={cleaning}
+              aria-label={t('trainingStudio.refine.cleanupNarStep', 'NAR step')}
+              onChange={narStep => setSteps({ ...steps, narStep })} />
+          </div>
+          {changedPair && pairPlan.isFetching && <p role="status" className="col-span-2 text-xs text-zinc-500">{t('trainingStudio.refine.cleanupPairLoading', 'Calculating disk space...')}</p>}
+          {changedPair && pairPlan.isError && <p role="alert" className="col-span-2 text-xs text-red-600 dark:text-red-400">{errorMessage(pairPlan.error)}</p>}
+        </div>}
+      </LadderCleanupModal>}
       {cleanupNote && <div className="text-[12px] text-emerald-700 dark:text-emerald-300">{cleanupNote}</div>}
       {labelsPending && <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-200">
         {t('trainingStudio.refine.labelsPending', 'Blind labels for this run are not in yet — scoring opens once they are.')}

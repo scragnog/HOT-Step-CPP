@@ -1,5 +1,6 @@
 import type { Mm3AlbumScore, Mm3CleanupPlan, Mm3RungScore, Yue2CleanupChoice, Yue2CleanupPlan, Yue2TrainedDirection } from './trainingApi';
 import { snapshotFor, trainingOperation, type TrainingSnapshot } from './trainingOperations';
+import { apiClient, type ReadOptions } from './httpClient';
 import { newId } from '@/utils/id';
 
 export interface ReviewRung {
@@ -66,10 +67,18 @@ export function selectReviewRung(pick: ReviewPick) {
   return trainingOperation<{ linked: boolean; alreadyLinked: boolean; plan: Yue2CleanupPlan }>('review', '/select',
     { body: snapshot('review:select', payload, [pick]), silent: true });
 }
-export function cleanupReviewRung(pick: ReviewPick, choice: Yue2CleanupChoice) {
+export interface ReviewCleanupSteps { arStep: number; narStep: number }
+
+export function getReviewCleanupPlan(pick: ReviewPick, steps: ReviewCleanupSteps, options?: ReadOptions) {
+  const query = new URLSearchParams({ run: pick.runId, step: String(pick.step),
+    arStep: String(steps.arStep), narStep: String(steps.narStep) });
+  return apiClient.get<Yue2CleanupPlan>(`/training/datasets/${encodeURIComponent(pick.datasetId)}/yue2-cleanup-plan?${query}`, { ...options, silent: true });
+}
+
+export function cleanupReviewRung(pick: ReviewPick, choice: Yue2CleanupChoice, steps?: ReviewCleanupSteps) {
   const { datasetRevision: _datasetRevision, ...payload } = pick;
   return trainingOperation<{ freedBytes: number; done: string[]; finishError?: string }>('review', '/cleanup',
-    { body: snapshot('review:cleanup', { ...payload, choice }, [pick]), silent: true });
+    { body: snapshot('review:cleanup', { ...payload, ...steps, choice }, [pick]), silent: true });
 }
 
 export function decideReviewUse(pick: ReviewPick, narFurther: boolean, nar: {

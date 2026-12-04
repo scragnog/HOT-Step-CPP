@@ -15,6 +15,8 @@ export const reviewFinishSchema = z.object({
   knee: z.boolean().default(true),
 });
 export const reviewCleanupSchema = reviewPickSchema.extend({
+  arStep: z.number().int().nonnegative().optional(),
+  narStep: z.number().int().nonnegative().optional(),
   choice: z.object({ caches: z.boolean(), otherCheckpoints: z.boolean(), otherRuns: z.boolean(),
     resume: z.boolean(), otherPreviews: z.boolean() }),
 });

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TrainingChart, type ChartStepPoint, type ChartMilestone } from './TrainingChart';
-import { klReading, reduceYue2Metric, smoothBest, type Yue2Point } from '@/components/training-studio/lib/yue2ChartData';
+import { klReading, reduceYue2Metric, smoothBest, yue2NarBestStep, type Yue2Point } from '@/components/training-studio/lib/yue2ChartData';
 import { isTerminalStatus, jobStreamUrl, type TrainingJobSummary, type TrainingStreamEvent } from '@/services/trainingApi';
 import { subscribeEventSource } from '@/services/sharedEventSource';
 import { useTrainingStore } from '@/stores/trainingStore';
@@ -55,9 +55,7 @@ export const Yue2SplitChart: React.FC<Props> = ({ mode = 'joint', points, job, o
   const frozenIndex = history.findIndex(p => p.frozen);
   const frozen = gateFrozenAt ?? (frozenIndex < 0 ? undefined : history[Math.max(0, frozenIndex - 1)].step);
   const gateBest = mode === 'joint' ? smoothBest(evals, 5) : undefined;
-  const narValues = history.filter(p => Number.isFinite(p.narMse)).map(p => ({ ep: p.step, loss: p.narMse! }));
-  const narWindow = Math.min(51, Math.max(5, Math.round(narValues.length / 25)));
-  const narBest = mode === 'joint' ? smoothBest(narValues, narWindow, frozen) : undefined;
+  const narBest = mode === 'joint' ? yue2NarBestStep(history, frozen) : undefined;
   const kls: number[] = [];
   const klMode = options?.targetKlMode === 'trend' ? 'trend' : 'mean';
   const window = typeof options?.targetLossWindow === 'number' ? options.targetLossWindow : 20;

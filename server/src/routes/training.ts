@@ -244,7 +244,7 @@ import { getGenerations, getLyricsSet } from '../db/lireekDb.js';
 import { trainingOp, TrainingOperationFailure, trainingOperationsRouter } from '../services/training/operations.js';
 // Training operation domains register themselves at import (operations.ts).
 import '../services/training/recipes/operations.js';
-import '../services/training/review/operations.js';
+import { withReviewMutation } from '../services/training/review/operations.js';
 import '../services/training/yue2PreparationOperations.js';
 import { yue2InstrumentalFlagsStale } from '../services/training/yue2PreparationPipeline.js';
 import { deleteMm3Run, mm3Ladder, mm3ReviewRows, renderMm3LadderTake, setMm3ReviewComplete } from '../services/training/mm3Ladder.js';
@@ -4761,6 +4761,15 @@ router.post('/datasets/:id/yue2-review-complete', (req: Request, res: Response) 
   } catch (err: any) { res.status(500).json({ error: err?.message || String(err) }); }
 });
 
+function cleanupStep(value: unknown): number | undefined {
+  if (value === undefined) return;
+  if ((typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value)))
+      || !Number.isSafeInteger(Number(value)) || Number(value) < 0) {
+    throw new Error('AR and NAR steps must be nonnegative integers');
+  }
+  return Number(value);
+}
+
 /** Cleanup around a chosen rung (Refine tab): GET the plan with sizes, POST
  * the chosen items. Refused while a job or pipeline is active for the dataset. */
 router.get('/datasets/:id/yue2-cleanup-plan', (req: Request, res: Response) => {
@@ -4769,7 +4778,8 @@ router.get('/datasets/:id/yue2-cleanup-plan', (req: Request, res: Response) => {
     if (!ds) { res.status(404).json({ error: 'Dataset not found' }); return; }
     const run = String(req.query.run ?? ''); const step = Number(req.query.step);
     if (!run || !Number.isInteger(step)) { res.status(400).json({ error: 'run and step are required' }); return; }
-    res.json(planYue2Cleanup({ id: ds.id, slug: ds.slug, sourceDir: ds.sourceDir, lyricsSetId: ds.lyricsSetId }, run, step));
+    res.json(planYue2Cleanup({ id: ds.id, slug: ds.slug, sourceDir: ds.sourceDir, lyricsSetId: ds.lyricsSetId }, run, step,
+      { arStep: cleanupStep(req.query.arStep), narStep: cleanupStep(req.query.narStep) }));
   } catch (err: any) { res.status(400).json({ error: err?.message || String(err) }); }
 });
 router.post('/datasets/:id/yue2-cleanup', async (req: Request, res: Response) => {
@@ -4781,8 +4791,13 @@ router.post('/datasets/:id/yue2-cleanup', async (req: Request, res: Response) =>
     const run = String(b.run ?? ''); const step = Number(b.step);
     if (!run || !Number.isInteger(step)) { res.status(400).json({ error: 'run and step are required' }); return; }
     const choice = { caches: b.caches === true, otherCheckpoints: b.otherCheckpoints === true, otherRuns: b.otherRuns === true, resume: b.resume === true, otherPreviews: b.otherPreviews === true };
-    const result = await runYue2Cleanup({ id: ds.id, slug: ds.slug, sourceDir: ds.sourceDir, lyricsSetId: ds.lyricsSetId }, run, step, choice,
-      { blind: b.blind === true, blindLabel: typeof b.blindLabel === 'string' ? b.blindLabel : undefined });
+    const result = await withReviewMutation(ds.id, () => runYue2Cleanup(ds, run, step, choice, {
+      arStep: cleanupStep(b.arStep), narStep: cleanupStep(b.narStep),
+      blind: b.blind === true, blindLabel: typeof b.blindLabel === 'string' ? b.blindLabel : undefined,
+      revalidate: () => {
+        if (queue.activeJobForDataset(ds.id) || hasActivePipeline()) throw new Error('A job or pipeline is queued or running for this dataset.');
+      },
+    }));
     console.log(`[Training] Cleanup around ${ds.slug} run ${run} step ${step}: ${result.done.join(', ') || 'nothing'} (${(result.freedBytes / 1048576).toFixed(0)} MiB)`);
     res.json(result);
   } catch (err: any) { res.status(400).json({ error: err?.message || String(err) }); }

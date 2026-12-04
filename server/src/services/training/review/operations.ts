@@ -14,7 +14,7 @@ import { listYue2RungScores } from '../yue2RungScores.js';
 import { bestReviewFact, reviewRevision, reviewRungFacts, reviewSelectionError } from '../yue2BestRung.js';
 import { finishScoredLadders, listBatches } from '../yue2BatchRunner.js';
 import { readYue2Linked, refreshYue2PresetsForJointCheckpoint } from '../lyricStudioExport.js';
-import { planYue2Cleanup, runYue2Cleanup } from '../yue2Cleanup.js';
+import { planYue2Cleanup, runYue2Cleanup, sameYue2Weight } from '../yue2Cleanup.js';
 import { acceptTrainingSnapshot, assertDatasetCurrent, registerTrainingOperations, trainingOp, TrainingOperationFailure,
   type TrainingOperationDeps } from '../operations.js';
 import { admitYue2JointTrain } from '../yue2JointAdmission.js';
@@ -177,15 +177,24 @@ export function mountTrainingReview(router: Router, deps: TrainingOperationDeps)
     return withReviewMutation(pick.datasetId, async () => {
     if (snapshot.dataset?.id !== pick.datasetId) throw stale('Dataset selection changed');
     assertRunSource(snapshot.sources, pick);
-    const current = chosen(pick, false);
-    if (deps.datasetRevision(pick.datasetId) !== snapshot.dataset.revision) throw stale('Dataset changed since this rung was selected');
-    if (activeJobForDataset(pick.datasetId) || hasActivePipeline()) throw stale('A job or pipeline is active for this dataset');
-    const linked = readYue2Linked()[current.dataset.slug.toLowerCase()];
-    if (!linked || path.resolve(linked.arPath).toLowerCase() !== path.resolve(current.checkpoint.arPath!).toLowerCase()
-        || path.resolve(linked.narPath).toLowerCase() !== path.resolve(current.checkpoint.narPath!).toLowerCase())
-      throw stale('This checkpoint is no longer the linked adapter');
-    return runYue2Cleanup(current.dataset, pick.runId, pick.step, pick.choice,
-      { blind: !!pick.blindLabel, blindLabel: pick.blindLabel });
+    const dataset = getDataset(pick.datasetId);
+    if (!dataset) throw missing('Dataset not found');
+    return runYue2Cleanup(dataset, pick.runId, pick.step, pick.choice, {
+      arStep: pick.arStep, narStep: pick.narStep, blind: !!pick.blindLabel, blindLabel: pick.blindLabel,
+      revalidate: () => {
+        const current = chosen(pick, false);
+        assertDatasetCurrent(snapshot, deps);
+        if (activeJobForDataset(pick.datasetId) || hasActivePipeline()) throw stale('A job or pipeline is active for this dataset');
+        const linked = readYue2Linked()[current.dataset.slug.toLowerCase()];
+        const arPath = current.checkpoint.arPath!;
+        const narPath = current.checkpoint.narPath!;
+        const split = Object.values(pick.choice).some(Boolean) && (pick.arStep ?? pick.step) !== (pick.narStep ?? pick.step);
+        const sameWeight = split ? sameYue2Weight
+          : (a: string, b: string) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+        if (!linked || !sameWeight(linked.arPath, arPath) || !sameWeight(linked.narPath, narPath))
+          throw stale('This checkpoint is no longer the linked adapter');
+      },
+    });
     });
   }));
 }

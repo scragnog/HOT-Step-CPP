@@ -12,6 +12,12 @@ Request, response, error, auth, job and media contracts for generation, the dev-
 request capture, and the engine capability manifest are in
 [Generation API contracts](api-contracts.md).
 
+YuE2 cleanup accepts optional `arStep` and `narStep` values from the same run.
+Send them as query parameters to `GET /api/training/datasets/:id/yue2-cleanup-plan`
+or as integers in the JSON body of `POST /api/training/datasets/:id/yue2-cleanup`.
+An omitted value defaults to `step`. The Training Studio confirms cleanup through
+[the revision-checked review operation](frontend-training.md#review).
+
 The C++ engine has its own HTTP API on port 8085, used only by the Node server. Its request
 format is documented in [engine/docs/ARCHITECTURE.md](../../engine/docs/ARCHITECTURE.md).
 
