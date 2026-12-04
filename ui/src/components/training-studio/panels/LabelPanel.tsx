@@ -51,7 +51,7 @@ export const LabelPanel: React.FC = () => {
   // that same test rather than on being "training": both take the manifest as
   // their only input and rewrite it in place, so neither can lose a sidecar edit.
   const TRAINER_KINDS = ['train-lm', 'train-dit', 'mm3-train-lm', 'yue2-nar-train',
-    'yue2-tokenize', 'yue2-align', 'yue2-ar-train', 'audition', 'lm-calibrate', 'dit-calibrate'];
+    'yue2-tokenize', 'yue2-align', 'yue2-ar-train', 'lm-calibrate', 'dit-calibrate'];
   const trainerRunning = jobRunning && TRAINER_KINDS.includes(String(activeJob?.kind));
   const blockedByJob = trainerRunning ? needsEngine : jobRunning;
 

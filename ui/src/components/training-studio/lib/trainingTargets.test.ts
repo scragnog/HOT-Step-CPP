@@ -67,7 +67,7 @@ test('a running job keeps the target it was submitted with', () => {
   assert.equal(resolveTrainingTarget({ activeBackendId: 'yue2', runningJobKind: 'yue2-joint-train' }), 'yue2');
   assert.equal(resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'mm3-train-lm' }), 'minimax-m3');
   // Kinds that are not target-bound never pin it.
-  for (const kind of ['label', 'build', 'audition', 'enhance-caption'] as const) {
+  for (const kind of ['label', 'build', 'enhance-caption'] as const) {
     assert.equal(targetForJobKind(kind), null);
     assert.equal(resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: kind }), 'ace');
   }

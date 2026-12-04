@@ -2,7 +2,7 @@
 
 This page lists every training operation a client calls and the order it calls them in, from reading a dataset to starting a run and reviewing its checkpoints. The types are in the shared contracts: [`trainingOperation.ts`](../../server/src/contracts/trainingOperation.ts) (the command envelope), [`trainingRecipes.ts`](../../server/src/contracts/trainingRecipes.ts), [`trainingPreparation.ts`](../../server/src/contracts/trainingPreparation.ts), [`trainingReview.ts`](../../server/src/contracts/trainingReview.ts), [`trainingStarts.ts`](../../server/src/contracts/trainingStarts.ts) (start routes, request builders and response shapes) and [`training.ts`](../../server/src/contracts/training.ts) (training targets and the SA3 recipe, asset and checkpoint-preview shapes). Every path is listed in the [route index](api.md); the operation routes are in its `/api/training/ops` section. How the trainers themselves work is in [training-internals.md](training-internals.md).
 
-Training routes need no auth token, except the two audition-draft routes, which answer 400 without one. Reads change nothing; the start, preparation and review commands change state.
+Training routes need no auth token. Reads change nothing; the start, preparation and review commands change state.
 
 Training Studio trains for one of four targets, the backend ids in `TRAINING_TARGET_IDS`: `ace`, `yue2`, `minimax-m3` and `sa3`. The target is the client's choice; Node stores none and never reads one. ACE trains with the `ace-lm` and `ace-dit` recipe families, MM3 with `mm3-lm`, YuE2 with `yue2-nar`, `yue2-ar` and `yue2-joint`, and SA3 through its own start route ([below](#starting-sa3-training)). The bundled UI holds its picker on the target of a queued or running job, read from the job's `kind`: `sa3-train` is SA3; `preprocess`, `train-lm` and `train-dit` are ACE; kinds starting `mm3-` are MM3 and `yue2-` YuE2.
 
@@ -172,7 +172,7 @@ Training jobs cannot be paused; only preparation pipelines and batches can. Thro
 
 ## Checkpoint previews
 
-YuE2 joint, MM3 and SA3 runs can render audio at saved checkpoints while they train. Each keeps its own records and audio route. ACE has no checkpoint previews; its auditions are a separate feature.
+YuE2 joint, MM3, SA3 and ACE DiT runs can render audio at saved checkpoints while they train. Each keeps its own records and audio route. ACE's are `AceDitPreviewSettings` (the train form's block) and `AceDitPreviewPanel` (the ladder) in `runs/AceDitPreviews.tsx`, over `GET /dit-previews`, `POST /dit-previews/render` and `PATCH /train-dit/:jobId/params`.
 
 | Target | Turned on by | Records | Audio |
 |---|---|---|---|
@@ -211,8 +211,6 @@ Review is local-only. It reads and writes this machine's run index, including ru
 | `POST /api/training/ops/review/cleanup` | Validates the linked rung and finalizes the selected AR/NAR pair. Deletes the caches, checkpoints, runs, resume state and previews selected by `choice`. | `{ freedBytes, done, finishError? }` |
 | `POST /api/training/ops/review/decision` | With `narFurther`, may start decoder training | `{ outcome: 'skip' }`, `{ outcome: 'reject', worker? }` for a mirrored worker run, or `{ outcome: 'chain', jobId }` with the new job. |
 | `POST /api/training/ops/review/finish-batch` | Queues a finish batch for one or more scored ladders | `{ batch, selections }` |
-| `POST /api/training/ops/review/draft` | Creates a Create draft that mirrors one audition render. Needs a token. | `{ draftId, revision }`. Repeating the idempotency key returns the same draft. |
-| `GET /api/training/ops/review/draft/:id` | Read only. Needs a token. | `{ draft }`, a workflow document; 404 when not found. |
 
 The cleanup payload may include `arStep` and `narStep` from the reviewed run. Each defaults to `step`.
 The server rechecks the review and dataset revisions, the linked adapter and the chosen weight files
@@ -221,13 +219,12 @@ A different AR inode replaces the NAR rung's original AR hard link and invalidat
 file. The cleanup estimate counts only inodes whose last link will be removed. Preview pruning keeps
 the previews from `narStep`. If every cleanup option is off, the operation keeps the original adapter.
 
-
 The pick commands (`select`, `cleanup`, `decision`) take a payload of `{ datasetId, runId, runRevision, reviewRevision, step, checkpointDir, blindLabel? }`. `cleanup` adds `choice`, and `decision` adds `narFurther` and `nar` ([`trainingReview.ts`](../../server/src/contracts/trainingReview.ts)). The command needs:
 
 - `dataset` in the envelope, matching `datasetId`;
 - a `sources` entry `{ kind: 'yue2-run', id: runId, revision: String(runRevision) }`.
 
-`finish-batch` takes `entries` of picks, each with its `datasetRevision`, plus `knee`. Each entry needs a matching `yue2-run` source. `draft` takes `{ datasetId, previewId, slot, cell }` and a source `{ kind: 'audition-preview', id: previewId, revision: <preview createdAt> }`.
+`finish-batch` takes `entries` of picks, each with its `datasetRevision`, plus `knee`. Each entry needs a matching `yue2-run` source.
 
 Every review command answers 409 with an `error` saying what to reload when any of these has changed since the ladder was read:
 
@@ -235,4 +232,4 @@ Every review command answers 409 with an `error` saying what to reload when any 
 - the rung is gone, or no longer best when finishing needs a scored best;
 - a job, pipeline or other review command is active for the dataset.
 
-A run that is still running or already finished cannot be selected. 404 means the dataset, run or audition preview no longer exists.
+A run that is still running or already finished cannot be selected. 404 means the dataset or run no longer exists.

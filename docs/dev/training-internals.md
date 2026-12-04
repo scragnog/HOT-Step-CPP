@@ -63,6 +63,33 @@ not a listening verdict or a 1,000-step quality pilot. Run its `--self-test`
 without models. GPU memory, operation placement and steady timings need
 separate receipts, on the same HEAD and recipe for each machine.
 
+### ACE-Step DiT checkpoint previews
+
+`runTrainDitJob` (`trainDitRunner.ts`) renders previews when the request carries
+`preview` (the Training Studio form sends it on by default; the batch pipeline
+and older callers do not). The rules are YuE2's:
+
+- **Pause or parallel.** Parallel renders need 48 GB of VRAM
+  (`ACE_PARALLEL_PREVIEW_MIN_VRAM_MB`): the engine stays up and `ace-train
+  train-dit --checkpoint-every N` writes `checkpoints/step-N` while training
+  goes on. On a smaller or unknown card each segment runs with `--pause-at`,
+  exits 3, the engine comes back, the checkpoint renders, the engine stops and
+  the next segment runs with `--resume-state` (exact, `dit-pause.h`).
+- **Points.** The base model once before training (`baseline`), every N
+  optimizer steps, and the adapter the run ships after the engine is back (its
+  best-MA5 epoch, not its last step). Take 1 of each point uses the run's seed;
+  extra takes are random.
+- **Prompt.** `aceDitPreview.ts` resolves it once per run into
+  `<run>/previews/prompt.json`: a chosen track's caption and lyrics, else the
+  first sung track's caption with the override, the newest Lyric Studio
+  generation or that track's lyrics. The trigger is added as preprocess placed
+  it. The LM plans codes once per prompt and seed on the base LM
+  (`previews/lm-<hash>.json`), so a seed's takes differ only by DiT weights.
+- **Live edit.** `PATCH /datasets/:id/train-dit/:jobId/params { previewEvery }`
+  writes `<run>/.params.json`; the trainer reads it between windows.
+- `pause-state.bin` is deleted when the run ends; `checkpoints/step-N` stay for
+  "Render more" (`POST /datasets/:id/dit-previews/render`).
+
 ### SA3 checkpoint previews and the segmented trainer
 
 `runSa3TrainJob` has two modes. Without `preview` settings it runs one trainer
@@ -159,7 +186,7 @@ independently so cleanup never removes a checkpoint they use. Older datasets
 fall back to their existing preset reference until their next pick. `previewSource`
 records where each target's previews come from: `yue2-ladder`, `mm3-ladder`,
 `sa3-previews` or `none`. ACE is
-`none`: it has no checkpoint exports or renderer, so it keeps Audition. SA3
+`none`: it has no checkpoint exports or renderer. SA3
 previews are read through `ui/src/queries/sa3-previews/`.
 
 The SA3 asset block (`Sa3DatasetAssets`, `datasetAssets.ts`) is read fresh like
@@ -1354,7 +1381,6 @@ End-to-end adapter training **entirely in C++/GGML — no Python anywhere**:
 ```
 Dataset creation → Tensor preprocessing → LM LoRA training (0.6B/1.7B/4B)
                                         → DiT LoRA/LoKR training
-                                        → Pure-LM audition (A/B, no DiT influence)
 ```
 
 That is the ACE-Step pipeline, which most of the sections below describe. The
@@ -1371,14 +1397,11 @@ Side-Step (`D:\Ace-Step-Latest\Side-Step`, local) is the Python reference implem
 | Preprocess | `ace-train preprocess` (`engine/src/train/preprocess-*.h`, `st-write.h`) | `preprocessRunner.ts`, `preprocessStatus.ts`, `aceTrain.ts` | `Preprocess{Panel,OptionsForm,VariantCard}.tsx` |
 | LM training | `ace-train train-lm` (`lm-*.h`: graph/optim/ckpt/bf16/vram/data/extract/export/selftest/train-run) | `trainLmRunner.ts`, `trainLmStatus.ts` | `TrainPanel.tsx`, `TrainLmForm.tsx`, `TrainingChart.tsx`, `TrainingRunStats.tsx` |
 | DiT training | `ace-train train-dit` (`dit-*.h`: same family) | `trainDitRunner.ts`, `trainDitStatus.ts` | `TrainDitForm.tsx` (+ shared chart/stats) |
-| Audition | `POST /codes-decode` on **ace-server** (`hot-step-server.cpp`, ~174 lines) | `audition{Service,Runner,Store}.ts` | `AuditionCard.tsx`, `AuditionPlayer.tsx`, `LmAdapterPicker.tsx` |
 | Engine lifecycle | — | `services/aceEngineProcess.ts` (stop/restart with epoch-guarded respawn cancellation) | engine-paused banners |
 
-### Training review and audition drafts
+### Training review
 
 The review endpoint returns Node-computed rung scores, eligibility, blind labels, the earliest-step best rung and a revision. Finish and manual selection send an explicit run and checkpoint with captured dataset and review revisions; stale or incomplete selections are refused. Node decides whether Further NAR is skipped, rejected or chained, then rechecks the captured pick at job admission before starting a continuation. Selection and cleanup share a dataset lock. Finished runs cannot be linked or cleaned up twice.
-
-Audition-to-Create creates a user-owned server draft from a stored preview. Create retrieves it with authentication and mirrors the recipe only when the user presses Apply. Creating the draft does not generate audio or change the open Create form.
 
 ### Training recipes
 
@@ -1663,12 +1686,7 @@ Same again with the live teacher (drop `--reg-topk`, it does nothing here):
 - Single source of truth: `server/src/services/training/adapterLayout.ts` (size slugs, the confirmed DiT shorthand map `xl-thirds`/`xl-base-turbo`/`xl-sft-turbo`/…, run stamps, latest-run resolution). `migrate-adapter-layout.mjs` moves an old corpus; its shorthand map must stay in sync.
 - Writes go through `lmRunDirFor`/`ditRunDirFor` (fresh stamped dir); reads through `adapterDirFor`/`adapterDitDirFor` (newest run → unversioned artist dir → legacy flat `lm/<name>-4B` / root DiT dir). Two legacy forms are read-everywhere, written-never.
 - Scanners: `GET /api/adapters/lm` walks all lm-* roots + legacy `lm/` (entries carry `lmSize`, `run`, `trigger`) — this is what the global-bar planner list, Lyric Studio's preset picker and the Training Studio picker all consume. `POST /api/adapters/scan` descends into `dit-*` folders (and their run subdirs) only.
-- The audition's base-LM pinning now derives the size from the `lm-<size>` parent folder (suffix kept as legacy fallback) — do not reintroduce suffix-only derivation.
-
-**Audition (pure-LM preview)**
-- `POST /codes-decode`: codes → `detok_ggml_decode` → tail-call the existing VAE decode worker (layouts are byte-identical; zero changes to `/vae`). Deterministic; full song ≈ 3.1 s warm.
-- A/B = two `/lm` calls, same explicit `lm_seed`, base side **must** byte-match an adapterless run (V5 hard gate). Base LM auto-derived from the adapter's `lm-<size>` parent folder, with the `-<size>` name suffix as the legacy fallback (`lmSizeOfAdapterPath`, then `pickLmFor`) — never let the engine's `resolve_name` fallback pick (sticky 0.6B met a 4B adapter: "36 layers but model has 28").
-- LM-echo sideband trap: never forward the `/lm` reply into another request — build requests fresh (see `generation-request-flow` skill).
+- `lmSizeOfAdapterPath` derives an LM adapter's base size from the `lm-<size>` parent folder (suffix kept as legacy fallback) — do not reintroduce suffix-only derivation.
 
 **Adapter parameterizations beyond LoRA/LoKr (2026-09-04)**
 All are `train-dit --adapter-type lora` variants (rsLoRA and LoRA+ also in `train-lm`); DoRA, HiRA and LoHa exclude each other, rsLoRA and LoRA+ stack with any. None is ear-validated yet — every one passed the gates below and nothing more. Plan and results: `docs/plans/adapter-parameterizations-roadmap.md` (local).
@@ -1713,14 +1731,14 @@ All are `train-dit --adapter-type lora` variants (rsLoRA and LoRA+ also in `trai
 | DiT full-depth, LoRA r16 attn-only, crop 750 frames (**S=375**) | ~147 ms/step, ~23 GB; crop ceiling ~1000–1250 frames @24 GB. **Frames, not tokens: `S = frames / patch_size` and patch is 2, so "crop 750" is 750 frames = 30 s = S 375.** |
 | DiT full-depth **LoKR dim512 + MLP**, crop ~690 frames (S≈344), RTX 5090 | **~195 ms/step, ~2.7 s/epoch at 14 songs** (was 1902 ms/step before the 2026-07-30 `apply()` fix). A 14-song adapter reaches ma5 0.6 in **~9 min / ~196 epochs**, vs ~90 min before |
 | Preprocess | ~6 GB VRAM (vae-chunk 384; 1024 costs ~17 GB), ~3 s/song |
-| Codes decode (audition) | ~200 ms warm 30 s clip; ~3.1 s full song |
+| Codes decode (`/codes-decode`) | ~200 ms warm 30 s clip; ~3.1 s full song |
 | TF32 vs BF16 GEMM (5090) | ~95 vs ~165 TFLOP/s; end-to-end lever 1.256× at 4B |
 
 ## Pending / open decisions
 
 1. ~~One `dev-rebuild` owed~~ — **done**: the 2026-07-28 17:05 rebuild (during the SuperSep work) postdates every one of those source edits; `ace-train train-dit --help` shows `--no-target-mlp` and `ace-server.exe` carries the audition fixes.
 1b. **Trigger stamper awaits approval**: `node server/scripts/stamp-adapter-triggers.mjs --datasets D:\Ace-Step-Latest\Datasets-LoRA-LoKR` prints the proposed table for 179 adapters (28 from real dataset.json ground truth, 151 from the filename). Nothing is written without `--apply`. Also outstanding: the per-adapter **manual trigger override** UI — the server already accepts `triggerSpecs` entries with `source:'override'` and a `path`, but no control emits them yet.
-2. **bf16 listen test**: train twin LM adapters (f32-window vs `--weights bf16`), A/B via audition; ship-call by ear.
+2. **bf16 listen test**: train twin LM adapters (f32-window vs `--weights bf16`), A/B in Custom-Gen; ship-call by ear.
 3. ~~**LoKR for DiT**~~: done. `train-dit --adapter-type lokr` (`dit-adapter-lokr.h`), and the ACE card and `train-dit` route default to it.
 4. **ConvRot bases**: `train-dit` still refuses a DiT GGUF that carries `acestep.convrot_map` (`convrot-unsupported`, `dit-mirror.h`) pending a convrot spike (`…-convrot-*` GGUFs exist). The YuE2 joint trainer has its own CUDA `CONVROT8` path for its ConvRot base.
 5. ~~**BF16 `out_prod` vendor patch**~~: settled. `engine/ggml` is now the HOT-ggml fork, and its `bf16-out-prod` change (Hook 7) gives ggml-cuda's `OUT_PROD` a BF16 `src0`. Small cards were unlocked another way: flash attention plus the bf16 mirror train at full depth on 12 GB free (DiT trainer above).

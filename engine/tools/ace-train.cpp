@@ -1288,6 +1288,17 @@ static void print_usage(void) {
             "                                tolerant: uncovered sites start at zero delta. mirror\n"
             "                                and --bwd may differ (measured ~7e-5 loss drift).\n"
             "\n"
+            "  Checkpoint previews (dit-pause.h):\n"
+            "    --pause-at <step>           0           at the first window boundary at or past this\n"
+            "                                            optimizer step: write <out>/checkpoints/step-N and\n"
+            "                                            <out>/pause-state.bin, print a pause event, exit 3\n"
+            "    --resume-state <file>                   continue a paused run exactly (weights, moments,\n"
+            "                                            RNG, position, and its resolved crop/depth/batch)\n"
+            "    --checkpoint-every <n>      0           write <out>/checkpoints/step-N every n steps and\n"
+            "                                            keep training (previews rendered alongside)\n"
+            "    --params-file <json>                    live {rev, pause_at, checkpoint_every}, re-read\n"
+            "    --params-rev <n>            0           between windows; only a rev above this applies\n"
+            "\n"
             "  Crop / memory:\n"
             "    --crop <n>                  0           latent frames; 0 = auto-fit\n"
             "    --crop-min <n>              375\n"
@@ -5935,6 +5946,11 @@ static int cmd_train_dit(int argc, char ** argv) {
         else if (!strcmp(argv[i], "--models") && i + 1 < argc) a.models_dir = argv[++i];
         else if (!strcmp(argv[i], "--dit") && i + 1 < argc) dit_arg = argv[++i];
         else if (!strcmp(argv[i], "--init-adapter") && i + 1 < argc) a.init_adapter = argv[++i];
+        else if (!strcmp(argv[i], "--pause-at") && i + 1 < argc) a.pause_at = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--checkpoint-every") && i + 1 < argc) a.checkpoint_every = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--resume-state") && i + 1 < argc) a.resume_state = argv[++i];
+        else if (!strcmp(argv[i], "--params-file") && i + 1 < argc) a.params_file = argv[++i];
+        else if (!strcmp(argv[i], "--params-rev") && i + 1 < argc) a.params_rev = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--adapter-type") && i + 1 < argc) { a.adapter_type = argv[++i]; saw.adapter_type = true; }
         else if (!strcmp(argv[i], "--rank") && i + 1 < argc) { a.rank = atoi(argv[++i]); saw.rank = true; }
         else if (!strcmp(argv[i], "--alpha") && i + 1 < argc) { a.alpha = atoi(argv[++i]); saw.alpha = true; }
@@ -6051,6 +6067,45 @@ static int cmd_train_dit(int argc, char ** argv) {
                 resume_src.saved_epoch);
         fprintf(stderr, "[train-dit] --epochs %d is ADDITIONAL: this run's epoch 1 is cumulative epoch %d, cap = cumulative %d\n",
                 a.epochs, resume_src.saved_epoch + 1, resume_src.saved_epoch + a.epochs);
+    }
+
+    // ── resume a paused run: adopt its resolved fit (dit-pause.h) ────────
+    // The auto-fit reads free VRAM, which is not what it was when the run
+    // paused (a render just ran), so the crop, depth, batch and segment plan
+    // come from the state and are checked again after the fit.
+    if (!a.resume_state.empty()) {
+        DitPauseState hdr;
+        std::string   err;
+        if (!dit_pause_read_header(a.resume_state, &hdr, &err)) {
+            fprintf(stderr, "ace-train train-dit: %s\n", err.c_str());
+            return 2;
+        }
+        a.crop             = hdr.crop;
+        a.layers           = hdr.layers;
+        a.batch            = hdr.batch;
+        a.ckpt             = hdr.ckpt <= 1 ? 0 : hdr.ckpt;
+        a.resume_pinned    = true;
+        a.resume_crop      = hdr.crop;
+        a.resume_layers    = hdr.layers;
+        a.resume_batch     = hdr.batch;
+        a.resume_plan_segs = hdr.ckpt;
+        // This exact configuration already trained on this card. The reserve
+        // and the safety margin exist to protect a first GUESS; keeping them
+        // here refused resumes over a few hundred MB of drift while the
+        // preview rendered (another app growing, driver caches), which ended
+        // the run. Without them the fit still refuses a card that truly
+        // cannot hold the pinned configuration.
+        a.vram_reserve_mb = 0;
+        a.vram_safety     = 0.0f;
+        safety_user       = true;
+        if (a.overwrite) {
+            fprintf(stderr, "ace-train train-dit: --overwrite would delete the adapter the paused run already saved\n");
+            return 2;
+        }
+    }
+    if (a.pause_at < 0 || a.checkpoint_every < 0) {
+        fprintf(stderr, "ace-train train-dit: --pause-at and --checkpoint-every must be >= 0\n");
+        return 2;
     }
 
     // ── numeric sanity (the server clamps these too; be defensive) ───────

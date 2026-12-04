@@ -55,7 +55,7 @@ export function lmRunDirFor(name: string, size: LmSize): string {
   return newRunDir(lmArtistDirFor(name, size));
 }
 
-/** The newest trained adapter for status/audition READS: latest stamped run,
+/** The newest trained adapter for status READS: latest stamped run,
  *  else an unversioned adapter directly in the artist folder, else the legacy
  *  flat `lm/<name>-<size>` dir — so pre-migration installs keep reporting as
  *  trained. '' only when nothing exists anywhere; callers wanting a display

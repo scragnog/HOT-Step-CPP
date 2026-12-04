@@ -23,7 +23,6 @@ import { LatentImport } from '@/components/shared/songs/LatentImport';
 import { CoverArtSubjectSection } from '@/components/shared/songs/CoverArtSubjectSection';
 import { AiGenerateModal, type AiGenerateResult } from './AiGenerateModal';
 import { Mm3ComposeButton } from './Mm3ComposeButton';
-import { TrainingDraftBar } from './TrainingDraftBar';
 import { applyCreateDraft, createContentParams, createYue2AdapterSelection, createYue2Replay, liveBackendRefusal, missingYue2AdapterFolder } from './createContent';
 import { useStudioDraftMirror } from '@/services/studioDraftMirror';
 import { StudioDraftPicker } from '@/components/shared/overlays/StudioDraftPicker';
@@ -692,7 +691,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
 
   return (
     <div className="h-full min-w-0 flex flex-col bg-zinc-50 dark:bg-suno">
-      <TrainingDraftBar />
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-zinc-200 dark:border-white/5">
         <h2 className="text-lg font-bold text-zinc-900 dark:text-white">{t('createPanel.title')}</h2>

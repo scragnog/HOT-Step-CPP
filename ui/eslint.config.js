@@ -26,7 +26,6 @@ const componentQueryExemptions = [
   'src/components/stem-studio/StemStudio.tsx',
   'src/components/training-studio/Yue2OptimisePanel.tsx',
   'src/components/training-studio/Yue2LadderReview.tsx',
-  'src/components/training-studio/sendAuditionToCustomGen.ts',
   'src/components/training-studio/SendToLyricStudio.tsx',
   'src/components/training-studio/BatchImportWizard.tsx',
   'src/components/training-studio/ReviewPanel.tsx',

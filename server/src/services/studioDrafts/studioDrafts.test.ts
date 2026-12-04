@@ -165,15 +165,13 @@ test('malformed scalar imports fail without a receipt or a draft', () => {
   assert.equal(store.drafts.receipts('u').length, 0);
 });
 
-test('existing Cover and training-to-Create document ids remain readable', () => {
+test('existing Cover document ids remain readable', () => {
   const db = new Database(':memory:');
   const docs = new WorkflowDocuments(db);
   const store = new StudioDrafts(db, docs);
-  for (const kind of ['cover-draft', 'training-audition-create']) {
-    const legacy = docs.create('u', kind, { captured: true });
-    assert.equal(store.handoff('u', legacy.id).revision, 1);
-    assert.throws(() => store.handoff('other', legacy.id), (e: unknown) => e instanceof WorkflowError && e.status === 404);
-  }
+  const legacy = docs.create('u', 'cover-draft', { captured: true });
+  assert.equal(store.handoff('u', legacy.id).revision, 1);
+  assert.throws(() => store.handoff('other', legacy.id), (e: unknown) => e instanceof WorkflowError && e.status === 404);
   const unrelated = docs.create('u', 'other', {});
   assert.throws(() => store.handoff('u', unrelated.id), (e: unknown) => e instanceof WorkflowError && e.status === 404);
 });

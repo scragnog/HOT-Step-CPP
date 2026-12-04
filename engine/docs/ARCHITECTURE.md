@@ -1330,6 +1330,19 @@ arguments as LoRA and needs the outputs of both `mm3-preprocess` and
 `mm3-condition`. This trainer is CLI-only: it is not an app training job or a DiT
 adapter capability.
 
+`ace-train train-dit` pauses for checkpoint previews (`train/dit-pause.h`):
+
+| Flag | Effect |
+|---|---|
+| `--pause-at <step>` | At the first optimizer-window boundary at or past the step, write the current weights to `<out>/checkpoints/step-N` (the same exporter as the run's adapter), the full state to `<out>/pause-state.bin`, print `{"type":"pause","step":N,"path":…,"state":…}` and exit 3. |
+| `--resume-state <file>` | Continue a paused run exactly: parameters and optimizer moments by name, the five RNG streams, the epoch position and history, and the paused run's resolved crop, depth, batch and segment plan (the fit is checked again; a lower-VRAM card refuses). Refuses `--overwrite`. |
+| `--checkpoint-every <n>` | Write `<out>/checkpoints/step-N` every n steps and keep training; prints `{"type":"checkpoint","step":N,"path":…}`. |
+| `--params-file <json>` / `--params-rev <n>` | Re-read `{rev, pause_at, checkpoint_every}` between windows; only a `rev` above `--params-rev` applies. |
+
+A run paused and resumed at any window matches the uninterrupted run step for step
+(losses, gradient norms, learning rates and the final adapter bytes) for LoRA and
+LoKr under AdamW, Muon and Prodigy.
+
 ## Stable Audio 3 training CLI
 
 ```text

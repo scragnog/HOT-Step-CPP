@@ -49,7 +49,7 @@ In sidebar order. The sidebar lists only the studios the active backend can run.
 
 | Page | What it covers |
 |---|---|
-| [Training Studio](user/studios/training-studio.md) | The UI: datasets, captioning, preprocessing, jobs, previews, auditions |
+| [Training Studio](user/studios/training-studio.md) | The UI: datasets, captioning, preprocessing, jobs, previews |
 | [ACE-Step 1.5](user/training/ace-step.md) | LM and DiT adapters: dataset, settings, checkpoints |
 | [MiniMax-Music3](user/training/minimax-music3.md) | Planner LM adapters: rank, optimiser, steps, which checkpoint to ship |
 | [YuE2](user/training/yue2.md) | AR and NAR adapters: the staged chain, refinement, review |

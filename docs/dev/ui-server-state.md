@@ -291,7 +291,10 @@ ledger's wording in place of the single values above. Counts in the first 187
 rows are still those at `0ae4bf36`. The rows after them are the 23 files the
 audit found, then files added since, counted when appended. The last 25 rows
 were appended at `be3c85f8` (2026-10-23) for files that met the criteria but
-had no row. Of the listed files only `hooks/usePolling.ts` no longer exists.
+had no row. Of the listed files, `hooks/usePolling.ts` and the five ACE-Step
+Codes audition files (`AuditionCard.tsx`, `AuditionPlayer.tsx`,
+`LmAdapterPicker.tsx`, `sendAuditionToCustomGen.ts`, `trainingCreateDraft.ts`)
+no longer exist; the audition feature was removed.
 
 | File | Area | Services | fetch | SSE | Timers | Disposition |
 |---|---|---|---|---|---|---|

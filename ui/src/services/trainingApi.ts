@@ -130,7 +130,7 @@ export type TrainingJobKind =
   | 'preprocess' | 'train-lm' | 'train-dit' | 'sa3-train'
   // HeartMuLa backbone LoRA; both GPU-lane and engine-stopping.
   | 'heartmula-prepare' | 'heartmula-train'
-  | 'audition' | 'lm-calibrate' | 'dit-calibrate'
+  | 'lm-calibrate' | 'dit-calibrate'
   // MiniMax-Music3. Both GPU-lane and engine-stopping — an MM3 training step
   // peaks at 31.7 GB of a 32 GB card.
   | 'mm3-codes' | 'mm3-train-lm'
@@ -1869,7 +1869,63 @@ export interface TrainLmCapabilities {
 export type DitAdapterType = 'lora' | 'lokr';
 export type TrainDitStage  = 'train' | 'export';
 
+/** ACE-Step DiT checkpoint previews (server aceDitPreview.ts). */
+export interface AceDitPreviewOptions {
+  enabled: boolean;
+  everySteps: number;
+  takes: number;
+  seconds: number;
+  seed: number;
+  parallel: boolean;
+  baseline: boolean;
+  previewSampleId?: string;
+  caption?: string;
+  lyrics?: string;
+  lyricsSource?: 'dataset';
+}
+
+export interface AceDitPreviewRecord {
+  id: string;
+  step: number;
+  kind: 'base' | 'step' | 'final';
+  seed: number;
+  seedKind: 'fixed' | 'random';
+  status: 'rendering' | 'done' | 'failed' | 'skipped';
+  seconds: number;
+  alternateTrack?: string;
+  savedEpoch?: number;
+  error?: string;
+  renderMs?: number;
+  createdAt: number;
+  audioUrl: string | null;
+}
+
+export interface AceDitPreviewList {
+  run: string | null;
+  prompt: { caption: string; lyrics: string; track: string | null; lyricsFrom: string; seconds: number; seed: number } | null;
+  checkpoints: number[];
+  previews: AceDitPreviewRecord[];
+  live: { jobId: string; previewEvery: number; parallel: boolean } | null;
+}
+
+/** A DiT run's preview takes; `run` omitted = the training job's, else the newest run. */
+export function getDitPreviews(id: string, run?: string, opts?: TrainingReadOptions): Promise<AceDitPreviewList> {
+  return request(`/datasets/${encodeURIComponent(id)}/dit-previews${run ? `?run=${encodeURIComponent(run)}` : ''}`, undefined, opts);
+}
+
+/** One more take of a checkpoint (step 0 = base, final = the shipped adapter). */
+export function renderDitPreview(id: string, body: { run: string; step: number; final?: boolean; previewSampleId?: string; seed?: number; randomSeed?: boolean }, target?: TrainingTarget): Promise<AceDitPreviewList> {
+  return request(`/datasets/${encodeURIComponent(id)}/dit-previews/render`, { method: 'POST', ...jsonBody(body) }, target);
+}
+
+/** Change the preview interval of the DiT run training now. */
+export function updateTrainDitPreviewEvery(id: string, jobId: string, previewEvery: number, target?: TrainingTarget): Promise<{ previewEvery: number }> {
+  return request(`/datasets/${encodeURIComponent(id)}/train-dit/${encodeURIComponent(jobId)}/params`, { method: 'PATCH', ...jsonBody({ previewEvery }) }, target);
+}
+
 export interface TrainDitOptions {
+  /** Checkpoint previews; absent = none. */
+  preview?: AceDitPreviewOptions;
   /** Which preprocess variant to train from. Omit = the newest variant. */
   variantKey?: string;
   /** Adapter directory name under <adapters>/. Omit = the dataset slug. */
@@ -3148,194 +3204,6 @@ export async function exportToLyricStudio(
     `/datasets/${encodeURIComponent(id)}/lyric-studio`,
     { method: 'POST', ...jsonBody(input), silent: true },
   );
-}
-
-// ─── Codes audition (pure-LM preview) ─────────────────────────────────────
-
-/** Which half of an A/B a preview file belongs to. A single-sided audition
- *  (sample codes, or a milestone with no baseline) always uses 'base'. */
-export type AuditionSlot = 'base' | 'adapter';
-
-export type AuditionKind = 'ab' | 'sample' | 'milestone';
-
-/** One LM run to perform. Both sides of an A/B are identical except lmAdapter. */
-export interface AuditionSideSpec {
-  slot: AuditionSlot;
-  label: string;            // free text shown on the player, e.g. 'Base 4B' / 'abba-4B'
-  lmAdapter: string;        // '' = base LM; else a registry name or a path inside adapters/lm
-  lmAdapterScale: number;   // default 1.0, clamp 0..2
-}
-
-export interface AuditionSideResult {
-  slot: AuditionSlot;
-  label: string;
-  lmAdapter: string;
-  lmAdapterScale: number;
-  ok: boolean;
-  error: string;            // '' when ok
-  audioUrl: string;         // '' when !ok — /api/training/previews/<id>/<slot>
-  codesCount: number;       // number of 5 Hz codes the LM emitted
-  codesSha1: string;        // sha1 of the raw audio_codes string — the determinism receipt
-  durationSec: number;      // codesCount / 5, rounded to 0.1
-  caption: string;          // the plan the LM handed back (C13)
-  lyrics: string;
-  bpm: number;              // 0 = not reported
-  keyscale: string;
-  timesignature: string;
-  lmMs: number;             // wall clock of the /lm job
-  decodeMs: number;         // wall clock of the /codes-decode job
-  /** Opt-in DiT render of this side's codes (same DiT/seed/steps both sides,
-   *  NO sound adapter — the LM adapter stays the only variable). Absent on
-   *  previews recorded before the feature and when renderDit was off. */
-  renderUrl?: string;       // /api/training/previews/<id>/<slot>-render
-  renderMs?: number;        // wall clock of the /synth render
-  renderError?: string;     // render failed; the codes sketch above is still valid
-  /** Opt-in SECOND render through the dataset's trained DiT adapter — with
-   *  renderUrl this gives the 2×2 {base LM, LM adapter} × {bare DiT, DiT adapter}. */
-  renderAdapterUrl?: string;   // /api/training/previews/<id>/<slot>-render-adapter
-  renderAdapterMs?: number;
-  renderAdapterError?: string;
-}
-
-export interface AuditionPreview {
-  previewId: string;        // uuid v4
-  datasetId: string;
-  kind: AuditionKind;
-  createdAt: string;        // ISO
-  seed: number;             // the lm_seed actually used — never -1
-  caption: string;          // the prompt that went IN
-  lyrics: string;           // '' = the LM was asked to write its own
-  durationSec: number;      // requested duration
-  lmModel: string;
-  ditModel: string;         // the DiT whose FSQ detokenizer decoded the codes
-  vaeModel: string;
-  sampleId: string;         // '' unless kind === 'sample' or the prompt came from a sample
-  variantKey: string;       // '' when the prompt was free text
-  sides: AuditionSideResult[];
-  /** Set when the sides carry DiT renders — reproducibility receipt. */
-  renderDitModel?: string;
-  renderSteps?: number;
-  /** The resolved DiT-adapter run dir the *-render-adapter files used. */
-  renderDitAdapter?: string;
-  /** Mirrored-generation receipts — what "Send to Custom-Gen" replays.
-   *  Absent on previews recorded before the feature. */
-  captionInput?: string;    // the caption BEFORE the trigger tag was applied
-  bpm?: number;             // metadata pins (0/'' = LM predicted)
-  keyscale?: string;
-  timesignature?: string;   // numerator form ('4')
-  lmTemperature?: number;
-  lmTopP?: number;
-  lmCfgScale?: number;
-  lmRepPenalty?: number;
-}
-
-export interface AuditionOptions {
-  sides: AuditionSideSpec[];      // 1..2 entries, slots must be distinct
-  caption: string;                // required, 1..4000 chars
-  lyrics?: string;                // default ''
-  seed?: number;                  // >= 0; omitted or < 0 → the server picks one and records it
-  durationSec?: number;           // default 30, clamp 10..300
-  lmModel?: string;               // default: the newest variant's LM, else registry[0]
-  ditModel?: string;              // default: variantDitModel(slug, variantKey)
-  vaeModel?: string;              // default: engine's resolve_name default
-  variantKey?: string;            // default: newestVariantKey(slug)
-  sampleId?: string;              // when set, caption/lyrics default from its lm_codes.jsonl row
-  /** Explicit metadata pins (Lyric Studio prompt source) — force_fields'd into
-   *  the CoT like the sample-row pins; win over the row when both present. */
-  bpm?: number;
-  keyscale?: string;
-  timesignature?: string;
-  temperature?: number;           // default 0.85, clamp 0.1..2
-  topP?: number;                  // default 0.9,  clamp 0.05..1
-  cfgScale?: number;              // default 2.0,  clamp 0..10
-  repPenalty?: number;            // default 1.0,  clamp 1..1.5
-  format?: 'wav16' | 'mp3';       // default 'wav16' (C10)
-  coResident?: boolean;           // default true (C15)
-  kind?: 'ab' | 'milestone';      // default 'ab'
-  /** Also render each side's codes through a DiT so the A/B is audible as
-   *  MUSIC, not a 5 Hz sketch. Same DiT, same seed, same steps on both sides
-   *  and never a sound adapter — the LM adapter stays the only variable. */
-  renderDit?: boolean;            // default false
-  renderSteps?: number;           // default 8, clamp 2..60
-  renderDitModel?: string;        // default: newest installed xl-turbo, else the detok DiT
-  /** With renderDit: ALSO render each side through the dataset's latest trained
-   *  DiT adapter (2×2 matrix). Server resolves the adapter and pins every
-   *  render to its training base; 409 when nothing is trained. */
-  renderDitAdapter?: boolean;     // default false
-  renderDitAdapterName?: string;  // default: the dataset slug
-}
-
-export interface AuditionListResponse {
-  previews: AuditionPreview[];    // newest first, max 20
-  engineReady: boolean;
-  engineSuspended: boolean;       // true while a preprocess/train job owns the GPU
-}
-
-/** Sync response of the sample-codes audition. */
-export interface SampleAuditionResponse {
-  preview: AuditionPreview;       // kind 'sample', exactly one side, slot 'base'
-  source: 'lm_codes' | 'label';   // which stored-codes source was used (C12 / §5.3)
-}
-
-/** POST the A/B (or milestone) audition. Returns the training job id — the two
- *  `/lm` runs are far too slow for a synchronous response (C6). */
-export async function startAudition(id: string, opts: AuditionOptions, reqOpts?: TrainingTarget): Promise<{ jobId: string }> {
-  return request<{ jobId: string }>(
-    `/datasets/${encodeURIComponent(id)}/audition`,
-    { method: 'POST', ...jsonBody(opts) }, reqOpts,
-  );
-}
-
-/** One Lyric Studio generation, offered as an audition prompt. */
-export interface LsGeneration {
-  id: number;
-  title: string;
-  caption: string;
-  lyrics: string;
-  bpm: number;          // 0 = unknown
-  key: string;          // '' = unknown
-  duration: number;     // seconds, 0 = unknown
-  createdAt: string;
-}
-
-export interface LsGenerationsResponse {
-  lyricsSetId: number;  // 0 = this dataset has no linked Lyric Studio album
-  artist: string;
-  album: string;
-  generations: LsGeneration[];
-}
-
-/** Generated lyrics of the dataset's linked Lyric Studio album (persisted
- *  link, falling back to artist/album detection which then persists). */
-export async function getLsGenerations(id: string, reqOpts?: TrainingReadOptions): Promise<LsGenerationsResponse> {
-  return request<LsGenerationsResponse>(
-    `/datasets/${encodeURIComponent(id)}/ls-generations`, undefined, reqOpts,
-  );
-}
-
-/** Preview history for one dataset, newest first. */
-export async function getAuditions(id: string, limit = 20, reqOpts?: TrainingReadOptions): Promise<AuditionListResponse> {
-  return request<AuditionListResponse>(
-    `/datasets/${encodeURIComponent(id)}/audition?limit=${encodeURIComponent(String(limit))}`, undefined, reqOpts,
-  );
-}
-
-/** Decode a sample's STORED codes. Synchronous (C7) — no `/lm` call happens. */
-export async function auditionSample(
-  id: string,
-  sampleId: string,
-  format?: 'wav16' | 'mp3', reqOpts?: TrainingTarget,
-): Promise<SampleAuditionResponse> {
-  return request<SampleAuditionResponse>(
-    `/datasets/${encodeURIComponent(id)}/samples/${encodeURIComponent(sampleId)}/audition`,
-    { method: 'POST', ...jsonBody(format ? { format } : {}) }, reqOpts,
-  );
-}
-
-/** Range-served preview audio. `AuditionSideResult.audioUrl` already carries
- *  this string; this helper exists for callers that only hold id + slot. */
-export function previewAudioUrl(previewId: string, slot: AuditionSlot, target?: TrainingTarget): string {
-  return `${trainingBase(target?.worker)}/previews/${encodeURIComponent(previewId)}/${encodeURIComponent(slot)}`;
 }
 
 // ─── Batch pipeline ────────────────────────────────────────────────────────

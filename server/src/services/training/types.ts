@@ -35,7 +35,7 @@ export type TrainingJobKind =
   | 'preprocess' | 'train-lm' | 'train-dit' | 'sa3-train'
   // HeartMuLa backbone LoRA (contracts/heartmulaTraining.ts); GPU-lane.
   | 'heartmula-prepare' | 'heartmula-train'
-  | 'audition' | 'lm-calibrate' | 'dit-calibrate'
+  | 'lm-calibrate' | 'dit-calibrate'
   // MiniMax-Music3 (docs/plans/2026-08-20-mm3-training-server-design.md §2.1).
   // Both are GPU-lane and both stop the engine: an MM3 training step peaks at
   // 31.7 GB of a 32 GB card, so nothing else may be resident.
@@ -346,8 +346,8 @@ export interface TrainingDatasetSummary {
    *  Cached in the row; detected by datasetAssets.ts (majority vote). */
   albumName: string;
   /** Lyric Studio lyrics_sets.id this dataset exported to — 0 = never linked.
-   *  Written by the export commit; lazily backfilled when the audition's
-   *  Lyric Studio prompt source resolves the album by detection. */
+   *  Written by the export commit; lazily backfilled when
+   *  GET /datasets/:id/ls-generations resolves the album by detection. */
   lyricsSetId?: number;
   createdAt: string;          // ISO
   updatedAt: string;          // ISO
@@ -1219,6 +1219,9 @@ export interface TrainDitOptions {
   /** --crop-jitter (2026-09-03, experimental): per-draw crop length uniform over
    *  [cropMin, crop] so a long crop cap still trains quiet intros/breakdowns. */
   cropJitter?: boolean; // default false
+  /** Checkpoint previews (aceDitPreview.ts). Absent = none; the Training
+   *  Studio form sends them on by default. */
+  preview?: Partial<import('./aceDitPreview.js').AceDitPreviewOptions>;
 }
 
 /** Structurally identical to TrainLmEpoch so LossSparkline is reused unedited. */
@@ -1272,138 +1275,6 @@ export interface TrainDitCapabilities {
 /** camelCase mirror of a `training_datasets` row. Identical in shape to
  *  TrainingDatasetSummary — the summary IS the row (D3: no per-sample table). */
 export type TrainingDatasetRow = TrainingDatasetSummary;
-
-// ─── Codes audition (pure-LM preview) ─────────────────────────────────────
-
-/** Which half of an A/B a preview file belongs to. A single-sided audition
- *  (sample codes, or a milestone with no baseline) always uses 'base'. */
-export type AuditionSlot = 'base' | 'adapter';
-
-export type AuditionKind = 'ab' | 'sample' | 'milestone';
-
-/** One LM run to perform. Both sides of an A/B are identical except lmAdapter. */
-export interface AuditionSideSpec {
-  slot: AuditionSlot;
-  label: string;            // free text shown on the player, e.g. 'Base 4B' / 'abba-4B'
-  lmAdapter: string;        // '' = base LM; else a registry name or a path inside adapters/lm
-  lmAdapterScale: number;   // default 1.0, clamp 0..2
-}
-
-export interface AuditionSideResult {
-  slot: AuditionSlot;
-  label: string;
-  lmAdapter: string;
-  lmAdapterScale: number;
-  ok: boolean;
-  error: string;            // '' when ok
-  audioUrl: string;         // '' when !ok — /api/training/previews/<id>/<slot>
-  /** Opt-in DiT render of this side's codes (same DiT/seed/steps both sides,
-   *  NO sound adapter — the LM adapter stays the only variable). Absent on
-   *  previews recorded before the feature and when renderDit was off. */
-  renderUrl?: string;       // /api/training/previews/<id>/<slot>-render
-  renderMs?: number;        // wall clock of the /synth render
-  renderError?: string;     // render failed; the codes sketch above is still valid
-  /** Opt-in SECOND render of the same codes through the dataset's trained DiT
-   *  adapter (renderDitAdapter) — together with renderUrl this gives the 2×2
-   *  matrix {base LM, LM adapter} × {bare DiT, DiT adapter}. */
-  renderAdapterUrl?: string;   // /api/training/previews/<id>/<slot>-render-adapter
-  renderAdapterMs?: number;    // wall clock of the adapter /synth render
-  renderAdapterError?: string; // adapter render failed; bare render/sketch still valid
-  codesCount: number;       // number of 5 Hz codes the LM emitted
-  codesSha1: string;        // sha1 of the raw audio_codes string — the determinism receipt
-  durationSec: number;      // codesCount / 5, rounded to 0.1
-  caption: string;          // the plan the LM handed back (C13)
-  lyrics: string;
-  bpm: number;              // 0 = not reported
-  keyscale: string;
-  timesignature: string;
-  lmMs: number;             // wall clock of the /lm job
-  decodeMs: number;         // wall clock of the /codes-decode job
-}
-
-export interface AuditionPreview {
-  previewId: string;        // uuid v4
-  datasetId: string;
-  kind: AuditionKind;
-  createdAt: string;        // ISO
-  seed: number;             // the lm_seed actually used — never -1
-  caption: string;          // the prompt that went IN
-  lyrics: string;           // '' = the LM was asked to write its own
-  durationSec: number;      // requested duration
-  lmModel: string;
-  ditModel: string;         // the DiT whose FSQ detokenizer decoded the codes
-  vaeModel: string;
-  sampleId: string;         // '' unless kind === 'sample' or the prompt came from a sample
-  variantKey: string;       // '' when the prompt was free text
-  sides: AuditionSideResult[];
-  /** Set when the sides carry DiT renders — reproducibility receipt. */
-  renderDitModel?: string;
-  renderSteps?: number;
-  /** The resolved DiT-adapter run dir the *-render-adapter files used. */
-  renderDitAdapter?: string;
-  /** Mirrored-generation receipts (2026-08-12 parity recipe): everything
-   *  "Send to Custom-Gen" needs to reproduce this run bit-identically.
-   *  Absent on previews recorded before the feature. */
-  captionInput?: string;    // the caption BEFORE the trigger tag was applied
-  bpm?: number;             // metadata pins the LM was forced to (0/'' = LM predicted)
-  keyscale?: string;
-  timesignature?: string;   // numerator form ('4'), as pinned
-  lmTemperature?: number;
-  lmTopP?: number;
-  lmCfgScale?: number;
-  lmRepPenalty?: number;
-}
-
-export interface AuditionOptions {
-  sides: AuditionSideSpec[];      // 1..2 entries, slots must be distinct
-  caption: string;                // required, 1..4000 chars
-  lyrics?: string;                // default ''
-  seed?: number;                  // >= 0; omitted or < 0 → the server picks one and records it
-  durationSec?: number;           // default 30, clamp 10..300
-  lmModel?: string;               // default: the newest variant's LM, else registry[0]
-  ditModel?: string;              // default: variantDitModel(slug, variantKey)
-  vaeModel?: string;              // default: engine's resolve_name default
-  variantKey?: string;            // default: newestVariantKey(slug)
-  sampleId?: string;              // when set, caption/lyrics default from its lm_codes.jsonl row
-  /** Explicit metadata pins (Lyric Studio prompt source): force_fields'd into
-   *  the CoT FSM exactly like the sample-row pins. Take precedence over the
-   *  sample row when both are present; 0/'' = not pinned. */
-  bpm?: number;
-  keyscale?: string;
-  timesignature?: string;         // '4' or '4/4' — normalized to the numerator
-  temperature?: number;           // default 0.85, clamp 0.1..2
-  topP?: number;                  // default 0.9,  clamp 0.05..1
-  cfgScale?: number;              // default 2.0,  clamp 0..10
-  repPenalty?: number;            // default 1.0,  clamp 1..1.5
-  format?: 'wav16' | 'mp3';       // default 'wav16' (C10)
-  coResident?: boolean;           // default true (C15)
-  kind?: 'ab' | 'milestone';      // default 'ab'
-  /** Also render each side's codes through a DiT so the A/B is audible as
-   *  MUSIC, not a 5 Hz sketch. Same DiT, same seed, same steps on both sides
-   *  and never a sound adapter — the LM adapter stays the only variable. */
-  renderDit?: boolean;            // default false
-  renderSteps?: number;           // default 8, clamp 2..60
-  renderDitModel?: string;        // default: newest installed xl-turbo, else the detok DiT
-  /** With renderDit: ALSO render each side through the dataset's latest trained
-   *  DiT adapter, giving the 2×2 {base LM, LM adapter} × {bare DiT, DiT
-   *  adapter}. The adapter is resolved server-side from the adapter layout;
-   *  409 when none is trained. Pins every render to the adapter's training
-   *  base (cross-base adapters are basin-sensitive). */
-  renderDitAdapter?: boolean;     // default false; only meaningful with renderDit
-  renderDitAdapterName?: string;  // default: the dataset slug (the trainer's default)
-}
-
-export interface AuditionListResponse {
-  previews: AuditionPreview[];    // newest first, max 20
-  engineReady: boolean;
-  engineSuspended: boolean;       // true while a preprocess/train job owns the GPU
-}
-
-/** Sync response of the sample-codes audition. */
-export interface SampleAuditionResponse {
-  preview: AuditionPreview;       // kind 'sample', exactly one side, slot 'base'
-  source: 'lm_codes' | 'label';   // which stored-codes source was used (C12 / §5.3)
-}
 
 // ─── Lyric Studio export ──────────────────────────────────────────────────
 //

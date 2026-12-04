@@ -25,6 +25,7 @@
 #include "train/dit-export.h"
 #include "train/dit-pissa.h"
 #include "train/dit-hra.h"
+#include "train/dit-pause.h"
 #include "train/dit-resume.h"
 #include "train/dit-selftest.h"
 #include "train/dit-train-ckpt.h"
@@ -249,6 +250,22 @@ struct DitTrainArgs {
     // init_from_ma5 carries the source's saved_ma5 for provenance/logging.
     std::string init_adapter;
     double      init_from_ma5 = -1.0;
+
+    // Checkpoint previews (dit-pause.h, 2026-12-04). pause_at > 0: at the
+    // first window boundary at or past that optimizer step, write the current
+    // weights to <out>/checkpoints/step-N plus <out>/pause-state.bin and exit 3.
+    // checkpoint_every > 0: write <out>/checkpoints/step-N every N steps and
+    // keep training (previews rendered alongside). resume_state continues a
+    // paused run exactly; params_file carries live edits of both cadences,
+    // applied only when its rev is newer than params_rev.
+    int         pause_at         = 0;
+    int         checkpoint_every = 0;
+    std::string resume_state, params_file;
+    int         params_rev = 0;
+    // Set by cmd_train_dit from the pause state's header: the resolved fit the
+    // resumed segment must reproduce (crop, layers, batch, plan segments).
+    bool resume_pinned = false;
+    int  resume_crop = 0, resume_layers = 0, resume_batch = 0, resume_plan_segs = 0;
 
     bool overwrite = false;
     int  limit     = 0;
@@ -937,6 +954,21 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
     const DitCkptPlan ckplan = dit_ckpt_plan(plan_lo, L, plan_segs);
     const int         SEG    = ckplan.segments;
     out->ckpt                = SEG;
+    // The segment plan the pause state records (before the artist-token
+    // re-plan, which follows from it), and the check that a resumed segment
+    // landed on the same fit as the one it continues.
+    const int fit_plan_segs = (a.ckpt == 0) ? 1 : std::max(1, fit.segments);
+    if (a.resume_pinned && (crop_len != a.resume_crop || K != a.resume_layers || B != a.resume_batch ||
+                            fit_plan_segs != a.resume_plan_segs)) {
+        char rb[320];
+        snprintf(rb, sizeof(rb),
+                 "the resumed segment could not reproduce the paused run's fit (crop %d/%d, layers %d/%d, batch %d/%d, "
+                 "segments %d/%d resumed/paused) — free VRAM is lower than when it paused; close other GPU apps",
+                 crop_len, a.resume_crop, K, a.resume_layers, B, a.resume_batch, fit_plan_segs, a.resume_plan_segs);
+        lm_fatal("vram", rb);
+        dit_train_free(&M);
+        return 1;
+    }
 
     // ── A1 pre-flight (hard) ─────────────────────────────────────────────
     // The fit above is supposed to have made this impossible. It is checked again
@@ -2020,7 +2052,38 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
        n, min_T, max_T, enc_S, have_cstats ? "true" : "false", genre_samples, B, steps_per_ep, total_steps,
        warmup_steps, graph_nodes);
 
-    dit_milestone_reset(a.out_dir);
+    // ── resume a paused run (dit-pause.h) ────────────────────────────────
+    // AFTER the probe: it burns RNG draws a fresh run also burns, so the state
+    // saved mid-run is what the streams hold here, not their seeds.
+    DitPauseState rs;
+    const bool    resuming = !a.resume_state.empty();
+    if (resuming) {
+        rs.seed         = a.seed;
+        rs.n_samples    = n;
+        rs.n_params     = (int) opt.params.size();
+        rs.epochs       = a.epochs;
+        rs.total_steps  = total_steps;
+        rs.optimizer    = a.optimizer;
+        rs.adapter_type = a.adapter_type;
+        std::string err;
+        if (!dit_pause_load(a.resume_state, &rs, opt, &err)) {
+            lm_fatal("resume", err);
+            teardown();
+            return 1;
+        }
+        LmRng * streams[5] = { &rng_order, &rng_t, &rng_noise, &rng_crop, &rng_cond };
+        for (int r = 0; r < 5; r++) {
+            memcpy(streams[r]->s, rs.rng[r], sizeof(rs.rng[r]));
+        }
+        opt.opt_step  = rs.opt_step;
+        opt.opt_iter  = rs.opt_iter;
+        opt.prodigy_d = rs.prodigy_d;
+        opt.prodigy_r = rs.prodigy_r;
+        fprintf(stderr, "[train-dit] resumed at optimizer step %d (epoch %d, song %d) from %s\n", rs.global_step,
+                rs.epoch + 1, rs.w0, a.resume_state.c_str());
+    } else {
+        dit_milestone_reset(a.out_dir);
+    }
 
     // ── log config ───────────────────────────────────────────────────────
     log->layers         = K;
@@ -2067,8 +2130,51 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
         long long           ep_ms_sum   = 0;
         int                 global_step = 0;
         int                 rc          = 0;
+        int                 epoch0 = 0, w0_resume = 0;
+        if (resuming) {
+            ep_hist            = rs.ep_hist;
+            ladder             = rs.ladder;
+            ladder_seed        = rs.ladder_seed != 0;
+            ep_ms_sum          = rs.ep_ms_sum;
+            global_step        = rs.global_step;
+            epoch0             = rs.epoch;
+            w0_resume          = rs.w0;
+            out->best_loss     = rs.best_loss;
+            out->best_epoch    = rs.best_epoch;
+            out->final_loss    = rs.final_loss;
+            out->epochs_run    = rs.epochs_run;
+            out->saved_ma5     = rs.saved_ma5;
+            out->saved_epoch   = rs.saved_epoch;
+            out->saved_reason  = rs.saved_reason;
+            out->exported      = rs.exported != 0;
+            out->export_tensors = rs.export_tensors;
+            log->epochs_log    = rs.epochs_log;
+            log->milestones    = rs.milestones;
+            log->epochs_run    = rs.epochs_run;
+            log->final_loss    = rs.final_loss;
+            log->best_loss     = rs.best_loss;
+            log->best_epoch    = rs.best_epoch;
+            log->saved_ma5     = rs.saved_ma5;
+            log->saved_epoch   = rs.saved_epoch;
+            log->saved_reason  = rs.saved_reason;
+        }
+        // Preview pacing (dit-pause.h): live-editable through --params-file.
+        const int resume_step     = global_step;
+        int       pause_at        = a.pause_at;
+        int       ckpt_every      = a.checkpoint_every;
+        int       params_rev      = a.params_rev;
+        int       last_ckpt_step  = resume_step;
+        // The current weights as a PEFT dir, by the same exporter the best-epoch
+        // export uses, so a preview loads exactly what a run would ship.
+        auto export_to = [&](const std::string & dir, std::string * e) -> bool {
+            DitExportResult r;
+            const bool      ok = a.pissa && a.adapter_type == "lora" ? dit_pissa_export(lora, dir.c_str(), xmeta, &r, e)
+                                 : a.hra && a.adapter_type == "lora" ? dit_hra_export(lora, dir.c_str(), xmeta, &r, e)
+                                                                     : dit_export_peft(*ad, xmeta, dir.c_str(), &r, e);
+            return ok && art_export(dir, e);
+        };
 
-        for (int epoch = 0; epoch < a.epochs && rc == 0; epoch++) {
+        for (int epoch = epoch0; epoch < a.epochs && rc == 0; epoch++) {
             const int64_t    t_ep0 = ggml_time_ms();
             std::vector<int> order((size_t) n);
             for (int i = 0; i < n; i++) {
@@ -2083,6 +2189,16 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
             double      running = 0.0, running_raw = 0.0;
             int         n_micro = 0;
             LmStepStats last_stats;
+            int         w0_first = 0;
+            if (resuming && epoch == epoch0) {
+                running              = rs.running;
+                running_raw          = rs.running_raw;
+                n_micro              = rs.n_micro;
+                last_stats.lr        = rs.last_lr;
+                last_stats.grad_norm = rs.last_grad_norm;
+                last_stats.clip      = rs.last_clip;
+                w0_first             = w0_resume;
+            }
             lm_optim_zero_grad(&opt);
 
             // A WINDOW is one optimizer step: grad_accum micro-batches of B songs.
@@ -2090,7 +2206,88 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
             // per window below — A/B only change at optimizer steps, so the norm
             // is exact for every micro-batch in between (PEFT computes it from a
             // detached lora_weight per forward; same quantity, fewer passes).
-            for (int w0 = 0; w0 < n && rc == 0; w0 += win_songs) {
+            for (int w0 = w0_first; w0 < n && rc == 0; w0 += win_songs) {
+                // ── preview pacing, at a window boundary ─────────────────
+                dit_read_params_file(a.params_file, &params_rev, &pause_at, &ckpt_every);
+                if (ckpt_every > 0 && global_step > last_ckpt_step && global_step % ckpt_every == 0) {
+                    last_ckpt_step       = global_step;
+                    const std::string cd = dit_checkpoint_dir(a.out_dir, global_step);
+                    std::string       cerr;
+                    if (export_to(cd, &cerr)) {
+                        jl("{\"type\":\"checkpoint\",\"step\":%d,\"epoch\":%d,\"path\":\"%s\"}", global_step, epoch + 1,
+                           lm_json_escape(cd).c_str());
+                    } else {
+                        lm_log("warn", "checkpoint for a preview at step " + std::to_string(global_step) + " failed: " + cerr);
+                    }
+                }
+                if (pause_at > 0 && global_step >= pause_at && global_step > resume_step) {
+                    const std::string cd = dit_checkpoint_dir(a.out_dir, global_step);
+                    std::string       perr;
+                    if (!export_to(cd, &perr)) {
+                        lm_fatal("export", "pause checkpoint failed: " + perr);
+                        rc = 1;
+                        break;
+                    }
+                    DitPauseState ps;
+                    ps.seed           = a.seed;
+                    ps.n_samples      = n;
+                    ps.n_params       = (int) opt.params.size();
+                    ps.epochs         = a.epochs;
+                    ps.total_steps    = total_steps;
+                    ps.optimizer      = a.optimizer;
+                    ps.adapter_type   = a.adapter_type;
+                    ps.crop           = crop_len;
+                    ps.layers         = K;
+                    ps.batch          = B;
+                    ps.ckpt           = fit_plan_segs;
+                    ps.epoch          = epoch;
+                    ps.w0             = w0;
+                    ps.global_step    = global_step;
+                    ps.n_micro        = n_micro;
+                    ps.running        = running;
+                    ps.running_raw    = running_raw;
+                    ps.last_lr        = last_stats.lr;
+                    ps.last_grad_norm = last_stats.grad_norm;
+                    ps.last_clip      = last_stats.clip;
+                    const LmRng * streams[5] = { &rng_order, &rng_t, &rng_noise, &rng_crop, &rng_cond };
+                    for (int r = 0; r < 5; r++) {
+                        memcpy(ps.rng[r], streams[r]->s, sizeof(ps.rng[r]));
+                    }
+                    ps.opt_step       = opt.opt_step;
+                    ps.opt_iter       = opt.opt_iter;
+                    ps.prodigy_d      = opt.prodigy_d;
+                    ps.prodigy_r      = opt.prodigy_r;
+                    ps.ep_hist        = ep_hist;
+                    ps.ladder         = ladder;
+                    ps.ladder_seed    = ladder_seed ? 1 : 0;
+                    ps.ep_ms_sum      = ep_ms_sum;
+                    ps.best_loss      = out->best_loss;
+                    ps.final_loss     = out->final_loss;
+                    ps.saved_ma5      = out->saved_ma5;
+                    ps.best_epoch     = out->best_epoch;
+                    ps.saved_epoch    = out->saved_epoch;
+                    ps.epochs_run     = out->epochs_run;
+                    ps.exported       = out->exported ? 1 : 0;
+                    ps.export_tensors = out->export_tensors;
+                    ps.saved_reason   = out->saved_reason;
+                    ps.epochs_log     = log->epochs_log;
+                    ps.milestones     = log->milestones;
+                    const std::string sp = dit_pause_state_path(a.out_dir);
+                    if (!dit_pause_save(sp, ps, opt, &perr)) {
+                        lm_fatal("export", "pause state not written: " + perr);
+                        rc = 1;
+                        break;
+                    }
+                    log->total_ms = (long long) (ggml_time_ms() - t_stage0);
+                    if (!dit_write_train_log(a.out_dir, *log)) {
+                        lm_log("warn", "cannot write dit_train_log.json in " + a.out_dir);
+                    }
+                    jl("{\"type\":\"pause\",\"step\":%d,\"epoch\":%d,\"totalSteps\":%d,\"path\":\"%s\",\"state\":\"%s\"}",
+                       global_step, epoch + 1, total_steps, lm_json_escape(cd).c_str(), lm_json_escape(sp).c_str());
+                    fprintf(stderr, "[train-dit] paused at optimizer step %d of %d for a preview\n", global_step, total_steps);
+                    rc = 3;
+                    break;
+                }
                 {
                     std::string perr;
                     if (!adapter->preWindow(M.backend, M.sched, &perr)) {

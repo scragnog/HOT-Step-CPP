@@ -393,8 +393,8 @@ export function initDb(): void {
       alter: `ALTER TABLE training_datasets ADD COLUMN album_name TEXT NOT NULL DEFAULT ''`,
     },
     // Persistent dataset → Lyric Studio link, written by the export commit and
-    // lazily backfilled when the audition's Lyric Studio prompt source resolves
-    // the album by detection. 0 = never linked.
+    // lazily backfilled when GET /datasets/:id/ls-generations resolves the
+    // album by detection. 0 = never linked.
     {
       check: `SELECT COUNT(*) as c FROM pragma_table_info('training_datasets') WHERE name='lyrics_set_id'`,
       alter: `ALTER TABLE training_datasets ADD COLUMN lyrics_set_id INTEGER NOT NULL DEFAULT 0`,

@@ -158,11 +158,8 @@ test('jobs and pipelines: list, and the read/cancel routes answer 404 for unknow
   }
 });
 
-test('auth: training routes are installation-scoped; the audition-draft routes refuse without a token', async () => {
+test('auth: training routes are installation-scoped', async () => {
   assert.equal((await api('GET', '/api/training/ops/recipes', undefined, false)).status, 200);
-  const draft = await api('GET', '/api/training/ops/review/draft/anything', undefined, false);
-  assert.equal(draft.status, 400);
-  assert.match(draft.body.error, /Sign in/);
 });
 
 test('Safety: no real subprocess exec or off-origin network call occurred', () => {

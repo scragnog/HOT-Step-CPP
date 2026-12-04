@@ -693,6 +693,17 @@ export interface ResolvedTrainDitOptions {
    *  kernels rather than the TF32 tensor-core ones 'flash' selects. API-only:
    *  the Training Studio checkbox never produces it. */
   attnBackend: 'exact' | 'flash' | 'flash-f32';
+  /** Checkpoint previews (aceDitPreview.ts); absent = none. */
+  preview?: import('./aceDitPreview.js').AceDitPreviewOptions;
+}
+
+/** Per-segment flags of a previewed run (dit-pause.h). */
+export interface TrainDitSegment {
+  pauseAt?: number;
+  checkpointEvery?: number;
+  resumeState?: string;
+  paramsFile?: string;
+  paramsRev?: number;
 }
 
 /**
@@ -746,9 +757,10 @@ export function pickDitBaseFor(variantKey: string, tensorsDirPath: string): stri
 
 /** Full argv for `ace-train train-dit` (§2.1 order). */
 export function buildTrainDitArgs(input: {
-  opts: ResolvedTrainDitOptions; modelsDir: string;
+  opts: ResolvedTrainDitOptions; modelsDir: string; segment?: TrainDitSegment;
 }): string[] {
   const o = input.opts;
+  const seg = input.segment;
   const args = [
     'train-dit',
     '--stages', o.stages.join(','),
@@ -863,7 +875,12 @@ export function buildTrainDitArgs(input: {
     args.push('--muon-min-dim', String(o.muonMinDim));
   }
   if (!o.channelBalance) args.push('--no-channel-balance');
-  if (o.overwrite) args.push('--overwrite');
+  // A resumed segment must keep the adapter the run already saved.
+  if (o.overwrite && !seg?.resumeState) args.push('--overwrite');
+  if (seg?.resumeState) args.push('--resume-state', seg.resumeState);
+  if (seg?.pauseAt) args.push('--pause-at', String(seg.pauseAt));
+  if (seg?.checkpointEvery) args.push('--checkpoint-every', String(seg.checkpointEvery));
+  if (seg?.paramsFile) args.push('--params-file', seg.paramsFile, '--params-rev', String(seg.paramsRev ?? 0));
   args.push('--jsonl');
   return args;
 }

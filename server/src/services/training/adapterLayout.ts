@@ -169,7 +169,7 @@ export function lmAdapterRoots(): Array<{ dir: string; size: LmSize | '' }> {
  * The base size an LM adapter path implies: the parent folder's slug first
  * (new layout), then the legacy `-<size>` name suffix. '' when neither says.
  *
- * This is what pins the audition's base LM — before the folder layout the
+ * This is what pins an LM adapter's base — before the folder layout the
  * suffix was the only signal, and losing it silently put a 4B adapter on the
  * sticky 0.6B base ("36 layers but model has 28").
  */

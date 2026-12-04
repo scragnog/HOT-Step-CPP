@@ -52,8 +52,6 @@ export const TD = {
   preprocessStatus: 'training-data/preprocess-status',
   trainLmStatus: 'training-data/train-lm-status',
   trainDitStatus: 'training-data/train-dit-status',
-  auditions: 'training-data/auditions',
-  lsGenerations: 'training-data/ls-generations',
   preparedData: 'training-data/prepared-data',
   pipelines: 'training-data/pipelines',
   yue2Batches: 'training-data/yue2-batches',
@@ -103,14 +101,6 @@ export const trainingQueries = {
   trainDitStatus: (worker: Worker, id: string, q: { variantKey?: string; adapterName?: string } = {}) => queryOptions({
     queryKey: serverKey(TD.trainDitStatus, { worker, id, filters: q }),
     queryFn: ({ queryKey, signal }) => api.getTrainDitStatus(id, q, { worker: workerOf(queryKey), signal }),
-  }),
-  auditions: (worker: Worker, id: string) => queryOptions({
-    queryKey: serverKey(TD.auditions, { worker, id }),
-    queryFn: ({ queryKey, signal }) => api.getAuditions(id, 20, { worker: workerOf(queryKey), signal }),
-  }),
-  lsGenerations: (worker: Worker, id: string) => queryOptions({
-    queryKey: serverKey(TD.lsGenerations, { worker, id }),
-    queryFn: ({ queryKey, signal }) => api.getLsGenerations(id, { worker: workerOf(queryKey), signal }),
   }),
   preparedData: (worker: Worker, id: string, target?: 'heartmula') => queryOptions({
     queryKey: serverKey(TD.preparedData, { worker, id, filters: { target } }),

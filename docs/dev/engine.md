@@ -1824,7 +1824,7 @@ for the tensor format, generation warning and CPU regression check.
 |---|---|
 | `preprocess` | Build per-song tensor caches from an ACE-Step dataset |
 | `train-lm` | Train an ACE-Step planner-LM adapter: LoRA or LoKr, with DoRA, HRA, HiRA, LoHa and PiSSA as options |
-| `train-dit` | Train an ACE-Step DiT adapter: LoRA or LoKr, with DoRA, HRA, HiRA, LoHa and PiSSA as options |
+| `train-dit` | Train an ACE-Step DiT adapter: LoRA or LoKr, with DoRA, HRA, HiRA, LoHa and PiSSA as options. Pauses for checkpoint previews and resumes exactly (`--pause-at`, `--resume-state`, `--checkpoint-every`; [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `detok-table` | Dump the FSQ detokenizer output for every code |
 | `mm3-encode` | MM3 DAV encode: raw audio to flow latents |
 | `mm3-codes` | MM3 dataset to RVQ codes (LM training input) |
@@ -1932,7 +1932,7 @@ response details are in [the endpoint reference](../../engine/docs/ARCHITECTURE.
 
 | Route | Purpose |
 |---|---|
-| `POST /codes-decode` | Render LM audio codes to audio (training audition) |
+| `POST /codes-decode` | Render LM audio codes to audio (no server caller) |
 | `POST /warm` | Preload a DiT, VAE and adapter |
 | `GET /jobs` | List every job in the table |
 | `GET /plugins` | Lua plugin registry |

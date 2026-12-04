@@ -49,7 +49,7 @@ const i18n = (await import('i18next')).default;
 const { initReactI18next } = await import('react-i18next');
 await i18n.use(initReactI18next).init({ lng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
-test('ACE shell preserves the tensor gate, independent DiT lock, defaults and Audition', () => {
+test('ACE shell preserves the tensor gate, independent DiT lock and defaults', () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const initial = useTrainingStore.getInitialState();
   const original = { ...initial };
@@ -75,8 +75,7 @@ test('ACE shell preserves the tensor gate, independent DiT lock, defaults and Au
     const html = render();
     assert.match(html, /data-training-stage="lm"[\s\S]*data-training-stage="dit"/);
     assert.match(html, /trainingStudio.train.dit.noBinary/);
-    assert.match(html, /automatic checkpoint previews/);
-    assert.match(html, /trainingStudio.audition/);
+    assert.match(html, /Render a preview every N steps/);
     assert.doesNotMatch(html, /trainingStudio\.(sa3|yue2|mm3)\./);
     assert.match(html, /<button[^>]*disabled=""[^>]*>[\s\S]*trainingStudio.train.dit.start/);
     assert.equal(TRAIN_DIT_LOKR_DEFAULTS.resumeFromLatest, true);

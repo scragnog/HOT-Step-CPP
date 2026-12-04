@@ -50,11 +50,11 @@ export class StudioDrafts {
 
   playlist(userId: string) { return this.playlists.list(userId)[0] ?? null; }
 
-  /** Existing Cover and training-to-Create handoff IDs stay readable. The
-   * original revisioned document remains the authoritative workflow input. */
+  /** Existing Cover handoff IDs stay readable. The original revisioned
+   * document remains the authoritative workflow input. */
   handoff(userId: string, id: string) {
     const document = this.workflowDocs.get(id, userId);
-    if (document.kind !== 'cover-draft' && document.kind !== 'training-audition-create')
+    if (document.kind !== 'cover-draft')
       throw new WorkflowError(404, `Handoff ${id} not found`);
     return document;
   }

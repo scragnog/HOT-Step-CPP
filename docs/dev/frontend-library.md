@@ -98,7 +98,7 @@ The user's own text and settings are kept.
 - A new draft import needs `expectedRevision: 0`.
 - The playlist key `lireek-playQueue` needs `replace` when a playlist already exists.
 
-**Handoffs between studios.** `GET /api/studio-drafts/handoffs/:id` reads a Cover draft or a training audition sent to Create, by the id the sending studio returned. The original revisioned document stays the workflow's input. Any other document id answers 404.
+**Handoffs between studios.** `GET /api/studio-drafts/handoffs/:id` reads a Cover draft by the id the sending studio returned. The original revisioned document stays the workflow's input. Any other document id answers 404.
 
 ## Song Builder
 

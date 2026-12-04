@@ -94,7 +94,6 @@ global-models' `referencesOptions`, and upload or delete invalidates that key.
 | `components/create/AiGenerateModal.tsx` | query (studios providers); inspire and random subject are commands |
 | `components/create/CreatePanel.tsx` | query (training-data datasets); YuE2 plan is a command |
 | `components/create/Mm3ComposeButton.tsx` | mutation (compose) |
-| `components/create/trainingCreateDraft.ts` | transport: one-shot handoff read applied to the form once |
 | `components/details/MetadataEditorModal.tsx` | mutation: the save runs through `writeAndInvalidate` with the `song:written` event, the cover upload through `useUpload` |
 | `components/details/Yue2CoverDrift.tsx` | mutation (measure) |
 | `components/library/CoverArtPromptModal.tsx` | query (job); prompt preview is a one-shot pre-fill of an editable field; generate is a mutation |

@@ -38,7 +38,7 @@ export function resolveTrainGate(i: TrainGateInput): TrainGate {
   if (i.target === 'minimax-m3') return 'mm3';
   if (i.statusPending) return 'status-loading';
   if (i.noVariant) return 'needs-preprocess';
-  if (i.jobActive && i.jobKind !== 'train-lm' && i.jobKind !== 'train-dit' && i.jobKind !== 'audition') return 'other-job';
+  if (i.jobActive && i.jobKind !== 'train-lm' && i.jobKind !== 'train-dit') return 'other-job';
   return 'ace';
 }
 

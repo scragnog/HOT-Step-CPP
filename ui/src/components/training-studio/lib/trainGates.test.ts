@@ -19,12 +19,12 @@ function legacyGate(backendId: string, section: TrainingSection, i: Omit<TrainGa
   if (mm3Mode) return 'mm3';
   if (i.statusPending) return 'status-loading';
   if (i.noVariant) return 'needs-preprocess';
-  if (i.jobActive && i.jobKind !== 'train-lm' && i.jobKind !== 'train-dit' && i.jobKind !== 'audition') return 'other-job';
+  if (i.jobActive && i.jobKind !== 'train-lm' && i.jobKind !== 'train-dit') return 'other-job';
   return 'ace';
 }
 
 const bools = [false, true];
-const kinds: Array<TrainingJobKind | undefined> = [undefined, 'train-lm', 'train-dit', 'audition', 'label', 'build', 'mm3-codes'];
+const kinds: Array<TrainingJobKind | undefined> = [undefined, 'train-lm', 'train-dit', 'label', 'build', 'mm3-codes'];
 const sections: TrainingSection[] = ['prepare', 'optimise', 'train'];
 
 test('gate outcome matches the pre-shell chain for ace / yue2 / minimax-m3 across every input', () => {

@@ -690,7 +690,7 @@ export async function commitLyricStudioExport(
   }
 
   // Persist the dataset → album link on the row (Rob, 2026-08-13): the
-  // audition's Lyric Studio prompt source reads it without re-detecting.
+  // ls-generations route reads it without re-detecting.
   try { updateDataset(ds.id, { lyricsSetId }); } catch { /* link is a convenience — never fail the export */ }
 
   if (!artist.image_url && config.lireek.geniusAccessToken) {

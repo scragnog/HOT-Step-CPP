@@ -1,12 +1,9 @@
 import path from 'node:path';
 import type { Router } from 'express';
-import { auditionDraftSchema, reviewCleanupSchema, reviewFinishSchema, reviewPickSchema, reviewUseSchema } from '../../../contracts/trainingReview.js';
+import { reviewCleanupSchema, reviewFinishSchema, reviewPickSchema, reviewUseSchema } from '../../../contracts/trainingReview.js';
 import { getDataset } from '../datasetsRepo.js';
 import { activeJobForDataset } from '../labelingQueue.js';
 import { hasActivePipeline } from '../pipelineRunner.js';
-import { readPreview } from '../auditionStore.js';
-import { createTrainingCreateDraft, getTrainingCreateDraft, mirroredGenerationDraft } from './auditionDraft.js';
-import { getUserId } from '../../../routes/auth.js';
 import { narContinuationRequest, reviewUseDecision } from './reviewPolicy.js';
 import { isCheckpointLadder, listYue2AitkRuns, yue2RunFinished } from '../yue2AitkRuns.js';
 import { listYue2JointPreviews } from '../yue2JointPreview.js';
@@ -147,29 +144,6 @@ export function mountTrainingReview(router: Router, deps: TrainingOperationDeps)
     }
     return { linked: true, alreadyLinked, plan: planYue2Cleanup(current.dataset, pick.runId, pick.step) };
     });
-  }));
-  router.post('/draft', trainingOp(async req => {
-    const user = getUserId(req);
-    if (!user) throw new TrainingOperationFailure(400, { error: 'Sign in before sending an audition to Create' });
-    const { snapshot } = await acceptTrainingSnapshot(req.body, auditionDraftSchema, 'review', deps);
-    const { datasetId, previewId, slot, cell } = snapshot.payload;
-    if (snapshot.dataset?.id !== datasetId) throw stale('Dataset selection changed');
-    const preview = readPreview(previewId);
-    if (!preview || preview.datasetId !== datasetId) throw missing('Audition preview not found for this dataset');
-    if (!snapshot.sources.some(source => source.kind === 'audition-preview' && source.id === previewId
-        && source.revision === preview.createdAt)) throw stale('Audition preview changed since this draft was prepared');
-    const side = preview.sides.find(candidate => candidate.slot === slot);
-    if (!side?.ok) throw missing('Audition side has no successful render');
-    if (cell === 'adapter' && !preview.renderDitAdapter) throw stale('This audition has no DiT-adapter render');
-    const draft = mirroredGenerationDraft(preview, side, cell);
-    const doc = createTrainingCreateDraft(user, snapshot.operation.idempotencyKey, draft);
-    return { draftId: doc.id, revision: doc.revision };
-  }));
-  router.get('/draft/:id', trainingOp(async req => {
-    const user = getUserId(req);
-    if (!user) throw new TrainingOperationFailure(400, { error: 'Sign in before opening an audition draft' });
-    try { return { draft: getTrainingCreateDraft(user, String(req.params.id)) }; }
-    catch { throw missing('Audition draft not found'); }
   }));
   router.post('/cleanup', trainingOp(async req => {
     const { snapshot } = await acceptTrainingSnapshot(req.body, reviewCleanupSchema, 'review', deps);

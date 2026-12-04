@@ -19,7 +19,7 @@ export function targetForBackend(backendId: string | null | undefined): Training
 
 /**
  * The target a job was submitted under, from its kind. Null for kinds that are
- * not target-bound (label, build, enhance, audition, calibrate).
+ * not target-bound (label, build, enhance, calibrate).
  */
 export function targetForJobKind(kind: TrainingJobKind | null | undefined): TrainingTargetId | null {
   if (!kind) return null;

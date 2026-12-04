@@ -21,8 +21,6 @@ import { runQueries } from '@/queries/training-runs/queries';
 import { TRAINING_RECIPE_VERSION } from '../../../server/src/contracts/trainingRecipes';
 import { computeTrainingEta, type TrainingEta } from '@/utils/training/trainingEta';
 import type {
-  AuditionOptions,
-  AuditionPreview,
   BulkSetInput,
   CaptionOptions,
   CreateDatasetInput,
@@ -323,20 +321,6 @@ interface TrainingState {
    *  SSE buffer is replayed on every reconnect. */
   trainPreviews: TrainingPreviewRow[];
 
-  // audition (codes preview) — §6.6
-  /** Preview history for the open dataset, newest first. */
-  auditions: AuditionPreview[];
-  /** True from the POST until the job is adopted; the job's own status owns the
-   *  rest of the run, so this is deliberately short-lived. */
-  auditionRunning: boolean;
-  auditionError: string | null;
-  /** Sample-drawer previews, keyed by sampleId (the sync path). */
-  samplePreviews: Record<string, AuditionPreview>;
-  /** Which stored-codes source each sample preview came from (C12 precedence). */
-  samplePreviewSources: Record<string, 'lm_codes' | 'label'>;
-  samplePreviewPending: Record<string, boolean>;
-  samplePreviewErrors: Record<string, string>;
-
   // batch pipeline (monitor phase)
   pipelines: PipelineSummary[];
   pipelinesLoading: boolean;
@@ -433,9 +417,6 @@ interface TrainingState {
   runYue2JointStages(datasetId: string, lyricTiming: boolean, jointOverrides?: Record<string, unknown>): Promise<void>;
   loadTrainDitStatus(q?: { variantKey?: string; adapterName?: string }): Promise<void>;
   startTrainDit(opts: TrainDitOptions): Promise<void>;
-  loadAuditions(): Promise<void>;
-  startAudition(opts: AuditionOptions): Promise<void>;
-  auditionSample(sampleId: string): Promise<void>;
   cancelJob(): Promise<void>;
   /** Post-job refresh, called once per terminal job by the projection
    *  (replayed terminal frames dedupe on the job id). */
@@ -526,14 +507,6 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
   trainPriorEpochs: 0,
   trainStepsPerEpoch: 0,
   trainPreviews: [],
-
-  auditions: [],
-  auditionRunning: false,
-  auditionError: null,
-  samplePreviews: {},
-  samplePreviewSources: {},
-  samplePreviewPending: {},
-  samplePreviewErrors: {},
 
   pipelines: [],
   pipelinesLoading: false,
@@ -1021,59 +994,6 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
     });
   },
 
-  loadAuditions: async () => {
-    const { trainingWorker: worker, selectedDatasetId: id } = get();
-    if (!id) { set({ auditions: [] }); return; }
-    try {
-      const res = await queryClient.query(tq.auditions(worker, id));
-      // A slow read must not attribute one dataset's previews to the next.
-      if (!isCurrent(get, worker, id)) return;
-      set({ auditions: res.previews });
-    } catch (err) {
-      // Advisory — the history list is not worth blanking the card for. The
-      // route does not exist until the server workstream lands, and a 404 here
-      // must leave the Run button perfectly usable.
-      console.warn('[Training] audition list failed:', errMessage(err));
-      if (isCurrent(get, worker, id)) set({ auditions: [] });
-    }
-  },
-
-  // The audition's own errors belong on the audition card — `error` is the
-  // panel-wide banner and would outlive the card the user is looking at.
-  startAudition: async (opts) => {
-    if (!get().selectedDatasetId) return;
-    set({ auditionRunning: true, auditionError: null });
-    try {
-      await startJob(set, get, (id, t) => trainingApi.startAudition(id, opts, t), undefined, 'auditionError');
-    } finally {
-      set({ auditionRunning: false });
-    }
-  },
-
-  auditionSample: async (sampleId) => {
-    const { trainingWorker: worker, selectedDatasetId: id } = get();
-    if (!id) return;
-    set({
-      samplePreviewPending: { ...get().samplePreviewPending, [sampleId]: true },
-      samplePreviewErrors: { ...get().samplePreviewErrors, [sampleId]: '' },
-    });
-    try {
-      const res = await trainingApi.auditionSample(id, sampleId, undefined, { worker });
-      if (!isCurrent(get, worker, id)) return;
-      set({
-        samplePreviews: { ...get().samplePreviews, [sampleId]: res.preview },
-        samplePreviewSources: { ...get().samplePreviewSources, [sampleId]: res.source },
-      });
-    } catch (err) {
-      if (!isCurrent(get, worker, id)) return;
-      set({ samplePreviewErrors: { ...get().samplePreviewErrors, [sampleId]: errMessage(err) } });
-    } finally {
-      const pending = { ...get().samplePreviewPending };
-      delete pending[sampleId];
-      set({ samplePreviewPending: pending });
-    }
-  },
-
   cancelJob: async () => {
     const { trainingWorker: worker, activeJobId: jobId } = get();
     if (!jobId) return;
@@ -1553,9 +1473,6 @@ function blankDatasetRuns() {
     trainLmSkippedLong: 0, trainLmVram: null,
     trainDitStatus: null, trainDitLoading: false, trainDitEpochs: [], trainDitLast: null,
     ...blankTrainSeries(),
-    // Previews are per-dataset (and their URLs point at that dataset's files).
-    auditions: [], auditionRunning: false, auditionError: null,
-    samplePreviews: {}, samplePreviewSources: {}, samplePreviewPending: {}, samplePreviewErrors: {},
   } satisfies Partial<TrainingState>;
 }
 
@@ -1578,7 +1495,6 @@ async function startJob<R extends { jobId: string }>(
   set: SetState, get: GetState,
   call: (datasetId: string, target: TrainingTarget) => Promise<R>,
   reset?: () => Partial<TrainingState>,
-  errorField: 'error' | 'auditionError' = 'error',
 ): Promise<R | undefined> {
   const { trainingWorker: worker, selectedDatasetId: id } = get();
   if (!id) return undefined;
@@ -1592,7 +1508,7 @@ async function startJob<R extends { jobId: string }>(
     await adoptJob(set, get, worker, id, res.jobId);
     return res;
   } catch (err) {
-    if (isCurrent(get, worker, id)) set({ [errorField]: errMessage(err) });
+    if (isCurrent(get, worker, id)) set({ error: errMessage(err) });
     return undefined;
   }
 }
@@ -1644,10 +1560,6 @@ function refreshAfterJob(get: GetState, jobId: string): void {
   if (kind === 'sa3-train' && get().trainingWorker === null) {
     void queryManager.invalidate(queryClient, resourceKey('global-models/sa3-adapters'));
   }
-  // A finished audition wrote data/training/previews/<id>/ — the card renders
-  // its players from the list, so re-read it. Placed here rather than inline in
-  // applyStreamEvent's `status` case so a cancelled job refreshes too (§6.6).
-  if (kind === 'audition') void get().loadAuditions();
 }
 
 /**

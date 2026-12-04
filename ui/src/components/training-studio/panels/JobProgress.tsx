@@ -47,13 +47,6 @@ const PHASE_KEYS: Record<string, string> = {
   // DiT run its own wording; every other phase falls through to the plain key.
   'train-dit:train': 'trainingStudio.job.phaseTrainDit',
   'train-dit:export': 'trainingStudio.job.phaseExportDit',
-  // audition phases (codes-preview plan §5.4). Frozen strings; without these
-  // the raw kebab-case enum is interpolated into the translated sentence.
-  'audition-lm-base': 'trainingStudio.job.phaseAuditionLmBase',
-  'audition-lm-adapter': 'trainingStudio.job.phaseAuditionLmAdapter',
-  'audition-decode': 'trainingStudio.job.phaseAuditionDecode',
-  'audition-render': 'trainingStudio.job.phaseAuditionRender',
-  'audition-writing': 'trainingStudio.job.phaseAuditionWriting',
 };
 
 function formatEta(seconds: number): string {

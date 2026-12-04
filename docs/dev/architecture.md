@@ -578,7 +578,7 @@ What the policy does not stop, so shell skins still get a code review:
   (`document_import_receipts`), never overwritten afterward. The playlist stores ordered
   snapshots independently of `playlists` and `playlist_songs`, so queue item IDs and variant
   URLs need no live song row. `server/src/services/studioDrafts/` validates draft fields and
-  browser import keys. Existing `cover-draft` and `training-audition-create` IDs remain
+  browser import keys. Existing `cover-draft` IDs remain
   readable through the handoff adapter. The UI's selected draft ID stays local. Create, Cover
   and Repaint mirror their autosaved fields through `ui/src/services/studioDraftMirror.ts`.
   Each editor keeps its own draft id and expected revision; the per-browser pointer

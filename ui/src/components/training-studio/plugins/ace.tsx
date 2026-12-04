@@ -1,11 +1,11 @@
-// ACE owns its recipe forms, tensor gates, training progress and Audition.
+// ACE owns its recipe forms, tensor gates and training progress.
 // The shared Train panel dispatches here only for the ACE target.
 import { aceChips, aceReadiness } from './chips';
 import { TRAINING_TARGETS } from '@/components/training-studio/lib/trainingTargets';
 import type { TrainingPlugin } from '@/components/training-studio/lib/trainingPluginTypes';
 import { useQuery } from '@tanstack/react-query';
 import {
-  AlertTriangle, Check, Copy, Cpu, Database, FileCode2, Flag, Headphones, Layers, Loader2, PauseCircle, Target, Waves, XCircle,
+  AlertTriangle, Check, Copy, Cpu, Database, FileCode2, Flag, Layers, Loader2, PauseCircle, Target, Waves, XCircle,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { usePersistedState } from '@/hooks/usePersistedState';
@@ -18,7 +18,6 @@ import { copyTextThen } from '@/utils/storage/clipboard';
 import { formatBytes, formatDecimal } from '@/utils/format/format';
 import { useTrainingStore } from '@/stores/trainingStore';
 import { formatDurationMs, totalEpochMs } from '@/utils/training/trainingEta';
-import { AuditionCard, type MilestoneAuditionRequest } from '@/components/training-studio/cards/AuditionCard';
 import { Yue2StageCard } from '@/components/training-studio/cards/Yue2StageCard';
 import { JobProgress } from '@/components/training-studio/panels/JobProgress';
 import { TRAIN_DIT_LOKR_DEFAULTS, TrainDitForm, type TrainDitFormState } from '@/components/training-studio/panels/TrainDitForm';
@@ -31,6 +30,8 @@ import { errorMessage } from '@/utils/format/errorMessage';
 import { formatLoss } from '@/utils/format/format';
 import { useCopiedFlag } from '@/hooks/useCopyFeedback';
 import { CARD } from '@/components/training-studio/lib/yue2CardUi';
+import { ACE_DIT_PREVIEW_DEFAULTS, AceDitPreviewPanel, AceDitPreviewSettings } from '@/components/training-studio/runs/AceDitPreviews';
+import type { AceDitPreviewOptions } from '@/services/trainingApi';
 
 const STATUS_RELOAD_DEBOUNCE_MS = 400;
 
@@ -68,6 +69,9 @@ export const AceTrainingPage: React.FC = () => {
   const lmRecipe = useQuery(runQueries.recipe<TrainLmFormState>(trainingWorker, 'ace-lm'));
   const ditRecipe = useQuery(runQueries.recipe<TrainDitFormState>(trainingWorker, 'ace-dit'));
   const ditRecipeRef = useRef(TRAIN_DIT_LOKR_DEFAULTS);
+  // Checkpoint previews ride beside the recipe (it has no preview fields).
+  const [ditPreview, setDitPreview] = usePersistedState<AceDitPreviewOptions>('hs-ace-dit-preview', ACE_DIT_PREVIEW_DEFAULTS,
+    saved => ({ ...ACE_DIT_PREVIEW_DEFAULTS, ...saved }));
 
   // Refresh untouched fields from Node. A field edited while the request is
   // in flight stays local; resets still use the shared recipe seed.
@@ -94,17 +98,6 @@ export const AceTrainingPage: React.FC = () => {
   const [ditStarting, setDitStarting] = useState(false);
   const [copied, markCopied] = useCopiedFlag();
   const [ditCopied, markDitCopied] = useCopiedFlag();
-  // A milestone badge cannot start an audition on its own — the prompt lives in
-  // the AuditionCard. Clicking one hands the milestone dir down; the nonce lets
-  // a repeat click on the SAME milestone re-trigger.
-  const [milestoneRequest, setMilestoneRequest] = useState<MilestoneAuditionRequest | null>(null);
-  const auditionMilestone = (path: string, loss: number, epoch: number) => {
-    setMilestoneRequest(prev => ({
-      path,
-      label: `loss ${formatDecimal(loss, 1)} · #${epoch}`,
-      nonce: (prev?.nonce ?? 0) + 1,
-    }));
-  };
   const tl = capabilities?.trainLm;
   const jobKind = activeJob?.kind;
   const jobStatus = activeJob?.status;
@@ -162,7 +155,7 @@ export const AceTrainingPage: React.FC = () => {
       if (useTrainingStore.getState().selectedDatasetId !== selectedDatasetId) {
         throw new Error(t('trainingStudio.ace.datasetChanged', 'Dataset changed while the recipe was resolved. Review the form and start again.'));
       }
-      await startTrainDit(recipe.execution as TrainDitOptions);
+      await startTrainDit({ ...(recipe.execution as TrainDitOptions), preview: ditPreview });
     } catch (err) { useTrainingStore.setState({ error: errorMessage(err) }); } finally { setDitStarting(false); }
   };
 
@@ -306,8 +299,6 @@ export const AceTrainingPage: React.FC = () => {
 
   // ── Gate 5: another kind of job owns this dataset ───────────────────────
   // train-dit is NOT "another kind" — it is the second card on this very panel.
-  // Neither is 'audition': the AuditionCard lives here too, and bailing out
-  // here would unmount the card (and its players) for the whole run.
   if (gate === 'other-job') {
     return (
       <div className="flex flex-col gap-4">
@@ -534,15 +525,13 @@ export const AceTrainingPage: React.FC = () => {
               <span className="text-[10px] uppercase tracking-wide text-zinc-500">{t('trainingStudio.train.milestones')}</span>
               <div className="flex items-center gap-2 flex-wrap">
                 {status.milestones.map(m => (
-                  <button
+                  <span
                     key={m.path}
-                    onClick={() => auditionMilestone(m.path, m.loss, m.epoch)}
-                    title={`${m.path}\n${t('trainingStudio.audition.milestoneButton')}`}
-                    className="flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full border text-sky-500 bg-sky-500/10 border-sky-500/20 hover:bg-sky-500/20 transition-colors tabular-nums"
+                    title={m.path}
+                    className="flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full border text-sky-500 bg-sky-500/10 border-sky-500/20 tabular-nums"
                   >
                     <Flag size={10} /> {formatDecimal(m.loss, 1)} · #{m.epoch}
-                    <Headphones size={10} className="text-amber-500" />
-                  </button>
+                  </span>
                 ))}
               </div>
             </div>
@@ -640,6 +629,8 @@ export const AceTrainingPage: React.FC = () => {
           starting={ditStarting}
           onStart={() => void handleStartDit()}
         />
+        {selectedDatasetId && <AceDitPreviewSettings datasetId={selectedDatasetId} value={ditPreview} onChange={setDitPreview}
+          disabled={jobActive || ditStarting} />}
       </div>
 
       {/* ── Job area (DiT) ───────────────────────────────────────────────── */}
@@ -697,6 +688,8 @@ export const AceTrainingPage: React.FC = () => {
           )}
         </div>
       )}
+
+      {selectedDatasetId && <AceDitPreviewPanel datasetId={selectedDatasetId} run={trainDitStatus?.adapterDir} worker={trainingWorker} jobActive={ditJobActive} />}
 
       {/* ── DiT done state ───────────────────────────────────────────────── */}
       {ditStatus?.adapterExists && (
@@ -816,12 +809,6 @@ export const AceTrainingPage: React.FC = () => {
         </div>
       )}
       </section>
-
-      <section className={`${CARD} flex flex-col gap-3`}>
-        <h3 className="text-sm font-bold text-zinc-900 dark:text-white">{t('trainingStudio.ace.checkpointPreviews', 'Checkpoint previews')}</h3>
-        <p className="text-xs text-zinc-600 dark:text-zinc-400">{t('trainingStudio.ace.noCheckpointPreviews', 'ACE does not support automatic checkpoint previews. Use Audition below to compare LM adapters and saved milestones.')}</p>
-      </section>
-      <AuditionCard milestoneRequest={milestoneRequest} />
     </div>
   );
 };

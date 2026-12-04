@@ -93,11 +93,6 @@ draft**, as in Cover Studio, and a named draft is listed under its name. Every f
 column (Song Info, Negative Prompt, Dataset Caption Options, Drafts) remembers whether it was
 open.
 
-Training Studio's **Send to Custom-Gen** opens this page with a bar at the top offering its
-audition setup. **Apply** replaces the form's content and generation settings with it (LoRA
-trigger cleared, adapter stack emptied, LM code caching turned off) and does not generate;
-**Dismiss** leaves the form as it was.
-
 ## Controls
 
 | Control | What it does |

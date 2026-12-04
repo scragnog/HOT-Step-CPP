@@ -1,5 +1,4 @@
 import { z } from 'zod/v4';
-import type { WorkflowDocument } from './workflow.js';
 
 export const reviewPickSchema = z.object({
   datasetId: z.string().min(1),
@@ -21,12 +20,6 @@ export const reviewCleanupSchema = reviewPickSchema.extend({
     resume: z.boolean(), otherPreviews: z.boolean() }),
 });
 
-export const auditionDraftSchema = z.object({
-  datasetId: z.string().min(1),
-  previewId: z.string().uuid(),
-  slot: z.enum(['base', 'adapter']),
-  cell: z.enum(['bare', 'adapter']),
-});
 export const reviewUseSchema = reviewPickSchema.extend({
   narFurther: z.boolean(),
   nar: z.object({ budget: z.number().int().min(10), lrScale: z.number().min(0.05).max(1),
@@ -96,9 +89,3 @@ export interface ReviewSelectResponse { linked: true; alreadyLinked: boolean; pl
 
 /** POST /cleanup: deletes what `choice` selects. */
 export interface ReviewCleanupResponse { freedBytes: number; done: string[]; finishError?: string }
-
-/** POST /draft: a Create draft mirroring one audition render. Repeating the
- *  idempotency key returns the same draft. */
-export interface AuditionDraftResponse { draftId: string; revision: number }
-/** GET /draft/:id. */
-export interface AuditionDraftDocument { draft: WorkflowDocument }

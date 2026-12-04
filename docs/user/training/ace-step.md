@@ -101,6 +101,20 @@ VRAM: the trainer refuses to start only when its cheapest configuration does not
 
 How long it takes: measured on an RTX 5090 with a 14-song dataset, LoKR dim 512 with MLP projections at a window of about 28 seconds ran at about 2.7 seconds per epoch. Longer windows cost more per epoch.
 
+### Checkpoint previews
+
+The Sound LoRA card has a **Checkpoint previews** block, on by default. While the run trains, it renders:
+
+- the base model once, before training ("Include baseline"),
+- the weights every N optimizer steps ("Preview every", 200 by default),
+- the adapter the run saves, once it ends (its best epoch, so not always the last step).
+
+Take 1 of every checkpoint uses the preview seed, so checkpoints compare like for like. "Takes per checkpoint" adds takes with random seeds. The prompt is the preview track's caption and lyrics (the first sung track unless you pick one), with your trigger word added; "Preview lyrics" can take the newest Lyric Studio lyrics for the album instead, so a checkpoint sings a song it never trained on. Overrides replace the caption or lyrics for the whole run.
+
+On most cards training pauses for each preview: the trainer saves its full state, the engine renders, and training resumes exactly where it stopped, on the same loss curve. A card with 48 GB of VRAM or more renders alongside training instead. Each pause costs the engine restart and the render, so a short interval slows the run down; change it while the run trains with "Preview every" above the ladder.
+
+The takes play in the checkpoint ladder under the training chart. After the run, "Render more" renders another take of any checkpoint, the base or the saved adapter, with a track and seed you choose, or a random seed.
+
 ## Picking a checkpoint
 
 A run stops at its target loss or its epoch cap and exports one adapter. The done panel shows the final loss, the number of epochs and whether the target was hit. A lower loss is not always better, especially for the planner (see known limits below).
@@ -109,13 +123,8 @@ Ways to get more than one candidate:
 
 - Set "Milestone loss step" above 0 to save a snapshot each time the loss falls by that amount. "Milestones to keep" caps how many are kept (6 by default). Each milestone is a full copy of the adapter, so they take disk space.
 - Tick "Calibrate after training". For the planner it generates plans with the base LM, the previous adapter and the new one on your dataset's own captions. For the sound adapter it renders your songs from their real codes, so only the sound differs. Either way it measures which lands closest to your real audio, at more than one adapter scale, and ships the winner with its best scale baked in. "Update album preset to the winner" repoints your Lyric Studio album preset.
-- For the planner, use Codes audition. It decodes the planner's codes straight through the detokenizer and VAE, with no DiT and no sound adapter, and can A/B the adapter against the base LM at a fixed seed. Judge structure and style there, not fidelity.
 
-The final judge is a real generation with both adapters loaded.
-
-## Sending an audition to Create
-
-Send to Custom-Gen creates a server draft from the saved audition preview and opens Create with an Apply or Dismiss choice. Apply mirrors the preview recipe into Create; Dismiss leaves the form as it was. Sending does not start a generation. If the draft cannot be created or loaded, the current form stays in place.
+The final judge is a real generation in Custom-Gen with both adapters loaded.
 
 ## Using the result
 

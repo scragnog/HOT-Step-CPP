@@ -1,13 +1,10 @@
 // Slice I consumer parity: what Create, Cover and Repaint mirror into their
-// drafts, and the training-to-Create handoff read through the drafts adapter.
+// drafts.
 // Request parity for resumed and applied drafts: ui/src/components/create/createContent.test.ts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { StudioDrafts, validateDraft, withoutStaleSourceResults } from './index.js';
-import { WorkflowDocuments } from '../workflows/revisions.js';
-import { createTrainingCreateDraft, mirroredGenerationDraft } from '../training/review/auditionDraft.js';
-import type { AuditionPreview, AuditionSideResult } from '../training/types.js';
 import type { StudioDraftBody } from '../../contracts/studioDrafts.js';
 
 // Each studio's mirrored keys at their UI defaults (CreatePanel, CoverStudio,
@@ -63,38 +60,4 @@ test('a resumed Create draft keeps its caption choices until its source changes'
     (current: StudioDraftBody) => withoutStaleSourceResults(current, moved), { origin: 'client' });
   assert.equal(Object.hasOwn(reset.body.fields, 'hs-mm3CaptionSources'), false);
   assert.equal(reset.body.fields['hs-caption'], 'edited');
-});
-
-const preview = {
-  previewId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', datasetId: 'dataset', kind: 'ab',
-  createdAt: '2026-01-01T00:00:00.000Z', seed: 73, caption: 'tagged caption',
-  captionInput: 'plain caption', lyrics: 'lines', durationSec: 12, lmModel: 'lm',
-  ditModel: 'dit', renderDitModel: 'render dit', vaeModel: 'vae', renderDitAdapter: 'dit adapter',
-  renderSteps: 8, bpm: 120, keyscale: 'C', timesignature: '4',
-  lmTemperature: 0.7, lmTopP: 0.8, lmCfgScale: 3, lmRepPenalty: 1.2,
-} as AuditionPreview;
-const base = { slot: 'base', lmAdapter: '', lmAdapterScale: 1, ok: true } as AuditionSideResult;
-const adapter = { slot: 'adapter', lmAdapter: 'lm adapter', lmAdapterScale: 0.8, ok: true } as AuditionSideResult;
-
-test('a training handoff reads back unchanged through the drafts adapter, resets and caption asymmetry kept', () => {
-  const db = new Database(':memory:');
-  const docs = new WorkflowDocuments(db);
-  const drafts = new StudioDrafts(db, docs);
-  for (const [side, cell, caption] of [[base, 'bare', 'tagged caption'], [adapter, 'adapter', 'plain caption']] as const) {
-    const draft = mirroredGenerationDraft(preview, side, cell);
-    const created = createTrainingCreateDraft('u', `key-${side.slot}`, draft, docs);
-    const read = drafts.handoff('u', created.id).data as unknown as typeof draft;
-    assert.deepEqual(read.content, draft.content);
-    assert.deepEqual(read.params, draft.params);
-    // The LM adapter side gets the untagged input caption; the bare side the tagged one.
-    assert.equal(read.content['hs-caption'], caption);
-    // The trigger is never carried over; the handoff resets stacking and caching.
-    assert.equal(read.content['hs-lora-trigger'], '');
-    assert.deepEqual(read.params.adapterStack, []);
-    assert.deepEqual(read.params.pluginParams, {});
-    assert.equal(read.params.randomSeed, false);
-    assert.deepEqual(read.settings, { cacheLmCodes: false });
-    assert.equal(read.params.adapter, cell === 'adapter' ? 'dit adapter' : '');
-  }
-  assert.throws(() => drafts.handoff('other-user', docs.list('u', 'training-audition-create')[0].id));
 });

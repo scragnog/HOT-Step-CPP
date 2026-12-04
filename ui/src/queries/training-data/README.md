@@ -29,7 +29,7 @@ snapshots.
 |---|---|---|
 | Datasets, dataset detail, capabilities | `training-data/datasets`, `dataset`, `capabilities` | Worker-scoped store projections |
 | Jobs and per-stage status | `training-data/job`, `preprocess-status`, `train-lm-status`, `train-dit-status` | Job status is always live (`staleTime` 0); stream terminal events invalidate the worker scope once |
-| Auditions, LS generations, prepared data, pipelines, YuE2 batches | `training-data/<name>` | Worker-scoped |
+| Prepared data, pipelines, YuE2 batches | `training-data/<name>` | Worker-scoped |
 | Workers, dispatch lines, LM adapters | `training-data/workers`, `worker-dispatch`, `lm-adapters` | Local |
 | Preparation chain and its job | shared `yue2-preparation`, `yue2-preparation-job` | Local. The store's follow loop polls these every 1.5 s; a Monitor panel on the same chain joins its reads |
 | Folder listing | shared `browse` | Folder picker and batch import root |
@@ -53,9 +53,6 @@ over the user's edits:
   by the first answer fetched on each visit to a key, never by a cached copy
   or a later refetch; returning to a sample is a new visit and seeds again. A
   confirmed save writes the server's answer into the entry.
-- The audition handoff reads the dataset's revision through the local
-  `training-data/dataset` entry (`worker` null), whatever "Train on" says,
-  because audition previews and drafts are local.
 
 ## Commands
 
@@ -83,6 +80,5 @@ lists every training-data file and its disposition. Files with reads:
 | `NewDatasetWizard.tsx` | query (scan preview); create is a command |
 | `SampleDrawer.tsx`, `useCaptionFile.ts` | query (caption files); edits are client state, saves are commands |
 | `SendToLyricStudio.tsx` | query (export preview); export is a command |
-| `sendAuditionToCustomGen.ts` | query (local dataset revision); draft creation is a command |
 | `PipelineStageProgress.tsx` | adopts the stage job into the studio's one projection; job refresh through Query |
 | `useHeartmulaController.ts`, `plugins/heartmula.tsx` | query (status, takes); prepare/train/batch are commands, the preview retry is a mutation |

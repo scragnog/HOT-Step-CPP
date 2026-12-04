@@ -134,7 +134,7 @@ type MetaFile = TrainingJobSummary & { owner?: Owner; cleanupPending?: boolean }
 const jobs = new Map<string, TrainingJob>();
 const datasetKey = (datasetId: string) => `dataset:${datasetId}`;
 // Two serial chains, not one — see laneFor(). GPU work (trainers, preprocess,
-// audition) must not block CPU/network work (labeling, Genius, captions).
+// calibrations) must not block CPU/network work (labeling, Genius, captions).
 let gpuTail: Promise<void> = Promise.resolve();
 let netTail: Promise<void> = Promise.resolve();
 
@@ -528,7 +528,6 @@ function laneFor(job: TrainingJob): 'gpu' | 'net' {
     case 'train-lm':
     case 'train-dit':
     case 'sa3-train':
-    case 'audition':
     case 'lm-calibrate':   // drives /lm generations — engine must be up, GPU-serial
     case 'dit-calibrate':  // drives /synth + /vae — same rule
     case 'mm3-codes':      // DAV + RVQ encode, whole-card
@@ -2232,25 +2231,6 @@ export function startSa3TrainJob(datasetId: string, opts: unknown): TrainingJob 
   enqueue(job, async j => {
     const { runSa3TrainJob } = await import('./trainSa3Runner.js');
     await runSa3TrainJob(j);
-  });
-  return job;
-}
-
-/**
- * Codes audition (pure-LM preview) — the ONE training-studio job that needs
- * ace-server UP: /lm is the only adapter-capable LM host and /codes-decode lives
- * in the same process, so this runner never stops the engine. Same lazy import
- * as the trainers: auditionRunner imports emitProgress/finishJob/isCancelled
- * from this module, and a top-level import both ways is a cycle.
- *
- * `sampleIds` is empty — an audition's input is a caption/lyrics pair plus an
- * adapter, not a set of dataset rows.
- */
-export function startAuditionJob(datasetId: string, opts: unknown): TrainingJob {
-  const job = createJob('audition', datasetId, [], opts);
-  enqueue(job, async (j) => {
-    const { runAuditionJob } = await import('./auditionRunner.js');
-    await runAuditionJob(j);
   });
   return job;
 }

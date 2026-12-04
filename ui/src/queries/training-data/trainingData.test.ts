@@ -183,8 +183,8 @@ test('a terminal stream event invalidates the worker scope once, replay included
   const srv = fakeServer({
     [`${A}/datasets/d`]: { body: ds('d') },
     [`${A}/datasets`]: { body: { datasets: [ds('d')] } },
-    [`${A}/datasets/d/ls-generations`]: { body: { lyricsSetId: 0, artist: '', album: '', generations: [] } },
-    [`${B}/datasets/d/ls-generations`]: { body: { lyricsSetId: 0, artist: '', album: '', generations: [] } },
+    [`${A}/datasets/d/prepared-data`]: { body: { slug: 'd', caches: [], busy: false } },
+    [`${B}/datasets/d/prepared-data`]: { body: { slug: 'd', caches: [], busy: false } },
   });
   setTrainingWorker('A');
   useTrainingStore.setState({
@@ -192,13 +192,13 @@ test('a terminal stream event invalidates the worker scope once, replay included
   });
   queryClient.setQueryData(trainingQueries.job('A', 'job-term').queryKey,
     { id: 'job-term', kind: 'label', status: 'done' } as never);
-  await queryClient.query(trainingQueries.lsGenerations('A', 'd'));
-  await queryClient.query(trainingQueries.lsGenerations('B', 'd'));
+  await queryClient.query(trainingQueries.preparedData('A', 'd'));
+  await queryClient.query(trainingQueries.preparedData('B', 'd'));
   const terminal = useTrainingStore.getState().jobTerminal;
   terminal('job-term');
   terminal('job-term'); // replayed on reconnect
   await tick(); await tick();
-  const stateOf = (w: string) => queryClient.getQueryState(trainingQueries.lsGenerations(w, 'd').queryKey);
+  const stateOf = (w: string) => queryClient.getQueryState(trainingQueries.preparedData(w, 'd').queryKey);
   assert.equal(stateOf('A')?.isInvalidated, true);
   assert.equal(stateOf('B')?.isInvalidated, false, 'another worker is untouched');
   assert.equal(srv.calls.filter(u => u === `${A}/datasets/d`).length, 1, 'one refresh per job');

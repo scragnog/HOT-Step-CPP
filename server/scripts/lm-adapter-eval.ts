@@ -35,7 +35,7 @@
  * Order of work: every base generation first, then every adapter generation —
  * at most two LM (re)load cycles instead of one per pair. The LM is pinned
  * with ?keep_loaded=1 for the batch and the evict policy restored in a
- * finally, mirroring auditionRunner.
+ * finally.
  */
 import fs from 'fs';
 import path from 'path';
@@ -174,7 +174,7 @@ async function awaitEngineJob(jobId: string, what: string): Promise<void> {
 }
 
 /** One /lm run. Every field written explicitly — never rebuilt from an echoed
- *  request (LM echo sideband rule; see auditionService.buildLmRequest). */
+ *  request (LM echo sideband rule; see the generation-request-flow skill). */
 async function runLm(
   row: CodesFileRow, durUsed: number, seed: number, side: EvalSide,
   cfg: { lmModel: string; adapterPath: string; scale: number; temperature: number; topP: number; cfgScale: number; repPenalty: number },
