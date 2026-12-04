@@ -1294,7 +1294,9 @@ and ends the row as `section_end`. The returned score is that text, never a re-d
 the prefix comes back byte-for-byte. `engine/tests/test-yue2-plan-continue.cpp` covers the
 parse, the stop rule and the tokenizer prefix property (`YUE2_TOKENIZER_DIR`). During the semantic stage, `GET /job` carries `songs_done`, a bitmask
 of the batch's songs that have ended and are waiting on the rest (0 in every other stage and
-family). `POST /job?id=N&drop_songs=MASK` takes songs out of a running batch
+family). Once composing ends it also carries `nar_render`: `lane` when the render went to the NAR lane,
+`inline` when `yue2_overlap_ok` kept it on the work thread. The server hands its GPU lane to the
+next YuE2 job only on `lane` (`releaseYue2RenderLane`). `POST /job?id=N&drop_songs=MASK` takes songs out of a running batch
 (`Job::songs_dropped`, read through `Yue2Request::songs_dropped`): the plan and semantic
 loops end a dropped song at once (end reason `dropped`), the recompose retry ignores it, and
 it is erased from `songs` before `yue2_seal_chunks`, so it costs no NAR or VAE time. Tracks
