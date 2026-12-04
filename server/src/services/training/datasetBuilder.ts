@@ -10,7 +10,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { datasetSampleId } from './paths.js';
+import { datasetSampleId, isInside, stemPathFor } from './paths.js';
 import { loadSidecarMetadata } from './datasetScan.js';
 import { normalizeLanguage } from '../languageCodes.js';
 import * as audioMeta from './audioMeta.js';
@@ -33,10 +33,11 @@ const OWNED_METADATA_KEYS = [
 interface PriorDataset {
   metadata: Record<string, unknown>;
   samplesByPath: Map<string, Record<string, unknown>>;
+  samplesById: Map<string, Record<string, unknown>>;
 }
 
 function readPrior(outputPath: string): PriorDataset {
-  const empty: PriorDataset = { metadata: {}, samplesByPath: new Map() };
+  const empty: PriorDataset = { metadata: {}, samplesByPath: new Map(), samplesById: new Map() };
   try {
     if (!fs.existsSync(outputPath)) return empty;
     const parsed = JSON.parse(fs.readFileSync(outputPath, 'utf-8')) as Record<string, unknown>;
@@ -46,14 +47,16 @@ function readPrior(outputPath: string): PriorDataset {
       ? parsed.metadata as Record<string, unknown>
       : {};
     const samplesByPath = new Map<string, Record<string, unknown>>();
+    const samplesById = new Map<string, Record<string, unknown>>();
     const samples = Array.isArray(parsed.samples) ? parsed.samples : [];
     for (const s of samples) {
       if (!s || typeof s !== 'object') continue;
       const row = s as Record<string, unknown>;
       const key = typeof row.audio_path === 'string' ? row.audio_path.toLowerCase() : '';
       if (key) samplesByPath.set(key, row);
+      if (typeof row.id === 'string' && row.id) samplesById.set(row.id, row);
     }
-    return { metadata, samplesByPath };
+    return { metadata, samplesByPath, samplesById };
   } catch (err: any) {
     console.warn(`[Training] Could not read existing dataset.json (${err.message}) — building fresh`);
     return empty;
@@ -99,11 +102,22 @@ export async function buildDataset(
     const meta = loadSidecarMetadata(sample.audioPath);
 
     const stem = path.basename(sample.filename, path.extname(sample.filename));
-    const caption = meta.caption || stem.replace(/[_-]/g, ' ');
+    const byPath = prior.samplesByPath.get(sample.audioPath.toLowerCase());
+    const before = byPath || prior.samplesById.get(datasetSampleId(sample.relPath));
+    const moved = !byPath && !!before;
+    const sidecarStem = stemPathFor(sample.audioPath);
+    const hasSidecar = fs.existsSync(`${sidecarStem}.txt`);
+    const preserveCaption = moved || (!hasSidecar && !fs.existsSync(`${sidecarStem}.caption.txt`));
+    const preserveLyrics = moved || (!hasSidecar && !fs.existsSync(`${sidecarStem}.lyrics.txt`));
+    const priorString = (key: string): string => {
+      const v = before?.[key];
+      return typeof v === 'string' ? v : '';
+    };
+    const caption = meta.caption || (preserveCaption ? priorString('caption') : '') || stem.replace(/[_-]/g, ' ');
 
     // Order matters: is_instrumental is decided from the ORIGINAL lyrics,
     // before the '[Instrumental]' substitution, and raw_lyrics keeps the original.
-    const rawLyrics = meta.lyrics ?? '';
+    const rawLyrics = meta.lyrics ?? (preserveLyrics ? priorString('raw_lyrics') || priorString('lyrics') : '');
     const isInstrumental = ('is_instrumental' in meta)
       ? ['true', '1', 'yes'].includes(String(meta.is_instrumental).toLowerCase())
       : (!rawLyrics.trim() || rawLyrics.includes('[Instrumental]'));
@@ -113,7 +127,7 @@ export async function buildDataset(
       ? sample.duration
       : await audioMeta.readDuration(sample.audioPath);
 
-    if (meta.caption) withMetadata++;
+    if (meta.caption || (preserveCaption && priorString('caption'))) withMetadata++;
     if (!isInstrumental) allInstrumental = false;
 
     const repeatRaw = parseInt(String(meta.repeat ?? ''), 10);
@@ -121,11 +135,6 @@ export async function buildDataset(
     // The prior row for this file (case-insensitive path match) — read BEFORE
     // the new row is assembled so owned-but-unpopulated fields can fall back to
     // it instead of blanking real data (§4.11 "never strip").
-    const before = prior.samplesByPath.get(sample.audioPath.toLowerCase());
-    const priorString = (key: string): string => {
-      const v = before?.[key];
-      return typeof v === 'string' ? v : '';
-    };
 
     const row: Record<string, unknown> = {
       id: datasetSampleId(sample.relPath),
@@ -150,7 +159,7 @@ export async function buildDataset(
       language: meta.language || priorString('language') || 'unknown',
       is_instrumental: isInstrumental,
       custom_tag: (meta.custom_tag || '').trim() || ds.customTag,
-      labeled: !!meta.caption,
+      labeled: !!meta.caption || (preserveCaption && !!priorString('caption')),
       prompt_override: meta.prompt_override ? meta.prompt_override : null,
       repeat: Number.isFinite(repeatRaw) ? Math.max(1, repeatRaw) : 1,
     };
@@ -233,9 +242,7 @@ export function adoptExistingDatasetJson(
   ds: TrainingDatasetRow,
   updateDataset: (id: string, patch: Partial<TrainingDatasetRow>) => unknown,
 ): TrainingDatasetRow {
-  if (ds.builtAt && ds.datasetJsonPath && fs.existsSync(ds.datasetJsonPath)) {
-    return ds;   // already known-built; nothing to do
-  }
+  if (ds.builtAt && ds.datasetJsonPath && fs.existsSync(ds.datasetJsonPath)) return ds;
   const candidate = ds.datasetJsonPath || path.join(ds.sourceDir, 'dataset.json');
   let stat: fs.Stats;
   try {
@@ -251,6 +258,14 @@ export function adoptExistingDatasetJson(
     const samples = Array.isArray(parsed?.samples) ? parsed.samples : null;
     if (!samples || samples.length === 0) return ds;
     if (!parsed.metadata || typeof parsed.metadata !== 'object') return ds;
+    const root = fs.realpathSync(ds.sourceDir);
+    if (samples.some((sample: any) => {
+      if (!sample || typeof sample.audio_path !== 'string' || !path.isAbsolute(sample.audio_path)) return true;
+      try {
+        const file = fs.realpathSync(sample.audio_path);
+        return !isInside(root, file) || !fs.statSync(file).isFile();
+      } catch { return true; }
+    })) return ds;
   } catch {
     return ds;   // unreadable or not JSON — not a build product
   }

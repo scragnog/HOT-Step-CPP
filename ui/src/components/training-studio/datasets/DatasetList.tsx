@@ -4,9 +4,10 @@
 // centred card explaining what the Dataset phase does.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Database, Disc3, FolderOpen, FolderPlus, GraduationCap, ListChecks, Loader2, Plus, Trash2 } from 'lucide-react';
+import { Database, Disc3, Download, FolderOpen, FolderPlus, GraduationCap, ListChecks, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useTrainingStore } from '@/stores/trainingStore';
+import { getTrainingWorker } from '@/services/trainingApi';
 import { useTrainingTarget } from '@/components/training-studio/hooks/useTrainingTarget';
 import { ConfirmDialog } from '@/components/shared/overlays/ConfirmDialog';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
@@ -176,6 +177,15 @@ export const DatasetList: React.FC = () => {
                 {ds.artistName && <div className="text-[11px] text-zinc-600 dark:text-zinc-400 truncate">{ds.artistName}</div>}
                 <div className="text-[11px] font-mono text-zinc-500 truncate" title={ds.sourceDir}>{ds.sourceDir}</div>
               </div>
+              <a
+                href={`${getTrainingWorker() ? `/api/workers/${encodeURIComponent(getTrainingWorker()!)}/api/training` : '/api/training'}/datasets/${encodeURIComponent(ds.id)}/export`}
+                onClick={e => e.stopPropagation()}
+                title={t('trainingStudio.list.exportHint', 'Download source audio, sidecars and manifest as a ZIP') as string}
+                aria-label={t('trainingStudio.list.export', 'Export dataset') as string}
+                className="p-1 rounded text-zinc-500 hover:text-amber-500 hover:bg-amber-500/10 flex-shrink-0"
+              >
+                <Download size={14} />
+              </a>
               <button
                 onClick={(e) => { e.stopPropagation(); setConfirmId(ds.id); }}
                 title={t('trainingStudio.list.delete')}
