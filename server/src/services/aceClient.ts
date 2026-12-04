@@ -265,6 +265,9 @@ export interface AceJobStatus {
   /** YuE2 batches: bit b set = song b finished the running stage and waits
    *  on the rest. Semantic stage only; 0 otherwise and on other families. */
   songs_done?: number;
+  /** YuE2: where the render half runs once composing ends, the NAR lane or
+   *  inline on the shared worker. Absent before that and on older engines. */
+  nar_render?: 'lane' | 'inline';
 }
 
 /** Fine-grained engine phase — matches JobPhase in hot-step-server.cpp.

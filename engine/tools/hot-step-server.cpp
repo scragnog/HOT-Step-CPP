@@ -418,6 +418,11 @@ struct Job {
     std::atomic<uint32_t> songs_done{ 0 };
     // YuE2 batches: bit b set = song b left the batch (POST /job?drop_songs=).
     std::atomic<uint32_t> songs_dropped{ 0 };
+    // YuE2: where the render half runs, set once composing ends: 1 = the NAR
+    // lane (the work thread is free for the next job), 2 = inline on the work
+    // thread. 0 = not decided yet, and every other family. Emitted as
+    // "nar_render" so the server hands its GPU lane over only for a lane render.
+    std::atomic<int>      nar_render{ 0 };
 
     // memory ordering contract: result_body and result_mime are written
     // before status is stored (seq_cst). the client loads status (seq_cst)
@@ -3829,6 +3834,10 @@ int main(int argc, char ** argv) {
         // get only the phase fields above). Read only meaningful
         // once status != running, same convention as result_body/result_mime.
         std::string body = phase_buf;
+        if (const int nr = job->nar_render.load()) {
+            body.pop_back();
+            body += nr == 1 ? ",\"nar_render\":\"lane\"}" : ",\"nar_render\":\"inline\"}";
+        }
         if (!job->result_end_reason.empty() || !job->result_stage_end_reasons.empty() || !job->result_abc.empty() ||
             !job->result_tracks.empty()) {
             body.pop_back();  // drop the closing '}'

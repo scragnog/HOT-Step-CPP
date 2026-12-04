@@ -545,7 +545,9 @@ its own backend instance (`yue2-job.h`, the NAR lane) once the AR half has compo
 sealed the song, so the work thread can compose the next request meanwhile. The job's phase
 reads `nar` from the handoff. The lane is skipped, and the render runs inline, when
 `YUE2_NO_OVERLAP` is set, under ConvRot, with a Lua NAR solver or scheduler, or with less
-than `YUE2_OVERLAP_MIN_FREE_GB` (default 4) of free VRAM. Warm, unload and select-model wait
+than `YUE2_OVERLAP_MIN_FREE_GB` (default 4) of free VRAM. `GET /job` reports the choice as
+`nar_render` (`lane` or `inline`), and the server hands its GPU lane to the next YuE2 job only
+on `lane`. Warm, unload and select-model wait
 for a render in flight before touching weights.
 
 ### MM3 latent refiner request (`POST /mm3/refine`)
@@ -966,7 +968,11 @@ GET  /job?id=N                   Status: {"status", "phase", "phase_step",
                                  or cancelled. songs_done is a YuE2 batch's bit
                                  mask of songs that finished the running stage,
                                  0 otherwise. YuE2 jobs add end_reason,
-                                 stage_end_reasons, tracks and abc.
+                                 stage_end_reasons, tracks and abc, and once
+                                 composing ends nar_render: lane (the render
+                                 runs on the NAR lane and the next job may
+                                 compose) or inline (the render holds the
+                                 worker).
 GET  /job?id=N&result=1          Result. /lm and /understand: JSON array of
                                  AceRequest. /synth: one audio file, or
                                  multipart/mixed for a batch; the first track's

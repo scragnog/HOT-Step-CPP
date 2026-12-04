@@ -107,13 +107,18 @@ export interface Yue2GenerationDeps {
   assignFollower?(follower: GenerationJob, lead: GenerationJob | null): void;
 }
 
-/** Release only when the server knows no inline-render restriction applies.
- *  The engine can still refuse overlap for device or residency reasons. */
+/** Release only when the render runs on the engine's NAR lane. The engine
+ *  says so in /job's nar_render; an engine that predates the field gets the
+ *  server's own guess (keep-loaded on, no Lua NAR solver or scheduler), which
+ *  misses the engine-side reasons such as low free VRAM or a stale keep-loaded. */
 export function releaseYue2RenderLane(
   req: Yue2SynthRequest, phase: string | undefined,
   deps: Pick<Yue2GenerationDeps, 'releaseLane' | 'nextLaneFamily'>,
+  narRender?: string,
 ): boolean {
-  if (!config.aceServer.keepLoaded || req.infer_method || req.scheduler) return false;
+  if (narRender === undefined
+    ? !config.aceServer.keepLoaded || req.infer_method || req.scheduler
+    : narRender !== 'lane') return false;
   return !!deps.releaseLane && (phase === 'nar' || phase === 'vae_decode')
     && deps.nextLaneFamily?.() === 'yue2' && deps.releaseLane();
 }
@@ -1382,12 +1387,11 @@ export async function runYue2Generation(job: GenerationJob, deps: Yue2Generation
             m.job.acePhase = phase;
             if (total > 0) m.job.acePhaseProgress = `step ${step}/${total}`;
           }
-          // With keep-loaded off or Lua NAR plugins, the engine renders
-          // inline on the shared worker. Keep the lane until it finishes.
-          // Otherwise allow the next YuE2 compose to overlap the render;
-          // other families wait because they would evict our weights.
-          // GPU post-processing takes the lane again.
-          if (!laneReleased && releaseYue2RenderLane(req, phase, deps)) {
+          // An inline render holds the engine's shared worker, so keep the
+          // lane until it finishes. A NAR-lane render lets the next YuE2
+          // compose overlap it; other families wait because they would evict
+          // our weights. GPU post-processing takes the lane again.
+          if (!laneReleased && releaseYue2RenderLane(req, phase, deps, status.nar_render)) {
             laneReleased = true;
             log('INFO', '[YuE2] Composed; the GPU lane goes to the next YuE2 job while this one renders');
           }

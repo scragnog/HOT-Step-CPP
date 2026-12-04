@@ -417,6 +417,10 @@ test('yue2CaptionBpmKey: on and absent keep the tail, off leaves it out', async 
   }
 });
 
+// The engine's nar_render wins over the server's guess (HOTSTEP-1108): inline
+// keeps the lane even with keep-loaded on and no Lua plugin, lane hands it
+// over even when the server's stale keep-loaded says off. Absent = older
+// engine, judged by the server's own checks.
 test('inline YuE2 renders hold the lane until completion; eligible renders hand it over', async t => {
   const { config } = await import('../../../config.js');
   const lane = await import('../../generation/gpuLane.js');
@@ -429,10 +433,12 @@ test('inline YuE2 renders hold the lane until completion; eligible renders hand 
       { yue2NarSolver: 'latent_eq' }, { yue2NarSolver: 'tlie' }, { yue2NarScheduler: 'ht_v3' },
       { yue2NarScheduler: 'plan_aware' }, { yue2NarScheduler: 'plan_loose' }, { yue2NarScheduler: 'plan_overdrive' }]) {
       for (const phase of ['queued', 'plan', 'semantic', 'nar', 'vae_decode', 'done']) {
+      for (const narRender of [undefined, 'lane', 'inline']) {
         config.aceServer.keepLoaded = keepLoaded;
         const { req } = mapYue2Params({ caption: 'folk', ...params }, pick);
-        const expected = keepLoaded && !req.infer_method && !req.scheduler
-          && (phase === 'nar' || phase === 'vae_decode');
+        const engineSaysLane = narRender === undefined
+          ? keepLoaded && !req.infer_method && !req.scheduler : narRender === 'lane';
+        const expected = engineSaysLane && (phase === 'nar' || phase === 'vae_decode');
         let finish!: () => void;
         const rendering = new Promise<void>(resolve => { finish = resolve; });
         let lease!: Parameters<typeof lane.releaseGpuLane>[0];
@@ -444,10 +450,10 @@ test('inline YuE2 renders hold the lane until completion; eligible renders hand 
         const released = releaseYue2RenderLane(req, phase, {
           releaseLane: () => { releases++; return lane.releaseGpuLane(lease); },
           nextLaneFamily: lane.gpuLaneNextFamily,
-        });
+        }, narRender);
         await Promise.resolve();
         try {
-          const label = JSON.stringify({ keepLoaded, params, phase });
+          const label = JSON.stringify({ keepLoaded, params, phase, narRender });
           assert.equal(released, expected, label);
           assert.equal(releases, Number(expected), label);
           assert.equal(secondStarted, expected, label);
@@ -456,6 +462,7 @@ test('inline YuE2 renders hold the lane until completion; eligible renders hand 
           await Promise.all([first, second]);
         }
         assert.equal(secondStarted, true, 'the next job starts after completion');
+      }
       }
     }
   }

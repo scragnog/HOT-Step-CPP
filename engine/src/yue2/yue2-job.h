@@ -559,7 +559,9 @@ static void yue2_synth_worker(std::shared_ptr<Job> job, Yue2Request req_in) {
         if (yue2_overlap_ok(g_yue2, *req, evict_strict, &why)) {
             // Composed. The render goes to the lane; this thread is free for
             // the next song the moment the lock drops. Phase reads "nar" from
-            // here so a poller can tell the composing is over.
+            // here so a poller can tell the composing is over. nar_render is
+            // stored first, so a poll that sees "nar" also sees "lane".
+            job->nar_render.store(1);
             job_set_phase(*job, JobPhase::YUE2_NAR);
             fprintf(stderr, "[YuE2-Job] %s: composed, handing the render to the NAR lane\n", job->id.c_str());
             yue2_nar_lane_push([job, req, ho, result, progress]() {
@@ -572,6 +574,7 @@ static void yue2_synth_worker(std::shared_ptr<Job> job, Yue2Request req_in) {
             return;
         }
         fprintf(stderr, "[YuE2-Job] %s: rendering inline (%s)\n", job->id.c_str(), why.c_str());
+        job->nar_render.store(2);
         ok = yue2_pipeline_run_nar(g_yue2, *req, *ho, progress, &job->cancel, result.get(), &err, evict_strict);
     }
 
