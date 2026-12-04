@@ -266,6 +266,13 @@ endif()
 # may be unset. Ensure it's always available (SuperSep and the cudart copy
 # below test it).
 find_package(CUDAToolkit QUIET)
+# A found toolkit alone must not turn on GGML_USE_CUDA: a Vulkan/CPU build on a PC
+# with the toolkit would define it without the include path. Gate on GGML_CUDA too.
+if(GGML_CUDA AND CUDAToolkit_FOUND)
+    set(HS_CUDA ON)
+else()
+    set(HS_CUDA OFF)
+endif()
 
 # SuperSep library (STFT front-end + GGML stem models)
 add_library(supersep STATIC src/supersep.cpp)
@@ -288,7 +295,7 @@ endif()
 target_compile_definitions(supersep PUBLIC HOT_STEP_SUPERSEP)
 message(STATUS "SuperSep: ENABLED (native GGML)")
 
-if(CUDAToolkit_FOUND)
+if(HS_CUDA)
     target_compile_definitions(supersep PUBLIC GGML_USE_CUDA)
 endif()
 
@@ -300,9 +307,10 @@ endif()
 # The runtime DLLs/SOs are expected on the library search path at runtime.
 set(TRT_ENABLED FALSE)
 
+# TRT is CUDA-only: Vulkan/CPU builds skip it even when the SDK is present.
 # --- Windows: vendored SDK in engine/deps/tensorrt/ ---
 set(_TRT_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/tensorrt")
-if(WIN32 AND EXISTS "${_TRT_DEPS_DIR}/include/NvInfer.h" AND EXISTS "${_TRT_DEPS_DIR}/lib/nvinfer_10.lib")
+if(GGML_CUDA AND WIN32 AND EXISTS "${_TRT_DEPS_DIR}/include/NvInfer.h" AND EXISTS "${_TRT_DEPS_DIR}/lib/nvinfer_10.lib")
     set(TRT_ENABLED TRUE)
     set(_TRT_INCLUDE_DIR "${_TRT_DEPS_DIR}/include")
     set(_TRT_LIB_DIR "${_TRT_DEPS_DIR}/lib")
@@ -312,7 +320,7 @@ if(WIN32 AND EXISTS "${_TRT_DEPS_DIR}/include/NvInfer.h" AND EXISTS "${_TRT_DEPS
     message(STATUS "[TRT] Found vendored SDK at ${_TRT_DEPS_DIR}")
 
 # --- Linux: system-installed TRT packages ---
-elseif(NOT WIN32)
+elseif(GGML_CUDA AND NOT WIN32)
     find_path(_TRT_INCLUDE_DIR
         NAMES NvInfer.h
         PATHS /usr/include/x86_64-linux-gnu /usr/local/include /usr/include
@@ -449,7 +457,7 @@ add_executable(ace-synth tools/ace-synth.cpp)
 target_link_libraries(ace-synth PRIVATE acestep-core)
 link_ggml_backends(ace-synth)
 # CUDA runtime for TRT DiT path (cudaMalloc, cudaMemcpy, etc.)
-if(CUDAToolkit_FOUND)
+if(HS_CUDA)
     if(GGML_STATIC)
         target_link_libraries(ace-synth PRIVATE CUDA::cudart_static)
     else()
@@ -462,7 +470,7 @@ add_executable(ace-lm tools/ace-lm.cpp)
 target_link_libraries(ace-lm PRIVATE acestep-core)
 link_ggml_backends(ace-lm)
 # CUDA runtime for TRT LM path (cudaMalloc, cudaMemcpy, etc.)
-if(CUDAToolkit_FOUND)
+if(HS_CUDA)
     if(GGML_STATIC)
         target_link_libraries(ace-lm PRIVATE CUDA::cudart_static)
     else()
@@ -501,7 +509,7 @@ if(MSVC)
 endif()
 # CUDA runtime for GET /vram (cudaMemGetInfo)
 find_package(CUDAToolkit QUIET)
-if(CUDAToolkit_FOUND)
+if(HS_CUDA)
     target_compile_definitions(ace-server PRIVATE GGML_USE_CUDA)
     if(GGML_STATIC)
         target_link_libraries(ace-server PRIVATE CUDA::cudart_static)
