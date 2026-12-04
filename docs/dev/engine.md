@@ -1164,6 +1164,14 @@ Matching prompts share the prefix prefill by copying KV rows and logits, includi
 the negative CFG rows; scheduled lyrics replay the prefix as a batch. Every row's
 output must begin with the exact prefix, or the whole job fails. Reproduction by
 seed requires the same batch width.
+
+`cfg_lyrics` on the request turns on dual guidance for the music tokens (negative or
+equal to `cfg_scale` keeps the two-set blend). Each song then gets a third set,
+`lyr_set`, prefilled with the prompt built with empty lyrics, and the row mixes
+`U + cfg_scale * (S - U) + cfg_lyrics * (C - S)` through BF16 like the single blend
+(`yue2_cfg_blend_dual_into`). The score stage is unguided as before. The engine refuses
+`cfg_lyrics` together with `lyric_schedule` or the `cfg_min_p` / `cfg_logprob` /
+`cfg_rescale` refinements; the server leaves those out when Lyrics CFG is set.
 A lyric schedule also runs under guidance: the negative prompt hides the same score lines
 at the same times (`yue2-lyric-schedule.h`), though the server's Lyric Timing still skips
 itself at a CFG other than 1. The stage fails if the output does not begin with the exact

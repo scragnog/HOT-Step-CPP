@@ -297,6 +297,9 @@ export interface Yue2SynthRequest {
   /** Optional override; unset = mode-dependent engine default
    *  (1.01 for cot=off, 1.0 otherwise, per protocol.py's own SongRequest). */
   cfg_scale?: number;
+  /** Dual guidance: the lyrics' own scale on the music tokens (cfg_scale
+   *  then guides the style). Absent = the single blend. */
+  cfg_lyrics?: number;
   ode_steps?: number;
   /** NAR midpoint-solver step-level velocity caching (0 = off/default,
    *  every ODE step computed for real; higher = faster, lower quality).
@@ -422,6 +425,7 @@ export interface Yue2SynthResponse {
   ode_steps?: number;
   nar_cache_ratio?: number;
   cfg_scale?: number;
+  cfg_lyrics?: number;
   vae_variant?: string;
   instrumental?: boolean;
   [k: string]: unknown;

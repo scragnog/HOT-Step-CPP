@@ -158,6 +158,18 @@ static inline void yue2_cfg_blend_into(const float * cond, const float * uncond,
     }
 }
 
+// Dual guidance: U + g_music * (S - U) + g_lyrics * (C - S), where S is the
+// prompt with an empty lyrics section. Each op rounds through BF16 like the
+// single blend above. Only called when the two scales differ.
+static inline void yue2_cfg_blend_dual_into(const float * cond, const float * uncond, const float * styled, size_t V,
+                                            float g_music, float g_lyrics, float * out) {
+    for (size_t i = 0; i < V; i++) {
+        const float style  = yue2_round_bf16(yue2_round_bf16(styled[i] - uncond[i]) * g_music);
+        const float words  = yue2_round_bf16(yue2_round_bf16(cond[i] - styled[i]) * g_lyrics);
+        out[i]             = yue2_round_bf16(yue2_round_bf16(uncond[i] + style) + words);
+    }
+}
+
 // The exact mask -> penalty -> [greedy short-circuit] -> temperature ->
 // top-k -> top-p pipeline (03-reference-numerics.md §2.3/§2.4), REORDERING
 // NONE OF IT — see the numerics doc's own "this is explicitly called out as

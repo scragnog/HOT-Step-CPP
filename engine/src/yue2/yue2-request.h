@@ -185,6 +185,11 @@ struct Yue2Request {
 
     float cfg_scale         = 0.0f;  // resolved by yue2_request_resolve_defaults if not present
     bool  cfg_scale_present = false;
+    // Dual guidance on the music tokens: the lyrics' own scale. Negative, or
+    // equal to cfg_scale, keeps the two-stream blend above. Any other value
+    // adds a third stream, the prompt with an empty lyrics section, and mixes
+    // U + cfg_scale * (S - U) + cfg_lyrics * (C - S).
+    float cfg_lyrics = -1.0f;
 
     int         ode_steps = 0;  // 0 = use the checkpoint's own GGUF default (resolved below)
     std::string ode_method;     // "" = checkpoint default ("midpoint"); only "midpoint" is implemented
@@ -674,6 +679,13 @@ static bool yue2_parse_request(const std::string & body, Yue2Request * out, std:
     if (present) {
         out->cfg_scale         = (float) num;
         out->cfg_scale_present = true;
+    }
+    if (!yue2_req_num(root, "cfg_lyrics", &num, &present, err)) {
+        yyjson_doc_free(doc);
+        return false;
+    }
+    if (present) {
+        out->cfg_lyrics = (float) num;
     }
 
     if (!yue2_req_num(root, "ode_steps", &num, &present, err)) {

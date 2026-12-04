@@ -231,6 +231,7 @@ struct Yue2SongState {
     int64_t              cond_set  = 0;   // set of the semantic cache holding this song's positive stream
     int64_t              neg_set   = -1;  // its negative (guidance) stream, -1 without guidance
     int64_t              pair_base = 0;   // first set of this song's pair (cond/neg in either order)
+    int64_t              lyr_set   = -1;  // dual guidance: its stream without lyrics (pair_base + 2), else -1
     int64_t              sem_end_step = 0;  // semantic step this stream ended at (a retry's winner is the earliest)
 };
 
@@ -746,16 +747,34 @@ static bool yue2_run_semantic_stage(Yue2Model & m, const BPETokenizer & tok, con
     // the single-set tokens (the blend at guidance 1.0 returns cond untouched).
     static const bool force_sets = std::getenv("YUE2_CFG_FORCE_SETS") != nullptr;
     static const bool swap_sets  = std::getenv("YUE2_CFG_SWAP") != nullptr;
-    const bool use_cfg = req.cfg_scale != 1.0f || force_sets;
-    const int  per     = use_cfg ? 2 : 1;
+    // Dual guidance (cfg_lyrics): a third set per song holds the prompt with an
+    // empty lyrics section, so the style and the words get their own scales.
+    const bool dual    = req.cfg_lyrics >= 0.0f && req.cfg_lyrics != req.cfg_scale;
+    const bool use_cfg = req.cfg_scale != 1.0f || force_sets || dual;
+    const int  per     = dual ? 3 : use_cfg ? 2 : 1;
     const int  S       = B * per;
     auto seat = [&](Yue2SongState & sg, int slot) {
         sg.pair_base = slot * per;
         sg.cond_set  = sg.pair_base + ((use_cfg && swap_sets) ? 1 : 0);
         sg.neg_set   = use_cfg ? sg.pair_base + ((swap_sets) ? 0 : 1) : -1;
+        sg.lyr_set   = dual ? sg.pair_base + 2 : -1;
     };
+    if (dual) {
+        // Neither has been built or heard with a third stream.
+        if (req.lyric_schedule.on) {
+            if (err) *err = "cfg_lyrics cannot be combined with lyric_schedule";
+            return false;
+        }
+        if (req.cfg_x.any()) {
+            if (err) *err = "cfg_lyrics cannot be combined with cfg_min_p, cfg_logprob or cfg_rescale";
+            return false;
+        }
+        fprintf(stderr, "[YuE2] guidance %.2f for the music, %.2f for the lyrics: a third stream without the lyrics\n",
+                (double) req.cfg_scale, (double) req.cfg_lyrics);
+    }
 
     std::vector<std::vector<int32_t>> neg_prefix((size_t) B);
+    std::vector<std::vector<int32_t>> lyr_prefix((size_t) B);
     int64_t                            max_prefix = 0;
     for (int b = 0; b < B; b++) {
         Yue2SongState & sg = songs[(size_t) b];
@@ -763,6 +782,7 @@ static bool yue2_run_semantic_stage(Yue2Model & m, const BPETokenizer & tok, con
         try {
             sg.prefix_ids = yue2_token_prefixes(&tok, sg.style, sg.lyrics, req.cot, abc_ptr);
             if (use_cfg) neg_prefix[(size_t) b] = yue2_negative_prefix(&tok, req.cot, abc_ptr);
+            if (dual) lyr_prefix[(size_t) b] = yue2_token_prefixes(&tok, sg.style, std::string(), req.cot, abc_ptr);
         } catch (const std::exception & e) {
             if (err) {
                 *err = std::string("semantic stage: ") + e.what();
@@ -773,6 +793,7 @@ static bool yue2_run_semantic_stage(Yue2Model & m, const BPETokenizer & tok, con
         sg.codec_ids.clear();
         max_prefix = std::max<int64_t>(max_prefix, (int64_t) sg.prefix_ids.size());
         if (use_cfg) max_prefix = std::max<int64_t>(max_prefix, (int64_t) neg_prefix[(size_t) b].size());
+        if (dual) max_prefix = std::max<int64_t>(max_prefix, (int64_t) lyr_prefix[(size_t) b].size());
     }
 
     // C6: map the lyric schedule onto prompt rows once; the decode loop picks
@@ -886,6 +907,7 @@ static bool yue2_run_semantic_stage(Yue2Model & m, const BPETokenizer & tok, con
     // retry pass: every draw of a song shares its prompt).
     auto prompt_of = [&](int s) -> const std::vector<int32_t> & {
         const int b = s / per;
+        if (dual && s == songs[(size_t) b].lyr_set) return lyr_prefix[(size_t) b];
         return use_cfg && s == songs[(size_t) b].neg_set ? neg_prefix[(size_t) b] : songs[(size_t) b].prefix_ids;
     };
     int64_t            W = 0;
@@ -1065,7 +1087,12 @@ static bool yue2_run_semantic_stage(Yue2Model & m, const BPETokenizer & tok, con
                 continue;
             }
             float * row = logits.data() + (size_t) sg.cond_set * (size_t) W;
-            if (use_cfg) {
+            if (dual) {
+                yue2_cfg_blend_dual_into(row, logits.data() + (size_t) sg.neg_set * (size_t) W,
+                                         logits.data() + (size_t) sg.lyr_set * (size_t) W, (size_t) W, req.cfg_scale,
+                                         req.cfg_lyrics, scratch.data());
+                row = scratch.data();
+            } else if (use_cfg) {
                 const float * neg = logits.data() + (size_t) sg.neg_set * (size_t) W;
                 if (req.cfg_x.any()) {
                     lm_cfg_blend_extras(row, neg, (size_t) W, req.cfg_scale, req.cfg_x, scratch.data());

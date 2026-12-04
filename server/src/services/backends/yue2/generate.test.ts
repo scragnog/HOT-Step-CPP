@@ -247,6 +247,24 @@ test('an explicit CFG other than 1 skips an explicitly requested schedule instea
   assert.ok(notes.some(n => n.includes('skipped') && n.includes('CFG 1.2')));
 });
 
+test('lyrics CFG: off when blank or equal to the CFG, sent and exclusive of Lyric Timing and CFG refinements when on', () => {
+  const off = mapYue2Params({ caption: 'folk', lyrics, yue2Abc: abc, yue2CfgScale: '2.4', yue2CfgLyrics: '' }, pick);
+  assert.equal(off.req.cfg_lyrics, undefined);
+  const same = mapYue2Params({ caption: 'folk', lyrics, yue2Abc: abc, yue2CfgScale: '2.4', yue2CfgLyrics: '2.4' }, pick);
+  assert.equal(same.req.cfg_lyrics, undefined);
+  // blank CFG = the engine's 1.0 for full/melody, so 1 is the single blend too
+  assert.equal(mapYue2Params({ caption: 'folk', lyrics, yue2Abc: abc, yue2CfgLyrics: '1' }, pick).req.cfg_lyrics, undefined);
+  const on = mapYue2Params({ caption: 'folk', lyrics, yue2Abc: abc, yue2LyricSchedule: 'bias', yue2CfgScale: '1',
+    yue2CfgLyrics: '1.6', yue2CfgMinP: 0.1, yue2CfgLogprob: true }, pick);
+  assert.equal(on.req.cfg_scale, 1);
+  assert.equal(on.req.cfg_lyrics, 1.6);
+  assert.equal(on.req.lyric_schedule, undefined);
+  assert.equal(on.req.cfg_min_p, undefined);
+  assert.equal(on.req.cfg_logprob, undefined);
+  assert.ok(on.notes.some(n => n.includes('skipped') && n.includes('lyrics guidance 1.6')));
+  assert.ok(on.notes.some(n => n.includes('do not combine with lyrics guidance')));
+});
+
 test('an explicitly requested schedule that cannot be built falls back instead of failing the render', () => {
   // No "% section" label line: buildYue2LyricSchedule throws "needs a score
   // with labelled sections" — the render must still go ahead without C6.

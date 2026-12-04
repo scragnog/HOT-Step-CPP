@@ -419,6 +419,17 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
   if (cfgRaw !== '' && cfg_scale === undefined) {
     notes.push(`Invalid yue2CfgScale "${cfgRaw}" — using the engine default for cot="${cot}"`);
   }
+  // Dual guidance (engine cfg_lyrics): the lyrics get their own scale and
+  // CFG Scale then guides the style alone. Blank, or equal to the CFG, keeps
+  // the single blend and leaves the wire exactly as before.
+  const lyrRaw = String(params.yue2CfgLyrics ?? '').trim();
+  const lyrNum = lyrRaw === '' ? NaN : Number(lyrRaw);
+  const cfgLyrics = Number.isFinite(lyrNum) && lyrNum >= 0 ? lyrNum : undefined;
+  if (lyrRaw !== '' && cfgLyrics === undefined) {
+    notes.push(`Invalid yue2CfgLyrics "${lyrRaw}" — lyrics guidance off`);
+  }
+  const cfg_lyrics = cfgLyrics !== undefined && cfgLyrics !== (cfg_scale ?? (cot === 'off' ? 1.01 : 1.0))
+    ? cfgLyrics : undefined;
 
   const odeRaw = Number(params.yue2OdeSteps);
   const ode_steps = Number.isFinite(odeRaw) && odeRaw > 0 ? Math.round(odeRaw) : 32;
@@ -642,6 +653,9 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
   if (scheduleMode) {
     if (!abc || !lyrics) {
       notes.push(`Lyric schedule (${scheduleMode}) needs a supplied score and lyrics — rendering without it.`);
+    } else if (cfg_lyrics !== undefined) {
+      notes.push(`Lyric schedule (${scheduleMode}) skipped — lyrics guidance ${cfg_lyrics} is on `
+        + '(Lyric Timing is only tested without guidance); rendering without it.');
     } else if (effectiveCfg !== 1) {
       notes.push(`Lyric schedule (${scheduleMode}) skipped — CFG ${effectiveCfg} is not 1 `
         + '(Lyric Timing is only tested without guidance); rendering without it at the requested CFG.');
@@ -684,6 +698,14 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
   const noise_seed = yue2Seed(typeof noiseSeedRaw === 'number' ? Math.floor(noiseSeedRaw) : noiseSeedRaw);
 
   const lmOverrides = yue2LmOverrides(params, notes);
+  // The engine refuses the CFG refinements beside a third guidance stream.
+  const cfgExtras = cfg_lyrics !== undefined
+    && (lmOverrides.cfg_min_p !== undefined || lmOverrides.cfg_rescale !== undefined || params.yue2CfgLogprob === true);
+  if (cfgExtras) {
+    delete lmOverrides.cfg_min_p;
+    delete lmOverrides.cfg_rescale;
+    notes.push('CFG Min-P / Rescale / Log-prob ignored: they do not combine with lyrics guidance.');
+  }
   if (Object.keys(lmOverrides).length) notes.push(`LM overrides: ${Object.entries(lmOverrides).map(([k, v]) => `${k}=${v}`).join(', ')}`);
 
   const req: Yue2SynthRequest = {
@@ -696,13 +718,14 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
     cot,
     ...(lmOverrides as Partial<Yue2SynthRequest>),
     ...(semantic_max_tokens !== undefined ? { semantic_max_tokens } : {}),
-    ...(params.yue2CfgLogprob === true ? { cfg_logprob: true } : {}),
+    ...(params.yue2CfgLogprob === true && cfg_lyrics === undefined ? { cfg_logprob: true } : {}),
     ...(lm_batch_size > 1 ? { lm_batch_size } : {}),
     ...(synth_batch_size > 1 ? { synth_batch_size } : {}),
     ...(noise_seed !== undefined ? { noise_seed } : {}),
     ...(abc ? { abc } : {}),
     ...(lyric_schedule ? { lyric_schedule } : {}),
     ...(cfg_scale !== undefined ? { cfg_scale } : {}),
+    ...(cfg_lyrics !== undefined ? { cfg_lyrics } : {}),
     ode_steps,
     ...(nar_cache_ratio !== undefined ? { nar_cache_ratio } : {}),
     ...(nar_chunk_frames !== undefined ? { nar_chunk_frames } : {}),
@@ -1353,7 +1376,7 @@ export async function runYue2Generation(job: GenerationJob, deps: Yue2Generation
       job.params.randomSeed = false;
     }
     log('INFO', `[YuE2] Job ${sub.job_id} submitted — cot=${req.cot}, ode_steps=${req.ode_steps}, `
-      + `cfg=${req.cfg_scale ?? '(default)'}, vae=${req.vae_variant}, `
+      + `cfg=${req.cfg_scale ?? '(default)'}${req.cfg_lyrics !== undefined ? ` lyrics ${req.cfg_lyrics}` : ''}, vae=${req.vae_variant}, `
       + `seed ${Number(reqSeed) >= 0 ? reqSeed : 'random'}${lead.req.lyrics ? '' : ', instrumental'}`);
 
     // ── Progress ticker ──
@@ -1763,6 +1786,7 @@ async function finishYue2Job(
         yue2: {
           ode_steps: req.ode_steps,
           cfg_scale: req.cfg_scale,
+          ...(req.cfg_lyrics !== undefined ? { cfg_lyrics: req.cfg_lyrics } : {}),
           vae_variant: req.vae_variant,
           instrumental: instrumental,
           end_reason: td.end_reason ?? finalDetail.end_reason,

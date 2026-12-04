@@ -806,6 +806,16 @@ async function capabilities(): Promise<BackendCapabilities> {
         default: '',
       },
       {
+        key: 'yue2CfgLyrics',
+        type: 'text',
+        label: 'Lyrics CFG',
+        hint: 'Blank = off. A number gives the lyrics their own guidance, and CFG Scale then '
+            + 'guides only the style (dual guidance, a third stream: about a third more composer '
+            + 'cache). YuE2-RS-FTW 4.6B was tuned at CFG Scale 2.4 with Lyrics CFG 1.6. '
+            + 'Turns off Lyric Timing and the CFG refinements.',
+        default: '',
+      },
+      {
         key: 'yue2OdeSteps',
         type: 'slider',
         label: 'ODE Steps',

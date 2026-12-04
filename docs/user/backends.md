@@ -374,6 +374,7 @@ Dials that change the song plan:
 - Style words in the prompt.
 - Seed, Composer Temperature, Top-K, Top-P, Min-P and repetition penalty.
 - Composer CFG, and its refinements in the Composer section: CFG Plausibility (guide only plausible frames), CFG in Log-Probabilities and CFG Rescale. All three only act when CFG is not 1, which means Chain of Thought off or a set CFG Scale.
+- Lyrics CFG (dual guidance). Blank is off. A number gives the lyrics their own guidance strength, and CFG Scale then guides only the style. It adds a third composer stream (the prompt with an empty lyrics section), which costs about a third more composer cache and some speed. YuE2-RS-FTW 4.6B was tuned at CFG Scale 2.4 with Lyrics CFG 1.6. It turns off Lyric Timing and the three CFG refinements above.
 - In Cover Studio, Follow source: the source recording's own semantic codes steer the composer ([Cover Studio](studios/cover-studio.md)).
 
 Dials that change how closely the rendering follows the plan (experimental):

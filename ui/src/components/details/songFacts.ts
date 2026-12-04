@@ -309,6 +309,7 @@ function yue2Facts(gp: any): FactGroup[] {
   if (gp.yue2NarSolver || req.ode_method) add(render, 'Solver', pretty(String(gp.yue2NarSolver || req.ode_method)));
   if (gp.yue2NarScheduler || req.scheduler) add(render, 'Schedule', pretty(String(gp.yue2NarScheduler || req.scheduler)));
   add(render, 'CFG scale', num(y.cfg_scale ?? gp.yue2CfgScale));
+  if (y.cfg_lyrics !== undefined) add(render, 'Lyrics CFG', num(y.cfg_lyrics));
   if (gp.yue2NarCacheRatio) add(render, 'NAR cache', num(gp.yue2NarCacheRatio));
   if (y.vae_variant || gp.yue2VaeVariant) add(render, 'VAE', pretty(String(y.vae_variant || gp.yue2VaeVariant)));
   if (y.instrumental !== undefined) add(render, 'Vocals', y.instrumental ? 'Instrumental' : 'Sung');
