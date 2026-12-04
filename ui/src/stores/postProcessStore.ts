@@ -30,8 +30,8 @@ export interface PostProcessRun {
   stage: string;
   error?: string;
   masteredAudioUrl?: string;
-  /** The run was refused because a processed version already exists. The dock
-   *  offers the remedy inline, since that is where the refusal is seen. */
+  /** The run was refused because a processed version already exists. The failure
+   *  toast offers the remedy inline, since that is where the refusal is seen. */
   alreadyProcessed?: boolean;
 }
 
@@ -112,7 +112,7 @@ export function canPostProcess(song: Song | null | undefined): PpAvailability {
 
 // ── Runner ───────────────────────────────────────────────────────────────────
 
-/** How long a completed run stays on the dock before retiring itself. Long
+/** How long a completed run stays on screen before retiring itself. Long
  *  enough to notice the tick, short enough that a batch drains on its own. */
 const SUCCESS_LINGER_MS = 4000;
 
@@ -151,8 +151,8 @@ function startPolling(songId: string, jobId: string): void {
       window.dispatchEvent(new CustomEvent('song-postprocessed', {
         detail: { songId, masteredAudioUrl: status.masteredAudioUrl },
       }));
-      // Show the tick briefly, then retire the run so the dock empties
-      // itself and disappears. Safe to do now that the dock exists: the run
+      // Show the tick briefly, then retire the run so the toast closes
+      // itself. Safe: the run
       // was visible for its whole duration, and the track itself carries the
       // lasting evidence (a mastered version, and the M/O switch).
       //
@@ -193,6 +193,8 @@ async function queuePostProcessingRun(songId: string, title: string): Promise<vo
       status: 'failed',
       stage: 'Failed',
       error: err instanceof Error ? err.message : 'Post-processing failed',
+      // Set with the failure itself so the failure toast sees the Undo case on first render.
+      alreadyProcessed: !!(err as { alreadyProcessed?: boolean })?.alreadyProcessed,
     });
     throw err;
   }
@@ -299,8 +301,8 @@ export async function revertPostProcessing(song: Song): Promise<boolean> {
 }
 
 /**
- * Same as revertPostProcessing but keyed by id — for callers like the activity
- * dock that hold a run record rather than a Song.
+ * Same as revertPostProcessing but keyed by id — for callers that
+ * hold a run record rather than a Song.
  */
 export async function revertPostProcessingById(songId: string, title?: string): Promise<boolean> {
   try {

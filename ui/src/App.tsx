@@ -35,7 +35,7 @@ import { NoModelsBanner } from '@/components/shared/feedback/NoModelsBanner';
 import { RestoredQueueBanner } from '@/components/shared/feedback/RestoredQueueBanner';
 import { AudioQueueMigrationBanner } from '@/components/shared/feedback/AudioQueueMigrationBanner';
 import { ErrorBoundary } from '@/components/shared/feedback/ErrorBoundary';
-import { PostProcessDock } from '@/components/shared/status/PostProcessActivity';
+import { PostProcessProgressToasts } from '@/components/shared/feedback/PostProcessProgressToasts';
 import { plural } from '@/utils/format/plural';
 import { PostProcessFailureToasts } from './components/shared/feedback/PostProcessFailureToasts';
 import { ActivitySidebar } from './components/shared/ActivitySidebar';
@@ -1174,7 +1174,7 @@ const AppContent: React.FC = () => {
             {/* Post-processing runs for minutes with no other on-screen trace.
                 Docked at the root so it is visible from every view, Library
                 included. */}
-            <PostProcessDock />
+            <PostProcessProgressToasts />
             <PostProcessFailureToasts />
 
             <Player

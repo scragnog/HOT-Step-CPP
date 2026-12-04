@@ -1,10 +1,9 @@
-// PostProcessFailureToasts.tsx — failures that arrive while the dock is not
-// being watched.
+// PostProcessFailureToasts.tsx — failures of a post-processing run, shown as toasts.
 //
 // A post-processing run is minutes long, so it is usually started and left. When
-// it fails, the dock shows the error, but only there: a pass started from the
+// it fails, a pass started from the
 // Library, or from a menu that has since closed, fails silently unless someone
-// happens to open the dock. A toast is the only surface that follows the run.
+// happens to open the app. A toast is the only surface that follows the run.
 //
 // The toast is also where the failure becomes actionable. A missing stage is a
 // switch that can be turned on, so it offers "Enable … & retry" and re-queues
@@ -20,7 +19,7 @@
 import React, { useEffect, useRef } from 'react';
 import { toast } from 'react-toastify';
 import {
-  enablePpDependency, ppDependency, ppFailureKind, retryPostProcessing,
+  enablePpDependency, ppDependency, revertPostProcessingById, ppFailureKind, retryPostProcessing,
   usePostProcessRunList,
   type PpDependencyInfo,
 } from '@/stores/postProcessStore';
@@ -61,6 +60,20 @@ export const PostProcessFailureToasts: React.FC = () => {
                 : 'A model or plugin this chain needs is missing. Install it in Model Manager, then run post-processing again.'}
             </span>
           ) : null}
+          {run.alreadyProcessed && (
+            // The remedy belongs next to the refusal: undoing is one click here.
+            <button
+              type="button"
+              className={RETRY_BTN}
+              title="Delete the processed version so the chain can be run again. The raw render is untouched."
+              onClick={() => {
+                toast.dismiss(id);
+                void revertPostProcessingById(run.songId, run.title).catch(() => { /* reported by the store as a failure toast */ });
+              }}
+            >
+              Undo processed version
+            </button>
+          )}
           {dependency && (
             <button
               type="button"
