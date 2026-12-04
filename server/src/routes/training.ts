@@ -179,7 +179,7 @@ import { isCheckpointLadder, jointRunForAdapter, listYue2AitkRuns, listYue2AitkR
 import { deleteYue2Run } from '../services/training/yue2Mirror.js';
 import { clearPreparedCaches, listPreparedCaches, YUE2_CORE_CACHE } from '../services/training/preparedDataReset.js';
 import { jointCaptionTracks } from '../services/training/yue2AitkCaptions.js';
-import { listYue2JointPreviews, resolveYue2JointPreview, parseYue2JointPreviewOptions, renderYue2JointPreview, yue2JointPreviewMp3 } from '../services/training/yue2JointPreview.js';
+import { listYue2JointPreviews, resolveYue2JointPreview, parseYue2JointPreviewOptions, renderYue2JointPreview, yue2JointPreviewMp3, yue2PreviewTrack, yue2SourcePreviewTrack } from '../services/training/yue2JointPreview.js';
 import { runOnGpuLane } from '../services/generation/gpuLane.js';
 import { evictOtherFamilies } from '../services/generation/residency.js';
 import { listYue2RungScores, scoreYue2Rung, yue2RungScoresCsv, getYue2AlbumScore, scoreYue2Album } from '../services/training/yue2RungScores.js';
@@ -256,7 +256,7 @@ import type {
   LyricStudioExportInput, Mm3PreviewOptions,
   PatchSampleInput, PipelineFolderSpec, PipelineLabelOptions, PipelineStage,
   PreprocessCompat, PreprocessDtype, PreprocessNormalize, PreprocessOptions,
-  TrainingCapabilities, TrainingDatasetRow, TrainingDefaults, TrainingSample,
+  TrainingCapabilities, TrainingDatasetRow, TrainingDefaults, TrainingSample, Yue2JointPreviewOptions,
   Yue2AlignmentOptions,
   DitAdapterType, TrainDitOptions, TrainDitStage, TrainLmOptions, TrainLmStage,
 } from '../services/training/types.js';
@@ -4302,6 +4302,13 @@ router.post('/datasets/:id/yue2-joint-train', async (req: Request, res: Response
     // keeps the existing AITK recipe fast while making the checkpoint contract
     // fully recorded for runs that choose it.
     const preview = parseYue2JointPreviewOptions(b.preview, saveEvery);
+    if (preview.enabled && preview.previewSampleId) {
+      const samples = await buildSamples(ds);
+      const found = automatic
+        ? selectYue2Audio(samples).files.some(sample => sample.sampleId === preview.previewSampleId)
+        : yue2PreviewTrack(dataset, samples, preview.previewSampleId);
+      if (!found) { res.status(400).json({ error: 'The selected preview track is missing from the YuE2 dataset. Pick another track or prepare the dataset again.' }); return; }
+    }
     // Parallel ladders render at every checkpoint; a pause cadence would
     // segment the run for nothing, so it is cleared here.
     if (preview.enabled && preview.parallel) preview.everySteps = 0;
@@ -4882,7 +4889,7 @@ router.get('/yue2-rung-scores/export', (req: Request, res: Response) => {
 
 /** POST /datasets/:id/yue2-joint-previews/render — render previews for one
  * checkpoint of a run on demand (the refine ladder). Body: { run, step,
- * seconds?, seed?, takes? }. Needs the engine up; runs on the GPU lane. */
+ * seconds?, seed?, randomSeed?, previewSampleId?, takes? }. Needs the engine up; runs on the GPU lane. */
 router.post('/datasets/:id/yue2-joint-previews/render', async (req: Request, res: Response) => {
   try {
     const ds = repo.getDataset(req.params.id as string);
@@ -4894,24 +4901,42 @@ router.post('/datasets/:id/yue2-joint-previews/render', async (req: Request, res
     const ckpt = run?.checkpoints.find(c => c.step === step);
     if (!run || !ckpt?.arPath || !ckpt.narPath) { res.status(400).json({ error: 'No complete checkpoint at that step in that run' }); return; }
     const seconds = Math.max(8, Math.min(360, Math.round(Number(b.seconds) || 180)));
-    const takes = Math.max(1, Math.min(4, Math.round(Number(b.takes) || 1)));
-    const prior = listYue2JointPreviews(run.output).find(p => p.kind === 'artist' && p.lyrics);
-    const seed = Number.isInteger(Number(b.seed)) ? Number(b.seed) : 424242;
-    // Take 1 is the fixed-seed take every rung shares; once the rung has it,
-    // Render adds random-seed takes only.
-    const hasFixed = listYue2JointPreviews(run.output).some(p => p.step === step && p.kind === 'artist' && p.seed === seed && p.status === 'done' && !!p.file);
+    const takes = b.randomSeed === false ? 1 : Math.max(1, Math.min(4, Math.round(Number(b.takes) || 1)));
+    if (b.randomSeed === false && (typeof b.seed !== 'number' || !Number.isInteger(b.seed) || b.seed < 0 || b.seed > 0xffffffff)) {
+      res.status(400).json({ error: 'Seed must be a whole number from 0 to 4294967295.' }); return;
+    }
+    if (b.previewSampleId !== undefined && (typeof b.previewSampleId !== 'string' || !b.previewSampleId.trim())) {
+      res.status(400).json({ error: 'Preview track must be a dataset sample ID.' }); return;
+    }
+    const runPreview = run.options.preview as Partial<Yue2JointPreviewOptions> | undefined;
+    const previews = listYue2JointPreviews(run.output);
+    const prior = previews.find(p => p.kind === 'artist' && !p.alternateTrack
+      && (runPreview?.previewSampleId ? p.caption !== undefined : !!p.lyrics));
+    const seed = Number.isInteger(Number(b.seed)) ? Number(b.seed) : runPreview?.seed ?? 424242;
+    const hasFixed = previews.some(p => p.step === step && p.kind === 'artist' && !p.alternateTrack && p.seed === seed && p.status === 'done' && !!p.file);
+    const fixedTakes = b.randomSeed === true || (b.randomSeed !== false && hasFixed) ? 0 : 1;
     const dataset = typeof run.options.dataset === 'string' ? run.options.dataset : undefined;
+    const alternate = typeof b.previewSampleId === 'string' ? b.previewSampleId : undefined;
+    const previewSampleId = alternate ?? runPreview?.previewSampleId;
+    const needsTrack = previewSampleId && (alternate || !prior);
+    const samples = needsTrack ? await buildSamples(ds) : [];
+    const track = previewSampleId && needsTrack ? yue2PreviewTrack(dataset, samples, previewSampleId)
+      ?? yue2SourcePreviewTrack(samples, previewSampleId, ds.customTag || ds.slug, run.options.method === 'fixed-recipe') : null;
+    if (needsTrack && !track) {
+      res.status(400).json({ error: 'The selected preview track is unavailable in this dataset.' }); return;
+    }
     const odeSteps = Number.isInteger(Number(b.odeSteps)) && Number(b.odeSteps) > 0 ? Math.min(64, Number(b.odeSteps)) : undefined;
     const narCacheRatio = typeof b.narCacheRatio === 'number' && b.narCacheRatio >= 0 && b.narCacheRatio <= 0.9 ? b.narCacheRatio : undefined;
-    const runPreview = run.options.preview as { arScale?: number; sampler?: unknown } | undefined;
     const { arScale, sampler } = parseYue2JointPreviewOptions({ arScale: b.arScale ?? runPreview?.arScale, sampler: b.sampler ?? runPreview?.sampler }, 0);
-    const options = { enabled: true, everySteps: 0, takes, arScale, ...(sampler ? { sampler } : {}), fixedTakes: hasFixed ? 0 : 1, seconds, seed, previewMaxFrames: seconds * 25, baseline: false, control: false,
+    const options = { enabled: true, everySteps: 0, takes, arScale, ...(sampler ? { sampler } : {}), fixedTakes, fixedRenderSeed: b.randomSeed === false, seconds, seed, previewMaxFrames: seconds * 25, baseline: false, control: false,
       ...(b.baselineOnly === true ? { baselineOnly: true } : {}),
       ...(odeSteps ? { odeSteps } : {}), ...(narCacheRatio !== undefined ? { narCacheRatio } : {}),
       // Without an override, a rung sings what the run's earlier previews sang
       // (a Lyric Studio generation or the dataset's lyrics), so the ladder compares like with like.
-      ...(typeof b.caption === 'string' && b.caption.trim() ? { caption: b.caption.trim() } : prior?.caption ? { caption: prior.caption } : {}),
-      ...(typeof b.lyrics === 'string' && b.lyrics.trim() ? { lyrics: b.lyrics.trim() } : prior?.lyrics ? { lyrics: prior.lyrics } : {}) };
+      ...(previewSampleId ? { previewSampleId } : {}),
+      ...(alternate && track ? { alternateTrack: track.name } : {}),
+      caption: (typeof b.caption === 'string' && b.caption.trim()) || (alternate ? track?.caption : prior?.caption ?? runPreview?.caption ?? track?.caption),
+      lyrics: (typeof b.lyrics === 'string' && b.lyrics.trim()) || (alternate ? track?.lyrics : prior?.lyrics ?? runPreview?.lyrics ?? track?.lyrics) };
     const last = await runOnGpuLane(async () => {
       await evictOtherFamilies('yue2');
       return renderYue2JointPreview({ output: run.output, step, options, arAdapter: ckpt.arPath!, narAdapter: ckpt.narPath!, dataset });

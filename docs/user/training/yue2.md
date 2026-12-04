@@ -251,7 +251,11 @@ If you have found the winner without scoring every rung, press **Reviewing compl
 
 Once ladders are scored, **Finish scored (N)** on the Review phase finishes them on the server, one after another: for each ladder it takes the best rung by the scoreboard's overall score (ties go to the earlier step), runs Further training for NAR from it at the Refine tab's defaults (recon target 0.25, 250-step budget, decoder rate 0.2, keep-delta 0.003, plateau stop on unless you untick **Stop NAR at the plateau**), links the last checkpoint to the album preset, and cleans up with every option ticked (other runs, other checkpoints, other previews, the optimizer resume file, and the dataset's vocal stems and other backends' caches). The list shows the rung each ladder will use; untick any you want to finish by hand. It joins the end of a running batch if there is one, and shows in the batch panel like any other batch.
 
-Checkpoint previews during the main run are optional. They and the Refine rung previews use the first track in the dataset that has lyrics and is not marked instrumental (so an instrumental intro track is skipped), with seed 424242 for take 1 (take 2 of a main-run ladder rung uses a random seed). A preview that reaches its length cap stopped at the preview limit, not at a natural ending.
+In **Train → Checkpoint previews**, use **Preview track** to choose an included track. The ladder uses that track’s prepared style and lyrics across checkpoints. The caption and lyrics override fields still take priority. **Automatic** takes the caption from the first sung track and uses the selected lyrics source. The first take uses the preview seed (424242 by default). Extra main-run takes use fresh seeds.
+
+In the ladder on **Train** or **Review**, choose **Run preview prompt** to keep the run’s prompt, or select a track to try its own style and lyrics at any rung. Turn off **Random seed**, enter a seed, and click **Render more** to add one fixed-seed take. If the prepared cache is gone, manual track selection uses the track's current caption and lyrics. The track and seed settings apply to each rung you render, so you can repeat the same test across checkpoints. With **Random seed** on, each take gets a fresh seed. The initial render on an empty rung still starts with the run’s fixed seed by default.
+
+A preview that reaches its length cap stopped at the preview limit, not at a natural ending.
 
 ## Using the result
 

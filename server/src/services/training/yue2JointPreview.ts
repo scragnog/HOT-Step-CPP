@@ -8,7 +8,10 @@ import { randomInt, randomUUID } from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 
-import type { Yue2JointPreviewOptions } from './types.js';
+import type { TrainingSample, Yue2JointPreviewOptions } from './types.js';
+import { readYue2StagedSources, selectYue2Audio } from './yue2AudioStaging.js';
+import { prepareFixedRecipeCaption } from './fixedRecipeCaption.js';
+import { applyYue2StyleTemplate } from '../backends/yue2/style.js';
 import { aceClient } from '../aceClient.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
 import { getFFmpegPath } from '../../config.js';
@@ -34,6 +37,7 @@ export interface Yue2JointPreviewRecord {
   previewMaxFrames: number;
   caption?: string;
   lyrics?: string;
+  alternateTrack?: string;
   endReason?: string;
   stageEndReasons?: Record<string, string>;
   /** Render-free planner health: the preview's own lead sheet, classified.
@@ -120,9 +124,50 @@ export function parseYue2JointPreviewOptions(raw: unknown, everySteps: number): 
     ...(text('caption') ? { caption: text('caption') } : {}),
     ...(text('lyrics') ? { lyrics: text('lyrics') } : {}),
     ...(b.lyricsSource === 'dataset' ? { lyricsSource: 'dataset' as const } : {}),
+    ...(text('previewSampleId') ? { previewSampleId: text('previewSampleId') } : {}),
     ...(text('previewSongId') ? { previewSongId: text('previewSongId') } : {}),
     ...(parseYue2PreviewSampler(b.sampler) ? { sampler: parseYue2PreviewSampler(b.sampler) } : {}),
   };
+}
+
+/** Resolve the exact prepared prompt, including a deliberately empty instrumental lyric. */
+export function yue2PreviewTrack(dataset: string | undefined, samples: TrainingSample[], sampleId: string) {
+  const files = selectYue2Audio(samples).files;
+  const track = files.find(sample => sample.sampleId === sampleId);
+  if (!track || !dataset) return null;
+  try {
+    const localSources = readYue2StagedSources(dataset);
+    // Auto-prepared manifests sit one directory below the audio cache.
+    const sources = localSources.size ? localSources : readYue2StagedSources(path.dirname(dataset));
+    // Older, unstaged manifests used the original basename. Refuse ambiguous names.
+    const name = sources.size
+      ? [...sources].find(([, source]) => path.relative(source, track.audioPath) === '')?.[0]
+      : files.filter(sample => sample.filename.toLowerCase() === track.filename.toLowerCase()).length === 1
+        ? track.filename : undefined;
+    if (!name) return null;
+    const manifest = JSON.parse(fs.readFileSync(dataset, 'utf8')) as {
+      items?: Array<{ id?: string; style?: string; lyrics?: string; instrumental?: boolean }>;
+    };
+    const item = manifest.items?.find(entry => entry.id === name);
+    if (!item) return null;
+    return { caption: item.style ?? '', lyrics: item.instrumental ? '' : item.lyrics ?? '', name: track.relPath };
+  } catch { return null; }
+}
+
+/** Old or mirrored runs can still try a track after their prepared cache is gone. */
+export function yue2SourcePreviewTrack(samples: TrainingSample[], sampleId: string, trigger: string, fixedRecipe: boolean) {
+  const track = selectYue2Audio(samples).files.find(sample => sample.sampleId === sampleId);
+  if (!track) return null;
+  let caption = track.caption;
+  try {
+    const sidecar = track.audioPath.slice(0, -path.extname(track.audioPath).length) + '.yue2.txt';
+    caption = fs.readFileSync(sidecar, 'utf8').trim() || caption;
+  } catch { /* The normal training caption is the fallback. */ }
+  const lyrics = track.isInstrumental ? '' : track.lyrics;
+  const prompt = fixedRecipe
+    ? prepareFixedRecipeCaption(caption, lyrics, trigger)
+    : { style: applyYue2StyleTemplate({ trigger, caption }), lyrics };
+  return { caption: prompt.style, lyrics: track.isInstrumental ? '' : prompt.lyrics, name: track.relPath };
 }
 
 function cataloguePath(output: string): string { return path.join(output, 'previews', 'index.json'); }
@@ -252,7 +297,7 @@ async function renderYue2JointPreviewOnLane(input: {
   const norms = yue2StyleNormsForRun(input.output, input.dataset);
   let caption = input.options.caption || '';
   let lyrics = input.options.lyrics || '';
-  if ((!caption || !lyrics) && input.dataset) {
+  if (!input.options.previewSampleId && (!caption || !lyrics) && input.dataset) {
     try {
       const parsed = JSON.parse(fs.readFileSync(input.dataset, 'utf8')) as { items?: unknown[] };
       const items = (Array.isArray(parsed.items) ? parsed.items : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
@@ -299,7 +344,9 @@ async function renderYue2JointPreviewOnLane(input: {
       await api.warm({ vae_variant: selected.vae_variant });
       const records: Yue2JointPreviewRecord[] = seeds.map(seed => ({ id: randomUUID(), step: input.step, kind, status: 'rendering',
         seconds: input.options.seconds, seed, previewMaxFrames: input.options.previewMaxFrames,
-        ...(seedKind ? { seedKind } : {}), caption, lyrics, createdAt: started, updatedAt: Date.now() }));
+        ...(seedKind ? { seedKind } : {}), caption, lyrics,
+        ...(input.options.alternateTrack ? { alternateTrack: input.options.alternateTrack } : {}),
+        createdAt: started, updatedAt: Date.now() }));
       for (const r of records) recordYue2JointPreview(input.output, r);
       last = records[records.length - 1];
       // Artist takes: the app's auto re-plan (generate.ts). Plan with the
@@ -356,7 +403,8 @@ async function renderYue2JointPreviewOnLane(input: {
         takeAbc[1] = sheet ? sheet.abc : supplied.abc;
         for (const r of records) recordYue2JointPreview(input.output, r);
       }
-      const requested = shared && supplied ? [supplied.seed, records[1].seed] : [supplied ? supplied.seed : seeds[0]];
+      const requested = shared && supplied ? [supplied.seed, records[1].seed]
+        : [input.options.fixedRenderSeed ? seeds[0] : supplied?.seed ?? seeds[0]];
       // vae_variant on the request itself: the engine decodes a request without
       // one on Standard, whatever select/warm made resident.
       const draft = { vae_variant: selected.vae_variant, ...(input.options.odeSteps ? { ode_steps: input.options.odeSteps } : {}),
@@ -365,6 +413,7 @@ async function renderYue2JointPreviewOnLane(input: {
         ? await api.synth({ cot: 'full', semantic_retries: PREVIEW_REPLAN_ATTEMPTS, ...draft, ...sampler,
             songs: records.map((_, i) => ({ style: caption, lyrics, abc: takeAbc[i]!, seed: requested[i] })) } as Parameters<typeof api.synth>[0])
         : await api.synth({ style: kind === 'control' ? 'downtempo electronic, calm and spacious' : caption, lyrics: kind === 'control' ? '' : lyrics, cot: 'full', seed: requested[0], ...sampler,
+        ...(input.options.fixedRenderSeed ? { noise_seed: seeds[0] } : {}),
         ...(supplied ? { abc: supplied.abc, semantic_retries: PREVIEW_REPLAN_ATTEMPTS } : { preview_max_frames: input.options.previewMaxFrames }),
         ...draft });
       activeJob = sub.job_id;

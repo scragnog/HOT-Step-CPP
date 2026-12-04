@@ -11,7 +11,7 @@ import { log, runYue2AceTrain, YUE2_IDLE_MS, type RelayState } from './yue2Train
 import { checkpointRecords, isCheckpointLadder, listYue2AitkRuns, recordYue2AitkRun, yue2JointWeight } from './yue2AitkRuns.js';
 import { yue2JointStepLoss } from './yue2JointLoss.js';
 import { runYue2PlanCheck, type Yue2PlanCheckOptions } from './yue2PlanCheck.js';
-import { renderYue2JointPreview, listYue2JointPreviews, Yue2PreviewCleanupError } from './yue2JointPreview.js';
+import { renderYue2JointPreview, listYue2JointPreviews, Yue2PreviewCleanupError, yue2PreviewTrack } from './yue2JointPreview.js';
 import { yue2Unload } from '../backends/yue2/client.js';
 import { yue2StyleNormsForRun } from '../backends/yue2/scoreHealth.js';
 import { ensureYue2PreparedDataset } from './yue2AutoPrepare.js';
@@ -19,6 +19,7 @@ import { selectYue2Audio, yue2StagedNames } from './yue2AudioStaging.js';
 import { FIXED_RECIPE_CAPTION_GRAMMAR } from './fixedRecipeCaption.js';
 import { YUE2_JOINT_FIXED_RECIPE_DROPOUTS } from '../../contracts/trainingRecipes.js';
 import { getDataset } from './datasetsRepo.js';
+import { buildSamples } from './datasetScan.js';
 import { getDb } from '../../db/database.js';
 import { config } from '../../config.js';
 import { availableYue2Bases, yue2AdapterHome, yue2ModelDir, yue2TrainCompanion } from './yue2Train.js';
@@ -980,7 +981,15 @@ export async function runYue2JointTrainJob(job: TrainingJob): Promise<void> {
     // rung: a KL rung of a planner refinement, or, for a run without KL rungs
     // (base-matched, or Legacy without a refinement), every saved checkpoint,
     // which the relay fires onRung for (2026-09-27, Legacy 2026-10-06).
-    const preview = withGeneratedPreviewLyrics(job, o.preview?.enabled && (o.preview.everySteps > 0 || o.preview.parallel || (o.klCheckpointEvery ?? 0) > 0 || isCheckpointLadder(o)) ? o.preview : undefined);
+    let preview = o.preview?.enabled && (o.preview.everySteps > 0 || o.preview.parallel || (o.klCheckpointEvery ?? 0) > 0 || isCheckpointLadder(o)) ? o.preview : undefined;
+    if (preview?.previewSampleId) {
+      const ds = getDataset(job.datasetId);
+      const track = ds && yue2PreviewTrack(o.dataset, await buildSamples(ds), preview.previewSampleId);
+      if (!track) throw new Error('The selected preview track is missing from the prepared YuE2 dataset. Pick another track or prepare the dataset again.');
+      preview = { ...preview, caption: preview.caption || track.caption, lyrics: preview.lyrics || track.lyrics };
+    } else {
+      preview = withGeneratedPreviewLyrics(job, preview);
+    }
     // Plan checks pause the run like previews do; the pause cadence is the
     // check's while the planner is live, the preview's once it is frozen.
     const planCheck = o.planCheck && o.planCheck.every > 0 && (o.narExtraSteps ?? 0) > 0 ? o.planCheck : undefined;

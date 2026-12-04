@@ -47,6 +47,7 @@ export interface CheckpointLadderRung {
   /** Border and tint when the rung is not in use (best, KL rung, base). */
   className?: string;
   badges?: ReactNode;
+  renderSettings?: ReactNode;
   /** Engine rows under the title, e.g. scores and notes. */
   children?: ReactNode;
   inUse: boolean;
@@ -72,9 +73,9 @@ export const CheckpointLadder: React.FC<{
     {header}
     {rungs.map(r => <TrainingPreviewRung key={r.key} id={r.id} title={r.title} takes={r.takes}
       className={r.inUse ? LADDER_IN_USE : r.className} badges={r.badges}
-      actions={<TrainingLadderActions hasTakes={r.takes.length > 0} rendering={rendering === r.step}
+      actions={<>{r.renderSettings}<TrainingLadderActions hasTakes={r.takes.length > 0} rendering={rendering === r.step}
         renderDisabled={locked || rendering !== null || !r.canRender} onRender={() => onRender(r.step)}
-        inUse={r.inUse} useDisabled={locked || picking} onUse={r.onUse} useLabel={useLabel} />}>
+        inUse={r.inUse} useDisabled={locked || picking} onUse={r.onUse} useLabel={useLabel} /></>}>
       {r.children}
     </TrainingPreviewRung>)}
   </TrainingPreviewLadderRows>

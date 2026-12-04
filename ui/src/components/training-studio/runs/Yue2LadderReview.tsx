@@ -10,6 +10,9 @@
 // and the Refine tab (KL-rung ladders of the earlier recipe). Extracted from
 // RefinePanel; the scoring maths mirrors server/src/services/training/
 // yue2BestRung.ts, so change both together.
+import { ParamLabel } from '@/components/shared/controls/ParamLabel';
+import { Toggle } from '@/components/shared/controls/Toggle';
+import { Yue2PreviewTrackPicker } from './Yue2PreviewTrackPicker';
 import { yue2SamplerSnapshot } from '@/stores/globalParamsStore';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
@@ -19,7 +22,7 @@ import { runQueries, trainingWritePlan } from '@/queries/training-runs/queries';
 import {
   renderYue2JointPreviews, scoreYue2Album, scoreYue2Rung,
   type Yue2AitkRunRecord, type Yue2AlbumScore,
-  type Yue2CleanupChoice, type Yue2CleanupPlan, type Yue2JointPreviewRecord, type Yue2RungScore,
+  type Yue2CleanupChoice, type Yue2CleanupPlan, type Yue2JointPreviewOptions, type Yue2JointPreviewRecord, type Yue2RungScore,
   type Yue2TrainedDirection
 } from '@/services/trainingApi';
 import { CheckpointLadder, checkpointRenderKey, useCheckpointRenderState, type CheckpointLadderRung } from './CheckpointLadder';
@@ -70,6 +73,17 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
 }>(({ datasetId, datasetName, run, previews, renderOpts, onUse, onPicked, onError, idPrefix = 'ladder-rung' }, ref) => {
   const { t } = useTranslation();
   const runId = run?.jobId ?? '';
+  const runSeed = (run?.options.preview as Yue2JointPreviewOptions | undefined)?.seed ?? 424242;
+  const renderScope = JSON.stringify([datasetId, runId]);
+  const [selection, setSelection] = useState<{ scope: string; sampleId?: string; random?: boolean; seed?: string }>();
+  const preferences = selection?.scope === renderScope ? selection : undefined;
+  const updatePreferences = (patch: Omit<NonNullable<typeof selection>, 'scope'>) =>
+    setSelection({ ...preferences, ...patch, scope: renderScope });
+  const seedText = preferences?.seed ?? String(runSeed);
+  const seed = Number(seedText);
+  const validSeed = /^[0-9]+$/.test(seedText) && Number.isInteger(seed) && seed <= 0xffffffff;
+  const shouldRandomize = (step: number) => preferences?.random ?? previews.some(p =>
+    p.step === step && p.kind === 'artist' && !p.alternateTrack && p.seed === runSeed && p.status === 'done' && !!p.file);
   const client = useQueryClient();
   const reviewQuery = useQuery({ ...runQueries.ladder(datasetId, runId), enabled: !!datasetId && !!runId });
   const review = reviewQuery.data ?? null;
@@ -86,8 +100,8 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
     return {
       id: p.id, src: `${p.audioUrl}&format=mp3`, downloadSrc: p.audioUrl,
       downloadName: `${datasetName || 'preview'}_${blind ? `rung${labelFor(step)}` : `step${step}`}_take${i + 1}_seed${p.seed}.wav`,
-      label: `${take}${p.sheet === 'own' ? ` · ${t('trainingStudio.refine.sheetOwn', "this rung's plan")}` : p.sheet === 'shared' ? ` · ${blind ? t('trainingStudio.refine.blindSharedSheet', 'shared sheet from Rung {{label}}', { label: labelFor(p.sheetStep ?? 0) || '?' }) : t('trainingStudio.refine.sheetShared', 'shared sheet from step {{s}}', { s: p.sheetStep })}` : ''}${p.seedKind === 'fixed' ? ` · ${t('trainingStudio.refine.seedFixed', 'same seed on every rung: compare rungs on this one')}` : p.seedKind === 'random' ? ` · ${t('trainingStudio.refine.seedRandom', 'random seed: a new song, not comparable with other rungs')}` : ''}`,
-      sublabel: `${p.seconds} s · seed ${p.seed}${p.endReason && p.endReason !== 'completed' ? ` · ${p.endReason}` : ''}${p.score?.verdict ? ` · plan ${p.score.verdict}` : ''}${p.score?.flags?.length ? ` · ⚠ ${p.score.flags.join('; ')}` : ''}${p.plan ? ` · planner replans ${p.plan.attempts.length - 1}` : ''}${typeof p.composerReplans === 'number' ? ` · composer replans ${p.composerReplans}` : ''}`,
+      label: `${take}${p.sheet === 'own' ? ` · ${t('trainingStudio.refine.sheetOwn', "this rung's plan")}` : p.sheet === 'shared' ? ` · ${blind ? t('trainingStudio.refine.blindSharedSheet', 'shared sheet from Rung {{label}}', { label: labelFor(p.sheetStep ?? 0) || '?' }) : t('trainingStudio.refine.sheetShared', 'shared sheet from step {{s}}', { s: p.sheetStep })}` : ''}${p.seedKind === 'fixed' ? ` · ${t('trainingStudio.refine.fixedSeedTake', 'fixed seed')}` : p.seedKind === 'random' ? ` · ${t('trainingStudio.refine.randomSeedTake', 'random seed')}` : ''}`,
+      sublabel: `${p.alternateTrack ? `${p.alternateTrack} · ` : ''}${p.seconds} s · seed ${p.seed}${p.endReason && p.endReason !== 'completed' ? ` · ${p.endReason}` : ''}${p.score?.verdict ? ` · plan ${p.score.verdict}` : ''}${p.score?.flags?.length ? ` · ⚠ ${p.score.flags.join('; ')}` : ''}${p.plan ? ` · planner replans ${p.plan.attempts.length - 1}` : ''}${typeof p.composerReplans === 'number' ? ` · composer replans ${p.composerReplans}` : ''}`,
     };
   });
   const fail = (err: unknown) => onError?.(errorMessage(err));
@@ -148,13 +162,20 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
   const { rendering } = useCheckpointRenderState(renderKey);
   const renderMut = useMutation({
     mutationKey: renderKey,
-    mutationFn: (step: number) =>
-      renderYue2JointPreviews(datasetId, { run: runId, step, seconds: renderOpts.seconds, takes: renderOpts.takes, arScale: renderOpts.arScale, sampler: yue2SamplerSnapshot(), ...draftOpts }),
+    mutationFn: (step: number) => {
+      const randomSeed = shouldRandomize(step);
+      return renderYue2JointPreviews(datasetId, { run: runId, step, seconds: renderOpts.seconds, takes: renderOpts.takes,
+        arScale: renderOpts.arScale, sampler: yue2SamplerSnapshot(), ...draftOpts,
+        previewSampleId: preferences?.sampleId || undefined,
+        // Leave first-render defaults to the server so any configured extra takes still use random seeds.
+        ...(preferences?.random !== undefined ? { randomSeed, ...(!randomSeed ? { seed } : {}) } : {}),
+      });
+    },
     onSuccess: () => trainingWritePlan(client, null),
     onError: err => fail(err),
   });
   const render = (step: number) => {
-    if (!datasetId || !runId || client.isMutating({ mutationKey: renderKey, exact: true })) return;
+    if (!datasetId || !runId || (!shouldRandomize(step) && !validSeed) || client.isMutating({ mutationKey: renderKey, exact: true })) return;
     renderMut.mutate(step);
   };
 
@@ -273,8 +294,28 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
         </>} rungs={visibleLadder.map((c): CheckpointLadderRung => {
           const stats = rungStats(c.step);
           const { mine, plannerReplans, composerReplans, hasReplanData, flaggedTakes, flagReasons, overall } = stats;
+          const random = shouldRandomize(c.step);
           return { key: c.step, step: c.step, id: `${idPrefix}-${c.step}`, title: rungName(c.step), takes: takeRows(mine, c.step),
-            inUse: picked === c.dir, canRender: true, onUse: () => void pickRung(c.dir, c.step),
+            inUse: picked === c.dir, canRender: random || validSeed, onUse: () => void pickRung(c.dir, c.step),
+            renderSettings: <div className="flex flex-wrap items-end gap-2">
+              <Yue2PreviewTrackPicker datasetId={datasetId} value={preferences?.sampleId ?? ''}
+                defaultLabel={t('trainingStudio.refine.runPreviewTrack', 'Run preview prompt')}
+                disabled={rendering !== null} className="w-48 max-w-full"
+                onChange={sampleId => updatePreferences({ sampleId })} />
+              <label className="flex w-32 flex-col gap-1">
+                <ParamLabel label={t('trainingStudio.refine.renderSeed', 'Seed')}
+                  info={t('trainingStudio.refine.renderSeedInfo', 'A fixed seed renders one take. Reuse it to compare tracks or checkpoints.')}/>
+                <input type="text" inputMode="numeric" value={seedText} aria-invalid={!random && !validSeed}
+                  disabled={random || rendering !== null}
+                  className="w-full rounded-lg border border-zinc-300 bg-transparent px-2 py-1.5 text-xs disabled:opacity-50 dark:border-white/10"
+                  onChange={event => updatePreferences({ random: false, seed: event.target.value })} />
+              </label>
+              <Toggle size="sm" accent="amber" checked={random} disabled={rendering !== null} className="pb-2"
+                label={t('trainingStudio.refine.randomSeed', 'Random seed')}
+                aria-label={t('trainingStudio.refine.randomSeed', 'Random seed')}
+                info={t('trainingStudio.refine.randomSeedInfo', 'Draw a fresh seed for each take.')}
+                onChange={checked => updatePreferences({ random: checked })} />
+            </div>,
             className: c.step === bestStep ? 'border-sky-500/70' : c.rung ? 'border-amber-500/40' : 'border-zinc-300/70 dark:border-white/10',
             badges: <>
               {!blind && c.rung && c.kl !== undefined && <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">{t('trainingStudio.refine.rungBadge', 'rung')}</span>}

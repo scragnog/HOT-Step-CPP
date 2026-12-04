@@ -914,6 +914,7 @@ export interface Yue2JointPreviewOptions {
   baseline: boolean;
   control: boolean;
   previewSongId?: string;
+  previewSampleId?: string;
   caption?: string;
   lyrics?: string;
   /** Absent = the dataset's newest Lyric Studio generation (falling back to
@@ -965,6 +966,7 @@ export interface Yue2AitkRunRecord {
 }
 
 export interface Yue2JointPreviewRecord {
+  alternateTrack?: string;
   endReason?: string;
   stageEndReasons?: Record<string, string>;
   score?: { verdict: string; reason: string; bars: number; vocalShare: number; sections: string[];
@@ -2935,7 +2937,8 @@ export const mm3RungScoresExportUrl = (format: 'csv' | 'json') => `${LOCAL_BASE}
 
 /** POST /datasets/:id/yue2-joint-previews/render — previews for one checkpoint, on demand. */
 export async function renderYue2JointPreviews(
-  id: string, body: { run: string; step: number; seconds?: number; seed?: number; takes?: number; arScale?: number; caption?: string; lyrics?: string; odeSteps?: number; narCacheRatio?: number; sampler?: Record<string, number | string> },
+  id: string, body: { run: string; step: number; seconds?: number; seed?: number; randomSeed?: boolean; previewSampleId?: string;
+    takes?: number; arScale?: number; caption?: string; lyrics?: string; odeSteps?: number; narCacheRatio?: number; sampler?: Record<string, number | string> },
 ): Promise<{ run: string; step: number; previews: Yue2JointPreviewRecord[] }> {
   // silent: Yue2LadderReview's render error line is the sole notifier.
   return localRequest(`/datasets/${encodeURIComponent(id)}/yue2-joint-previews/render`, { method: 'POST', ...jsonBody(body), timeout: 0, silent: true });

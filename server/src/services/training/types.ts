@@ -272,6 +272,8 @@ export interface Yue2JointPreviewOptions {
   /** On-demand renders: 0 when the rung already has its fixed-seed take, so
    *  every take rendered is a random one. Default 1. */
   fixedTakes?: number;
+  /** Explicit manual seed for the composer and decoder after a planner redraw. */
+  fixedRenderSeed?: boolean;
   /** Draft renders: fewer ODE steps and a higher NAR cache ratio for the
    *  decoder half only (the planner stage is what a preview judges). */
   odeSteps?: number;
@@ -297,7 +299,11 @@ export interface Yue2JointPreviewOptions {
    *  the dataset's newest Lyric Studio generation, falling back to the
    *  dataset's own lyrics; 'dataset' always uses the dataset's lyrics. */
   lyricsSource?: 'dataset';
+  /** A source dataset sample selected in Training Studio. */
+  previewSampleId?: string;
   previewSongId?: string;
+  /** Display name for a manual render that used a different prompt. */
+  alternateTrack?: string;
 }
 
 /** Optional lyric timing supervision. Absent on old resumes, which preserves

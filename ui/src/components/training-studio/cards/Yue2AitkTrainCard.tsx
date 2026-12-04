@@ -37,6 +37,7 @@ import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { PreviewField, TrainingPreviewSettings, TrainingCheckpointLadder, TrainingRunPicker, TrainingPresetChoice } from '@/components/training-studio/panels/TrainingPreviewPanel';
 import { TrainingRunPanel } from './Yue2StageCard';
+import { Yue2PreviewTrackPicker } from '@/components/training-studio/runs/Yue2PreviewTrackPicker';
 import { Yue2LadderReview } from '@/components/training-studio/runs/Yue2LadderReview';
 import { Yue2OptimizerFields } from '@/components/training-studio/panels/Yue2OptimizerFields';
 import { Yue2SplitChart } from '@/components/training-studio/charts/Yue2SplitChart';
@@ -137,7 +138,10 @@ function snapshotPresetSettings(form: Yue2JointTrainRequest, lyricTiming: boolea
   const settings: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(form)) {
     if (PRESET_EXCLUDED_KEYS.has(key as keyof Yue2JointTrainRequest) || value === undefined) continue;
-    settings[key] = value;
+    if (key === 'preview' && form.preview) {
+      const { previewSampleId: _track, ...preview } = form.preview;
+      settings[key] = preview;
+    } else settings[key] = value;
   }
   settings.lyricTiming = lyricTiming;
   return settings as Partial<Yue2JointTrainRequest>;
@@ -628,7 +632,7 @@ export const Yue2AitkTrainCard: React.FC<{ datasetId: string; legacyManifest?: s
       const recipe = { ...form, gpuUuid: runOn ? undefined : form.gpuUuid,
         device: runOn ? '' : defaultDevice === 'CUDA0' ? 'CUDA0' : form.device,
         autoCaption: autoCaption ?? (false as const), cursorWeight: timingWeight, dataset: '', output: '', resume: '',
-        ...(form.preview ? { preview: { ...defaultPreview(form.saveEvery), ...form.preview, sampler: yue2SamplerSnapshot(),
+        ...(form.preview ? { preview: { ...defaultPreview(form.saveEvery), ...form.preview, previewSampleId: undefined, sampler: yue2SamplerSnapshot(),
           everySteps: form.preview.parallel ? 0 : form.saveEvery, previewMaxFrames: Math.max(8, Math.min(360, form.preview.seconds || 300)) * 25 } } : {}) };
       if (runOn) {
         await dispatchMut.mutateAsync({ worker: runOn, datasetIds: batchDraft, lyricTiming: batchTiming, clearCache: batchClearCache, recipe });
@@ -1724,7 +1728,14 @@ export const Yue2AitkTrainCard: React.FC<{ datasetId: string; legacyManifest?: s
             !busy && form.preview.arScale !== LADDER_PREVIEW.arScale
               ? () => setForm(previous => ({ ...previous, preview: { ...defaultPreview(previous.saveEvery), ...previous.preview, arScale: LADDER_PREVIEW.arScale } }))
               : undefined)}
-          <label className="flex flex-col gap-1 md:col-span-2">
+          {!batchDraft?.length && <Yue2PreviewTrackPicker datasetId={datasetId} className="md:col-span-2"
+            value={form.preview.previewSampleId ?? ''}
+            defaultLabel={t('trainingStudio.yue2.method.previewTrackAuto', 'Automatic (first sung track)')}
+            disabled={busy || !!form.resume}
+            onChange={previewSampleId => setForm(previous => ({ ...previous,
+              preview: { ...defaultPreview(previous.saveEvery), ...previous.preview, previewSampleId: previewSampleId || undefined },
+            }))} />}
+          {!form.preview.previewSampleId && <label className="flex flex-col gap-1 md:col-span-2">
             <ParamLabel label={t('trainingStudio.yue2.method.previewLyrics', 'Preview lyrics')}
               className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
               info={t('trainingStudio.yue2.method.previewLyricsInfo', 'Lyric Studio generation: the newest lyrics generated for this dataset\'s artist in Lyric Studio, so each rung sings a song it never trained on. Falls back to the dataset\'s lyrics when there are none. Dataset lyrics: the first sung track\'s own lyrics. Either way the caption comes from the dataset, because that is what training saw, and every rung of a run uses the same words.')}
@@ -1742,8 +1753,7 @@ export const Yue2AitkTrainCard: React.FC<{ datasetId: string; legacyManifest?: s
               ]}
               className="w-full"
             />
-          </label>
-          <p className="text-[11px] text-zinc-500 md:col-span-2">{t('trainingStudio.yue2.method.previewSongHint', 'The caption comes from the first sung track in this dataset. Caption and lyrics overrides below replace either choice.')}</p>
+          </label>}
           <Toggle
             accent="amber"
             size="sm"

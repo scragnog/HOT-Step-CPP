@@ -6,9 +6,10 @@ import test from 'node:test';
 import {
   YUE2_JOINT_PREVIEW_DEFAULTS,
   listYue2JointPreviews, parseYue2JointPreviewOptions, recordYue2JointPreview,
-  pruneYue2JointPreviews, renderYue2JointPreview, resolveYue2JointPreview, Yue2PreviewCleanupError, yue2JointPreviewMp3,
+  pruneYue2JointPreviews, renderYue2JointPreview, resolveYue2JointPreview, Yue2PreviewCleanupError, yue2JointPreviewMp3, yue2PreviewTrack, yue2SourcePreviewTrack,
 } from './yue2JointPreview.js';
 import { getFFmpegPath } from '../../config.js';
+import type { TrainingSample } from './types.js';
 import { checkpointRecords } from './yue2AitkRuns.js';
 
 test('preview options default off and clamp bounded values', () => {
@@ -90,6 +91,51 @@ test('renderer uses selected style/lyrics, writes audio, and restores selection'
   // Files carry the seed (takes at one step never overwrite each other).
   // (plus `-p<planSeed>` when a plan was recorded).
   assert.ok(fs.readdirSync(path.join(f.output, 'previews')).some(n => n.startsWith(`step-4-artist-s${YUE2_JOINT_PREVIEW_DEFAULTS.seed}`) && n.endsWith('.wav')));
+});
+
+test('preview track resolves flattened names in the parent audio cache and keeps an instrumental lyric empty', async () => {
+  const f = previewFixture();
+  try {
+    const prepared = path.join(f.output, 'aitk-prepared');
+    fs.mkdirSync(prepared);
+    const dataset = path.join(prepared, 'dataset.json');
+    const audioPath = path.join(f.output, 'disc2', 'track.wav');
+    const track = { sampleId: 'chosen', filename: 'track.wav', relPath: 'disc2/track.wav',
+      audioPath, excluded: false, fileMissing: false } as TrainingSample;
+    fs.writeFileSync(path.join(f.output, '_staged_audio.sources.json'), JSON.stringify([
+      { name: 'disc2__track.wav', source: audioPath, relPath: track.relPath },
+    ]));
+    fs.writeFileSync(dataset, JSON.stringify({ items: [
+      { id: 'wrong.wav', style: 'first style', lyrics: 'first lyrics' },
+      { id: 'disc2__track.wav', style: 'chosen style', lyrics: '[Instrumental]', instrumental: true },
+    ] }));
+    assert.equal(yue2PreviewTrack(dataset, [track], 'unknown'), null);
+    assert.deepEqual(yue2SourcePreviewTrack([{ ...track, caption: 'dry drums', isInstrumental: true }], track.sampleId, 'trigger', true),
+      { caption: 'trigger, dry drums', lyrics: '', name: track.relPath });
+    const prompt = yue2PreviewTrack(dataset, [track], track.sampleId);
+    assert.deepEqual(prompt, { caption: 'chosen style', lyrics: '', name: track.relPath });
+    const { deps, calls } = mockDeps({ detail: async () => ({ abc: 'X:1' }) });
+    for (const step of [4, 8]) {
+      const record = await renderYue2JointPreview({ output: f.output, dataset, step,
+        options: { ...YUE2_JOINT_PREVIEW_DEFAULTS, previewSampleId: track.sampleId, alternateTrack: prompt!.name,
+          caption: prompt!.caption, lyrics: prompt!.lyrics, seed: 0, fixedTakes: 1, fixedRenderSeed: true },
+        arAdapter: 'ar.safetensors', narAdapter: 'nar.safetensors', deps });
+      assert.equal(record.alternateTrack, 'disc2/track.wav');
+      assert.equal(record.seed, 0);
+      assert.equal(record.seedKind, 'fixed');
+      assert.notEqual(record.plan?.seed, record.seed);
+    }
+    const requests = calls.filter(c => c.name === 'synth').map(c => c.value as {
+      plan_only?: boolean; style: string; lyrics: string; seed: number; noise_seed?: number;
+    });
+    const plans = requests.filter(req => req.plan_only);
+    assert.deepEqual(requests.filter(req => !req.plan_only).map(req => [req.seed, req.noise_seed]), [[0, 0], [0, 0]]);
+    assert.equal(plans.length, 20);
+    assert.deepEqual(plans.slice(0, 10), plans.slice(10));
+    assert.ok(plans.every(req => req.style === 'chosen style' && req.lyrics === ''));
+  } finally {
+    fs.rmSync(f.output, { recursive: true, force: true });
+  }
 });
 
 test('only the optional baseline and control takes use the preview cap', async () => {
