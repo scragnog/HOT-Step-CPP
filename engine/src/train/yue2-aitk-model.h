@@ -157,6 +157,9 @@ public:
         if (!gf_load(&gf, path)) return fail(error, std::string("cannot read GGUF base ") + path);
         struct Closer { GGUFModel * g; ~Closer() { gf_close(g); } } closer{&gf};
         auto meta = [&](const std::string & n) { return ggml_get_tensor(gf.meta, n.c_str()); };
+        if (gguf_find_key(gf.gguf, "yue2.config_json") >= 0 && gguf_find_key(gf.gguf, "yue2.embedding_length") < 0)
+            return fail(error, std::string("native yue2.cpp GGUF ") + path +
+                               " generates but does not train; train on its ConvRot checkpoint or a HOT-Step conversion");
         for (const char * n : { "token_embd.weight", "output.weight", "output_norm.weight", "vae2llm.weight",
                                 "llm2vae.weight", "time_embd.0.weight", "time_embd.1.weight", "latent_pos_embed.weight" })
             if (!meta(n)) return fail(error, std::string("GGUF base has no ") + n + " (not a YuE2 LM GGUF?)");

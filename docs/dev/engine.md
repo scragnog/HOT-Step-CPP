@@ -1688,9 +1688,22 @@ Other adapter paths:
   runtime instead (`yue2-convrot-adapter.h`). ConvRot checkpoint depth comes from
   its validated AR and NAR tensor inventories; split adapters must match that depth.
   The 28-layer base has 229 quantized records and 196 sites per adapter; a
-  38-layer base has 309 records and 266 sites. The ConvRot discovery path currently
-  uses the filename `yue2_3b_int8_convrot.safetensors` and a HOT-Step GGUF for
-  tokenizer and architecture settings. Native yue2.cpp GGUFs are not supported.
+  38-layer base has 309 records and 266 sites. Every
+  `yue2_<name>_int8_convrot.safetensors` in the models folder is an LM type:
+  `convrot` for `yue2_3b_...`, otherwise `<name>-convrot` with underscores as
+  dashes (`rs-ftw-4.6b-convrot`). ConvRot generation still reads tokenizer and
+  architecture settings from a YuE2 GGUF: the same variant's
+  (`yue2-lm-<name>-*.gguf`) when installed, else the best-first one.
+- Native yue2.cpp GGUFs (`yue2.config_json`, HF tensor names, no
+  `latent_pos_embed`; the YuE2-RS-FTW-4.6B release ships these) load as they are,
+  named `yue2-lm-<variant>-<quant>.gguf` like any LM file.
+  `yue2_gguf_adopt_native` (`yue2-model.h`) runs after `gf_load`: it sets the
+  `yue2.*` keys from the JSON (protocol ids and sampling defaults are the 3B
+  conversion's) and renames the tensors in memory. `latent_pos_embed` is rebuilt
+  at load from the sinusoid formula in fp32 and rounded to BF16, as yue2.cpp
+  does; about 1.7% of entries differ from the shipped buffer by one BF16 ulp.
+  The GGUF-base joint trainer refuses native files; train on the model's ConvRot
+  checkpoint or a HOT-Step conversion.
 - SA3 `dora-rows-v1` adapters from `models/sa3-adapters` merge at load
   (`sa3-dit-ggml.h`).
 

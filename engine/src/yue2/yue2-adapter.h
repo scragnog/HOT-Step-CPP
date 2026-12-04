@@ -172,6 +172,7 @@
 #include "weight-source.h"
 #include "yue2-lm-name.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cfloat>
 #include <cmath>
@@ -1330,6 +1331,19 @@ static int yue2_adapter_merge_st(WeightCtx *                 wctx,
     // all, and yue2_adapter_effective treats that as "no depth banding" rather
     // than dividing by zero.
     const int n_blocks = (int) gf_get_u32(gf, "yue2.block_count");
+
+    // A shallower adapter would merge too, onto the first layers of a deeper
+    // model (a 28-layer 3B adapter on the 38-layer 4.6B), and layer N of one
+    // is not layer N of the other. Same rule as the ConvRot path.
+    int depth = 0;
+    for (const auto & kv : targets) depth = std::max(depth, kv.second.block + 1);
+    if (n_blocks > 0 && depth > 0 && depth != n_blocks) {
+        if (err_out) {
+            *err_out = "adapter covers " + std::to_string(depth) + " layers but this YuE2 LM has " +
+                       std::to_string(n_blocks) + ": it was trained on a model of another size";
+        }
+        return -1;
+    }
 
     for (const auto & kv : targets) {
         const std::string &    gguf_name = kv.first;

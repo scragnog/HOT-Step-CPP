@@ -52,6 +52,7 @@
 
 #include "backend.h"
 #include "gguf-weights.h"
+#include "yyjson.h"
 #include "weight-ctx.h"
 #include "yue2-adapter.h"  // NAR LoRA merge-at-load (Yue2AdapterSpec lives there)
 #include "yue2-convrot-adapter.h"
@@ -722,6 +723,170 @@ static void yue2_validate_vae_config(const Yue2VaeConfig & c, std::vector<std::s
     }
 }
 
+// ── Native yue2.cpp GGUFs ─────────────────────────────────────────────────
+//
+// yue2.cpp's own GGUFs (the YuE2-RS-FTW-4.6B release, for one) carry the HF
+// config as one JSON string, keep the HF tensor names and leave out
+// latent_pos_embed (yue2.cpp rebuilds it at load). The architecture is the
+// same, so after gf_load this maps such a file onto our layout in memory:
+// the yue2.* keys from the JSON, our tensor names. Nothing on disk changes.
+// yue2_load_lm_tensors rebuilds the missing table.
+
+static bool yue2_gguf_is_native(const GGUFModel & gf) {
+    return gguf_find_key(gf.gguf, "yue2.config_json") >= 0 && gguf_find_key(gf.gguf, "yue2.embedding_length") < 0;
+}
+
+// HF tensor name -> ours, "" for a name this loader does not read.
+static std::string yue2_native_tensor_name(const std::string & n) {
+    static const std::map<std::string, std::string> flat = {
+        { "model.embed_tokens.weight", "token_embd.weight" },
+        { "lm_head.weight", "output.weight" },
+        { "model.norm.weight", "output_norm.weight" },
+        { "time_embedder.mlp.0.weight", "time_embd.0.weight" },
+        { "time_embedder.mlp.0.bias", "time_embd.0.bias" },
+        { "time_embedder.mlp.2.weight", "time_embd.1.weight" },
+        { "time_embedder.mlp.2.bias", "time_embd.1.bias" },
+        { "vae2llm.weight", "vae2llm.weight" },
+        { "vae2llm.bias", "vae2llm.bias" },
+        { "llm2vae.weight", "llm2vae.weight" },
+        { "llm2vae.bias", "llm2vae.bias" },
+    };
+    static const std::map<std::string, std::string> layer = {
+        { "input_layernorm.weight", "attn_norm.weight" },
+        { "self_attn.q_proj.weight", "attn_q.weight" },
+        { "self_attn.k_proj.weight", "attn_k.weight" },
+        { "self_attn.v_proj.weight", "attn_v.weight" },
+        { "self_attn.o_proj.weight", "attn_output.weight" },
+        { "self_attn.q_norm.weight", "attn_q_norm.weight" },
+        { "self_attn.k_norm.weight", "attn_k_norm.weight" },
+        { "post_attention_layernorm.weight", "ffn_norm.weight" },
+        { "mlp.gate_proj.weight", "ffn_gate.weight" },
+        { "mlp.up_proj.weight", "ffn_up.weight" },
+        { "mlp.down_proj.weight", "ffn_down.weight" },
+        { "nar_input_layernorm.weight", "nar_attn_norm.weight" },
+        { "nar_self_attn.q_proj.weight", "nar_attn_q.weight" },
+        { "nar_self_attn.k_proj.weight", "nar_attn_k.weight" },
+        { "nar_self_attn.v_proj.weight", "nar_attn_v.weight" },
+        { "nar_self_attn.o_proj.weight", "nar_attn_output.weight" },
+        { "nar_self_attn.q_norm.weight", "nar_attn_q_norm.weight" },
+        { "nar_self_attn.k_norm.weight", "nar_attn_k_norm.weight" },
+        { "nar_pre_mlp_layernorm.weight", "nar_ffn_norm.weight" },
+        { "nar_mlp.gate_proj.weight", "nar_ffn_gate.weight" },
+        { "nar_mlp.up_proj.weight", "nar_ffn_up.weight" },
+        { "nar_mlp.down_proj.weight", "nar_ffn_down.weight" },
+    };
+    const auto f = flat.find(n);
+    if (f != flat.end()) return f->second;
+    const std::string pre = "model.layers.";
+    if (n.compare(0, pre.size(), pre) != 0) return "";
+    const size_t dot = n.find('.', pre.size());
+    if (dot == std::string::npos) return "";
+    const auto l = layer.find(n.substr(dot + 1));
+    return l == layer.end() ? "" : "blk." + n.substr(pre.size(), dot - pre.size()) + "." + l->second;
+}
+
+// Map a native file onto our layout in place. A non-native file is left
+// alone and returns true. False (and `err`) when the config JSON is unusable.
+static bool yue2_gguf_adopt_native(GGUFModel * gf, std::string * err) {
+    if (!yue2_gguf_is_native(*gf)) return true;
+    const std::string js = gf_get_str(*gf, "yue2.config_json");
+    yyjson_doc *      doc = yyjson_read(js.c_str(), js.size(), 0);
+    yyjson_val *      root = doc ? yyjson_doc_get_root(doc) : nullptr;
+    if (!root || !yyjson_is_obj(root)) {
+        if (doc) yyjson_doc_free(doc);
+        if (err) *err = "native yue2.cpp GGUF: yue2.config_json is not a JSON object";
+        return false;
+    }
+    auto num = [&](const char * k, double def) {
+        yyjson_val * v = yyjson_obj_get(root, k);
+        return v && yyjson_is_num(v) ? yyjson_get_num(v) : def;
+    };
+    // num_hidden_layers and hidden_size have no default: guessing the depth
+    // is how a 28-layer loop reads half a 38-layer file.
+    const double layers = num("num_hidden_layers", 0), hidden = num("hidden_size", 0);
+    const double head_dim = num("head_dim", 128);
+    gguf_context * g = gf->gguf;
+    gguf_set_val_u32(g, "yue2.context_length", (uint32_t) num("max_position_embeddings", 24576));
+    gguf_set_val_u32(g, "yue2.embedding_length", (uint32_t) hidden);
+    gguf_set_val_u32(g, "yue2.block_count", (uint32_t) layers);
+    gguf_set_val_u32(g, "yue2.feed_forward_length", (uint32_t) num("intermediate_size", 6144));
+    gguf_set_val_u32(g, "yue2.attention.head_count", (uint32_t) num("num_attention_heads", 16));
+    gguf_set_val_u32(g, "yue2.attention.head_count_kv", (uint32_t) num("num_key_value_heads", 8));
+    gguf_set_val_u32(g, "yue2.attention.key_length", (uint32_t) head_dim);
+    gguf_set_val_u32(g, "yue2.attention.value_length", (uint32_t) head_dim);
+    gguf_set_val_f32(g, "yue2.attention.layer_norm_rms_epsilon", (float) num("rms_norm_eps", 1e-6));
+    gguf_set_val_f32(g, "yue2.attention.softmax_scale", (float) (1.0 / std::sqrt(head_dim)));
+    gguf_set_val_f32(g, "yue2.rope.freq_base", (float) num("rope_theta", 1000000.0));
+    gguf_set_val_u32(g, "yue2.vocab_size", (uint32_t) num("vocab_size", 184704));
+    gguf_set_val_u32(g, "yue2.latent_dim", (uint32_t) num("latent_dim", 64));
+    gguf_set_val_u32(g, "yue2.max_latent_frames", (uint32_t) num("max_latent_frames", 24576));
+    gguf_set_val_f32(g, "yue2.timestep_shift", (float) num("timestep_shift", 1.0));
+    yyjson_doc_free(doc);
+    // Not in the native file: the protocol ids and m-a-p's sampling defaults
+    // (yue2_generation_config.json), the same values convert-yue2.py writes.
+    const struct { const char * k; uint32_t v; } ids[] = {
+        { "yue2.token.eod", 151643 },        { "yue2.token.abc_start", 151847 },
+        { "yue2.token.abc_end", 151848 },    { "yue2.token.music_start", 151851 },
+        { "yue2.token.music_end", 151852 },  { "yue2.token.codec_offset", 151853 },
+        { "yue2.token.codec_size", 32768 },  { "yue2.token.latent_start", 184621 },
+        { "yue2.token.latent_end", 184622 }, { "yue2.token.latent_pad", 184623 },
+        { "yue2.sampling.abc.top_k", 30 },   { "yue2.sampling.abc.penalty_window", 100 },
+        { "yue2.sampling.abc.min_tokens", 32 }, { "yue2.sampling.abc.max_tokens", 4096 },
+        { "yue2.sampling.semantic.top_k", 100 }, { "yue2.sampling.semantic.penalty_window", 50 },
+        { "yue2.sampling.semantic.min_tokens", 200 }, { "yue2.sampling.semantic.max_tokens", 9000 },
+        { "yue2.ode.steps", 32 },
+    };
+    for (const auto & e : ids) gguf_set_val_u32(g, e.k, e.v);
+    const struct { const char * k; float v; } fs[] = {
+        { "yue2.sampling.abc.temperature", 0.7f },       { "yue2.sampling.abc.top_p", 0.9f },
+        { "yue2.sampling.abc.repetition_penalty", 1.005f }, { "yue2.sampling.semantic.temperature", 1.0f },
+        { "yue2.sampling.semantic.top_p", 0.95f },       { "yue2.sampling.semantic.repetition_penalty", 1.2f },
+    };
+    for (const auto & e : fs) gguf_set_val_f32(g, e.k, e.v);
+    gguf_set_val_str(g, "yue2.ode.method", "midpoint");
+
+    // Rename in both places a lookup reads: the meta context (ggml_get_tensor)
+    // and the gguf tensor info (gguf_find_tensor). gguf has no rename call;
+    // the info name is the GGML_MAX_NAME char array behind gguf_get_tensor_name.
+    for (int64_t i = 0; i < gguf_get_n_tensors(g); i++) {
+        const std::string from = gguf_get_tensor_name(g, i);
+        const std::string to   = yue2_native_tensor_name(from);
+        if (to.empty()) continue;
+        if (ggml_tensor * t = ggml_get_tensor(gf->meta, from.c_str())) ggml_set_name(t, to.c_str());
+        snprintf(const_cast<char *>(gguf_get_tensor_name(g, i)), GGML_MAX_NAME, "%s", to.c_str());
+    }
+    if (!layers || !hidden) {
+        if (err) *err = "native yue2.cpp GGUF: yue2.config_json has no num_hidden_layers or hidden_size";
+        return false;
+    }
+    return true;
+}
+
+// The AudioPositionEmbedding table a native file leaves out, rebuilt the way
+// modeling_yue2.py builds it (fp32 sin/cos, interleaved) and rounded to BF16
+// like the checkpoint buffer. ponytail: about 1.7% of entries land one BF16
+// ulp off the shipped buffer (libm vs torch sin at large arguments), which is
+// what yue2.cpp itself runs with; load the verbatim table from a HOT-Step
+// file if that ever proves audible.
+static ggml_tensor * yue2_build_latent_pos_embed(WeightCtx * w, int64_t H, int64_t MF) {
+    ggml_tensor * t = ggml_new_tensor_2d(w->ctx, GGML_TYPE_BF16, H, MF);
+    ggml_set_name(t, "latent_pos_embed.weight");
+    const size_t n = (size_t) H * (size_t) MF;
+    w->staging.emplace_back(new float[(n + 1) / 2]);
+    ggml_bf16_t * d   = reinterpret_cast<ggml_bf16_t *>(w->staging.back().get());
+    const float   k   = (float) (-std::log(10000.0) / (double) H);
+    for (int64_t i = 0; i < H / 2; i++) {
+        const float div = std::exp((float) (2 * i) * k);
+        for (int64_t p = 0; p < MF; p++) {
+            const float a        = (float) p * div;
+            d[p * H + 2 * i]     = ggml_fp32_to_bf16(std::sin(a));
+            d[p * H + 2 * i + 1] = ggml_fp32_to_bf16(std::cos(a));
+        }
+    }
+    w->pending.push_back({ t, d, n * sizeof(ggml_bf16_t), 0 });
+    return t;
+}
+
 // ── Probe: read a file's header only, no weights ─────────────────────────────
 
 static void yue2_probe_file(const std::string & path, Yue2FileInfo * fi, bool is_lm, Yue2LmConfig * lm_cfg,
@@ -741,11 +906,9 @@ static void yue2_probe_file(const std::string & path, Yue2FileInfo * fi, bool is
 
     fi->file_bytes = (uint64_t) gf.file_size;
     fi->arch       = gf_get_str(gf, "general.architecture");
-    // Native yue2.cpp stores a JSON configuration and may label the quant with a string.
-    // Its weights need conversion before this backend can use them.
-    if (is_lm && gguf_find_key(gf.gguf, "yue2.config_json") >= 0 &&
-        gguf_find_key(gf.gguf, "yue2.embedding_length") < 0) {
-        fi->probe_error = "native yue2.cpp GGUF; select a HOT-Step YuE2 conversion";
+    // A native yue2.cpp GGUF reads as ours from here on (quant label is a
+    // string there, so general.file_type below stays 0).
+    if (is_lm && !yue2_gguf_adopt_native(&gf, &fi->probe_error)) {
         if (errs && errs->size() < 24) {
             errs->push_back(fi->name + ": " + fi->probe_error);
         }
@@ -971,6 +1134,35 @@ static void yue2_discover_missing_vae(Yue2Model * m) {
     }
 }
 
+// A ConvRot LM type: "convrot" (the 3B) or "<variant>-convrot".
+static bool yue2_is_convrot_type(const std::string & t) {
+    return t == "convrot" || (t.size() > 8 && t.compare(t.size() - 8, 8, "-convrot") == 0);
+}
+
+// Every yue2_<name>_int8_convrot.safetensors across the search dirs. The 3B
+// file keeps the type "convrot" (saved picks); any other is "<name>-convrot"
+// with underscores as dashes, so yue2_lm_variant reads its variant the same
+// as a GGUF's: yue2_rs_ftw_4.6b_... pairs with yue2-lm-rs-ftw-4.6b-*.gguf.
+static void yue2_enumerate_convrot(const std::vector<std::string> & search_dirs, std::vector<Yue2Variant> * out) {
+    const std::string pre = "yue2_", suf = "_int8_convrot.safetensors";
+    for (const auto & dir : search_dirs) {
+        std::vector<std::string> names;
+        yue2_list_dir(dir, &names);
+        for (const auto & n : names) {
+            if (n.size() <= pre.size() + suf.size() || n.compare(0, pre.size(), pre) != 0 ||
+                n.compare(n.size() - suf.size(), suf.size(), suf) != 0) {
+                continue;
+            }
+            std::string mid = n.substr(pre.size(), n.size() - pre.size() - suf.size());
+            std::replace(mid.begin(), mid.end(), '_', '-');
+            const std::string type = mid == "3b" ? "convrot" : mid + "-convrot";
+            bool dup = false;
+            for (const auto & e : *out) dup |= e.type == type;
+            if (!dup) out->push_back({ type, dir + YUE2_SEP + n, n, yue2_file_size(dir + YUE2_SEP + n) });
+        }
+    }
+}
+
 static void yue2_discover(Yue2Model * m, const char * models_dir, const char * lm_type_override = nullptr) {
     m->lm_type_want = lm_type_override ? lm_type_override : "";
     m->models_dir = models_dir ? models_dir : "";
@@ -993,14 +1185,19 @@ static void yue2_discover(Yue2Model * m, const char * models_dir, const char * l
 
     std::string lm_path;
     bool        have_lm_path = false;
-    if (lm_type_override && strcmp(lm_type_override, "convrot") == 0) {
-        have_lm_path = yue2_find_variant(m->search_dirs, "lm", &lm_path);
-        for (const auto & dir : m->search_dirs) {
-            const std::string candidate = dir + YUE2_SEP "yue2_3b_int8_convrot.safetensors";
-            if (yue2_file_exists(candidate)) { m->convrot_path = candidate; break; }
+    std::vector<Yue2Variant> convrots;
+    yue2_enumerate_convrot(m->search_dirs, &convrots);
+    if (lm_type_override && yue2_is_convrot_type(lm_type_override)) {
+        // The GGUF only supplies configuration and tokenizer; take the same
+        // variant's when installed, so props and adapter homes name the right model.
+        const std::string variant = yue2_lm_variant(lm_type_override);
+        have_lm_path = (!variant.empty() && yue2_find_variant(m->search_dirs, "lm-" + variant, &lm_path, true)) ||
+                       yue2_find_variant(m->search_dirs, "lm", &lm_path);
+        for (const auto & v : convrots) {
+            if (v.type == lm_type_override) { m->convrot_path = v.path; break; }
         }
         if (m->convrot_path.empty()) {
-            m->meta_errors.push_back("ConvRot checkpoint yue2_3b_int8_convrot.safetensors not installed");
+            m->meta_errors.push_back("ConvRot checkpoint for '" + std::string(lm_type_override) + "' not installed");
         }
         if (!have_lm_path) {
             m->meta_errors.push_back("ConvRot generation currently needs a YuE2 LM GGUF for config and tokenizer");
@@ -1027,27 +1224,23 @@ static void yue2_discover(Yue2Model * m, const char * models_dir, const char * l
     }
     yue2_enumerate_lm(*m, &m->lm_variants);
     if (m->convrot_path.empty()) {
-        for (const auto & dir : m->search_dirs) {
-            const std::string candidate = dir + YUE2_SEP "yue2_3b_int8_convrot.safetensors";
-            if (yue2_file_exists(candidate)) { m->convrot_path = candidate; break; }
+        for (const auto & v : convrots) {
+            if (v.type == "convrot") { m->convrot_path = v.path; break; }
         }
     }
     if (!m->convrot_path.empty()) {
         Yue2AitkCheckpoint checkpoint;
         m->convrot_probe_ok = checkpoint.open(m->convrot_path.c_str(), &m->convrot_probe_error);
-        if (!m->convrot_probe_ok && lm_type_override && strcmp(lm_type_override, "convrot") == 0)
+        if (!m->convrot_probe_ok && lm_type_override && yue2_is_convrot_type(lm_type_override))
             m->meta_errors.push_back(m->convrot_probe_error);
     }
-    if (!m->convrot_path.empty()) {
-        m->lm_variants.push_back({"convrot", m->convrot_path,
-                                  yue2_basename(m->convrot_path), yue2_file_size(m->convrot_path)});
-    }
+    m->lm_variants.insert(m->lm_variants.end(), convrots.begin(), convrots.end());
     yue2_discover_missing_vae(m);
 }
 
 static bool yue2_available(const Yue2Model & m) {
     return m.lm_file.found && m.lm_file.probe_ok &&
-           (m.lm_type_want != "convrot" || m.convrot_probe_ok);
+           (!yue2_is_convrot_type(m.lm_type_want) || m.convrot_probe_ok);
 }
 
 // ── Weight loading ────────────────────────────────────────────────────────
@@ -1089,7 +1282,12 @@ static bool yue2_load_lm_tensors(Yue2Model * m, const GGUFModel & gf, std::vecto
         m->lm.time_embd_b[0] = ldn.req("time_embd.0.bias", H);
         m->lm.time_embd_w[1] = ldn.req("time_embd.1.weight", H, H);
         m->lm.time_embd_b[1] = ldn.req("time_embd.1.bias", H);
-        m->lm.latent_pos_embed = ldn.req("latent_pos_embed.weight", H, MF);
+        if (gguf_find_tensor(gf.gguf, "latent_pos_embed.weight") < 0 && gguf_find_key(gf.gguf, "yue2.config_json") >= 0) {
+            m->lm.latent_pos_embed = yue2_build_latent_pos_embed(&m->wctx_nar, H, MF);  // native yue2.cpp file
+            m->tmap_lm["latent_pos_embed.weight"] = m->lm.latent_pos_embed;
+        } else {
+            m->lm.latent_pos_embed = ldn.req("latent_pos_embed.weight", H, MF);
+        }
     }
 
     // TRAP (05-gguf-layout.md §3.3): latent_pos_embed must never be
@@ -1837,7 +2035,7 @@ static bool yue2_load_parts(Yue2Model * m, bool want_ar, bool want_nar, bool wan
     bool                     ok = true;
 
     if (need_lm) {
-        if (m->lm_type_want == "convrot") {
+        if (yue2_is_convrot_type(m->lm_type_want)) {
             if (!yue2_convrot_backend_supported(m->backend)) {
                 ok = false;
                 errs.push_back("YuE2 ConvRot inference requires compiled CUDA INT8 ConvRot with BF16 support (Ampere or newer)");
@@ -1889,8 +2087,13 @@ static bool yue2_load_parts(Yue2Model * m, bool want_ar, bool want_nar, bool wan
         } else {
             GGUFModel gf = {};
             ok           = gf_load(&gf, m->lm_file.path.c_str());
+            std::string native_err;
             if (!ok) {
                 errs.push_back("cannot open " + m->lm_file.path);
+            } else if (!yue2_gguf_adopt_native(&gf, &native_err)) {
+                ok = false;
+                errs.push_back(native_err);
+                gf_close(&gf);
             } else {
                 ok = yue2_load_lm_tensors(m, gf, &errs, need_ar, need_nar);
                 if (ok) {

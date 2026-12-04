@@ -193,7 +193,7 @@ static void yue2_handle_props(const httplib::Request &, httplib::Response & res)
                 selected = v.type;
             }
         }
-        if (g_yue2.lm_type_want == "convrot" && g_yue2.convrot_probe_ok) selected = "convrot";
+        if (yue2_is_convrot_type(g_yue2.lm_type_want) && g_yue2.convrot_probe_ok) selected = g_yue2.lm_type_want;
         yyjson_mut_obj_add_strcpy(doc, lm_v, "selected", selected.c_str());
         yyjson_mut_obj_add_strcpy(doc, lm_v, "requested", g_yue2.lm_type_want.c_str());
     }
