@@ -1139,23 +1139,16 @@ static bool yue2_is_convrot_type(const std::string & t) {
     return t == "convrot" || (t.size() > 8 && t.compare(t.size() - 8, 8, "-convrot") == 0);
 }
 
-// Every yue2_<name>_int8_convrot.safetensors across the search dirs. The 3B
-// file keeps the type "convrot" (saved picks); any other is "<name>-convrot"
-// with underscores as dashes, so yue2_lm_variant reads its variant the same
-// as a GGUF's: yue2_rs_ftw_4.6b_... pairs with yue2-lm-rs-ftw-4.6b-*.gguf.
+// Every yue2_<name>_int8_convrot.safetensors across the search dirs, typed by
+// yue2_lm_type_of ("convrot" for the 3B, "<name>-convrot" otherwise), so
+// yue2_rs_ftw_4.6b_... pairs with yue2-lm-rs-ftw-4.6b-*.gguf.
 static void yue2_enumerate_convrot(const std::vector<std::string> & search_dirs, std::vector<Yue2Variant> * out) {
-    const std::string pre = "yue2_", suf = "_int8_convrot.safetensors";
     for (const auto & dir : search_dirs) {
         std::vector<std::string> names;
         yue2_list_dir(dir, &names);
         for (const auto & n : names) {
-            if (n.size() <= pre.size() + suf.size() || n.compare(0, pre.size(), pre) != 0 ||
-                n.compare(n.size() - suf.size(), suf.size(), suf) != 0) {
-                continue;
-            }
-            std::string mid = n.substr(pre.size(), n.size() - pre.size() - suf.size());
-            std::replace(mid.begin(), mid.end(), '_', '-');
-            const std::string type = mid == "3b" ? "convrot" : mid + "-convrot";
+            const std::string type = yue2_lm_type_of(n);
+            if (!yue2_is_convrot_type(type) || n.compare(n.size() - 12, 12, ".safetensors") != 0) continue;
             bool dup = false;
             for (const auto & e : *out) dup |= e.type == type;
             if (!dup) out->push_back({ type, dir + YUE2_SEP + n, n, yue2_file_size(dir + YUE2_SEP + n) });
@@ -1880,7 +1873,8 @@ static bool yue2_apply_rebase(Yue2Model * m, const GGUFModel & gf, std::vector<s
         const std::string label = want.empty() ? "base" : want;
         std::string       file, path;
         for (const Yue2Variant & v : m->lm_variants) {
-            if (yue2_lm_variant(v.type) != want) continue;
+            // The home is read as a GGUF: a ConvRot checkpoint of the variant is not one.
+            if (yue2_lm_variant(v.type) != want || yue2_is_convrot_type(v.type)) continue;
             if (v.type == (want.empty() ? quant : want + "-" + quant)) { file = v.name; path = v.path; break; }
             if (file.empty()) { file = v.name; path = v.path; }  // lm_variants is best-first
         }
@@ -1890,13 +1884,34 @@ static bool yue2_apply_rebase(Yue2Model * m, const GGUFModel & gf, std::vector<s
                             "without re-base\n", spec.path.c_str(), label.c_str(), m->lm_file.name.c_str());
             continue;
         }
+        GGUFModel   hg = {};
+        std::string err;
+        if (!gf_load(&hg, path.c_str())) {
+            errs->push_back("adapter " + spec.path + ": cannot open the re-base home " + file);
+            return false;
+        }
+        if (!yue2_gguf_adopt_native(&hg, &err)) {
+            gf_close(&hg);
+            errs->push_back("adapter " + spec.path + ": re-base home " + file + ": " + err);
+            return false;
+        }
+        // A home of another depth (the 3B for a 4.6B LM) has no counterpart for
+        // the extra layers, and its layer N is not this model's layer N.
+        if ((int) gf_get_u32(hg, "yue2.block_count") != n_blocks) {
+            fprintf(stderr, "[YuE2-Adapter] %s was trained on the %s model, which has %u layers against %d here: merging "
+                            "it onto %s without re-base\n", spec.path.c_str(), label.c_str(),
+                    gf_get_u32(hg, "yue2.block_count"), n_blocks, m->lm_file.name.c_str());
+            gf_close(&hg);
+            (*homes)[spec.path] = { label, "" };
+            continue;
+        }
         std::vector<std::string> todo;
         for (const auto & n : names) {
             if (nudged.insert(n).second) todo.push_back(n);
         }
-        Timer       t;
-        std::string err;
-        const int   n = yue2_rebase_nudge(wctx, gf, path, todo, spec.scales.rebase, m->backend, &err);
+        Timer     t;
+        const int n = yue2_rebase_nudge(wctx, gf, hg, file, todo, spec.scales.rebase, m->backend, &err);
+        gf_close(&hg);
         if (n < 0) {
             errs->push_back("adapter " + spec.path + ": basin re-base onto " + file + ": " + err);
             return false;

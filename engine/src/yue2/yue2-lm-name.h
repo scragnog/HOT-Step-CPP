@@ -19,12 +19,22 @@ static inline std::string yue2_lm_variant(std::string type) {
     return dash == std::string::npos ? "" : type.substr(0, dash);
 }
 
-// "rs-4.0x0.7-q8_0" for .../yue2-lm-rs-4.0x0.7-q8_0.gguf, "" for anything else.
+// "rs-4.0x0.7-q8_0" for .../yue2-lm-rs-4.0x0.7-q8_0.gguf. A ConvRot checkpoint
+// yue2_<name>_int8_convrot.safetensors is "convrot" for the 3B and
+// "<name>-convrot" otherwise (underscores as dashes), so its variant reads like
+// a GGUF's: yue2_rs_ftw_4.6b_... is variant "rs-ftw-4.6b". "" for anything else.
 static inline std::string yue2_lm_type_of(const std::string & path) {
     const size_t      slash = path.find_last_of("/\\");
     const std::string n     = slash == std::string::npos ? path : path.substr(slash + 1);
     if (n.size() > 13 && n.compare(0, 8, "yue2-lm-") == 0 && n.compare(n.size() - 5, 5, ".gguf") == 0) {
         return n.substr(8, n.size() - 13);
+    }
+    const std::string pre = "yue2_", suf = "_int8_convrot.safetensors";
+    if (n.size() > pre.size() + suf.size() && n.compare(0, pre.size(), pre) == 0 &&
+        n.compare(n.size() - suf.size(), suf.size(), suf) == 0) {
+        std::string mid = n.substr(pre.size(), n.size() - pre.size() - suf.size());
+        for (char & c : mid) if (c == '_') c = '-';
+        return mid == "3b" ? "convrot" : mid + "-convrot";
     }
     return "";
 }

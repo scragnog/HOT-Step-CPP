@@ -1844,17 +1844,13 @@ static bool yue2_adapter_rebase_targets(const std::string & path, const Yue2LmAd
 }
 
 // W <- W + beta (S - W) for each named tensor staged in `wctx`, S read from the
-// GGUF at `home`. Call it before any merge into `wctx`, while the staged source
-// of every name is still gf's own bytes. Names `wctx` does not stage (the other
-// half) are skipped. Returns the number nudged, or -1 with `err` set.
-static int yue2_rebase_nudge(WeightCtx * wctx, const GGUFModel & gf, const std::string & home,
+// GGUF `hg` (opened by the caller, named `home` in messages). Call it before any
+// merge into `wctx`, while the staged source of every name is still gf's own
+// bytes. Names `wctx` does not stage (the other half) are skipped. Returns the
+// number nudged, or -1 with `err` set.
+static int yue2_rebase_nudge(WeightCtx * wctx, const GGUFModel & gf, const GGUFModel & hg, const std::string & home,
                              const std::vector<std::string> & names, float beta, ggml_backend_t backend,
                              std::string * err) {
-    GGUFModel hg = {};
-    if (!gf_load(&hg, home.c_str())) {
-        *err = "cannot open the home model " + home;
-        return -1;
-    }
     std::unordered_map<const void *, size_t> pending_idx;
     for (size_t i = 0; i < wctx->pending.size(); i++) {
         pending_idx[wctx->pending[i].src] = i;
@@ -1869,7 +1865,6 @@ static int yue2_rebase_nudge(WeightCtx * wctx, const GGUFModel & gf, const std::
         ggml_tensor * ms = ggml_get_tensor(hg.meta, name.c_str());
         if (!ms || !ggml_are_same_shape(ms, mw) || ggml_n_dims(mw) != 2) {
             *err = home + " has no '" + name + "' shaped like the loaded LM's";
-            gf_close(&hg);
             return -1;
         }
         const void *       s  = gf_get_data(hg, name.c_str());
@@ -1902,11 +1897,9 @@ static int yue2_rebase_nudge(WeightCtx * wctx, const GGUFModel & gf, const std::
         if (!adapter_merge_on_backend(wctx, pending_idx, w, wt, ne0, ne1, /*ds=*/nullptr, beta, backend,
                                       name.c_str(), build, /*promote_f32=*/false)) {
             *err = name + ": re-base failed after " + std::to_string(n) + " tensor(s)";
-            gf_close(&hg);
             return -1;
         }
         n++;
     }
-    gf_close(&hg);
     return n;
 }
