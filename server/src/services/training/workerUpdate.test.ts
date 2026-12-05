@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { Readable } from 'node:stream';
 import { PROJECT_ROOT } from '../../config.js';
-import { changedSteps, command, createDirtyCheckout, currentCommit, dirtyCheckout, getUpdate, ggmlPointerChanged, platformCommands, receiveUpdate, runUpdatePlan, startUpdate, updateGgml, workerUpdateGate } from './workerUpdate.js';
+import { changedSteps, command, createDirtyCheckout, currentCommit, dirtyCheckout, getUpdate, ggmlPointerChanged, installServerDependencies, platformCommands, receiveUpdate, runUpdatePlan, startUpdate, updateGgml, workerUpdateGate } from './workerUpdate.js';
 import { workerStatus } from './trainingWorkers.js';
 
 const git = (...args: string[]) => execFileSync('git', args, { cwd: PROJECT_ROOT, encoding: 'utf8' }).trim();
@@ -275,6 +275,19 @@ test('platform commands: Windows forms are unchanged, macOS uses pwsh, npm and b
   assert.deepEqual(mac.npm('ci'), ['npm', ['ci']]);
   assert.deepEqual(mac.npm('run', 'build'), ['npm', ['run', 'build']]);
   assert.deepEqual(mac.engineBuild, ['bash', [path.join('R', 'engine', 'build-mac.sh')]]);
+});
+
+test('Windows server install defers npm until restart; macOS installs immediately', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hotstep-install-'));
+  const calls: string[] = [];
+  const npm = async () => { calls.push('npm'); };
+  try {
+    await installServerDependencies('win32', root, npm, () => {});
+    assert.equal(fs.existsSync(path.join(root, '.server-install-requested')), true);
+    assert.deepEqual(calls, []);
+    await installServerDependencies('darwin', root, npm, () => {});
+    assert.deepEqual(calls, ['npm']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 function gateStatus(method: string): number | 'next' {

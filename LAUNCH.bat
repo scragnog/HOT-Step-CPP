@@ -41,5 +41,14 @@ if exist "%~dp0.restart-requested" (
     echo.
     echo [HOT-Step] Restarting server...
     timeout /t 2 /nobreak > nul
+    if exist "%~dp0.server-install-requested" (
+        echo [HOT-Step] Installing server dependencies...
+        call npm ci
+        if errorlevel 1 (
+            echo [HOT-Step] Server install failed. Run: cd /d "%~dp0server" ^& npm ci
+            exit /b 1
+        )
+        del "%~dp0.server-install-requested"
+    )
     goto loop
 )

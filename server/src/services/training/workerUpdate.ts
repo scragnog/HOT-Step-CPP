@@ -149,6 +149,15 @@ export function platformCommands(platform: NodeJS.Platform, root: string) {
   };
 }
 
+export async function installServerDependencies(platform: NodeJS.Platform, root: string, install: () => Promise<void>, log: (line: string) => void): Promise<void> {
+  if (platform === 'win32') {
+    fs.writeFileSync(path.join(root, '.server-install-requested'), '');
+    log('Server dependencies install on restart');
+  } else {
+    await install();
+  }
+}
+
 async function verifyGgmlHooks(root: string, log: (line: string) => void): Promise<void> {
   let hookFailed = false;
   const [hookFile, hookArgs] = platformCommands(process.platform, root).hooks;
@@ -208,7 +217,10 @@ export async function receiveUpdate(body: NodeJS.ReadableStream, base: string, t
         log('Updating committed ggml submodule', 'engine-submodule');
         await updateGgml(PROJECT_ROOT, line => log(line));
       },
-      serverInstall: async () => { log('Installing server dependencies', 'server-install'); await npm(['ci'], path.join(PROJECT_ROOT, 'server'), line => log(line)); },
+      serverInstall: async () => {
+        log('Preparing server dependencies', 'server-install');
+        await installServerDependencies(process.platform, PROJECT_ROOT, () => npm(['ci'], path.join(PROJECT_ROOT, 'server'), line => log(line)), line => log(line));
+      },
       uiInstall: async () => { log('Installing UI dependencies', 'ui-install'); await npm(['ci'], path.join(PROJECT_ROOT, 'ui'), line => log(line)); },
       uiBuild: async () => { log('Building UI', 'ui-build'); await npm(['run', 'build'], path.join(PROJECT_ROOT, 'ui'), line => log(line)); },
       engineBuild: async () => {

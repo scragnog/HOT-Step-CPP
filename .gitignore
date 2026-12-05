@@ -33,6 +33,7 @@ logs/
 
 # Restart marker (transient, created by /api/restart)
 .restart-requested
+.server-install-requested
 
 # Engine build artifacts
 engine/acestep.cpp/
