@@ -172,6 +172,12 @@ hard-pinned. Lower values allow more freedom: the semantic bias is
 `round(10^(3 * Match/100))`, shown under the slider. Match 50 gives 32, 33 gives 10,
 and 25 gives 6. Try 20 to 60 when the target artist needs more room.
 
+**Continue after the pinned part** (Pin only, default off) lets the planner carry on
+past the reference and end the song itself, up to the usual 300 s ceiling. Pair it
+with **Trim to seconds** to keep only the opening: the cover follows the source for
+those seconds, then writes its own continuation. Without it the cover is exactly as
+long as the reference.
+
 **Advanced** holds launder steps, default 30, and launder seed, default 42.
 Seed -1 chooses a random value, saved in the plank sidecar. Change these or the
 source caption, then Re-encode to apply them. **Trim to seconds** limits the

@@ -577,6 +577,9 @@ test('MM3 panel request omits retired controls and carries the plank launder set
   assert.equal(request.mm3PlankTrimSeconds, 12);
   assert.equal(request.mm3ForceBias, '');
   assert.equal(request.mm3ForcePattern, undefined);
+  assert.equal(request.mm3ForceContinue, false);
+  assert.equal(effectiveCoverRequest(coverRenderSchema.parse({ ...parsed, mm3Cover: { ...parsed.mm3Cover, forceContinue: true } }),
+    { assetId: 'asset', sha256: 'sha' }, '/references/source.wav').mm3ForceContinue, true);
   assert.equal(request.mm3A2aStrength, '');
   assert.equal(request.mm3PlankLaundered, true);
   assert.equal(request.mm3PlankLaunderSteps, 45);

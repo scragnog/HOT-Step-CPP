@@ -235,7 +235,8 @@ struct MM3ArOptions {
     // gets this added to its CFG-guided logit (before temperature) and the
     // normal sampler draws; 0 = free, large = the pin. A -1 entry in
     // forced_semantic is a free iteration under either mode. EOS stays masked
-    // inside the forced span, so the length is still the forced length.
+    // inside the forced span, so the length is still the forced length unless
+    // forced_continue is on (see there).
     float           force_bias      = -1.0f;
 
     // Source guide (HOTSTEP-1090): YuE2's Follow-source mix on the semantic
@@ -281,7 +282,10 @@ struct MM3ArOptions {
     // on it hands over to free sampling there and runs to EOS or max_frames:
     // the model continues someone else's plan (lever 4b, 2026-09-08: the base
     // finishes an adapter's song; the same KV was built from the forced codes,
-    // so nothing is spliced). Needs full forcing (both code streams).
+    // so nothing is spliced). Semantic-only forcing (HOTSTEP-1054) works too:
+    // the forced span ends after the last pinned (>= 0) code, so trailing -1
+    // frames are plain free frames with EOS allowed, and the LM can end a song
+    // it was handed a prefix of.
     bool    forced_continue = false;
 
     // Lyric timestamps: capture the alignment heads' decode attention and emit
@@ -628,12 +632,6 @@ static bool mm3_ar_plan_takes(const MM3Model & m, const int32_t * cond_ids, cons
             }
             return false;
         }
-        if (opt.forced_continue && !forced_ac_given) {
-            if (err) {
-                *err = "forced_continue needs both forced_semantic and forced_acoustic";
-            }
-            return false;
-        }
         if (!opt.forced_continue && opt.forced_len - 1 < max_frames) {
             max_frames = opt.forced_len - 1;  // entry 0 is the un-emitted iteration
         }
@@ -713,6 +711,12 @@ static bool mm3_ar_plan_takes(const MM3Model & m, const int32_t * cond_ids, cons
             return false;
         }
         soft_force = soft_force || fs == -1;
+    }
+    // Where forcing stops. Under forced_continue the trailing free (-1) frames
+    // are left out of the forced span, so EOS is open past the last pinned code.
+    int64_t forced_end = forced ? opt.forced_len : 0;
+    while (opt.forced_continue && forced_end > 0 && opt.forced_semantic[forced_end - 1] < 0) {
+        forced_end--;
     }
     if (soft_force && forced_ac_given) {
         if (err) {
@@ -1105,7 +1109,7 @@ static bool mm3_ar_plan_takes(const MM3Model & m, const int32_t * cond_ids, cons
             break;
         }
         // Under forced_continue the iterations past the forced frames sample freely.
-        const bool    forced_it = forced && it < opt.forced_len;
+        const bool    forced_it = forced && it < forced_end;
         const int32_t fs_it     = forced_it ? opt.forced_semantic[it] : -1;
         // Biased or free: sampled normally (rep penalty, knobs) with EOS masked.
         const bool    soft_it   = forced_it && (opt.force_bias >= 0.0f || fs_it < 0);

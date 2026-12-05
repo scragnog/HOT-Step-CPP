@@ -253,6 +253,9 @@ export interface Mm3SynthRequest {
    *  a flow-stage A/B comparison valid. */
   forced_semantic?: number[];  // [I], entry 0 is the un-emitted iteration
   forced_acoustic?: number[];  // [I * 7], flat, iteration-major
+  /** Continue mode: after the last pinned code the LM samples freely with EOS
+   *  allowed, up to `duration`, instead of stopping at the end of the codes. */
+  forced_continue?: boolean;
   /** Audio to audio: the source's DAV latents steer the flow (engine
    *  mm3-pipeline.h MM3A2aWindow). Absolute WAV/MP3 path; strength 0..1 is
    *  where the flow starts (1 = the source back), hold 0..1 the fraction of the

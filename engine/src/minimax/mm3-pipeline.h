@@ -838,6 +838,7 @@ struct MM3GenRequest {
     // Iteration-indexed, entry 0 is the un-emitted iteration (see mm3-ar-loop.h).
     std::vector<int32_t> forced_semantic;  // [I]
     std::vector<int32_t> forced_acoustic;  // [I * 7], flat, iteration-major
+    bool                 forced_continue = false;  // MM3ArOptions::forced_continue
 
     // Runtime LM LoRA. The pointer is BORROWED (the job layer owns the loaded
     // adapter and outlives the generation); nullptr = base model.
@@ -1223,6 +1224,7 @@ static bool mm3_generate_takes(const MM3Model & m, const MM3GenRequest & req, MM
         aopt.forced_acoustic = has_ac ? req.forced_acoustic.data() : nullptr;
         aopt.forced_len      = (int64_t) req.forced_semantic.size();
         aopt.force_bias      = req.lm_force_bias;
+        aopt.forced_continue = req.forced_continue;
     }
     if (req.lm_guide.T > 0) {
         aopt.guide       = &req.lm_guide;

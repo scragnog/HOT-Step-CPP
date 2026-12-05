@@ -12,6 +12,8 @@ export interface Mm3CoverSettings {
   launderCaption: string;
   /** Blank uses the whole plank. */
   trimSeconds: string;
+  /** Pin mode: after the pinned part the planner writes on and ends the song. */
+  continueAfter: boolean;
   seed: number;
   arSeed: number;
   match: number;
@@ -44,7 +46,7 @@ const STATE_FIXES: Mm3StateFix[] = ['off', 'depth', 'stream', 'both'];
 export const DEFAULT_MM3_COVER: Mm3CoverSettings = {
   plank: '', launderSteps: 30, launderSeed: 42,
   launderCaption: '',
-  trimSeconds: '', seed: -1, arSeed: -1, match: 100, preparedSourceUrl: '',
+  trimSeconds: '', continueAfter: false, seed: -1, arSeed: -1, match: 100, preparedSourceUrl: '',
   mode: 'pin', strength: 0.9, candidates: 32, stateFix: 'off', weight: 1, blend: 25,
 };
 
@@ -83,7 +85,8 @@ export function mm3CoverInput(s: Mm3CoverSettings) {
     trimSeconds: Number.isFinite(trim) && trim > 0 ? trim : null,
     arSeed: s.arSeed,
   };
-  if (s.mode === 'pin') return { ...base, ...(mm3MatchBias(s.match) === undefined ? {} : { forceBias: mm3MatchBias(s.match) }) };
+  if (s.mode === 'pin') return { ...base, ...(mm3MatchBias(s.match) === undefined ? {} : { forceBias: mm3MatchBias(s.match) }),
+    ...(s.continueAfter ? { forceContinue: true } : {}) };
   if (s.mode === 'product') return { ...base, mode: s.mode, weight: s.weight, candidates: s.candidates };
   // Blend has no state-fix control, so it never inherits one from another mode.
   return { ...base, mode: s.mode, strength: s.strength, candidates: s.candidates,

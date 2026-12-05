@@ -321,7 +321,15 @@ LM tracks and about 30 below once it has lost the source. So the response is a
 cliff, not a slope: bias 12 or less matched the source on under 3% of frames,
 16 on 46%, 20 on 93%, 24 or more on 99%. The free and soft paths draw the
 semantic code from the same RNG the depth decoder uses, so even 100% agreement
-is a different acoustic take from the hard pin. The blob comes back from `GET /mm3/job?id=<id>&ar=1`
+is a different acoustic take from the hard pin. **Continue mode** (HOTSTEP-1054,
+`forced_continue: true` on `/mm3/synth`, server `mm3ForceContinue`, Cover Studio
+"Continue after the pinned part"): the forced span ends at the last code `>= 0`,
+so trailing `-1` frames are free with EOS open and the LM ends the song itself,
+up to `duration` (the parse keeps the requested ceiling instead of the array
+length). Before it, a 20 s prefix with `-1` to a 182 s plank wrapped up near
+90 s and the rest rendered near-silent (last 10 s -52 dB); with it the same
+request ended at 86.8 s (last 10 s -19 dB). Hard-pin WAVs hash identical with
+the flag absent (semantic-only loop and teacher-forced replay). The blob comes back from `GET /mm3/job?id=<id>&ar=1`
 as little-endian i32 — `[n_sem][sem…][n_ac][ac…]` — and is stored as
 `<uuid>.mm3plank` beside a `.mm3plank.json` sidecar in `<data>/mm3-planks/`.
 

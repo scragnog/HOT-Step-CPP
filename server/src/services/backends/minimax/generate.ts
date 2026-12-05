@@ -731,6 +731,9 @@ export function mapMinimaxParams(params: any): MinimaxParamMapping {
           notes.push('Force bias and free-frame patterns need semantic-only forcing — ignored for this full replay');
         }
         if (semanticOnly && pattern) sem = applyMm3ForcePattern(sem, pattern);
+        // Continue mode (engine forced_continue): past the last pinned code the
+        // planner writes on and may end the song, up to the usual ceiling.
+        const cont = params.mm3ForceContinue === true;
         // Entry 0 is the un-emitted iteration, so I codes render I-1 frames.
         // The engine derives max_frames/duration from the array itself
         // (mm3-request.h), so nothing needs overriding here.
@@ -739,11 +742,15 @@ export function mapMinimaxParams(params: any): MinimaxParamMapping {
           + `(${sem.length - 1} frames — codes pinned, AR compute still runs`
           + (semanticOnly ? `; semantic only${biasSet ? `, force bias ${bias}` : ', hard pin'}`
               + (pattern ? `, ${sem.filter(c => c === -1).length} free frames` : '') : '')
+          + (cont ? '; then the planner continues and ends the song' : '')
           + ')',
         );
-        return semanticOnly
-          ? { forced_semantic: sem, ...(biasSet ? { lm_force_bias: bias } : {}) }
-          : { forced_semantic: sem, forced_acoustic: ac };
+        return {
+          ...(semanticOnly
+            ? { forced_semantic: sem, ...(biasSet ? { lm_force_bias: bias } : {}) }
+            : { forced_semantic: sem, forced_acoustic: ac }),
+          ...(cont ? { forced_continue: true } : {}),
+        };
       })() : {}),
       ...(guidePath ? (() => {
         const num = (v: unknown) => (String(v ?? '').trim() === '' ? NaN : Number(v));

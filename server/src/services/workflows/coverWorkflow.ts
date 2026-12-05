@@ -176,7 +176,7 @@ export function effectiveCoverRequest(i: CoverRenderInput, d: CoverDraft, url: s
       mm3A2aStrength: m.soundStrength ?? '', mm3A2aHold: m.soundStrength ? m.soundHold ?? 0 : '',
       mm3A2aSourceSeconds: m.soundStrength && m.plank ? m.trimSeconds ?? '' : '',
       mm3ForceBias: m.forceBias ?? '', mm3ForcePattern: m.pattern ?? undefined,
-      mm3PlankTrimSeconds: m.trimSeconds ?? undefined, mm3ArSeed: m.arSeed >= 0 ? m.arSeed : '',
+      mm3PlankTrimSeconds: m.trimSeconds ?? undefined, mm3ForceContinue: m.forceContinue === true, mm3ArSeed: m.arSeed >= 0 ? m.arSeed : '',
       mm3Takes: 1, mm3HiddensPath: '', mm3SaveHiddens: false };
   }
   if (i.expectedBackend === 'heartmula') {

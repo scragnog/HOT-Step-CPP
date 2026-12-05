@@ -183,6 +183,8 @@ export const coverRenderSchema = coverDraftRefSchema.extend({
     pattern: z.object({ prefixSeconds: z.number().positive().optional(), anchorEvery: z.number().int().positive().optional(),
       pinnedRanges: z.array(z.tuple([z.number().min(0), z.number().positive()])).optional(), invert: z.boolean().optional() }).nullable().optional(),
     trimSeconds: z.number().positive().nullable(),
+    /** Pin mode: the planner continues past the pinned codes and ends the song. */
+    forceContinue: z.boolean().optional(),
     arSeed: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER),
     /** Cover mode (absent = pin). The guided modes read the plank's guide and,
      *  for blend, its launder state; see coverWorkflow.ts. */

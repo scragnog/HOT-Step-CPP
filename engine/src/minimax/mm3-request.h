@@ -638,6 +638,10 @@ struct MM3SynthRequest {
     // identical semantic bed to A/B flow-stage solver/scheduler/guidance against.
     std::vector<int32_t> forced_semantic;  // [I]
     std::vector<int32_t> forced_acoustic;  // [I * 7], flat, iteration-major
+    // Continue mode (HOTSTEP-1054): past the last pinned code the LM samples
+    // freely with EOS allowed, up to `duration`, instead of stopping at the
+    // end of the array. MM3ArOptions::forced_continue.
+    bool                 forced_continue = false;
 
     // ── Route B (audio2audio) ──────────────────────────────────────────────
     // The source as read at parse time, planar stereo [2][a2a_n] at
@@ -1328,8 +1332,20 @@ static bool mm3_parse_synth_request(const MM3Model & m, yyjson_val * root, MM3Sy
                 }
                 return false;
             }
-            out->max_frames = (int64_t) out->forced_semantic.size() - 1;
-            out->duration   = (double) out->max_frames / (double) frame_rate;
+            // Continue mode keeps the requested length as the ceiling: the LM
+            // decides where the song ends after the pinned part.
+            yyjson_val * fc_v = yyjson_obj_get(root, "forced_continue");
+            if (fc_v && !yyjson_is_null(fc_v) && !yyjson_is_bool(fc_v)) {
+                if (err) {
+                    *err = "\"forced_continue\" must be a boolean";
+                }
+                return false;
+            }
+            out->forced_continue = fc_v && yyjson_is_bool(fc_v) && yyjson_get_bool(fc_v);
+            if (!out->forced_continue) {
+                out->max_frames = (int64_t) out->forced_semantic.size() - 1;
+                out->duration   = (double) out->max_frames / (double) frame_rate;
+            }
         }
         // A plank AND a hidden-block file is ambiguous rather than harmful: the
         // plank pins the codes and then re-derives the hiddens from them, the
@@ -1502,6 +1518,7 @@ static bool mm3_parse_synth_request(const MM3Model & m, yyjson_val * root, MM3Sy
     if (!out->forced_semantic.empty()) {
         out->gen.forced_semantic = out->forced_semantic;
         out->gen.forced_acoustic = out->forced_acoustic;
+        out->gen.forced_continue = out->forced_continue;
     }
     // LM adapter scales travel by value; the adapter POINTER is resolved and
     // attached by the job layer (mm3-job.h), which owns the loaded adapter's

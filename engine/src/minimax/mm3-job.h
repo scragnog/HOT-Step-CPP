@@ -610,6 +610,9 @@ static std::string mm3_ar_cache_key(const MM3Model & m, const MM3SynthRequest & 
         if (req.gen.lm_force_bias >= 0.0f) {
             add_s("fb", std::to_string(req.gen.lm_force_bias));
         }
+        if (req.forced_continue) {
+            add_s("fc", "1");
+        }
     }
     // The source guide steers every draw. Only written when set.
     if (req.gen.lm_guide.T > 0) {
@@ -871,9 +874,10 @@ static void mm3_synth_worker(std::shared_ptr<Job> job, std::shared_ptr<MM3JobSta
     // against. A full plank (both streams, hard pin) replays in one
     // teacher-forced pass; semantic-only or soft forcing still runs every frame.
     if (!req.forced_semantic.empty()) {
-        fprintf(stderr, "[MM3-Job] %s: AR replay — %zu forced iterations (%s)\n", job->id.c_str(),
+        fprintf(stderr, "[MM3-Job] %s: AR replay — %zu forced iterations (%s)%s\n", job->id.c_str(),
                 req.forced_semantic.size(),
-                req.forced_acoustic.empty() ? "semantic only; the frame loop runs" : "codes pinned");
+                req.forced_acoustic.empty() ? "semantic only; the frame loop runs" : "codes pinned",
+                req.forced_continue ? ", then the LM continues to EOS" : "");
     }
 
     if (job->cancel.load()) {

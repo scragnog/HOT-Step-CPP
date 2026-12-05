@@ -19,6 +19,9 @@ test('Match maps to measured semantic bias and 100 omits it', () => {
   assert.equal(mm3MatchBias(0), 1);
   assert.equal('forceBias' in mm3CoverInput(DEFAULT_MM3_COVER), false);
   assert.equal(mm3CoverInput({ ...DEFAULT_MM3_COVER, match: 50 }).forceBias, 32);
+  assert.equal('forceContinue' in mm3CoverInput(DEFAULT_MM3_COVER), false);
+  assert.equal(mm3CoverInput({ ...DEFAULT_MM3_COVER, continueAfter: true }).forceContinue, true);
+  assert.equal('forceContinue' in mm3CoverInput(withMm3CoverMode({ ...DEFAULT_MM3_COVER, continueAfter: true }, 'follow')), false);
   assert.equal(restoreMm3Cover({ match: 101 }).match, 100);
   assert.equal(restoreMm3Cover({ match: -2 }).match, 0);
   assert.equal(mm3CoverReady({ ...DEFAULT_MM3_COVER, plank: 'a.mm3plank', preparedSourceUrl: '/references/a.wav' }, '/references/b.wav'), false);

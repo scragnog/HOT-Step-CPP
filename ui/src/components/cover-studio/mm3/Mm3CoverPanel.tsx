@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/services/httpClient';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
+import { Toggle } from '@/components/shared/controls/Toggle';
 import { MM3_COVER_MODES, mm3MatchBias, mm3ModeNeeds, withMm3CoverMode, type Mm3CoverMode, type Mm3CoverSettings, type Mm3StateFix } from './mm3CoverState';
 import { snapshotOptions } from '@/queries/cover-lyrics/reads';
 import { waitForQuery } from '@/queries/wait';
@@ -274,6 +275,9 @@ export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName
       <input className={inputClass} type="number" min={1} step={1} placeholder={t('cover.mm3.wholeReference', 'Whole reference')}
         value={settings.trimSeconds} onChange={e => set({ trimSeconds: e.target.value })} />
     </label>
+    {settings.mode === 'pin' && <Toggle accent="cyan" checked={settings.continueAfter} onChange={continueAfter => set({ continueAfter })}
+      label={t('cover.mm3.continueAfter', 'Continue after the pinned part')}
+      info={t('cover.mm3.continueAfterInfo', 'The planner follows the reference, then writes its own continuation and ends the song when it chooses. Use Trim to pin only the opening.')} />}
     <label className="block space-y-2">
       <ParamLabel label={t('cover.sa3.caption', 'Caption')} info={t('cover.mm3.captionInfo', 'The target style for the cover, in MM3 caption format; do not describe the source.')} />
       <textarea value={caption} readOnly={trackTitle !== 'custom'} onChange={e => onCaption(e.target.value)} rows={5} className={inputClass} />
