@@ -132,6 +132,9 @@ test('basin re-base: the variant rule, an adapter\'s home, and beta travelling w
   assert.equal(yue2AdapterHome(undefined), '');
   assert.equal(yue2AdapterHome('N:\\models\\yue2\\yue2-lm-rs-4.0x0.7-q8_0.gguf'), 'rs-4.0x0.7');
   assert.equal(yue2AdapterHome('/m/yue2/yue2-lm-bf16.gguf'), '');
+  // A ConvRot checkpoint names its model like the engine reads it (yue2_lm_type_of).
+  assert.equal(yue2AdapterHome('N:\\models\\yue2\\yue2_rs_ftw_4.6b_int8_convrot.safetensors'), 'rs-ftw-4.6b');
+  assert.equal(yue2AdapterHome('/m/yue2/yue2_3b_int8_convrot.safetensors'), '');
   const pick = yue2ResolvePick({ yue2Pick: { lmAdapterNarRebase: 1.7 } }, defaults);
   assert.equal(pick.adapters.nar.scales.rebase, 1);  // clamped to the engine's 0..1
   assert.equal(yue2PickFromModels({ lm_adapter_nar: fileA, lm_adapter_nar_rebase: '0.4' }).adapters.nar.scales.rebase, 0.4);

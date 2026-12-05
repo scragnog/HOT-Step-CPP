@@ -63,7 +63,9 @@ export function yue2LmVariant(type: string): string {
 }
 
 /** The variant of an LM path (an adapter's base_sha, a training checkpoint).
- *  Anything that is not a yue2-lm-*.gguf name is the base model: ''.
+ *  A ConvRot checkpoint yue2_<name>_int8_convrot.safetensors is variant <name>
+ *  with dashes for underscores ('3b' is the base model), as yue2_lm_type_of in
+ *  engine/src/yue2/yue2-lm-name.h reads it. Anything else is the base model: ''.
  *
  *  Both separators are split because a base_sha can be recorded on a machine
  *  whose path style is not the one reading it — path.basename knows only the
@@ -71,7 +73,9 @@ export function yue2LmVariant(type: string): string {
 export function yue2AdapterHome(baseSha: string | undefined): string {
   const name = (baseSha ?? '').split(/[\\/]/).pop() ?? '';
   const m = /^yue2-lm-(.+)\.gguf$/i.exec(name);
-  return m ? yue2LmVariant(m[1]) : '';
+  if (m) return yue2LmVariant(m[1]);
+  const c = /^yue2_(.+)_int8_convrot\.safetensors$/i.exec(name);
+  return c && c[1] !== '3b' ? c[1].replace(/_/g, '-') : '';
 }
 
 /** The tokenizer's companion decoder adapter to train over, looked up in the
