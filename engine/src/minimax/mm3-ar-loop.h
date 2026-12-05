@@ -718,6 +718,17 @@ static bool mm3_ar_plan_takes(const MM3Model & m, const int32_t * cond_ids, cons
     while (opt.forced_continue && forced_end > 0 && opt.forced_semantic[forced_end - 1] < 0) {
         forced_end--;
     }
+    // Continue needs at least one free iteration under the cap (the duration
+    // or the context guard above), or it is a silent hard pin cut short.
+    // Iteration forced_end is the first free one; the loop runs it <= max_frames.
+    if (opt.forced_continue && forced_end > max_frames) {
+        if (err) {
+            *err = "forced_continue: the pinned part runs " + std::to_string((long long) (forced_end - 1)) +
+                   " frames but the length cap is " + std::to_string((long long) max_frames) +
+                   ", so nothing is left to continue; shorten the pin";
+        }
+        return false;
+    }
     if (soft_force && forced_ac_given) {
         if (err) {
             *err = "lm_force_bias and free (-1) frames need semantic-only forcing (no forced_acoustic)";

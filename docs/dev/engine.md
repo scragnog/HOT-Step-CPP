@@ -1037,8 +1037,12 @@ hard pin), the planning loop is skipped too: `mm3_lm_replay_frames` re-derives t
 LM hiddens as a chunked teacher-forced prefill and `mm3_depth_replay_run` the seven
 depth hiddens as one 8-token forward per frame, in batches of 128 frames. The result
 matches the frame loop to rounding, not to the bit; `MM3_FORCED_REPLAY=0` runs the
-loop instead. Deeper notes, including the trap list, are in
-`.claude/skills/mm3-backend/SKILL.md`.
+loop instead. With `forced_continue` the forced span ends at the last pinned code
+(a code `>= 0`; trailing `-1` frames are free), and the loop then samples on with EOS
+allowed up to `duration`. The request is refused when the cap leaves no free frame
+after that last pin. Without the flag, EOS stays masked across the whole forced
+array, so its length is the song's length. Deeper notes, including the trap list,
+are in `.claude/skills/mm3-backend/SKILL.md`.
 
 ### MM3 latent refiner: audio in, audio out
 

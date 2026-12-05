@@ -1345,6 +1345,25 @@ static bool mm3_parse_synth_request(const MM3Model & m, yyjson_val * root, MM3Sy
             if (!out->forced_continue) {
                 out->max_frames = (int64_t) out->forced_semantic.size() - 1;
                 out->duration   = (double) out->max_frames / (double) frame_rate;
+            } else {
+                // The first free iteration must fit under the cap (mm3-ar-loop.h
+                // checks again after the context guard).
+                int64_t forced_end = (int64_t) out->forced_semantic.size();
+                while (forced_end > 0 && out->forced_semantic[(size_t) (forced_end - 1)] < 0) {
+                    forced_end--;
+                }
+                if (forced_end > out->max_frames) {
+                    if (err) {
+                        char buf[200];
+                        snprintf(buf, sizeof(buf),
+                                 "\"forced_continue\": the pinned part runs %.1f s but \"duration\" allows %.1f s; "
+                                 "shorten the pin or raise duration",
+                                 (double) (forced_end - 1) / (double) frame_rate,
+                                 (double) out->max_frames / (double) frame_rate);
+                        *err = buf;
+                    }
+                    return false;
+                }
             }
         }
         // A plank AND a hidden-block file is ambiguous rather than harmful: the
