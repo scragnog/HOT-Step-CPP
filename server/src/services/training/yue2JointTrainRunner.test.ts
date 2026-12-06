@@ -8,16 +8,19 @@ import { applyFixedRecipe, relayJsonLine, buildYue2JointTrainArgs, planPlannerGa
 import { createJob } from './labelingQueue.js';
 import { restoreYue2JointSchedule, nextYue2JointSegment, yue2JointSegment, isYue2JointContinuation, seedTrainClock, yue2JointRunIsLive } from './yue2JointTrainRunner.js';
 import { renderYue2JointPreview, YUE2_JOINT_PREVIEW_DEFAULTS } from './yue2JointPreview.js';
-import { runOnGpuLane } from '../generation/gpuLane.js';
+import { runOnWorkerLane } from '../generation/gpuLane.js';
 
-test('joint preview waits for generation and holds the GPU lane through cleanup', async () => {
+test('joint training preview runs before queued generations and holds the GPU lane through cleanup', async () => {
   const calls: string[] = [];
   let releaseGeneration!: () => void;
-  const generation = runOnGpuLane(async () => {
+  const generation = runOnWorkerLane(async () => {
     calls.push('generation');
     await new Promise<void>(resolve => { releaseGeneration = resolve; });
+    calls.push('generation finished');
   });
   await new Promise(resolve => setImmediate(resolve));
+  const firstQueued = runOnWorkerLane(async () => { calls.push('first queued generation'); });
+  const secondQueued = runOnWorkerLane(async () => { calls.push('second queued generation'); });
   let releaseCleanup!: () => void;
   let cleanupStarted!: () => void;
   const cleaning = new Promise<void>(resolve => { cleanupStarted = resolve; });
@@ -31,21 +34,24 @@ test('joint preview waits for generation and holds the GPU lane through cleanup'
       unload: async () => {
         calls.push('unload'); cleanupStarted();
         await new Promise<void>(resolve => { releaseCleanup = resolve; });
+        calls.push('cleanup finished');
         return { unloaded: false };
       },
     } as any,
-  });
+  }, { training: true });
   const rejected = assert.rejects(preview, /preview cleanup failed/);
-  const next = runOnGpuLane(async () => { calls.push('next generation'); });
   try {
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(calls, ['generation']);
   } finally { releaseGeneration(); }
   await cleaning;
-  try { assert.deepEqual(calls, ['generation', 'select', 'unload']); }
+  try { assert.deepEqual(calls, ['generation', 'generation finished', 'select', 'unload']); }
   finally { releaseCleanup(); }
-  await Promise.all([generation, rejected, next]);
-  assert.equal(calls.at(-1), 'next generation');
+  await Promise.all([generation, rejected, firstQueued, secondQueued]);
+  assert.deepEqual(calls, [
+    'generation', 'generation finished', 'select', 'unload', 'cleanup finished',
+    'first queued generation', 'second queued generation',
+  ]);
 });
 
 test('resume retains calibrated budget, crop and cadence on the absolute step axis', () => {

@@ -270,8 +270,16 @@ function writeSharedSheet(output: string, sheet: SharedSheet): SharedSheet {
 }
 
 /** Selection, rendering and unload/restore share one lease with user generation. */
-export function renderYue2JointPreview(input: Parameters<typeof renderYue2JointPreviewOnLane>[0]): Promise<Yue2JointPreviewRecord> {
-  return runOnGpuLane(() => renderYue2JointPreviewOnLane(input), { label: 'YuE2 joint preview', family: 'yue2' });
+export function renderYue2JointPreview(
+  input: Parameters<typeof renderYue2JointPreviewOnLane>[0],
+  opts: { training?: boolean } = {},
+): Promise<Yue2JointPreviewRecord> {
+  return runOnGpuLane(() => renderYue2JointPreviewOnLane(input), {
+    label: 'YuE2 joint preview',
+    // Training previews need the whole engine, so the active YuE2 render
+    // cannot usefully release its worker early to one.
+    ...(opts.training ? { priority: 'training-preview' } : { family: 'yue2' }),
+  });
 }
 
 async function renderYue2JointPreviewOnLane(input: {

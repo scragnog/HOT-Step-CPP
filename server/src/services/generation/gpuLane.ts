@@ -1,6 +1,7 @@
 // The GPU lane: who may drive the engine(s), including while reset work drains.
 //
-// Two kinds of reservation share one FIFO queue:
+// Two kinds of reservation share one queue. Training previews take priority
+// over ordinary waiters. Each group retains its enqueue order.
 // - Exclusive (runOnGpuLane): every engine worker at once. The default for
 //   every caller; previews, post-processing, training and maintenance stay
 //   here. Its engine calls use the primary worker (no worker scope).
@@ -51,6 +52,7 @@ interface Pending {
   label: string;
   family?: string;
   exclusive: boolean;
+  priority?: 'training-preview';
   eligible?: (worker: EngineWorker) => boolean;
   /** Re-acquire after an early release: this worker only, ahead of the queue. */
   worker?: EngineWorker;
@@ -195,7 +197,14 @@ function enqueue<T>(fn: (lease: LaneLease) => Promise<T>, task: Omit<Pending, 's
         );
       },
     };
-    (entry.worker ? reacquire : pending).push(entry);
+    if (entry.worker) {
+      reacquire.push(entry);
+    } else if (entry.priority) {
+      const firstOrdinary = pending.findIndex(task => !task.priority);
+      pending.splice(firstOrdinary === -1 ? pending.length : firstOrdinary, 0, entry);
+    } else {
+      pending.push(entry);
+    }
     pump();
   });
 }
@@ -203,9 +212,9 @@ function enqueue<T>(fn: (lease: LaneLease) => Promise<T>, task: Omit<Pending, 's
 /** Exclusive: every engine worker, the primary's client. */
 export function runOnGpuLane<T>(
   fn: (lease: LaneLease) => Promise<T>,
-  opts: { label?: string; family?: string } = {},
+  opts: { label?: string; family?: string; priority?: 'training-preview' } = {},
 ): Promise<T> {
-  return enqueue(fn, { label: opts.label ?? 'gpu task', family: opts.family, exclusive: true });
+  return enqueue(fn, { ...opts, label: opts.label ?? 'gpu task', exclusive: true });
 }
 
 /** One engine worker for the whole lease: a ready, eligible, free one. */

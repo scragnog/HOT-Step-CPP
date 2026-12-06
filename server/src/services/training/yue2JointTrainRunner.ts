@@ -1069,7 +1069,7 @@ export async function runYue2JointTrainJob(job: TrainingJob): Promise<void> {
             if (o.continuation && listYue2JointPreviews(o.outDir).some(p => p.step === rungStep)) return;
             const ck = checkpointRecords(segmentOut).find(c => c.step === rungStep);
             if (!ck?.arPath || !ck.narPath) { log(job, 'warn', `Rung ${rungStep}: checkpoint incomplete, no preview`); return; }
-            try { await renderYue2JointPreview({ output: o.outDir, step: rungStep, options: preview, arAdapter: ck.arPath, narAdapter: ck.narPath, dataset: o.dataset, signal: job.controller.signal }); }
+            try { await renderYue2JointPreview({ output: o.outDir, step: rungStep, options: preview, arAdapter: ck.arPath, narAdapter: ck.narPath, dataset: o.dataset, signal: job.controller.signal }, { training: true }); }
             catch (err: any) { log(job, 'warn', `Preview at rung ${rungStep} failed; training continues: ${err?.message || err}`); }
           });
         };
@@ -1121,7 +1121,7 @@ export async function runYue2JointTrainJob(job: TrainingJob): Promise<void> {
       }
       job.phase = 'preview'; emitProgress(job);
       try {
-        await renderYue2JointPreview({ output: o.outDir, step: state.pausedAt, options: preview, arAdapter: ckpt.arPath, narAdapter: ckpt.narPath, dataset: o.dataset, signal: job.controller.signal });
+        await renderYue2JointPreview({ output: o.outDir, step: state.pausedAt, options: preview, arAdapter: ckpt.arPath, narAdapter: ckpt.narPath, dataset: o.dataset, signal: job.controller.signal }, { training: true });
       } catch (err: any) {
         if (err instanceof Yue2PreviewCleanupError) throw err;
         log(job, 'warn', `Preview at step ${state.pausedAt} failed; training will continue: ${err?.message || err}`);
@@ -1142,7 +1142,7 @@ export async function runYue2JointTrainJob(job: TrainingJob): Promise<void> {
       if (final?.arPath && final.narPath && !listYue2JointPreviews(o.outDir).some(p => p.step === final.step)) {
         job.phase = 'preview'; emitProgress(job);
         log(job, 'info', `Rendering final preview at step ${final.step} (no preview recorded at that step yet)`);
-        try { await renderYue2JointPreview({ output: o.outDir, step: final.step, options: preview, arAdapter: final.arPath, narAdapter: final.narPath, dataset: o.dataset, signal: job.controller.signal }); }
+        try { await renderYue2JointPreview({ output: o.outDir, step: final.step, options: preview, arAdapter: final.arPath, narAdapter: final.narPath, dataset: o.dataset, signal: job.controller.signal }, { training: true }); }
         catch (err: any) {
           if (err instanceof Yue2PreviewCleanupError) throw err;
           log(job, 'warn', `Final preview failed; checkpoint is intact: ${err?.message || err}`);
