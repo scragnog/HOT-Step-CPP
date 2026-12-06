@@ -477,6 +477,31 @@ async function yue2Post<T>(endpoint: string, body: unknown, timeoutMs: number): 
 let lastGoodProps: Yue2Props | null = null;
 let lastGoodAt = 0;
 
+async function addInstalledLmGgufs(props: Yue2Props): Promise<void> {
+  const root = props.models_dir;
+  const lm = props.variants?.lm;
+  if (!root || !lm) return;
+
+  // The engine snapshots its catalogue at discovery, but resolves an explicit
+  // LM type again when a render switches to it. Include files installed since
+  // discovery, using the same names and search order as the engine.
+  const known = new Set(lm.available.map(file => file.type));
+  for (const dir of [path.join(root, 'yue2'), root]) {
+    const names = await fs.promises.readdir(dir).catch(() => []);
+    const additions = await Promise.all(names.map(async filename => {
+      const type = /^yue2-lm-(.+)\.gguf$/.exec(filename)?.[1];
+      if (!type || known.has(type)) return;
+      const stat = await fs.promises.stat(path.join(dir, filename)).catch(() => undefined);
+      if (stat?.isFile() && stat.size > 0) return { type, filename, bytes: stat.size };
+    }));
+    for (const file of additions) {
+      if (!file) continue;
+      lm.available.push(file);
+      known.add(file.type);
+    }
+  }
+}
+
 /** GET /yue2/props with a short timeout and a last-known-good fallback — same
  *  contract as mm3Props(): a timeout here almost always means a YuE2
  *  generation is running and holding an engine-side lock, not that the
@@ -486,6 +511,7 @@ export async function yue2Props(timeoutMs = TIMEOUT_PROPS): Promise<Yue2PropsRes
     const res = await fetch(`${base()}/yue2/props`, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(await yue2ErrorMessage(res, 'GET /yue2/props'));
     const props = await res.json() as Yue2Props;
+    await addInstalledLmGgufs(props);
     lastGoodProps = props;
     lastGoodAt = Date.now();
     return { props, stale: false, fetchedAt: lastGoodAt };

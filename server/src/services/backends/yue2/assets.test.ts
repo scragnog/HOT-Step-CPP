@@ -135,3 +135,52 @@ test('catalogue explains unavailable VAEs and submit rejects an unavailable capt
     env: { ...process.env, DATA_DIR: path.join(root, 'library'), TRAINING_DIR: path.join(root, 'training'), ACESTEPCPP_ADAPTERS: path.join(root, 'adapters') },
   });
 });
+
+test('the catalogue and render request accept a GGUF installed after engine discovery', (t) => {
+  const root = fs.mkdtempSync(path.resolve('.tmp-yue2-lm-catalogue-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'yue2');
+  fs.mkdirSync(dir);
+  const bf16 = 'rs-ftw-4.6b-bf16';
+  const q8 = 'rs-ftw-4.6b-q8_0';
+  const file = (type: string) => `yue2-lm-${type}.gguf`;
+  const props = { ...manifest(), models_dir: root, variants: { lm: {
+    selected: q8, requested: q8, available: [{ type: q8, filename: file(q8), bytes: 7 }],
+  } } };
+  fs.writeFileSync(path.join(dir, file(q8)), 'fixture');
+  const script = `
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import { initDb } from './src/db/database.js';
+    import { yue2Backend, yue2PickFromModels } from './src/services/backends/yue2/index.js';
+    import { yue2Synth } from './src/services/backends/yue2/client.js';
+    import { mapYue2Params } from './src/services/backends/yue2/generate.js';
+    const props = ${JSON.stringify(props)};
+    const bf16 = ${JSON.stringify(bf16)};
+    let submitted;
+    globalThis.fetch = async (url, options) => {
+      if (url.endsWith('/yue2/props')) return Response.json(props);
+      assert.ok(url.endsWith('/yue2/synth'), url);
+      submitted = JSON.parse(options.body);
+      return Response.json({ job_id: 'fixture' });
+    };
+    initDb();
+    assert.deepEqual((await yue2Backend.models()).buckets.lm, [${JSON.stringify(q8)}]);
+    for (const type of [bf16, 'bf16', 'other-F16']) {
+      fs.writeFileSync(path.join(props.models_dir, 'yue2', 'yue2-lm-' + type + '.gguf'), 'fixture');
+    }
+    const catalogue = await yue2Backend.models();
+    for (const type of [bf16, 'bf16', 'other-F16']) assert.ok(catalogue.buckets.lm.includes(type), type);
+    assert.deepEqual(catalogue.meta.lm[bf16], { label: ${JSON.stringify(file(bf16))}, bytes: 7 });
+    await yue2Backend.selectModel({ lm: bf16, vae: 'standard' });
+    const params = { caption: 'fixture' };
+    const { models } = yue2Backend.resolveRequest(params);
+    await yue2Synth(mapYue2Params(params, yue2PickFromModels(models)).req);
+    assert.equal(submitted.lm_type, bf16);
+  `;
+  execFileSync(process.execPath, ['--import', 'tsx/esm', '--eval', script], {
+    timeout: 30_000, stdio: 'pipe',
+    env: { ...process.env, DATA_DIR: path.join(root, 'library'), TRAINING_DIR: path.join(root, 'training'), ACESTEPCPP_ADAPTERS: path.join(root, 'adapters') },
+  });
+});
