@@ -1,26 +1,38 @@
 import abcjs from 'abcjs';
 import { barsIn, isScoreVocalVoice, scoreBarSegments, vocalVoiceIds } from './scoreHealth.js';
 
-export interface ScoreClockBar {
+interface Tempo { bpm: number; beatWholeNotes: number }
+
+export interface ScoreClockBar extends Tempo {
   start: number;
   end: number;
   wholeStart: number;
   wholeEnd: number;
   meter: string;
-  bpm: number;
-  beatWholeNotes: number;
+  /** Inline [Q:] changes after the downbeat; bpm/beatWholeNotes are the downbeat tempo. */
+  changes: Array<Tempo & { whole: number; start: number }>;
 }
 
-/** Walk the active SheetSage M:/Q: fields over Vocal bars. */
+function parseTempo(value: string): Tempo {
+  const match = /^\s*(?:(\d+)\s*\/\s*(\d+)\s*=\s*)?(\d+(?:\.\d+)?)\s*$/.exec(value);
+  if (!match || (match[2] && Number(match[2]) === 0) || Number(match[3]) <= 0) {
+    throw new Error('Unsupported score Q: tempo.');
+  }
+  return { bpm: Number(match[3]), beatWholeNotes: match[1] ? Number(match[1]) / Number(match[2]) : 1 / 4 };
+}
+
+const secondsPerWhole = (tempo: Tempo) => 60 / tempo.bpm / tempo.beatWholeNotes;
+
+/** Walk the active SheetSage M:/Q: fields over Vocal bars. Bars stay meter-sized;
+ * tempo is piecewise: Q: lines apply from the next bar, inline [Q:] from its note position. */
 export function scoreBarClock(abc: string): ScoreClockBar[] {
   const vocalIds = vocalVoiceIds(abc);
-  const bars: ScoreClockBar[] = [];
+  const grid: Array<{ wholeStart: number; wholeEnd: number; meter: string }> = [];
+  const marks: Array<Tempo & { whole: number }> = [];
   let meter = '';
   let meterWholeNotes = 0;
-  let bpm = 0;
-  let beatWholeNotes = 0;
+  let tempo: Tempo | null = null;
   let inVocal = false;
-  let seconds = 0;
   let wholeNotes = 0;
   for (const raw of abc.split('\n')) {
     const line = raw.trim();
@@ -33,17 +45,13 @@ export function scoreBarClock(abc: string): ScoreClockBar[] {
       continue;
     }
     if (line.startsWith('Q:')) {
-      const match = /^Q:\s*(?:(\d+)\s*\/\s*(\d+)\s*=\s*)?(\d+(?:\.\d+)?)\s*$/.exec(line);
-      if (!match || (match[2] && Number(match[2]) === 0) || Number(match[3]) <= 0) {
-        throw new Error('Unsupported score Q: tempo.');
-      }
-      beatWholeNotes = match[1] ? Number(match[1]) / Number(match[2]) : 1 / 4;
-      bpm = Number(match[3]);
+      tempo = parseTempo(line.slice(2));
+      marks.push({ whole: wholeNotes, ...tempo });
       continue;
     }
     if (line.startsWith('V:')) { inVocal = isScoreVocalVoice(line, vocalIds); continue; }
     if (/^[A-Za-z]:/.test(line) || !inVocal) continue;
-    if (!meterWholeNotes || !bpm || !beatWholeNotes) throw new Error('Vocal score lacks an active M: meter or Q: tempo.');
+    if (!meterWholeNotes || !tempo) throw new Error('Vocal score lacks an active M: meter or Q: tempo.');
     for (const part of line.split(/(\[M:\s*[^\]]+\])/)) {
       const inlineMeter = /^\[M:\s*(\d+)\s*\/\s*(\d+)\s*\]$/.exec(part);
       if (inlineMeter) {
@@ -53,55 +61,97 @@ export function scoreBarClock(abc: string): ScoreClockBar[] {
         continue;
       }
       for (const segment of scoreBarSegments(part)) for (let i = 0; i < barsIn(segment); i++) {
-        const duration = meterWholeNotes / beatWholeNotes * 60 / bpm;
-        bars.push({ start: seconds, end: seconds + duration, wholeStart: wholeNotes,
-          wholeEnd: wholeNotes + meterWholeNotes, meter, bpm, beatWholeNotes });
-        seconds += duration;
+        grid.push({ wholeStart: wholeNotes, wholeEnd: wholeNotes + meterWholeNotes, meter });
         wholeNotes += meterWholeNotes;
       }
     }
   }
-  if (!bars.length) throw new Error('Score has no Vocal bars.');
+  if (!grid.length) throw new Error('Score has no Vocal bars.');
+  // Inline [Q:] can sit mid-bar, so its grid position needs note durations; abcjs has them.
+  if (abc.includes('[Q:')) {
+    const { source, events } = vocalTimeline(abc, grid.length);
+    for (const { event, bar, offset } of events) {
+      if (event.el_type !== 'tempo' || source[event.startChar] !== '[' || bar >= grid.length) continue;
+      const value = source.slice(event.startChar + 3, event.endChar - 1);
+      if (!/\d/.test(value)) continue; // text-only marking such as [Q:"rit."]
+      marks.push({ whole: grid[bar].wholeStart + offset, ...parseTempo(value) });
+    }
+    marks.sort((a, b) => a.whole - b.whole); // stable: a later mark at the same position wins
+  }
+  const bars: ScoreClockBar[] = [];
+  let seconds = 0;
+  let mark = 0;
+  let current = marks[0];
+  for (const cell of grid) {
+    while (mark < marks.length && marks[mark].whole <= cell.wholeStart + 1e-7) current = marks[mark++];
+    const bar: ScoreClockBar = { ...cell, start: seconds, end: 0, bpm: current.bpm,
+      beatWholeNotes: current.beatWholeNotes, changes: [] };
+    let at = cell.wholeStart;
+    while (mark < marks.length && marks[mark].whole < cell.wholeEnd - 1e-7) {
+      seconds += (marks[mark].whole - at) * secondsPerWhole(current);
+      at = marks[mark].whole;
+      current = marks[mark++];
+      bar.changes.push({ whole: at, start: seconds, bpm: current.bpm, beatWholeNotes: current.beatWholeNotes });
+    }
+    seconds += (cell.wholeEnd - at) * secondsPerWhole(current);
+    bar.end = seconds;
+    bars.push(bar);
+  }
   return bars;
 }
 
 export function scoreSecondsAtWhole(bars: ScoreClockBar[], position: number): number {
   const bar = bars.find(item => position >= item.wholeStart - 1e-7 && position < item.wholeEnd - 1e-7) ?? bars.at(-1)!;
-  return bar.start + (position - bar.wholeStart) / bar.beatWholeNotes * 60 / bar.bpm;
+  const from = bar.changes.findLast(change => change.whole <= position + 1e-7)
+    ?? { whole: bar.wholeStart, start: bar.start, bpm: bar.bpm, beatWholeNotes: bar.beatWholeNotes };
+  return from.start + (position - from.whole) * secondsPerWhole(from);
 }
 
-/** First sounding Vocal event in each score bar, using ABC note/rest durations. */
-export function scoreVocalNoteOnsets(abc: string, bars: ScoreClockBar[]): Array<number | null> {
-  const tune = abcjs.parseOnly(abc.split('\n').filter(line => line.trim()).join('\n'))[0];
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AbcEvent = any;
+
+/** Vocal staff events with their score bar index and in-bar whole-note offset.
+ * SheetSage puts Vocal on the first staff; Ins is a separate staff. */
+function vocalTimeline(abc: string, barCount: number) {
+  const source = abc.split('\n').filter(line => line.trim()).join('\n');
+  const tune = abcjs.parseOnly(source)[0];
   if (!tune) throw new Error('ABC parser returned no tune.');
-  const onsets: Array<number | null> = Array(bars.length).fill(null);
-  let barIndex = 0;
+  const events: Array<{ event: AbcEvent; bar: number; offset: number }> = [];
+  let bar = 0;
   let offset = 0;
   let spanBars = 1;
   for (const line of tune.lines) {
-    // SheetSage puts Vocal on the first staff; Ins is a separate staff.
     for (const event of line.staff?.[0]?.voices?.[0] ?? []) {
+      events.push({ event, bar, offset });
       if (event.el_type === 'note') {
         const duration = Number(event.duration);
         if (!(duration > 0) || !Number.isFinite(duration)) throw new Error('Invalid Vocal note duration.');
-        if (barIndex >= bars.length) throw new Error(`ABC notes extend beyond the Vocal bar grid at bar ${barIndex + 1}, char ${event.startChar}.`);
-        if (event.pitches?.length && onsets[barIndex] === null) {
-          onsets[barIndex] = scoreSecondsAtWhole(bars, bars[barIndex].wholeStart + offset);
-        }
         if (event.rest?.type === 'multimeasure') {
           spanBars = Number(event.rest.text);
           if (!Number.isInteger(spanBars) || spanBars < 1) throw new Error('Invalid Vocal multibar rest.');
         }
         offset += duration;
-      } else if (event.el_type === 'bar' && barIndex < bars.length) {
+      } else if (event.el_type === 'bar' && bar < barCount) {
         // ABC's Z4 duration is not consistently meter-scaled; use its bar count.
-        barIndex += spanBars;
+        bar += spanBars;
         offset = 0;
         spanBars = 1;
       }
     }
   }
-  if (barIndex !== bars.length) throw new Error('ABC notes and Vocal bar grid disagree.');
+  return { source, events, bars: bar };
+}
+
+/** First sounding Vocal event in each score bar, using ABC note/rest durations. */
+export function scoreVocalNoteOnsets(abc: string, bars: ScoreClockBar[]): Array<number | null> {
+  const timeline = vocalTimeline(abc, bars.length);
+  const onsets: Array<number | null> = Array(bars.length).fill(null);
+  for (const { event, bar, offset } of timeline.events) {
+    if (event.el_type !== 'note') continue;
+    if (bar >= bars.length) throw new Error(`ABC notes extend beyond the Vocal bar grid at bar ${bar + 1}, char ${event.startChar}.`);
+    if (event.pitches?.length && onsets[bar] === null) onsets[bar] = scoreSecondsAtWhole(bars, bars[bar].wholeStart + offset);
+  }
+  if (timeline.bars !== bars.length) throw new Error('ABC notes and Vocal bar grid disagree.');
   return onsets;
 }
 
