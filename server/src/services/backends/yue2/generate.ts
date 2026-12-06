@@ -211,7 +211,13 @@ function yue2StyleForAdapter(
   // share a trigger and the question does not arise; when they differ, say so
   // rather than silently addressing one of them.
   const adapter = picked.nar.path || picked.ar.path;
-  if (!adapter) return { style: caption, notes, halves, trainedCot: '' };
+  if (!adapter) {
+    const bpm = !noTail && Number(params.bpm) > 0 ? String(Math.round(Number(params.bpm))) : '';
+    const key = noTail ? '' : String(params.keyScale || '').trim();
+    const split = bpm || key ? splitYue2Tail(caption) : { caption, bpm: '', key: '' };
+    const inner = bpm ? stripYue2Bpm(split.caption).caption : split.caption;
+    return { style: bpm || key ? applyYue2StyleTemplate({ caption: inner, bpm: bpm || split.bpm, key: key || split.key }) : caption, notes, halves, trainedCot: '' };
+  }
   const other = adapter === picked.nar.path ? picked.ar.path : '';
 
   const name = path.basename(adapter);

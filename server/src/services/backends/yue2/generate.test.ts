@@ -408,6 +408,12 @@ test('an unlisted select value or an oversized text param falls back to the plug
 });
 
 // #286: the BPM/key tail is optional per render; absent means on.
+test('base model uses the selected BPM and key in its caption', () => {
+  const params = { caption: 'piano, 72 BPM, key of D minor.', lyrics, bpm: 96, keyScale: 'G minor' };
+  assert.equal(mapYue2Params(params, pick).req.style, 'piano 96 BPM, key of G minor.');
+  assert.equal(mapYue2Params({ ...params, yue2CaptionBpmKey: false }, pick).req.style, 'piano');
+});
+
 test('yue2CaptionBpmKey: on and absent keep the tail, off leaves it out', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
