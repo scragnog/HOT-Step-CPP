@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { releaseYue2RenderLane, coverScoreHealth, jobCover, mapYue2Params, planYue2Jobs, waitYue2PlanJob, Yue2PlanStuckError, yue2MovesMelody, yue2PlanMode, yue2TrackReplayParams, type Yue2PreparedJob } from './generate.js';
 import { classifyYue2Score } from './scoreHealth.js';
+import { buildYue2LyricSchedule } from './lyricSchedule.js';
 import { yue2Seed, yue2SeedPlus } from './client.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
 import type { Yue2PersistedSelection } from './index.js';
@@ -216,6 +217,32 @@ test('yue2LyricSchedule defaults to off when a score and lyrics are supplied', (
   const { req, notes } = mapYue2Params({ caption: 'folk', lyrics, yue2Abc: abc }, pick);
   assert.equal(req.lyric_schedule, undefined);
   assert.ok(!notes.some(n => n.startsWith('Lyric schedule')));
+});
+
+test('tempo source sets caption and lyric clock without changing score spans', () => {
+  const score = ['X:1', 'M:4/4', 'L:1/4', 'Q:1/4=96', 'K:C', 'V:Vocal',
+    '% verse', 'C4|C4|', '% chorus', '[Q:1/4=76] D4|D4|',
+    '% verse', '[Q:1/4=116] E4|E4|E4|'].join('\n');
+  const params = { caption: 'piano', lyrics: '[Verse]\none\n[Chorus]\ntwo\n[Verse]\nthree',
+    bpm: 120, yue2Abc: score, yue2LyricSchedule: 'mask', yue2LyricScheduleAbc: true };
+  const scoreReq = mapYue2Params({ ...params, yue2TempoSource: 'score' }, pick).req;
+  const defaultReq = mapYue2Params(params, pick).req;
+  assert.match(scoreReq.style, /96 BPM/);
+  assert.match(defaultReq.style, /120 BPM/);
+  assert.deepEqual(scoreReq.lyric_schedule?.sections.map(s => s.start_sec), [0, 5, 11.316]);
+  assert.deepEqual(defaultReq.lyric_schedule?.sections.map(s => s.start_sec), [0, 5, 10]);
+  // The old clock ignored inline Q:; spaces keep its score spans at the same offsets.
+  const baselineScore = score.replace(/\[Q:[^\]]*\]/g, match => ' '.repeat(match.length));
+  const baseline = buildYue2LyricSchedule(baselineScore, params.lyrics,
+    { mode: 'mask', bias: -4, abc: true, leadSec: 0, behind: -1 }).wire;
+  assert.deepEqual(defaultReq.lyric_schedule, baseline);
+  assert.deepEqual(defaultReq.lyric_schedule?.sections.map(s => s.abc), scoreReq.lyric_schedule?.sections.map(s => s.abc));
+  assert.deepEqual(mapYue2Params({ ...params, yue2TempoSource: 'ui' }, pick).req.lyric_schedule, defaultReq.lyric_schedule);
+  const noUiBpm = mapYue2Params({ ...params, bpm: undefined }, pick).req;
+  assert.deepEqual(noUiBpm.lyric_schedule?.sections.map(s => s.start_sec), [0, 5, 10]);
+  const noTempo = mapYue2Params({ ...params, yue2Abc: score.replace('Q:1/4=96\n', ''), yue2TempoSource: 'score' }, pick);
+  assert.match(noTempo.req.style, /120 BPM/);
+  assert.equal(noTempo.req.lyric_schedule, undefined);
 });
 
 test('an explicit "bias" is honoured with a usable score', () => {

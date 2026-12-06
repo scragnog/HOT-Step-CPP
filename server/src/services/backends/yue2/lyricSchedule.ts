@@ -34,6 +34,7 @@ export interface Yue2LyricScheduleOptions {
   abc: boolean;
   leadSec: number;
   behind: number;
+  inlineTempo?: boolean;
 }
 
 const codepoints = (text: string) => Array.from(text).length;
@@ -49,7 +50,7 @@ export function buildYue2LyricSchedule(abc: string, lyrics: string, options: Yue
   { wire: Yue2LyricScheduleWire; untimed: string[] } {
   if (lyrics.includes('\r')) throw new Error('lyric schedule needs \\n line endings in the lyrics');
   if (!/^[ \t]*Q:/m.test(abc)) throw new Error('lyric schedule needs a score tempo (Q:); free-tempo covers have no clock');
-  const bars = scoreBarClock(abc);
+  const bars = scoreBarClock(abc, options.inlineTempo);
   const onsets = scoreVocalNoteOnsets(abc, bars);
   const sections = scoreSections(abc);
   if (!sections.length) throw new Error('lyric schedule needs a score with labelled sections');

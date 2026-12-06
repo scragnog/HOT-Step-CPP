@@ -52,6 +52,7 @@ import { isYue2VaeVariant, yue2Align, yue2Synth, yue2FinalDetail, yue2Props, yue
 import { yue2LyricsJson } from './align.js';
 import { applyYue2DurationCap, YUE2_TRIM_FADE_SEC } from './durationCap.js';
 import { buildYue2LyricSchedule } from './lyricSchedule.js';
+import { openingScoreBpm } from './scoreClock.js';
 import { classifyYue2Score, repairYue2ScoreHeader, type Yue2ScoreHealth, yue2PlanUsable, yue2PickPlan, yue2PlanDraws, readYue2StyleNorms, type Yue2StyleNorms } from './scoreHealth.js';
 import {
   yue2PickFromModels, yue2ResolvePick, yue2StackFrom, yue2PlanStackFrom, yue2PlanScaleDiffers, yue2CoverFromSubmission,
@@ -390,7 +391,14 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
   // must match what the engine-side BPE wrapper expects
   // (docs/plans/yue2/06-engine-port-plan.md §2 — NFC before pre-tokenization).
   const caption = rawCaption.normalize('NFC');
-  const styled = yue2StyleForAdapter(caption, params, pick.adapters);
+  const scoreBpm = params.yue2TempoSource === 'score' && params.yue2Cot !== 'off'
+    ? openingScoreBpm(typeof params.yue2Abc === 'string' ? params.yue2Abc : '') : undefined;
+  const styled = yue2StyleForAdapter(caption, scoreBpm ? { ...params, bpm: scoreBpm } : params, pick.adapters);
+  if (scoreBpm && params.yue2CaptionBpmKey !== false) {
+    const split = splitYue2Tail(styled.style);
+    styled.style = applyYue2StyleTemplate({ caption: stripYue2Bpm(split.caption).caption, bpm: scoreBpm, key: split.key });
+  }
+  if (params.yue2TempoSource === 'score' && !scoreBpm) notes.push('Score tempo unavailable — using the UI/preset BPM.');
   notes.push(...styled.notes);
 
   const lyricsRaw: string = params.instrumental ? '' : (params.lyrics || '');
@@ -673,6 +681,7 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
           mode: scheduleMode, bias: num(params.yue2LyricScheduleBias, -4),
           abc: params.yue2LyricScheduleAbc === true, leadSec: num(params.yue2LyricScheduleLeadSec, 0),
           behind: num(params.yue2LyricScheduleBehind, -1),
+          inlineTempo: params.yue2TempoSource === 'score',
         });
         lyric_schedule = built.wire;
         notes.push(`Lyric schedule: ${scheduleMode}${scheduleMode === 'bias' ? ` ${built.wire.bias}` : ''}, `

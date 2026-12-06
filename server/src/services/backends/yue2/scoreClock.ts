@@ -25,7 +25,7 @@ const secondsPerWhole = (tempo: Tempo) => 60 / tempo.bpm / tempo.beatWholeNotes;
 
 /** Walk the active SheetSage M:/Q: fields over Vocal bars. Bars stay meter-sized;
  * tempo is piecewise: Q: lines apply from the next bar, inline [Q:] from its note position. */
-export function scoreBarClock(abc: string): ScoreClockBar[] {
+export function scoreBarClock(abc: string, inlineTempo = false): ScoreClockBar[] {
   const vocalIds = vocalVoiceIds(abc);
   const grid: Array<{ wholeStart: number; wholeEnd: number; meter: string }> = [];
   const marks: Array<Tempo & { whole: number }> = [];
@@ -68,7 +68,7 @@ export function scoreBarClock(abc: string): ScoreClockBar[] {
   }
   if (!grid.length) throw new Error('Score has no Vocal bars.');
   // Inline [Q:] can sit mid-bar, so its grid position needs note durations; abcjs has them.
-  if (abc.includes('[Q:')) {
+  if (inlineTempo && abc.includes('[Q:')) {
     const { source, events } = vocalTimeline(abc, grid.length);
     for (const { event, bar, offset } of events) {
       if (event.el_type !== 'tempo' || source[event.startChar] !== '[' || bar >= grid.length) continue;
@@ -105,6 +105,13 @@ export function scoreSecondsAtWhole(bars: ScoreClockBar[], position: number): nu
   const from = bar.changes.findLast(change => change.whole <= position + 1e-7)
     ?? { whole: bar.wholeStart, start: bar.start, bpm: bar.bpm, beatWholeNotes: bar.beatWholeNotes };
   return from.start + (position - from.whole) * secondsPerWhole(from);
+}
+
+/** Opening tempo in quarter-note BPM; undefined for missing or unsupported Q:. */
+export function openingScoreBpm(abc: string): number | undefined {
+  const match = /^\s*Q:([^\r\n]*)/m.exec(abc);
+  if (!match) return undefined;
+  try { const t = parseTempo(match[1]); return t.bpm * t.beatWholeNotes * 4; } catch { return undefined; }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

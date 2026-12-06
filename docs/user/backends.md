@@ -239,6 +239,13 @@ What sets it apart:
 - Preview the score first (off by default) plans the lead sheet only, shows it with
   playback, and lets you continue, re-plan with a new seed, or cancel before any audio
   is rendered. You can also paste your own ABC lead sheet to render from.
+- Tempo source defaults to the UI or preset BPM for the caption; lyric timing uses the
+  score's Q: lines and ignores inline changes. Choose Score Q: to use its opening tempo
+  in the caption and inline changes for lyric timing. This moves the bar grid and lyric
+  timing; YuE2 may not follow tempo changes in the audio. Without a readable opening Q:,
+  the caption falls back to the UI or preset BPM. An instrumental score has no lyric
+  schedule, so only its caption BPM changes. Drift, section matching and vocal cadence
+  analysis still use the single-tempo grid, and unvoiced scores cannot build a schedule.
 - Lyric Timing (Lead sheet section) ties each sung lyric block to its score section's
   first Vocal note, once a score and lyrics are supplied. Off is the default. Soft
   nudges the composer toward that timing. Hard hides a section's lyrics, and optionally

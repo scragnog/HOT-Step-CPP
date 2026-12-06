@@ -1134,6 +1134,19 @@ async function capabilities(): Promise<BackendCapabilities> {
         visible_when: { key: 'yue2Cot', not_equals: 'off' },
       },
       {
+        key: 'yue2TempoSource',
+        type: 'select',
+        section: 'Lead sheet',
+        label: 'Tempo source',
+        hint: 'Moves the bar grid and lyric timing. YuE2 may not follow tempo changes in the audio.',
+        default: 'ui',
+        options: [
+          { value: 'ui', label: 'UI / preset BPM' },
+          { value: 'score', label: 'Score Q:' },
+        ],
+        visible_when: { key: 'yue2Cot', not_equals: 'off' },
+      },
+      {
         // Off by default (2026-10-12: condition strength 1 with the old
         // soft-by-default ruined lyric adherence). Soft stays worth trying
         // by hand — an ear test went from 2/11 on-time sections to 11/11
