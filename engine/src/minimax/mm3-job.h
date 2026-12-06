@@ -352,22 +352,6 @@ static size_t mm3_vram_need(const MM3Model & m, int64_t n_ctx_needed, int rows, 
     return (size_t) weights + mm3_kv_bytes_estimate(m, n_ctx_needed, rows, kv_q8) + MM3_VRAM_COMPUTE_HEADROOM;
 }
 
-static bool mm3_cuda_free_bytes(size_t * free_b, size_t * total_b) {
-#ifdef GGML_USE_CUDA
-    size_t f = 0, t = 0;
-    if (cudaMemGetInfo(&f, &t) != cudaSuccess) {
-        return false;
-    }
-    *free_b  = f;
-    *total_b = t;
-    return true;
-#else
-    (void) free_b;
-    (void) total_b;
-    return false;
-#endif
-}
-
 // If MM3 will not fit alongside whatever the ACE pipeline has resident, evict
 // the ACE side.
 //
@@ -382,7 +366,7 @@ static bool mm3_cuda_free_bytes(size_t * free_b, size_t * total_b) {
 // mid-flight and no module should be referenced: `still > 0` means something
 // leaked a handle and is worth a loud line in the log.
 //
-// Non-CUDA builds cannot measure free VRAM; there the eviction is
+// Without a CUDA or ROCm GPU free VRAM is not measured; there the eviction is
 // unconditional whenever ACE modules are resident and MM3 is cold, which is
 // the conservative choice.
 static void mm3_arbitrate_vram(const MM3Model & m, int64_t n_ctx_needed, int rows, MM3JobState * st,
@@ -393,7 +377,7 @@ static void mm3_arbitrate_vram(const MM3Model & m, int64_t n_ctx_needed, int row
     const size_t need = mm3_vram_need(m, n_ctx_needed, rows, stage2_only, kv_q8);
 
     size_t free_b = 0, total_b = 0;
-    const bool have_cuda = mm3_cuda_free_bytes(&free_b, &total_b);
+    const bool have_cuda = backend_gpu_memory(&free_b, &total_b);
 
     const size_t ace_bytes = g_store ? store_vram_bytes(g_store) : 0;
     const int    ace_mods  = g_store ? store_gpu_module_count(g_store) : 0;
@@ -424,7 +408,7 @@ static void mm3_arbitrate_vram(const MM3Model & m, int64_t n_ctx_needed, int row
         st->evicted_bytes   = ace_bytes - store_vram_bytes(g_store);
     }
 
-    if (mm3_cuda_free_bytes(&free_b, &total_b)) {
+    if (backend_gpu_memory(&free_b, &total_b)) {
         fprintf(stderr, "[MM3-Job] VRAM: freed %d module(s), free now %.2f GB of %.2f GB\n", freed,
                 (double) free_b / 1073741824.0, (double) total_b / 1073741824.0);
     }
@@ -779,7 +763,7 @@ static MM3FitInputs mm3_fit_inputs(const MM3SynthRequest & req, const std::strin
     const char * env_b = std::getenv("MM3_VRAM_BUDGET_GB");
     in.env_gb          = env_b && env_b[0] ? atof(env_b) : 0.0;
     size_t total_b     = 0;
-    in.measured        = in.env_gb > 0.0 || mm3_cuda_free_bytes(&in.free_b, &total_b);
+    in.measured        = in.env_gb > 0.0 || backend_gpu_memory(&in.free_b, &total_b);
     in.budget          = in.env_gb > 0.0 ? (size_t) (in.env_gb * 1073741824.0) : in.free_b + in.ace + in.resident;
     return in;
 }
@@ -1234,8 +1218,8 @@ static void mm3_synth_worker(std::shared_ptr<Job> job, std::shared_ptr<MM3JobSta
             const size_t resident = mm3_vram_bytes(g_mm3);
             const size_t want     = need > resident ? need - resident : 0;
             size_t       free_b = 0, total_b = 0;
-            if (!mm3_cuda_free_bytes(&free_b, &total_b)) {
-                // No way to measure (CPU/Vulkan build). Do not gamble a
+            if (!backend_gpu_memory(&free_b, &total_b)) {
+                // No way to measure (CPU, Vulkan, Metal). Do not gamble a
                 // several-GB over-commit on an unmeasured guess.
                 fprintf(stderr, "[MM3-Job] %s: streaming stays serial - free VRAM is not measurable on this build\n",
                         job->id.c_str());

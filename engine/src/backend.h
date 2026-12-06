@@ -522,6 +522,39 @@ static ggml_backend_t backend_init_extra(const char * label) {
     return b;
 }
 
+// Free and total VRAM on the GPU the shared backend runs on, or would pick
+// (GGML_BACKEND, else the first GPU, as backend_init does). Asked through ggml,
+// so a ROCm build measures as a CUDA one does without the CUDA runtime headers.
+// CUDA, ROCm and MUSA only: the VRAM gates were tuned on cudaMemGetInfo, and
+// Vulkan and Metal stay unmeasured as before. False on CPU.
+static bool backend_gpu_memory(size_t * free_b, size_t * total_b) {
+    static const bool loaded = (ggml_backend_load_all(), true);  // before any backend_init
+    (void) loaded;
+    ggml_backend_dev_t dev = nullptr;
+    if (g_backend_refs > 0 && g_backend_cache.has_gpu) {
+        dev = ggml_backend_get_device(g_backend_cache.backend);
+    } else if (const char * force = std::getenv("GGML_BACKEND")) {
+        dev = ggml_backend_dev_by_name(force);
+    } else {
+        dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
+    }
+    if (!dev || ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_GPU) {
+        return false;
+    }
+    const char * reg = ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev));
+    if (strcmp(reg, "CUDA") != 0 && strcmp(reg, "ROCm") != 0 && strcmp(reg, "MUSA") != 0) {
+        return false;
+    }
+    size_t f = 0, t = 0;
+    ggml_backend_dev_memory(dev, &f, &t);
+    if (t == 0) {
+        return false;  // the query failed (ggml logs why)
+    }
+    *free_b  = f;
+    *total_b = t;
+    return true;
+}
+
 // Create a scheduler from a backend pair.
 // max_nodes: graph size hint (4096 for small models, 8192 for large)
 // When a GPU is present, use its host buffer type for the CPU backend.

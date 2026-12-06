@@ -30,19 +30,14 @@
 // VRAM instrumentation: total GPU usage at pipeline phase boundaries, so we can
 // see the split between model weights, DiT activations and VAE-decode buffers.
 
-#ifdef GGML_USE_CUDA
-#include "gpu.h"
 static void diag_vram(const char * label) {
     size_t free_b = 0, total_b = 0;
-    if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess) {
+    if (backend_gpu_memory(&free_b, &total_b)) {
         fprintf(stderr, "[VRAM] %-16s used %7.0f MB  (free %.0f MB)\n", label,
                 (double) (total_b - free_b) / (1024.0 * 1024.0),
                 (double) free_b / (1024.0 * 1024.0));
     }
 }
-#else
-static void diag_vram(const char *) {}
-#endif
 
 void ace_synth_default_params(AceSynthParams * p) {
     p->text_encoder_path = NULL;

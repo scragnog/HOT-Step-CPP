@@ -3685,26 +3685,17 @@ int main(int argc, char ** argv) {
         return b + (y.owns_lock() ? yue2_vram_bytes(g_yue2) : 0);
     };
 
-    // HOT-STEP: GET /vram — GPU memory usage (CUDA only)
+    // HOT-STEP: GET /vram — GPU memory usage (CUDA and ROCm; zeros elsewhere)
     svr.Get("/vram", [](const httplib::Request &, httplib::Response & res) {
-#ifdef GGML_USE_CUDA
         size_t free_bytes = 0, total_bytes = 0;
-        cudaError_t err = cudaMemGetInfo(&free_bytes, &total_bytes);
-        if (err != cudaSuccess) {
-            json_error(res, 500, cudaGetErrorString(err));
-            return;
-        }
-        size_t used_bytes = total_bytes - free_bytes;
+        backend_gpu_memory(&free_bytes, &total_bytes);  // zeros when not measurable
         char buf[256];
         snprintf(buf, sizeof(buf),
                  "{\"used_mb\":%.0f,\"total_mb\":%.0f,\"free_mb\":%.0f}",
-                 (double) used_bytes / (1024.0 * 1024.0),
+                 (double) (total_bytes - free_bytes) / (1024.0 * 1024.0),
                  (double) total_bytes / (1024.0 * 1024.0),
                  (double) free_bytes / (1024.0 * 1024.0));
         res.set_content(buf, "application/json");
-#else
-        res.set_content("{\"used_mb\":0,\"total_mb\":0,\"free_mb\":0}", "application/json");
-#endif
     });
 
     // List currently-resident GPU modules (manual-unload UI).
