@@ -6,6 +6,7 @@ import { lireekApi, skipThinking } from '@/services/lireekApi';
 import { runLyricOperation } from '@/services/lyricWorkflowApi';
 import { useAuth } from '@/context/AuthContext';
 import type { Generation, Profile } from '@/services/lireekApi';
+import { SectionedLyricsEditor } from './SectionedLyricsEditor';
 import { StreamingPanel } from '@/components/lyric-studio/queue/StreamingPanel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
@@ -894,12 +895,8 @@ export const WrittenSongsTab: React.FC<WrittenSongsTabProps> = ({
                       <div>
                         {gen.lyrics?.trim() === '[Instrumental]' ? <p className="text-sm text-zinc-500">{t('lyric.instrumentalNoRefine', 'Instrumental tracks have no lyrics to refine')}</p> : <>
                         <h3 className="text-sm font-semibold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider mb-2">{t('lyric.lyrics')}</h3>
-                        <textarea
-                          className="w-full p-4 rounded-xl bg-black/20 dark:bg-black/40 border border-zinc-200 dark:border-white/5 text-sm text-zinc-800 dark:text-zinc-200 font-mono leading-relaxed focus:outline-none focus:border-pink-500/30 resize-y transition-colors"
-                          style={{ minHeight: '300px' }}
-                          defaultValue={gen.lyrics || ''}
-                          onBlur={(e) => { if (e.target.value !== (gen.lyrics || '')) handleSaveField(gen.id, 'lyrics', e.target.value); }}
-                        />
+                        <SectionedLyricsEditor genId={gen.id} lyrics={gen.lyrics || ''} provider={refinementModel.provider} model={refinementModel.model}
+                          onSave={(v) => handleSaveField(gen.id, 'lyrics', v)} showToast={showToast} />
                         </>}
                       </div>
                     </div>

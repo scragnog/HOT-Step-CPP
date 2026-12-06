@@ -64,6 +64,9 @@ An external agent (Claude Code, Codex) can also drive Lyric Studio through the
    **Refine** to have the refinement LLM write a revised copy, saved as a new
    song marked **Refined** (title and lyrics change; the metadata generated
    with them does not).
+   The lyric editor shows one card per `[Tag]` section. Edit a section's lines or
+   its tag in place, or click **Regenerate** on a card to have the refinement LLM
+   rewrite only that section; the other sections stay exactly as they were.
 7. Click **Generate Audio** to queue a render from this song's lyrics and
    caption, or **Send to Custom-Gen** to open [Custom-Gen](create.md) with
    the lyrics, caption, title, artist, key/BPM and the album's adapter preset

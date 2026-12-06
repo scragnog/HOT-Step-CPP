@@ -307,6 +307,11 @@ export const lireekApi = {
   }): Promise<Generation> =>
     api(`/api/lireek/generations/${generationId}/refine`, { method: 'POST', body: params, timeoutMs: 300_000 }),
 
+  regenerateSection: (generationId: number, params: {
+    provider_name: string; model?: string; tag: string; body: string; lyrics: string;
+  }): Promise<{ body: string }> =>
+    api(`/api/lireek/generations/${generationId}/regenerate-section`, { method: 'POST', body: params, timeoutMs: 300_000 }),
+
   updateMetadata: (generationId: number, updates: {
     title?: string;
     caption?: string;

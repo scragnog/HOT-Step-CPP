@@ -357,6 +357,39 @@ export function registerLlmRoutes(router: Router): void {
     }
   });
 
+  // Rewrites one section of a saved song. Returns the new body only; the caller
+  // splices it in, so every other section stays byte-identical.
+  router.post('/generations/:id/regenerate-section', async (req: Request, res: Response) => {
+    try {
+      const existing = db.getGeneration(intParam(req, 'id'));
+      if (!existing) return res.status(404).json({ error: 'Generation not found' });
+      const { provider_name, model, tag = '', body = '', lyrics = existing.lyrics } = req.body ?? {};
+      if (!provider_name) return res.status(400).json({ error: 'Select a model first' });
+      const profile = db.getProfile(existing.profile_id);
+      const lyricsSet = profile ? db.getLyricsSet(profile.lyrics_set_id) : null;
+      const artist = lyricsSet ? db.getArtist(lyricsSet.artist_id) : undefined;
+      const provider = llmService.getProvider(provider_name);
+      const raw = await provider.call(
+        'You rewrite one section of a song. Reply with the new lines of that section only: no section tag, no commentary, no code fences. Keep the language, rhyme feel and line count close to the original section unless told otherwise.',
+        `Song: "${existing.title}" in the style of ${artist?.name || 'the artist'}.
+
+Full lyrics for context:
+${lyrics}
+
+Rewrite only this section: ${tag || '(untagged opening)'}
+Current lines:
+${body}`,
+        model, undefined, { noThink: true },
+      );
+      const text = llmService.stripThinkingBlocks(raw).replace(/^```\w*\s*/, '').replace(/\s*```$/, '')
+        .split('\n').filter(l => !/^\[[^\]]+\]\s*$/.test(l.trim())).join('\n').trim();
+      if (!text) return res.status(502).json({ error: 'The lyric model returned no lines. Try again.' });
+      res.json({ body: text });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   router.post('/generations/:id/refine-stream', async (req: Request, res: Response) => {
     try {
       const id = intParam(req, 'id');
