@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { libraryAudioFilename, titleSlug } from './audioFilename.js';
+import { captionTitle, libraryAudioFilename, titleSlug } from './audioFilename.js';
 import { resolveSongAudioPath } from '../downloadSave.js';
 import { sidecarPath } from '../lrcExport.js';
 
@@ -36,6 +36,21 @@ test('every generated name is a safe single path segment', () => {
     const f = libraryAudioFilename(t, 'wav', ID);
     assert.match(f, /^[a-z0-9][a-z0-9-]*_[0-9a-f-]{36}\.wav$|^[0-9a-f-]{36}\.wav$/, f);
   }
+});
+
+test('captionTitle takes the explicit title, else the first caption line', () => {
+  const caption = '\n  warm nylon guitars and percussion  \nsecond line\n';
+  assert.equal(captionTitle('Samba', caption), 'Samba');
+  assert.equal(captionTitle('', caption), 'warm nylon guitars and percussion');
+  assert.equal(captionTitle(undefined, 'x'.repeat(80)), 'x'.repeat(60));
+  assert.equal(captionTitle('', '\n \n'), 'Untitled');
+  assert.equal(libraryAudioFilename(captionTitle('Samba', caption), 'wav', ID), `samba_${ID}.wav`);
+});
+
+test('numbered takes and tracks keep their number in the filename', () => {
+  assert.equal(libraryAudioFilename('Samba (take 2)', 'wav', ID), `samba-take-2_${ID}.wav`);
+  assert.equal(libraryAudioFilename('Samba (1.3)', 'wav', ID), `samba-1-3_${ID}.wav`);
+  assert.equal(libraryAudioFilename('Samba — 2026-12-07 10:18', 'wav', ID), `samba-2026-12-07-10-18_${ID}.wav`);
 });
 
 test('default id is a fresh uuid', () => {

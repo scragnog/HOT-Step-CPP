@@ -1600,17 +1600,20 @@ async function finishYue2Job(
     const audioUrls: string[] = [];
     const filepaths: string[] = [];
     const durations: number[] = [];
+    const trackTitles: string[] = [];
     if (p.trimStart) {
       log('INFO', `[YuE2] Starting the built song ${p.trimStart.toFixed(2)} s in, faded in over ${TRIM_FADE_S} s`);
       parts = parts.map(part => trimWavStart(part, p.trimStart!, TRIM_FADE_S));
     }
     for (let i = 0; i < parts.length; i++) {
-      const filename = libraryAudioFilename(title, 'wav');
+      const td = trackDetails[i];
+      const trackTitle = parts.length > 1 ? `${title} (${td.song + 1}.${td.variation + 1})` : title;
+      trackTitles.push(trackTitle);
+      const filename = libraryAudioFilename(trackTitle, 'wav');
       const filepath = path.join(config.data.audioDir, filename);
       fs.writeFileSync(filepath, parts[i]);
       audioUrls.push(`/audio/${filename}`);
       filepaths.push(filepath);
-      const td = trackDetails[i];
 
       // 48 kHz native (yue2vae.sample_rate) — read from the WAV header rather
       // than assumed, same as every other backend.
@@ -1818,7 +1821,7 @@ async function finishYue2Job(
         },
       };
       const songId = uuidv4();
-      const trackTitle = parts.length > 1 ? `${title} (${td.song + 1}.${td.variation + 1})` : title;
+      const trackTitle = trackTitles[i];
       getDb().prepare(`
         INSERT INTO songs (id, user_id, title, lyrics, style, caption, audio_url,
                            duration, bpm, key_scale, time_signature, tags, dit_model,

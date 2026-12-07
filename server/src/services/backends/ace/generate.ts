@@ -897,7 +897,8 @@ export async function runAceGeneration(
       const contentType = audioRes.headers.get('content-type') || 'audio/mpeg';
       const ext = contentType.includes('wav') ? 'wav' : 'mp3';
 
-      const filename = libraryAudioFilename(job.params.title || lmResults[0]?.caption?.substring(0, 60), ext);
+      // Same expression as the row title below, so file and Library agree.
+      const filename = libraryAudioFilename(job.params.title || lmResults[0]?.caption?.substring(0, 60) || 'Untitled', ext);
       const filepath = path.join(config.data.audioDir, filename);
       fs.writeFileSync(filepath, audioBuffer);
       audioUrls.push(`/audio/${filename}`);

@@ -42,7 +42,7 @@ import { performance } from 'perf_hooks';
 import { v4 as uuidv4 } from 'uuid';
 
 import { config, PORTABLE_MODE, PROJECT_ROOT } from '../../../config.js';
-import { libraryAudioFilename } from '../../library/audioFilename.js';
+import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.js';
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
@@ -1540,7 +1540,12 @@ export async function runMinimaxGeneration(job: GenerationJob, deps: MinimaxGene
       }
       const contentType = takeRes.headers.get('content-type') || 'audio/wav';
       const ext = contentType.includes('wav') ? 'wav' : 'bin';
-      const filename = libraryAudioFilename(job.params.title || req.caption, ext);
+      const baseTitle = captionTitle(job.params.title, req.caption);
+      // Takes are siblings, not versions, so they are numbered rather than
+      // left silently identical — four rows with the same name in the library
+      // is indistinguishable from a bug. The file carries the same title.
+      const title: string = nTakes > 1 ? `${baseTitle} (take ${takeIdx + 1})` : baseTitle;
+      const filename = libraryAudioFilename(title, ext);
       const filepath = path.join(config.data.audioDir, filename);
       fs.writeFileSync(filepath, audioBuffer);
       const audioUrl = `/audio/${filename}`;
@@ -1579,11 +1584,6 @@ export async function runMinimaxGeneration(job: GenerationJob, deps: MinimaxGene
 
       // ── Persist ──
       const captionLine = req.caption.split('\n').map(s => s.trim()).find(s => s.length > 0) || '';
-      const baseTitle: string = job.params.title || captionLine.substring(0, 60) || 'Untitled';
-      // Takes are siblings, not versions, so they are numbered rather than
-      // left silently identical — four rows with the same name in the library
-      // is indistinguishable from a bug.
-      const title: string = nTakes > 1 ? `${baseTitle} (take ${takeIdx + 1})` : baseTitle;
       const style: string = job.params.caption || job.params.style || '';
       const trackParams = {
         ...job.params,

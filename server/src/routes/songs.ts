@@ -855,7 +855,7 @@ router.post('/lyrics/section-melody', async (req, res) => {
       || source?.title || path.basename(sourcePath).replace(/\.[^.]+$/, '');
     const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const title = `${sourceTitle} — ${stamp}`;
-    const filename = libraryAudioFilename(sourceTitle, 'wav', id);
+    const filename = libraryAudioFilename(title, 'wav', id);
     dest = path.join(config.data.audioDir, filename);
     const newUrl = `/audio/${filename}`;
 

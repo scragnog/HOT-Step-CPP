@@ -37,7 +37,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import { config, getFFmpegPath } from '../../../config.js';
-import { libraryAudioFilename } from '../../library/audioFilename.js';
+import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.js';
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
@@ -361,7 +361,8 @@ export async function runSa3Generation(job: GenerationJob, deps: Sa3GenerationDe
     job.stage    = 'Stable Audio 3: saving audio...';
     job.progress = 95;
     const saveStart = performance.now();
-    const filename = libraryAudioFilename(job.params.title || caption, 'wav');
+    const title: string = captionTitle(job.params.title, caption);
+    const filename = libraryAudioFilename(title, 'wav');
     const filepath = path.join(config.data.audioDir, filename);
     fs.writeFileSync(filepath, wavBuf);
     const audioUrl = `/audio/${filename}`;
@@ -394,8 +395,6 @@ export async function runSa3Generation(job: GenerationJob, deps: Sa3GenerationDe
     timing.push({ name: 'Save', ms: Math.round(performance.now() - saveStart) });
 
     // ── Persist params ────────────────────────────────────────────────────
-    const captionLine = caption.split('\n').map(s => s.trim()).find(s => s.length > 0) || '';
-    const title: string = job.params.title || captionLine.substring(0, 60) || 'Untitled';
     const trackParams = {
       ...job.params,
       backend: 'sa3',

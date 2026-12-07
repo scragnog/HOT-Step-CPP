@@ -13,6 +13,12 @@ export function titleSlug(title: string | null | undefined): string {
     .replace(/^-+|-+$/g, '');
 }
 
+/** Song title from an explicit title, else the caption's first non-empty line (60 chars), else 'Untitled'. */
+export function captionTitle(explicit: string | null | undefined, caption: string | null | undefined): string {
+  const line = String(caption ?? '').split('\n').map(s => s.trim()).find(s => s.length > 0) || '';
+  return explicit || line.substring(0, 60) || 'Untitled';
+}
+
 /**
  * `<title-slug>_<id>.<ext>`, or `<id>.<ext>` when the title has no usable
  * characters. The id keeps names unique; readers always go through the
