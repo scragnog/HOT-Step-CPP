@@ -176,7 +176,9 @@ export function revertPostProcessing(song: any): boolean {
 
   // Clear the row first. A failed unlink (file locked by a player) must not
   // leave the song pointing at a file we have decided is gone.
-  getDb().prepare("UPDATE songs SET mastered_audio_url = '' WHERE id = ?").run(song.id);
+  getDb().prepare(`UPDATE songs SET mastered_audio_url = '',
+    quality_scores = CASE WHEN json_valid(quality_scores)
+      THEN json_remove(quality_scores, '$.mastered') ELSE '' END WHERE id = ?`).run(song.id);
 
   const filePath = path.join(config.data.audioDir, path.basename(masteredUrl));
   try {

@@ -38,7 +38,7 @@ import { config } from '../../../config.js';
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
-import { runPostProcessingChain } from '../../generation/postProcessing.js';
+import { runPostProcessingChain, scoreRawTracks } from '../../generation/postProcessing.js';
 import type { PostProcessParams } from '../../generation/postProcessing.js';
 import {
   startGenerationLog, logGeneration, logGenerationParams,
@@ -1688,6 +1688,8 @@ async function finishYue2Job(
         const ppMs = Math.round(performance.now() - ppStart);
         if (masteredUrls.some(Boolean)) log('INFO', `[YuE2] Post-processing produced ${masteredUrls.filter(Boolean).length} file(s) in ${ppMs} ms`);
         timing.push({ name: 'Post-processing', ms: ppMs });
+      } else {
+        ppQualityScores = scoreRawTracks(audioUrls, log);
       }
     } catch (ppErr: any) {
       log('WARNING', `[YuE2] Post-processing chain failed (non-fatal): ${ppErr?.message || ppErr}`);

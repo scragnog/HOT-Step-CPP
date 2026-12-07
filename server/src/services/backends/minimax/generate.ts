@@ -55,7 +55,7 @@ import {
 import { MM3_LM_ADAPTER_DEFAULT_SCALES, resolveMm3LmAdapterPath } from './lmAdapter.js';
 import { applyMm3Trigger, readMm3AdapterTrigger } from './trigger.js';
 import { classifyHeader } from '../../training/lyricTags.js';
-import { runPostProcessingChain } from '../../generation/postProcessing.js';
+import { runPostProcessingChain, scoreRawTracks } from '../../generation/postProcessing.js';
 import type { PostProcessParams } from '../../generation/postProcessing.js';
 import {
   startGenerationLog, logGeneration, logGenerationParams,
@@ -1664,6 +1664,8 @@ export async function runMinimaxGeneration(job: GenerationJob, deps: MinimaxGene
           if (masteredUrl) {
             log('INFO', `[MM3] Post-processing produced ${masteredUrl} in ${ppMs} ms`);
           }
+        } else {
+          ppQuality = scoreRawTracks([audioUrl], log)[0];
         }
       } catch (ppErr: any) {
         // Non-fatal, exactly as on the ACE side: a failed post stage must never

@@ -201,6 +201,20 @@ export interface TrackQualityScores {
   mastered?: QualityResult;
 }
 
+/** Score raw generation output when the post-processing chain is disabled. */
+export function scoreRawTracks(audioUrls: string[], log: (level: any, message: string) => void): TrackQualityScores[] {
+  return audioUrls.map(url => {
+    try {
+      const result = evaluateAudioQuality(path.join(config.data.audioDir, path.basename(url)));
+      log('INFO', formatQualityLog(result, `Unmastered ${path.basename(url)}`));
+      return { unmastered: result };
+    } catch (err: any) {
+      log('WARNING', `[Quality] Unmastered eval failed (non-fatal): ${err.message}`);
+      return {};
+    }
+  });
+}
+
 /** Result of the full post-processing chain. */
 export interface PostProcessResult {
   masteredUrls: string[];

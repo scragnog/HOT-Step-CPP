@@ -41,7 +41,7 @@ import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
 import { tokenizeForSa3 } from '../../sa3Tokenizer.js';
-import { runPostProcessingChain } from '../../generation/postProcessing.js';
+import { runPostProcessingChain, scoreRawTracks } from '../../generation/postProcessing.js';
 import type { PostProcessParams } from '../../generation/postProcessing.js';
 import { normalizeLufs } from '../../generation/lufsNormalize.js';
 import { resolveSourceAudioPath } from '../../generation/sourceAudio.js';
@@ -434,6 +434,8 @@ export async function runSa3Generation(job: GenerationJob, deps: Sa3GenerationDe
         const ppMs = Math.round(performance.now() - ppStart);
         if (masteredUrl) log('INFO', `[SA3] Post-processing produced ${masteredUrl} in ${ppMs} ms`);
         timing.push({ name: 'Post-processing', ms: ppMs });
+      } else {
+        ppQuality = scoreRawTracks([audioUrl], log)[0];
       }
     } catch (ppErr: any) {
       log('WARNING', `[SA3] Post-processing chain failed (non-fatal): ${ppErr?.message || ppErr}`);

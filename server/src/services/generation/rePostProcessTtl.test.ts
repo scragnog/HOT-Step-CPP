@@ -18,3 +18,25 @@ test('TTL runs from finishedAt; running jobs and fresh finishes survive', () => 
   pruneJobs(map, now);
   assert.deepEqual([...map.keys()].sort(), ['fresh', 'running']);
 });
+
+test('revert removes mastered quality while preserving raw quality', async t => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { config } = await import('../../config.js');
+  const { initDb, closeDb, getDb } = await import('../../db/database.js');
+  const { revertPostProcessing } = await import('./rePostProcess.js');
+  const dir = fs.mkdtempSync(path.resolve('.tmp-revert-quality-'));
+  const previous = config.data.dir;
+  config.data.dir = dir;
+  t.after(() => { closeDb(); config.data.dir = previous; fs.rmSync(dir, { recursive: true, force: true }); });
+  initDb();
+  getDb().prepare('INSERT INTO users (id, username) VALUES (?, ?)').run('test-user', 'test-user');
+  const quality = JSON.stringify({ unmastered: { score: 0.7 }, mastered: { score: 0.9 } });
+  getDb().prepare('INSERT INTO songs (id, user_id, mastered_audio_url, quality_scores) VALUES (?, ?, ?, ?)')
+    .run('test-song', 'test-user', '/audio/nonexistent-master.wav', quality);
+  const song = getDb().prepare('SELECT * FROM songs WHERE id = ?').get('test-song');
+  assert.equal(revertPostProcessing(song), true);
+  const row = getDb().prepare('SELECT mastered_audio_url, quality_scores FROM songs WHERE id = ?').get('test-song') as any;
+  assert.equal(row.mastered_audio_url, '');
+  assert.deepEqual(JSON.parse(row.quality_scores), { unmastered: { score: 0.7 } });
+});

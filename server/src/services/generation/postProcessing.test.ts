@@ -7,8 +7,19 @@ import path from 'node:path';
 import { config } from '../../config.js';
 import { aceClient } from '../aceClient.js';
 import { encodeWav } from './audioLevel.js';
-import { runPostProcessingChain } from './postProcessing.js';
+import { runPostProcessingChain, scoreRawTracks } from './postProcessing.js';
 import { requestedPpStages, startRePostProcess } from './rePostProcess.js';
+
+test('raw scoring returns one result per track and tolerates missing audio', t => {
+  const dir = fs.mkdtempSync(path.resolve('.tmp-raw-quality-'));
+  t.mock.getter(config.data, 'audioDir', () => dir);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'raw.wav'), encodeWav({ channels: [new Float32Array(4096).fill(0.1)],
+    sampleRate: 44100, numChannels: 1, sourceFormat: 's16' }, 's16'));
+  const scores = scoreRawTracks(['/audio/raw.wav', '/audio/missing.wav'], () => {});
+  assert.equal(typeof scores[0].unmastered?.score, 'number');
+  assert.deepEqual(scores[1], {});
+});
 
 // The ONNX StableStep backend is retired: a saved 'onnx' must load as 'auto'
 // (GGML), so no request built from an old profile can ask the engine for ONNX.

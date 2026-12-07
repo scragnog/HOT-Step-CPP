@@ -850,7 +850,9 @@ function qualityColor(score: number): string {
 
 const QualityBadge: React.FC<{ song: Song }> = ({ song }) => {
   const { t } = useTranslation();
-  const scores = parseQualityScores(song.quality_scores);
+  const parsed = parseQualityScores(song.quality_scores);
+  const scores = parsed && (song.masteredAudioUrl || song.mastered_audio_url
+    ? parsed : { ...parsed, mastered: undefined });
   // No hook may sit below this early return: a song that gains or loses
   // quality data would change the component's hook count.
   if (!scores) return null;
@@ -886,7 +888,6 @@ const QualityBadge: React.FC<{ song: Song }> = ({ song }) => {
     </span>
   );
 
-  const hasBoth = !!scores.unmastered && !!scores.mastered;
   // One card for both scores, as the old tooltip did: raw and processed are
   // judged against each other, so showing only the hovered badge's numbers
   // loses the comparison that made the pair useful.
@@ -902,11 +903,11 @@ const QualityBadge: React.FC<{ song: Song }> = ({ song }) => {
       <span className="relative inline-flex items-center gap-1">
         {scores.unmastered && badge(
           scores.unmastered,
-          `${hasBoth ? `${t('library.quality.raw', 'Raw')}: ` : ''}${formatPercent(scores.unmastered.score)}`,
+          `${t('library.quality.raw', 'Raw')}: ${formatPercent(scores.unmastered.score)}`,
         )}
         {scores.mastered && badge(
           scores.mastered,
-          `${hasBoth ? `${t('library.quality.pp', 'PP')}: ` : ''}${formatPercent(scores.mastered.score)}`,
+          `${t('library.quality.pp', 'PP')}: ${formatPercent(scores.mastered.score)}`,
         )}
       </span>
     </ParamLabel>

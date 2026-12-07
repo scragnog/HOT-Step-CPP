@@ -205,6 +205,13 @@ test('SA3 keeps the Quality Evaluator score on the saved song', async t => {
     .get(job.result!.songIds[0]) as { quality_scores: string };
   const scores = JSON.parse(row.quality_scores);
   assert.equal(typeof scores.unmastered.score, 'number');
+  const rawJob: GenerationJob = { ...job, id: 'sa3-raw-quality-test', status: 'pending',
+    result: undefined, params: { ...job.params, postProcessingEnabled: false, qualityEvalEnabled: false } };
+  await runSa3Generation(rawJob, { signal: new AbortController().signal });
+  assert.equal(rawJob.status, 'succeeded', rawJob.error);
+  const rawRow = getDb().prepare('SELECT quality_scores FROM songs WHERE id = ?')
+    .get(rawJob.result!.songIds[0]) as { quality_scores: string };
+  assert.equal(typeof JSON.parse(rawRow.quality_scores).unmastered.score, 'number');
 });
 
 

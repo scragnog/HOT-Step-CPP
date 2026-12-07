@@ -19,7 +19,7 @@ import { degeneratePlanReason } from '../../generation/planGuard.js';
 import { aceLmSongsPerPass, planLmPasses, trackFromPlan } from './lmBatch.js';
 import { claimLmFollowers, isAceSourceTask, needsAceLm, runSharedLmPass, songsOf, type LmFollower } from './lmCoalesce.js';
 import { loadSourceAudio, loadSourceLatent, applyTempoAndPitch, loadTimbreReference } from '../../generation/sourceAudio.js';
-import { runPostProcessingChain, normalizePpParams } from '../../generation/postProcessing.js';
+import { runPostProcessingChain, normalizePpParams, scoreRawTracks } from '../../generation/postProcessing.js';
 import { getCachedLatent, saveCachedLatent } from '../../generation/sourceLatentCache.js';
 import { releaseMinimaxVramForAce } from '../minimax/generate.js';
 import { pollUntilDone as importedPoller } from '../../generation/pollUntilDone.js';
@@ -1238,7 +1238,7 @@ export async function runAceGeneration(
       if (ppResult.timing && ppResult.timing.length > 0) {
         timing.push(...ppResult.timing);
       }
-      ppQualityScores = ppResult.qualityScores;
+      ppQualityScores = ppParams.postProcessingEnabled === false ? scoreRawTracks(audioUrls, log) : ppResult.qualityScores;
     } catch (err: any) {
       logGeneration(job.id, 'WARNING', `[Post-Processing] Chain failed: ${err.message}`);
     }

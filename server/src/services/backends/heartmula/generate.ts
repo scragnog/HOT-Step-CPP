@@ -6,7 +6,7 @@ import { config } from '../../../config.js';
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { fadeWavFile, wavDurationSec } from '../../audioCrop.js';
-import { runPostProcessingChain } from '../../generation/postProcessing.js';
+import { runPostProcessingChain, scoreRawTracks } from '../../generation/postProcessing.js';
 import { startGenerationLog, logGeneration, logGenerationParams, finishGenerationLog, failGenerationLog } from '../../logger.js';
 import { heartmulaClient } from './client.js';
 import type { HeartmulaCoverRequest, HeartmulaRequest } from './client.js';
@@ -221,6 +221,8 @@ export async function runHeartmulaGeneration(job: GenerationJob, ctx: Generation
         masteredUrl = pp.masteredUrls?.[0] || '';
         ppQuality = pp.qualityScores?.[0];
       } catch (err) { checkCancelled(); log('WARNING', `Post-processing failed: ${err instanceof Error ? err.message : String(err)}`); }
+    } else {
+      ppQuality = scoreRawTracks([audioUrl], log)[0];
     }
     checkCancelled();
     const songId = randomUUID();
