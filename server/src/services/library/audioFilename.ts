@@ -3,14 +3,26 @@ import { randomUUID } from 'crypto';
 
 const SLUG_MAX = 48;
 
-/** ASCII slug of a title: accents folded, everything else non-alphanumeric to '-', capped. '' when nothing is left. */
+const fold = (s: string): string => s
+  .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase()
+  .replace(/[^a-z0-9]+/g, '-')
+  .replace(/^-+|-+$/g, '');
+
+/**
+ * ASCII slug of a title: accents folded, everything else non-alphanumeric to
+ * '-', capped at SLUG_MAX. A trailing `(\u2026)` group, which is how takes and
+ * tracks are numbered (`(take 2)`, `(1.2)`), keeps its room inside the cap so
+ * a long title cannot cut it off. '' when nothing is left.
+ */
 export function titleSlug(title: string | null | undefined): string {
-  return String(title ?? '')
-    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .slice(0, SLUG_MAX)
-    .replace(/^-+|-+$/g, '');
+  const t = String(title ?? '');
+  const m = /^(.*?)\s*\(([^()]*)\)\s*$/s.exec(t);
+  const tail = m ? fold(m[2]).slice(0, SLUG_MAX / 2).replace(/-+$/, '') : '';
+  const head = fold(m ? m[1] : t);
+  if (!tail) return head.slice(0, SLUG_MAX).replace(/-+$/, '');
+  const kept = head.slice(0, SLUG_MAX - tail.length - 1).replace(/-+$/, '');
+  return kept ? `${kept}-${tail}` : tail;
 }
 
 /** Song title from an explicit title, else the caption's first non-empty line (60 chars), else 'Untitled'. */

@@ -53,6 +53,26 @@ test('numbered takes and tracks keep their number in the filename', () => {
   assert.equal(libraryAudioFilename('Samba — 2026-12-07 10:18', 'wav', ID), `samba-2026-12-07-10-18_${ID}.wav`);
 });
 
+test('long titles keep take and track numbers inside the cap', () => {
+  const long = captionTitle('', 'Warm nylon guitars and percussion for a small jazz ensemble');
+  // MiniMax takes: `${baseTitle} (take N)`.
+  const takes = [1, 2, 12].map(n => titleSlug(`${long} (take ${n})`));
+  assert.deepEqual(takes.map(s => s.match(/take-\d+$/)?.[0]), ['take-1', 'take-2', 'take-12']);
+  // YuE2 tracks: `${title} (song.variation)`.
+  const tracks = ['1.1', '1.2', '2.10'].map(v => titleSlug(`${long} (${v})`));
+  assert.deepEqual(tracks.map(s => s.match(/\d+-\d+$/)?.[0]), ['1-1', '1-2', '2-10']);
+  for (const s of [...takes, ...tracks]) {
+    assert.ok(s.length <= 48, s);
+    assert.ok(s.startsWith('warm-nylon-guitars'), s);
+    assert.doesNotMatch(s, /--/, s);
+  }
+  assert.equal(new Set(takes).size, 3);
+  assert.equal(new Set(tracks).size, 3);
+  // A whole-title paren group and an empty one.
+  assert.equal(titleSlug('(take 2)'), 'take-2');
+  assert.equal(titleSlug('Song ()'), 'song');
+});
+
 test('default id is a fresh uuid', () => {
   assert.notEqual(libraryAudioFilename('x', 'wav'), libraryAudioFilename('x', 'wav'));
 });
