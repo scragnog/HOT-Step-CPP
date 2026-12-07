@@ -16,10 +16,14 @@ const fold = (s: string): string => s
  * a long title cannot cut it off. '' when nothing is left.
  */
 export function titleSlug(title: string | null | undefined): string {
-  const t = String(title ?? '');
-  const m = /^(.*?)\s*\(([^()]*)\)\s*$/s.exec(t);
-  const tail = m ? fold(m[2]).slice(0, SLUG_MAX / 2).replace(/-+$/, '') : '';
-  const head = fold(m ? m[1] : t);
+  // Titles come from requests with no length limit: find the group with a
+  // linear scan (no backtracking regex) and fold only a bounded prefix.
+  const t = String(title ?? '').trimEnd();
+  const open = t.endsWith(')') ? t.lastIndexOf('(') : -1;
+  const inner = open >= 0 ? t.slice(open + 1, -1) : '';
+  const grouped = open >= 0 && !inner.includes(')');
+  const tail = grouped ? fold(inner.slice(0, SLUG_MAX)).slice(0, SLUG_MAX / 2).replace(/-+$/, '') : '';
+  const head = fold((grouped ? t.slice(0, open) : t).slice(0, SLUG_MAX * 4));
   if (!tail) return head.slice(0, SLUG_MAX).replace(/-+$/, '');
   const kept = head.slice(0, SLUG_MAX - tail.length - 1).replace(/-+$/, '');
   return kept ? `${kept}-${tail}` : tail;

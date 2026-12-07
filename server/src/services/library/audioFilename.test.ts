@@ -73,6 +73,17 @@ test('long titles keep take and track numbers inside the cap', () => {
   assert.equal(titleSlug('Song ()'), 'song');
 });
 
+test('huge request titles slug in linear time', () => {
+  const n = 200_000;
+  for (const t of [' '.repeat(n) + '(', '('.repeat(n) + ')', 'a ('.repeat(n) + ')', 'x'.repeat(n) + ' (take 2)', `a${' '.repeat(n)}a)`]) {
+    const start = performance.now();
+    const s = titleSlug(t);
+    assert.ok(performance.now() - start < 200, `${t.slice(0, 8)}… took too long`);
+    assert.ok(s.length <= 48, s);
+  }
+  assert.ok(titleSlug('x'.repeat(n) + ' (take 2)').endsWith('-take-2'));
+});
+
 test('default id is a fresh uuid', () => {
   assert.notEqual(libraryAudioFilename('x', 'wav'), libraryAudioFilename('x', 'wav'));
 });
