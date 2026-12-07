@@ -18,6 +18,7 @@ import { getDb } from '../../db/database.js';
 import { convertToWav } from '../../routes/mastering.js';
 import { getPeaks } from '../audio/peaks.js';
 import { read as readAudioMeta } from '../training/audioMeta.js';
+import { libraryAudioFilename } from './audioFilename.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -119,7 +120,7 @@ export async function importTrackFile(opts: ImportOptions): Promise<any> {
   const meta = await readAudioMeta(sourcePath);
 
   const songId = randomUUID();
-  const filename = `${songId}.wav`;
+  const filename = libraryAudioFilename(importTitle(meta, originalName), 'wav', songId);
   const destPath = path.join(config.data.audioDir, filename);
   fs.mkdirSync(config.data.audioDir, { recursive: true });
 

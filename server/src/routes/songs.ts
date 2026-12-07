@@ -24,6 +24,7 @@ import { importTrackFile, IMPORT_EXTENSIONS } from '../services/library/importTr
 import { SONG_EDITABLE_FIELDS } from '../contracts/songs.js';
 import { planZipEntries, parseZipIds, streamZip, MAX_ZIP_IDS, MAX_ZIP_BYTES } from '../services/library/exportZip.js';
 import { revealCommand, resolveSongAudioPath } from '../services/downloadSave.js';
+import { libraryAudioFilename } from '../services/library/audioFilename.js';
 import { isLocalCaller } from '../services/daw/dawFacade.js';
 
 const router = Router();
@@ -839,8 +840,7 @@ router.post('/lyrics/section-melody', async (req, res) => {
   const { randomUUID } = await import('node:crypto');
   const { sliceToWav, removeSlice } = await import('../services/audioSlice.js');
   const id = randomUUID();
-  const dest = path.join(config.data.audioDir, `${id}.wav`);
-  const newUrl = `/audio/${id}.wav`;
+  let dest = '';
   let slice: string | null = null;
 
   try {
@@ -855,6 +855,9 @@ router.post('/lyrics/section-melody', async (req, res) => {
       || source?.title || path.basename(sourcePath).replace(/\.[^.]+$/, '');
     const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const title = `${sourceTitle} — ${stamp}`;
+    const filename = libraryAudioFilename(sourceTitle, 'wav', id);
+    dest = path.join(config.data.audioDir, filename);
+    const newUrl = `/audio/${filename}`;
 
     slice = await sliceToWav(sourcePath, startSec, endSec);
     fs.mkdirSync(config.data.audioDir, { recursive: true });
@@ -897,7 +900,7 @@ router.post('/lyrics/section-melody', async (req, res) => {
   } catch (err: any) {
     // A failed transcription leaves nothing half-made in the library.
     try { getDb().prepare('DELETE FROM songs WHERE id = ?').run(id); } catch { /* no schema */ }
-    fs.rmSync(dest, { force: true });
+    if (dest) fs.rmSync(dest, { force: true });
     console.error('[Songs] Section melody failed:', err?.message || err);
     res.status(500).json({ error: `Could not transcribe this section: ${err?.message || err}` });
   } finally {

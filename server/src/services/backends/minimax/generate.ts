@@ -42,6 +42,7 @@ import { performance } from 'perf_hooks';
 import { v4 as uuidv4 } from 'uuid';
 
 import { config, PORTABLE_MODE, PROJECT_ROOT } from '../../../config.js';
+import { libraryAudioFilename } from '../../library/audioFilename.js';
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
@@ -1539,7 +1540,7 @@ export async function runMinimaxGeneration(job: GenerationJob, deps: MinimaxGene
       }
       const contentType = takeRes.headers.get('content-type') || 'audio/wav';
       const ext = contentType.includes('wav') ? 'wav' : 'bin';
-      const filename = `${uuidv4()}.${ext}`;
+      const filename = libraryAudioFilename(job.params.title || req.caption, ext);
       const filepath = path.join(config.data.audioDir, filename);
       fs.writeFileSync(filepath, audioBuffer);
       const audioUrl = `/audio/${filename}`;

@@ -35,6 +35,7 @@ import { clampYue2SemanticSampling } from './semanticGuard.js';
 import { applyContinuation, buildContinuation, jobContinuation } from './continuation.js';
 
 import { config } from '../../../config.js';
+import { libraryAudioFilename } from '../../library/audioFilename.js';
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
@@ -1604,7 +1605,7 @@ async function finishYue2Job(
       parts = parts.map(part => trimWavStart(part, p.trimStart!, TRIM_FADE_S));
     }
     for (let i = 0; i < parts.length; i++) {
-      const filename = `${uuidv4()}.wav`;
+      const filename = libraryAudioFilename(title, 'wav');
       const filepath = path.join(config.data.audioDir, filename);
       fs.writeFileSync(filepath, parts[i]);
       audioUrls.push(`/audio/${filename}`);

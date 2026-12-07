@@ -37,6 +37,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import { config, getFFmpegPath } from '../../../config.js';
+import { libraryAudioFilename } from '../../library/audioFilename.js';
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
@@ -360,7 +361,7 @@ export async function runSa3Generation(job: GenerationJob, deps: Sa3GenerationDe
     job.stage    = 'Stable Audio 3: saving audio...';
     job.progress = 95;
     const saveStart = performance.now();
-    const filename = `${uuidv4()}.wav`;
+    const filename = libraryAudioFilename(job.params.title || caption, 'wav');
     const filepath = path.join(config.data.audioDir, filename);
     fs.writeFileSync(filepath, wavBuf);
     const audioUrl = `/audio/${filename}`;

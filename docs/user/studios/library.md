@@ -362,6 +362,11 @@ Both actions use the mastered version when the track has one and the original
 otherwise. Open HOT-Step through localhost to use these actions. From another
 device on the LAN, use **Download**.
 
+New tracks are saved as `<title>_<id>.wav`, so you can tell them apart in the
+folder. The title part is lowercase ASCII with dashes (`my-song_1a2b….wav`),
+and a title with no Latin letters or digits gives just `<id>.wav`. Tracks made
+before this change keep their old `<id>.wav` names.
+
 A track's Download action uses the format, bitrate, and preferred version
 (original / mastered / both) set on the Settings page. There is no
 per-download format prompt. When Settings has a Download folder, every
