@@ -352,6 +352,14 @@ unchanged, and nothing runs automatically after a render.
 
 ## Download and export
 
+On the computer running HOT-Step, open the track menu and choose **Show in
+Explorer** on Windows or **Reveal in Finder** on macOS to select the audio file.
+On Linux, **Show in File Manager** opens the folder containing the file.
+**Copy file path** copies the absolute path so you can paste it into another app.
+Both actions use the mastered version when the track has one and the original
+otherwise. Open HOT-Step through localhost to use these actions. From another
+device on the LAN, use **Download**.
+
 A track's Download action uses the format, bitrate, and preferred version
 (original / mastered / both) set on the Settings page. There is no
 per-download format prompt. When Settings has a Download folder, every
