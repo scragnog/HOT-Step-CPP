@@ -46,6 +46,7 @@ Under **MIDI Studio**, choose an installed or custom bank from **Preview SoundFo
 | Display Language | Sets the application interface language: English, Russian, Chinese, Japanese or Korean. Applies immediately. |
 | Generic artwork | Which set of stand-in cover images a track shows until it has one of its own, Cyberpunk (the default) or Scenic; each track keeps the same image within a set. |
 | "Disco Mode": Extract drum stems for visualisations | After generation, extracts kick, snare, and hi-hat stems to drive the beat-reactive visual effects (rainbow borders, snare flash, hi-hat particles). Adds roughly 60 to 90 seconds per song. |
+| Measure BPM and key | Sets the default detectors for the Library dialog. Beat This! measures BPM and SheetSage2 measures key by default. Choose Essentia to measure either field on the CPU. |
 | Default format / MP3 bitrate / Opus bitrate | Preferred audio format for downloads (WAV, FLAC, Opus, or MP3; FLAC by default), and the bitrate used for the two lossy formats: 128 to 320 kbps for MP3 and 96 to 256 kbps for Opus, 192 kbps by default for both. |
 | Download version | Whether downloads pull the mastered version when one exists (the default), the original only, or both. |
 | Include latent file | Also downloads the `.hslat` latent file alongside each track, which can be reused for covers and remixing. |

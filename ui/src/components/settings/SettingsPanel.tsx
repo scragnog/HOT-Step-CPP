@@ -20,6 +20,7 @@ import { SKIN_KEY, themesFor } from '../../themes/registry';
 import { useEnvSettingsForm } from './useEnvSettingsForm';
 import { DataFolderPanel } from './DataFolderPanel';
 import { WorkspaceArchivePanel } from './WorkspaceArchivePanel';
+import { MetadataMeasurementSettings } from '../library/MeasureMetadataDialog';
 import { MidiSoundFontSettings } from './MidiSoundFontSettings';
 import { SettingsBackupPanel } from './SettingsBackupPanel';
 import { UpdatesPanel } from './UpdatesPanel';
@@ -660,6 +661,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       {/* ═══════════════ GENERAL TAB ═══════════════ */}
       {activeTab === 'general' && (
       <>
+      <div className="settings-section">
+        <div className="settings-section-header">
+          <Gauge size={16} className="settings-section-icon" />
+          <span className="settings-section-title">{t('metadata.measure', 'Measure BPM and key')}</span>
+        </div>
+        <MetadataMeasurementSettings />
+      </div>
+
       {/* Language Section */}
       <div className="settings-section">
         <div className="settings-section-header">

@@ -1,5 +1,12 @@
 {
   "translation": {
+    "metadata.measure": "Измерить BPM и тональность",
+    "metadata.measureHint": "Измерьте параметры исходной записи и проверьте оценки перед заменой сохранённых метаданных.",
+    "metadata.measureBpmFrom": "Определение BPM",
+    "metadata.measureBpmDesc": "Выберите способ определения темпа. Если Beat This! не сможет его определить, будет использована Essentia.",
+    "metadata.measureKeyFrom": "Определение тональности",
+    "metadata.measureKeyDesc": "Выберите способ определения тональности. Если SheetSage2 не сможет её определить, будет использована Essentia.",
+    "metadata.measureBackend": "Чем измерено",
     "trainingStudio.job.phaseCaptionLoading": "загрузка модели / кодирование аудио",
     "trainingStudio.job.phaseCaptionEncoding": "кодирование аудио",
     "trainingStudio.job.phaseCaptionWriting": "создание описания",

@@ -10,6 +10,22 @@
 
 import { z } from 'zod/v4';
 
+
+/** Defaults selected in General settings and sent with each library measurement. */
+export const metadataMeasurementBackendsSchema = z.object({
+  bpmBackend: z.enum(['beat-this', 'essentia']),
+  keyBackend: z.enum(['sheetsage2', 'essentia']),
+});
+export type MetadataMeasurementBackends = z.infer<typeof metadataMeasurementBackendsSchema>;
+
+export interface MetadataMeasurementResult {
+  bpm: number;
+  key: string;
+  scale: string;
+  bpmBackend: MetadataMeasurementBackends['bpmBackend'] | null;
+  keyBackend: MetadataMeasurementBackends['keyBackend'] | null;
+}
+
 // ── VST chain presets (named snapshots of the VST3 post-processing chain) ──
 
 export const vstChainPresetEntrySchema = z.object({

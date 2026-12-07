@@ -336,11 +336,13 @@ for the track.
 
 ### Measure BPM and key
 
-Choose **Measure BPM and key** in a track's menu, then start the measurement
-in the dialog. Essentia estimates tempo and key from the original audio on
-the CPU, including tracks made with YuE2 or MM3. It uses the existing
-Essentia extractor, with no Beat This! or SheetSage2 download or GPU work.
-If Essentia is missing, the dialog reports it and saves nothing.
+Choose **Measure BPM and key** in a track's menu. The dialog starts with
+your defaults from **Settings → General**. Choose the BPM and key detectors
+for this run, then start the measurement on the original audio.
+Beat This! measures BPM and SheetSage2 measures key by default. Both use the
+shared GPU queue and can be installed from Model Manager. Essentia runs on the
+CPU and measures either field when the selected model is missing or can't
+produce an estimate. The results show which detector supplied each value.
 
 The dialog shows the saved values beside the measured estimates. Only
 **Replace saved values** writes the result, through the same metadata save

@@ -35,7 +35,7 @@ app runs; see [Settings page and hot reload](#settings-page-and-hot-reload).
 |---|---|---|
 | `<root>/.env` (with a data folder: `<data folder>/settings/.env`) | Paths, ports, engine flags, GPU choice, LLM keys and endpoints, labelling throughput | Settings, Environment and AI Services tabs, or a text editor |
 | SQLite `settings` table in `hotstep.db` | Active backend (`active_backend_id`), MiniMax-Music3 and YuE2 model and adapter selections, the Stable Audio 3 DiT (`sa3_dit_model`), custom Lyric Studio prompts (`prompt_<name>`), the Insta-Gen system prompt (`instagen_system_prompt`), training defaults (`training_defaults_v1`), active training models (`active_models_v1`) | The matching UI controls |
-| Browser `localStorage` | Generation parameters in `ui/src/stores/globalParamsStore.ts` (keys prefixed `hs-`) and other per-browser UI state | The generation controls |
+| Browser `localStorage` | Generation parameters in `ui/src/stores/globalParamsStore.ts` (keys prefixed `hs-`) and other per-browser UI state, including the Library measurement defaults (`hs-metadata-measurement-backends`) | The generation controls and Settings → General |
 
 ### Update notices
 

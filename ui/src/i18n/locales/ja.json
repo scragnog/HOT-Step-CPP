@@ -1,5 +1,12 @@
 {
   "translation": {
+    "metadata.measure": "BPM とキーを測定",
+    "metadata.measureHint": "元の音声を測定し、推定値を確認してから保存済みのメタデータを更新します。",
+    "metadata.measureBpmFrom": "BPM の検出方法",
+    "metadata.measureBpmDesc": "テンポの検出方法を選択します。Beat This! で測定できない場合は Essentia を使用します。",
+    "metadata.measureKeyFrom": "キーの検出方法",
+    "metadata.measureKeyDesc": "キーの検出方法を選択します。SheetSage2 で測定できない場合は Essentia を使用します。",
+    "metadata.measureBackend": "検出方法",
     "trainingStudio.job.phaseCaptionLoading": "モデルを読み込み中 / 音声をエンコード中",
     "trainingStudio.job.phaseCaptionEncoding": "音声をエンコード中",
     "trainingStudio.job.phaseCaptionWriting": "キャプションを作成中",

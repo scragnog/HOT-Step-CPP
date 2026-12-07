@@ -1,5 +1,12 @@
 {
   "translation": {
+    "metadata.measure": "BPM 및 키 측정",
+    "metadata.measureHint": "원본 오디오를 측정하고 추정값을 확인한 뒤 저장된 메타데이터를 교체하세요.",
+    "metadata.measureBpmFrom": "BPM 측정 도구",
+    "metadata.measureBpmDesc": "템포를 측정할 도구를 선택하세요. Beat This!로 측정할 수 없으면 Essentia를 사용합니다.",
+    "metadata.measureKeyFrom": "키 측정 도구",
+    "metadata.measureKeyDesc": "키를 측정할 도구를 선택하세요. SheetSage2로 측정할 수 없으면 Essentia를 사용합니다.",
+    "metadata.measureBackend": "측정 도구",
     "trainingStudio.job.phaseCaptionLoading": "모델 로딩 / 오디오 인코딩 중",
     "trainingStudio.job.phaseCaptionEncoding": "오디오 인코딩 중",
     "trainingStudio.job.phaseCaptionWriting": "캡션 작성 중",

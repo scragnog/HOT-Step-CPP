@@ -1,5 +1,12 @@
 {
   "translation": {
+    "metadata.measure": "测量 BPM 和调性",
+    "metadata.measureHint": "测量原始音频，核对估算值后再替换已保存的元数据。",
+    "metadata.measureBpmFrom": "BPM 检测工具",
+    "metadata.measureBpmDesc": "选择速度检测工具。如果 Beat This! 无法测量，将使用 Essentia。",
+    "metadata.measureKeyFrom": "调性检测工具",
+    "metadata.measureKeyDesc": "选择调性检测工具。如果 SheetSage2 无法测量，将使用 Essentia。",
+    "metadata.measureBackend": "检测工具",
     "trainingStudio.job.phaseCaptionLoading": "正在加载模型 / 编码音频",
     "trainingStudio.job.phaseCaptionEncoding": "正在编码音频",
     "trainingStudio.job.phaseCaptionWriting": "正在生成描述",

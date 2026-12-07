@@ -28,7 +28,7 @@ async function scenario(run: (ctx: {
     calls.push({ url: String(url), method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (String(url).endsWith('/analyze')) return fail
       ? json({ error: 'Essentia is not installed. No metadata was saved.' }, 503)
-      : json({ bpm: 123, key: 'G', scale: 'major' });
+      : json({ bpm: 123, key: 'G', scale: 'major', bpmBackend: 'essentia', keyBackend: 'sheetsage2' });
     return json({ song });
   }) as typeof fetch;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
@@ -57,9 +57,12 @@ test('only confirmation writes BPM and key, leaving unrelated metadata alone', a
   await scenario(async ({ click, calls, closed }) => {
     assert.equal(calls.some(c => c.url.endsWith('/analyze')), false, 'opening is not analysis');
     await click('Measure BPM and key');
-    assert.deepEqual(calls.find(c => c.url.endsWith('/analyze'))?.body, { audioUrl: '/audio/track.wav' });
+    assert.deepEqual(calls.find(c => c.url.endsWith('/analyze'))?.body, { audioUrl: '/audio/track.wav', bpmBackend: 'beat-this', keyBackend: 'sheetsage2' });
     assert.ok(document.body.textContent?.includes('80'));
     assert.ok(document.body.textContent?.includes('123'));
+    const resultRows = Array.from(document.querySelectorAll('tbody tr'));
+    assert.match(resultRows[0].textContent || '', /Essentia/);
+    assert.match(resultRows[1].textContent || '', /SheetSage2/);
     assert.ok(document.body.textContent?.includes('D Minor'));
     assert.ok(document.body.textContent?.includes('G Major'));
     assert.equal(calls.some(c => c.method === 'PATCH'), false);
