@@ -181,7 +181,9 @@ metallic sound at 85th-percentile spectral rolloff (40 percent), word-cut
 discontinuities from spectral flux z-scores (40 percent), and noise or hiss
 from zero-crossing rate (20 percent). You can evaluate the raw render, the
 mastered render, or both, and the score is stored per track and shown as a
-colour-coded badge in the Library.
+colour-coded badge in the Library. When post-processing is off, each new raw
+render is scored automatically, even if Quality Evaluation is off. Removing a
+post-processed version also removes its mastered score and keeps the raw score.
 
 To isolate one variable, turn Random off beside Generation Seed (`randomSeed`)
 and pin a specific seed, then change only the setting you are testing between two generations. The
