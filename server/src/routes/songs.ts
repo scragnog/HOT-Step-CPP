@@ -2,7 +2,8 @@
 //
 // Songs are stored in SQLite. Audio files are saved to data/audio/.
 
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
+import { spawn } from 'node:child_process';
 import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
@@ -22,6 +23,8 @@ import {
 import { importTrackFile, IMPORT_EXTENSIONS } from '../services/library/importTrack.js';
 import { SONG_EDITABLE_FIELDS } from '../contracts/songs.js';
 import { planZipEntries, parseZipIds, streamZip, MAX_ZIP_IDS, MAX_ZIP_BYTES } from '../services/library/exportZip.js';
+import { revealCommand, resolveSongAudioPath } from '../services/downloadSave.js';
+import { isLocalCaller } from '../services/daw/dawFacade.js';
 
 const router = Router();
 
@@ -191,6 +194,50 @@ router.get('/:id', (req, res) => {
     },
   });
 });
+
+function songFileAction(reveal: boolean) {
+  return (req: Request<{ id: string }>, res: Response): void => {
+    if (!isLocalCaller(req.socket.remoteAddress, {
+      xff: req.get('x-forwarded-for'),
+      realIp: req.get('x-real-ip'),
+      forwarded: req.get('forwarded'),
+    })) {
+      res.status(403).json({ error: 'Track file actions are only available on this computer' });
+      return;
+    }
+    const userId = getUserId(req);
+    if (!userId) { res.status(401).json({ error: 'Unauthorized' }); return; }
+
+    const song = getDb().prepare('SELECT audio_url, mastered_audio_url FROM songs WHERE id = ? AND user_id = ?')
+      .get(req.params.id, userId) as { audio_url: string | null; mastered_audio_url: string | null } | undefined;
+    if (!song) { res.status(404).json({ error: 'Song not found' }); return; }
+    const file = resolveSongAudioPath(config.data.audioDir, song.mastered_audio_url || song.audio_url || '');
+    if (!file) { res.status(404).json({ error: 'Track audio file not found in the Library' }); return; }
+
+    if (!reveal) {
+      res.set('Cache-Control', 'no-store').json({ path: file });
+      return;
+    }
+    try {
+      const { cmd, args } = revealCommand(path.dirname(file), file);
+      const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+      child.once('error', err => {
+        console.warn('[Songs] Reveal failed:', err.message);
+        if (!res.headersSent) res.status(500).json({ error: 'Could not open the file manager' });
+      });
+      // Explorer can exit with code 1 even when it shows the selected file.
+      child.once('spawn', () => { child.unref(); res.json({ ok: true }); });
+    } catch (err) {
+      console.warn('[Songs] Reveal failed:', err);
+      res.status(500).json({ error: 'Could not open the file manager' });
+    }
+  };
+}
+
+// POST /api/songs/:id/reveal — show a track's audio file in the OS file manager.
+router.post('/:id/reveal', songFileAction(true));
+// POST /api/songs/:id/file-path — return the track's absolute audio path.
+router.post('/:id/file-path', songFileAction(false));
 
 // POST /api/songs — create a new song
 router.post('/', (req, res) => {

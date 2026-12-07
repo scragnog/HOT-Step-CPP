@@ -5,7 +5,8 @@ import os from 'os';
 import path from 'path';
 import { parse as dotenvParse } from 'dotenv';
 import { formatEnvValue, parseEnvValue } from '../config.js';
-import { revealCommand, safeFilename, saveIntoDir, validateDownloadDir } from './downloadSave.js';
+import { revealCommand, resolveSongAudioPath, safeFilename, saveIntoDir, validateDownloadDir } from './downloadSave.js';
+import { isLocalCaller } from './daw/dawFacade.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dlsave-'));
 const source = (dir: string) => { const f = path.join(dir, 'src.bin'); fs.writeFileSync(f, 'audio'); return f; };
@@ -100,4 +101,50 @@ test('revealCommand selects a file inside the folder and ignores anything else',
   assert.deepEqual(revealCommand(dir, path.join(real, 'missing.flac'), 'win32'), { cmd: 'explorer.exe', args: [real] });
   assert.deepEqual(revealCommand(dir, 'song.flac', 'win32'), { cmd: 'explorer.exe', args: [real] });
   assert.deepEqual(revealCommand(dir, undefined, 'linux'), { cmd: 'xdg-open', args: [real] });
+});
+
+test('resolveSongAudioPath accepts regular files beneath the real audio root', t => {
+  const root = tmp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'nested'));
+  const file = path.join(root, 'nested', 'song name.wav');
+  fs.writeFileSync(file, 'audio');
+  assert.equal(resolveSongAudioPath(root, '/audio/nested/song%20name.wav'), fs.realpathSync(file));
+  assert.equal(resolveSongAudioPath(root, '/audio/nested'), null);
+  assert.equal(resolveSongAudioPath(root, '/audio/missing.wav'), null);
+});
+
+test('resolveSongAudioPath rejects traversal, foreign URLs and a junction leading outside', t => {
+  const root = tmp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const audio = path.join(root, 'audio');
+  const outside = path.join(root, 'audio-sibling');
+  fs.mkdirSync(audio);
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(audio, 'song.wav'), 'audio');
+  fs.writeFileSync(path.join(outside, 'song.wav'), 'audio');
+  fs.symlinkSync(outside, path.join(audio, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+  for (const url of [
+    '/audio/../audio-sibling/song.wav',
+    '/audio/%2e%2e/audio-sibling/song.wav',
+    '/audio/%2Fother%2Fsong.wav',
+    '/audio/C:%5csong.wav',
+    '/audio/%00song.wav',
+    '/audio/%zz',
+    '/audio/link/song.wav',
+    'https://example.test/audio/song.wav',
+  ]) {
+    assert.equal(resolveSongAudioPath(audio, url), null, url);
+  }
+});
+
+test('track file actions require a loopback socket and loopback proxy hops', () => {
+  assert.ok(isLocalCaller('127.0.0.1'));
+  assert.ok(isLocalCaller('::1'));
+  assert.ok(isLocalCaller('::ffff:127.0.0.1', { xff: '127.0.0.1, ::1' }));
+  assert.ok(!isLocalCaller(undefined));
+  assert.ok(!isLocalCaller('192.168.1.20', { xff: '127.0.0.1' }));
+  assert.ok(!isLocalCaller('127.0.0.1', { xff: '127.0.0.1, 192.168.1.20' }));
+  assert.ok(!isLocalCaller('127.0.0.1', { realIp: '192.168.1.20' }));
+  assert.ok(!isLocalCaller('127.0.0.1', { forwarded: 'for=192.168.1.20' }));
 });

@@ -87,3 +87,24 @@ export function revealCommand(
   if (platform === 'darwin') return { cmd: 'open', args: target ? ['-R', target] : [real] };
   return { cmd: 'xdg-open', args: [real] };
 }
+
+/** Resolve a stored /audio URL to a regular file inside the managed audio folder. */
+export function resolveSongAudioPath(audioDir: string, audioUrl: string): string | null {
+  if (!audioUrl.startsWith('/audio/')) return null;
+  try {
+    const relativeUrl = audioUrl.slice('/audio/'.length).split(/[?#]/, 1)[0];
+    const segments = relativeUrl.split('/').map(segment => decodeURIComponent(segment));
+    if (segments.some(segment => !segment || segment === '.' || segment === '..' || /[\\/:\0]/.test(segment))) {
+      return null;
+    }
+    const root = fs.realpathSync(audioDir);
+    const file = fs.realpathSync(path.join(root, ...segments));
+    const relative = path.relative(root, file);
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      return null;
+    }
+    return fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}

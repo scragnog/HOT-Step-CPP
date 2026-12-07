@@ -23,7 +23,7 @@ import ReactDOM from 'react-dom';
 import {
   MoreHorizontal, RotateCcw, Download, Disc3, Tags, Trash2, Upload,
   Mic2, Image, ArrowLeftRight, ListPlus, Sparkles, Loader2, AlertCircle, Undo2, FileMusic, FileText,
-  Pencil, AudioLines,
+  Pencil, AudioLines, Clipboard, FolderOpen,
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +31,7 @@ import { toast } from 'react-toastify';
 import type { Song, UnifiedRecentSong } from '@/types';
 import { cue, songToTrack } from '@/stores/playbackStore';
 import { songApi } from '@/services/api';
+import { getSongFilePath, revealSongFile } from '@/services/shellTransport';
 import { coerceDuration } from '@/stores/playbackConverters';
 import { saveJson, saveText } from '@/utils/storage/saveFile';
 import {
@@ -412,12 +413,43 @@ export const SongActionsMenu: React.FC<SongActionsMenuProps> = ({
   const hasMastered = !!(song.masteredAudioUrl || (song as any).mastered_audio_url);
   // Only YuE2 renders have a lead sheet; probe for it once the menu opens.
   const audioUrl = song.audioUrl || song.audio_url || '';
+  const canShowFileActions = !!(audioUrl || hasMastered)
+    && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+  const revealLabel = navigator.platform.startsWith('Win')
+    ? t('songActions.showInExplorer', 'Show in Explorer')
+    : navigator.platform.startsWith('Mac')
+      ? t('songActions.revealInFinder', 'Reveal in Finder')
+      : t('songActions.showInFileManager', 'Show in File Manager');
   const { data: scoreAbc } = useQuery({ ...scoreAbcOptions(audioUrl), enabled: open && !!audioUrl });
   // Only offer the .lrc export when the track actually has synced lyrics —
   // either the engine's LRC or the word-level JSON a retranscription writes.
   const { data: lrc } = useQuery({ ...lrcOptions(audioUrl), enabled: open && !!audioUrl });
   const { data: lyricsJson } = useQuery({ ...lyricsJsonOptions(audioUrl), enabled: open && !!audioUrl });
   const hasSyncedLyrics = !!lrc || !!lyricsJson;
+
+  const handleRevealFile = async () => {
+    try {
+      await revealSongFile(song.id);
+    } catch {
+      toast.error(t('songActions.revealFileFailed', 'Could not show the track file.'));
+    }
+  };
+
+  const handleCopyFilePath = async () => {
+    try {
+      const file = getSongFilePath(song.id);
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+        // Start the write during the click so browsers that require user activation accept it.
+        const text = file.then(({ path }) => new Blob([path], { type: 'text/plain' }));
+        await Promise.all([navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]), text]);
+      } else {
+        await navigator.clipboard.writeText((await file).path);
+      }
+      toast.success(t('songActions.filePathCopied', 'File path copied.'));
+    } catch {
+      toast.error(t('songActions.copyFilePathFailed', 'Could not copy the track file path.'));
+    }
+  };
 
   /** Cue the track and open the editor, seeded when there is no sidecar. */
   const openEditor = (seed: EditLine[] | null) => {
@@ -627,6 +659,16 @@ export const SongActionsMenu: React.FC<SongActionsMenuProps> = ({
           )}
           {onDownload && (
             <Item icon={<Download size={14} />} label={t('library.download')} onClick={() => act(onDownload)} />
+          )}
+          {canShowFileActions && (
+            <Item icon={<FolderOpen size={14} />} label={revealLabel} onClick={() => act(() => { void handleRevealFile(); })} />
+          )}
+          {canShowFileActions && navigator.clipboard && (
+            <Item
+              icon={<Clipboard size={14} />}
+              label={t('songActions.copyFilePath', 'Copy file path')}
+              onClick={() => act(() => { void handleCopyFilePath(); })}
+            />
           )}
           {onSendToCover && (
             <Item
