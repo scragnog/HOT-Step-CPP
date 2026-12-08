@@ -157,7 +157,7 @@ Full manual control of caption, lyrics and music parameters. ACE-Step songs play
 |---|---|
 | Style and lyrics | Caption, section-tagged lyrics, negative prompt, instrumental toggle and song info. |
 | Wildcards | `{a\|b\|c}` syntax in caption and lyrics, expanded in place or at generate time from the seed. |
-| Style presets | Twelve one-sentence ensemble descriptions, each instrumentation plus mood, written straight into the caption from the Presets button by the Style Description. |
+| Style presets | Built-in ensemble descriptions and named, server-saved user presets shared by both Create layouts, with rename, overwrite and delete. |
 | Style genre picker | A Genres button beside Presets adds a genre from the built-in dictionary to the end of the caption, so styles can be stacked. |
 | LoRA trigger box | Prepends a trigger word for adapters that do not record one, without repeating it on reuse. |
 | Beat I/O | Asks for a clean percussive intro and outro of 1 to 8 bars for DJ mixing. |
@@ -296,11 +296,11 @@ Split a track into stems, or have the DiT regenerate parts. Details: [Stem Separ
 
 ## Compare
 
-A/B listening sessions for songs already in the Library, on every backend: shared playhead, instant take switching, loop regions, level match, loudness and spectral metrics, a difference trace and 1 to 5 scoring. Details: [Compare](docs/user/studios/compare-studio.md)
+A/B listening sessions for Library songs and their Raw and PP versions, with a shared playhead, loop regions, Raw level match and metrics, a difference trace and 1 to 5 scoring. Details: [Compare](docs/user/studios/compare-studio.md)
 
 | Feature | What it does |
 |---|---|
-| Sessions | Pick two or more songs from a Library search, or select them in the Library and press Compare. Sessions can be named and grouped, and archive themselves once every take is scored. |
+| Sessions | Pick multiple songs or a single song with Raw and PP audio. Sessions can be named and grouped, and archive themselves once every take is scored. |
 | Shared playhead | Every take plays from the same position; Space plays or pauses and 1 to 9 switch takes. |
 | A/B switch | Set A and Set B put two takes in quick-switch slots, and B or Tab flips between them. |
 | Loop | Drag across a waveform to set a loop, with In, Out and Clear loop. |

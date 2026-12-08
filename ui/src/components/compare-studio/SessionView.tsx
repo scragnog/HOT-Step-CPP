@@ -7,9 +7,10 @@ import { useTranslation } from 'react-i18next';
 import { Play, Pause, ArrowLeft, Archive, ArchiveRestore, Trash2, X } from 'lucide-react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { compareQueries } from '@/queries/compare/queries';
+import { songsOptions } from '@/queries/shell-queue/songs';
 import { useArchiveCompareSession, useDeleteCompareSession } from '@/queries/compare/writes';
 import type { CompareAnalysis, CompareSession } from '@/services/compareApi';
-import { useAbEngine, type AbEngine } from './useAbEngine';
+import { useAbEngine, type AbEngine, type AbTake } from './useAbEngine';
 import { TakeRow } from './TakeRow';
 import { DiffTrace } from './DiffTrace';
 import { LoopOverlay, Playhead } from './Waveform';
@@ -17,6 +18,11 @@ import { Toggle } from '@/components/shared/controls/Toggle';
 import { formatClock } from '@/utils/format/format';
 import { QueryError } from '@/components/shared/feedback/QueryError';
 import { initialPair, normalizePair, setSlot, tapTake, toggleTarget, type AbPair } from './abPair';
+
+interface CompareSource extends AbTake {
+  songId: string;
+  variant: 'raw' | 'pp';
+}
 
 const mmss = (s: number) => formatClock(s);
 
@@ -57,53 +63,78 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
 
   // One analysis entry per take, shared with any other view that asked for
   // the same song. A failed analysis stays local to its take row.
-  const analysisQueries = useQueries({
+  const { analysis, analysisQueries } = useQueries({
     queries: useMemo(() => takes.map(tk => compareQueries.analysis(tk.songId)), [takes]),
+    combine: results => {
+      const analysis: Record<string, CompareAnalysis> = {};
+      results.forEach(({ data }, i) => {
+        if (data) analysis[takes[i].songId] = data;
+      });
+      return { analysis, analysisQueries: results };
+    },
   });
-  const analysis = useMemo(() => {
-    const out: Record<string, CompareAnalysis> = {};
-    takes.forEach((tk, i) => {
-      const data = analysisQueries[i]?.data;
-      if (data) out[tk.songId] = data;
-    });
-    return out;
-  }, [takes, analysisQueries]);
 
-  const abTakes = useMemo(() => takes.filter(tk => tk.audioUrl).map(tk => ({
-    id: tk.songId, url: tk.audioUrl as string, integratedLufs: analysis[tk.songId]?.integratedLufs ?? null,
-  })), [takes, analysis]);
-  const engine = useAbEngine(abTakes);
+  const library = useQuery(songsOptions());
+  const { sources, processedBySong } = useMemo(() => {
+    const urls = new Map(library.data?.songs.map(song => [song.id, song.masteredAudioUrl]));
+    const raw: CompareSource[] = [];
+    const processed = new Map<string, CompareSource>();
+    for (const take of takes) {
+      if (!take.audioUrl) continue;
+      const songId = take.songId;
+      raw.push({
+        id: songId, songId, url: take.audioUrl, variant: 'raw',
+        integratedLufs: analysis[songId]?.integratedLufs,
+      });
+      const url = urls.get(songId);
+      if (url && url !== take.audioUrl) {
+        // A replacement PP file must never reuse the previous file's decoded buffer.
+        processed.set(songId, { id: `pp:${songId}:${url}`, songId, url, variant: 'pp' });
+      }
+    }
+    return { sources: [...raw, ...processed.values()], processedBySong: processed };
+  }, [takes, analysis, library.data]);
 
-  const duration = engine.duration || Math.max(0, ...takes.map(tk => analysis[tk.songId]?.durationSec ?? tk.duration ?? 0));
   const baselineId = session.baselineSongId ?? takes[0]?.songId ?? null;
+  const sourceIds = useMemo(() => sources.map(source => source.id), [sources]);
+  const [rawPair, setPair] = useState<AbPair>(() => initialPair(sourceIds, baselineId));
+  const pair = useMemo(() => normalizePair(rawPair, sourceIds, baselineId), [rawPair, sourceIds, baselineId]);
+  const engine = useAbEngine(sources, pair);
   const activeId = engine.activeId;
+  const activeRawId = sources.find(source => source.id === activeId && source.variant === 'raw')?.songId;
+  const duration = engine.duration || Math.max(0, ...takes.map(tk => analysis[tk.songId]?.durationSec ?? tk.duration ?? 0));
 
   const diffQuery = useQuery({
-    ...compareQueries.diff(activeId ?? '', baselineId ?? ''),
-    enabled: !!activeId && !!baselineId && activeId !== baselineId,
+    ...compareQueries.diff(activeRawId ?? '', baselineId ?? ''),
+    enabled: !!activeRawId && !!baselineId && activeRawId !== baselineId,
   });
 
-  // A/B quick switch: explicit {a, b} slots, normalized so a !== b with 2+ takes.
-  const takeIds = useMemo(() => takes.map(tk => tk.songId), [takes]);
-  const [rawPair, setPair] = useState<AbPair>(() => initialPair(takeIds, baselineId));
-  const pair = useMemo(() => normalizePair(rawPair, takeIds, baselineId), [rawPair, takeIds, baselineId]);
   const activateTake = (id: string) => {
-    setPair(p => tapTake(normalizePair(p, takeIds, baselineId), activeId, id));
+    if (!sourceIds.includes(id)) return;
+    setPair(p => tapTake(normalizePair(p, sourceIds, baselineId), activeId, id));
     void engine.unlock(); engine.setActive(id);
   };
-  const setAbSlot = (slot: 'a' | 'b', id: string) => setPair(p => setSlot(normalizePair(p, takeIds, baselineId), slot, id));
+  const setAbSlot = (slot: 'a' | 'b', id: string) => setPair(p => setSlot(normalizePair(p, sourceIds, baselineId), slot, id));
   const abSwitch = () => {
     const target = toggleTarget(pair, activeId);
     if (target) { void engine.unlock(); engine.setActive(target); }
   };
-  const numOf = (id: string | null) => { const i = id ? takeIds.indexOf(id) : -1; return i >= 0 ? String(i + 1) : '-'; };
+  const sourceLabel = (id: string | null) => {
+    const source = sources.find(item => item.id === id);
+    if (!source) return '-';
+    const number = takes.findIndex(take => take.songId === source.songId) + 1;
+    if (!processedBySong.has(source.songId)) return String(number);
+    return `${number} ${source.variant === 'pp' ? t('compare.pp', 'PP') : t('compare.raw', 'Raw')}`;
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
-      if (e.code === 'Space') { e.preventDefault(); void engine.unlock().then(() => engine.toggle()); return; }
-      if ((e.key === 'b' || e.key === 'B' || e.key === 'Tab') && !e.ctrlKey && !e.metaKey && !e.altKey && takes.length > 1) {
+      const onControl = el?.closest('button, a, [tabindex]');
+      if (e.code === 'Space' && !onControl) { e.preventDefault(); void engine.unlock().then(() => engine.toggle()); return; }
+      const tabSwitch = e.key === 'Tab' && engine.isPlaying && !e.shiftKey && !onControl;
+      if ((e.key.toLowerCase() === 'b' || tabSwitch) && !e.ctrlKey && !e.metaKey && !e.altKey && sources.length > 1) {
         e.preventDefault(); abSwitch(); return;
       }
       const n = parseInt(e.key, 10);
@@ -112,7 +143,7 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, takes, pair, activeId]);
+  }, [engine, takes, pair, activeId, sources.length, sourceIds]);
 
   const setIn = () => {
     const now = engine.getCurrentTime();
@@ -165,16 +196,16 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
           >
             {engine.isPlaying ? <Pause size={22} /> : <Play size={22} />}
           </button>
-          {takes.length > 1 && (
+          {sources.length > 1 && (
             <button
               onClick={abSwitch}
               className="h-12 min-w-[48px] px-3 shrink-0 rounded-xl border-2 border-pink-500 text-pink-500 hover:bg-pink-500/10 flex flex-col items-center justify-center leading-tight"
-              title={t('compare.abSwitchInfo', 'Switch between the takes in slot A and slot B at the same playhead (B or Tab). Use Set A / Set B on a take to choose them.')}
+              title={t('compare.sourceSwitchInfo', 'Switch between the sources in slot A and slot B at the same playhead. Press B or use Set A and Set B to choose the pair.')}
               aria-label={t('compare.abSwitch', 'A/B switch')}
             >
               <span className="text-sm font-black">A/B</span>
               <span className="text-[10px] font-mono whitespace-nowrap">
-                {t('compare.abSlots', 'A: {{a}} / B: {{b}}', { a: numOf(pair.a), b: numOf(pair.b) })}
+                {t('compare.abSlots', 'A: {{a}} / B: {{b}}', { a: sourceLabel(pair.a), b: sourceLabel(pair.b) })}
               </span>
             </button>
           )}
@@ -197,14 +228,17 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
               checked={engine.levelMatch}
               onChange={engine.setLevelMatch}
               label={t('compare.levelMatch', 'Level match')}
-              info={t('compare.levelMatchInfo', 'Turns every take down to the loudness of the quietest one, so you judge tone and character instead of volume. Louder nearly always sounds better at first, so leave this on for fair scoring.')}
+              info={t('compare.rawLevelMatchInfo', 'Matches Raw sources to the quietest measured take. PP sources play at their saved level.')}
             />
           </div>
         </div>
-        <div className="text-[10px] text-zinc-500 mt-1 hidden sm:block">{t('compare.keysHint', 'Space play/pause, 1-9 switch take, B or Tab A/B switch, drag a waveform to set a loop')}</div>
+        <div className="text-[10px] text-zinc-500 mt-1 hidden sm:block">{t('compare.sourceKeysHint', 'Space play/pause, 1-9 play Raw, B switches A/B, drag a waveform to set a loop')}</div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 sm:px-4 py-3 flex flex-col gap-3">
+        {library.isError && !library.data && (
+          <QueryError error={library.error} onRetry={() => void library.refetch()} />
+        )}
         {takes.length === 0 && <div className="text-sm text-zinc-500">{t('compare.noTakes', 'No takes in this comparison.')}</div>}
         {takes.map((tk, i) => (
           <TakeRow
@@ -220,19 +254,19 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
             engine={engine}
             duration={duration}
             isBaseline={tk.songId === baselineId}
-            abSlot={takes.length > 1 ? (tk.songId === pair.a ? 'A' : tk.songId === pair.b ? 'B' : null) : null}
-            showAbButtons={takes.length > 1}
-            onActivate={() => activateTake(tk.songId)}
-            onSetSlot={slot => setAbSlot(slot, tk.songId)}
+            processedId={processedBySong.get(tk.songId)?.id}
+            pair={sources.length > 1 ? pair : null}
+            onActivate={activateTake}
+            onSetSlot={setAbSlot}
           />
         ))}
-        {takes.length > 1 && (
+        {activeRawId && takes.length > 1 && (
           <>
             <DiffTrace
-              diff={diffQuery.data && diffQuery.data.a === activeId && diffQuery.data.b === baselineId ? diffQuery.data : null}
-              activeTitle={titleOf(activeId)}
+              diff={diffQuery.data && diffQuery.data.a === activeRawId && diffQuery.data.b === baselineId ? diffQuery.data : null}
+              activeTitle={titleOf(activeRawId)}
               baselineTitle={titleOf(baselineId)}
-              same={!activeId || activeId === baselineId}
+              same={activeRawId === baselineId}
             />
             {diffQuery.isError && (
               <QueryError error={diffQuery.error} onRetry={() => void diffQuery.refetch()} />

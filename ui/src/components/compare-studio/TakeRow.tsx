@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 import type { CompareAnalysis, CompareCriterion, CompareTake } from '@/services/compareApi';
 import { useRemoveCompareTake, useSetCompareScore } from '@/queries/compare/writes';
+import type { AbPair } from './abPair';
 import type { AbEngine } from './useAbEngine';
 import { Waveform } from './Waveform';
 import { Toggle } from '@/components/shared/controls/Toggle';
@@ -15,14 +16,10 @@ interface Props {
   /** Session the take belongs to; commands patch its cache entry. */
   sessionId: string;
   index: number;
-  /** 'A' or 'B' when this take is in the A/B quick-switch pair. */
-  abSlot?: 'A' | 'B' | null;
-  /** Show the Set A / Set B buttons (2+ takes). */
-  showAbButtons?: boolean;
-  /** Make this the playing take (may update the A/B pair). */
-  onActivate?: () => void;
-  /** Put this take into slot A or B. */
-  onSetSlot?: (slot: 'a' | 'b') => void;
+  processedId?: string;
+  pair: AbPair | null;
+  onActivate: (id: string) => void;
+  onSetSlot: (slot: 'a' | 'b', id: string) => void;
   take: CompareTake;
   criteria: CompareCriterion[];
   analysis: CompareAnalysis | null;
@@ -46,11 +43,13 @@ const Chip: React.FC<{ label: string; value: string; warn?: boolean; title?: str
   </span>
 );
 
-export const TakeRow: React.FC<Props> = ({ sessionId, index, take, criteria, analysis, analysisLoading, analysisError, onAnalysisRetry, engine, duration, isBaseline, abSlot, showAbButtons, onActivate, onSetSlot }) => {
+export const TakeRow: React.FC<Props> = ({ sessionId, index, take, criteria, analysis, analysisLoading, analysisError, onAnalysisRetry, engine, duration, isBaseline, processedId, pair, onActivate, onSetSlot }) => {
   const { t } = useTranslation();
   const score = useSetCompareScore();
   const remove = useRemoveCompareTake();
-  const active = engine.activeId === take.songId;
+  const rawActive = engine.activeId === take.songId;
+  const ppActive = !!processedId && engine.activeId === processedId;
+  const active = rawActive || ppActive;
   const scoreOf = (c: string) => take.scores.find(s => s.criterion === c);
   const scored = take.scores.some(s => s.value !== null || s.keep !== null || (s.note ?? '').length > 0);
   const noteCrit = criteria.find(c => c.type === 'note');
@@ -59,7 +58,24 @@ export const TakeRow: React.FC<Props> = ({ sessionId, index, take, criteria, ana
   const [confirmRemove, setConfirmRemove] = useState(false);
   useEffect(() => { setNote(savedNote); }, [savedNote]);
 
-  const activate = () => { if (onActivate) { onActivate(); return; } void engine.unlock(); engine.setActive(take.songId); };
+  const activate = () => onActivate(take.songId);
+  const slotButtons = (id: string, sourceLabel?: string) => pair && (['a', 'b'] as const).map(slot => {
+    const on = pair[slot] === id;
+    const label = slot === 'a' ? t('compare.setA', 'Set A') : t('compare.setB', 'Set B');
+    return (
+      <button
+        key={slot}
+        onClick={e => { e.stopPropagation(); onSetSlot(slot, id); }}
+        className={`min-w-[48px] h-10 sm:h-8 px-2 shrink-0 rounded-lg text-xs font-bold border-2 ${on
+          ? 'bg-pink-500 border-pink-500 text-white'
+          : 'border-zinc-300 dark:border-white/15 text-zinc-500 hover:border-pink-400 hover:text-pink-500'}`}
+        aria-pressed={on}
+        aria-label={sourceLabel ? `${sourceLabel} · ${label}` : label}
+      >
+        {label}
+      </button>
+    );
+  });
   const tp = analysis?.truePeakDbtp;
   const gain = engine.levelMatch ? engine.gainsDb[take.songId] : undefined;
 
@@ -83,22 +99,7 @@ export const TakeRow: React.FC<Props> = ({ sessionId, index, take, criteria, ana
         <span className={`flex items-center justify-center w-9 h-9 shrink-0 rounded-lg text-sm font-bold ${active ? 'bg-pink-500 text-white' : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'}`}>
           {index + 1}
         </span>
-        {showAbButtons && onSetSlot && (['a', 'b'] as const).map(slot => {
-          const on = abSlot === slot.toUpperCase();
-          return (
-            <button
-              key={slot}
-              onClick={e => { e.stopPropagation(); onSetSlot(slot); }}
-              className={`min-w-[48px] h-12 sm:h-8 sm:min-w-[40px] px-2 shrink-0 rounded-lg text-xs font-bold border-2 ${on
-                ? 'bg-pink-500 border-pink-500 text-white'
-                : 'border-zinc-300 dark:border-white/15 text-zinc-500 hover:border-pink-400 hover:text-pink-500'}`}
-              aria-pressed={on}
-              title={t('compare.setSlotInfo', 'Put this take in the A/B quick switch slot')}
-            >
-              {slot === 'a' ? t('compare.setA', 'Set A') : t('compare.setB', 'Set B')}
-            </button>
-          );
-        })}
+        {!processedId && take.audioUrl && slotButtons(take.songId)}
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold truncate text-zinc-900 dark:text-zinc-100">{take.title || take.songId}</div>
           <div className="text-[11px] text-zinc-500 flex flex-wrap gap-x-3">
@@ -124,11 +125,34 @@ export const TakeRow: React.FC<Props> = ({ sessionId, index, take, criteria, ana
         </button>
       </div>
 
+      {processedId && (
+        <div className="mb-2 flex flex-wrap gap-x-4 gap-y-2">
+          {[
+            { id: take.songId, label: t('compare.raw', 'Raw'), active: rawActive },
+            { id: processedId, label: t('compare.pp', 'PP'), active: ppActive },
+          ].map(source => (
+            <div key={source.id} className="flex items-center gap-1.5">
+              <button
+                onClick={e => { e.stopPropagation(); onActivate(source.id); }}
+                aria-pressed={source.active}
+                className={`h-10 sm:h-8 px-2 rounded-lg text-xs font-bold ${source.active
+                  ? 'bg-pink-500/15 text-pink-600 dark:text-pink-400'
+                  : 'text-zinc-500 hover:text-pink-500'}`}
+              >
+                {source.label}
+              </button>
+              {slotButtons(source.id, source.label)}
+            </div>
+          ))}
+          {engine.errors[processedId] && <span className="text-xs text-red-400">{engine.errors[processedId]}</span>}
+        </div>
+      )}
+      {processedId && <div className="text-[11px] text-zinc-500 mb-1">{t('compare.rawAnalysis', 'Raw waveform and metrics')}</div>}
       <Waveform
         peaks={analysis?.peaks ?? null}
         duration={duration}
         engine={engine}
-        active={active}
+        active={rawActive}
         onTap={sec => { activate(); engine.seek(sec); }}
       />
 

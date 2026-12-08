@@ -10,6 +10,7 @@ import { readMedia } from '../../services/mediaTransport';
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { AbPair } from './abPair';
 import { dbToLinear, levelMatchGainsDb } from './levelMatch';
 import { pauseGlobalPlayback, registerExternalPlayer } from '@/stores/playbackStore';
 import { errorMessage } from '@/utils/format/errorMessage';
@@ -81,7 +82,7 @@ export function wrapPosition(pos: number, loop: LoopRegion | null): number {
   return loop.start + ((pos - loop.start) % len);
 }
 
-export function useAbEngine(takes: AbTake[]): AbEngine {
+export function useAbEngine(takes: AbTake[], pair: AbPair): AbEngine {
   const ctxRef = useRef<AudioContext | null>(null);
   const masterRef = useRef<GainNode | null>(null);
   const buffers = useRef(new Map<string, AudioBuffer>());
@@ -100,6 +101,8 @@ export function useAbEngine(takes: AbTake[]): AbEngine {
   const levelMatchRef = useRef(false);
   const takesRef = useRef(takes);
   takesRef.current = takes;
+  const pairRef = useRef(pair);
+  pairRef.current = pair;
 
   const [activeId, setActiveId] = useState<string | null>(takes[0]?.id ?? null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -292,7 +295,9 @@ export function useAbEngine(takes: AbTake[]): AbEngine {
 
   const evict = useCallback(() => {
     while (buffers.current.size > MAX_DECODED) {
-      const victim = [...lru.current].reverse().find(id => id !== activeRef.current && buffers.current.has(id));
+      const { a, b } = pairRef.current;
+      const victim = [...lru.current].reverse().find(id =>
+        id !== activeRef.current && id !== a && id !== b && buffers.current.has(id));
       if (!victim) break;
       stopVoice(victim);
       buffers.current.delete(victim);
@@ -343,7 +348,8 @@ export function useAbEngine(takes: AbTake[]): AbEngine {
   // Preload the first few takes (decode needs a context; creating one is fine,
   // it just stays suspended until a gesture resumes it).
   useEffect(() => {
-    for (const t of takes.slice(0, MAX_DECODED)) void decode(t.id);
+    const warmIds = new Set([pair.a, pair.b, ...takes.map(t => t.id)].filter(id => id !== null));
+    for (const id of [...warmIds].slice(0, MAX_DECODED)) void decode(id);
     // Drop buffers for takes that are gone.
     for (const id of [...buffers.current.keys()]) {
       if (!takes.some(t => t.id === id)) {
@@ -356,7 +362,7 @@ export function useAbEngine(takes: AbTake[]): AbEngine {
     }
     setDecoded([...buffers.current.keys()]);
     recomputeDuration();
-  }, [takes, decode, recomputeDuration]);
+  }, [takes, pair.a, pair.b, decode, recomputeDuration]);
 
   // ── Transport ───────────────────────────────────────────────────────────
   const play = useCallback(async () => {

@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Plus, Search, X, GitCompare } from 'lucide-react';
 import { compareQueries } from '@/queries/compare/queries';
+import { songOptions } from '@/queries/shell-queue/songs';
 import { useCreateCompareSession } from '@/queries/compare/writes';
 import {
   takePendingCompareSongs,
@@ -48,8 +49,13 @@ const NewSessionPanel: React.FC<{ initialIds: string[]; onClose: () => void; onC
     if (hit) setTitles(prev => (prev[id] ? prev : { ...prev, [id]: hit.title }));
   };
 
+  const singleSong = useQuery({ ...songOptions(picked[0] ?? ''), enabled: picked.length === 1 });
+  const song = singleSong.data?.song;
+  const hasBothVersions = !!song?.audio_url && !!song.masteredAudioUrl && song.audio_url !== song.masteredAudioUrl;
+  const canCompare = picked.length >= 2 || (picked.length === 1 && hasBothVersions);
+
   const submit = () => {
-    if (picked.length < 2 || create.isPending) return;
+    if (!canCompare || create.isPending) return;
     create.mutate({
       name: name.trim() || t('compare.defaultName', 'Comparison {{date}}', { date: formatDateTime(new Date()) }),
       group: group.trim(), songIds: picked,
@@ -119,9 +125,14 @@ const NewSessionPanel: React.FC<{ initialIds: string[]; onClose: () => void; onC
         <button className="h-10 px-3 rounded-lg border border-zinc-300 dark:border-white/10 disabled:opacity-40" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>{t('compare.next', 'Next')}</button>
       </div>
 
-      <button onClick={submit} disabled={picked.length < 2 || create.isPending}
+      {picked.length === 1 && singleSong.isError && !song && (
+        <QueryError error={singleSong.error} onRetry={() => void singleSong.refetch()} />
+      )}
+      <button onClick={submit} disabled={!canCompare || create.isPending}
         className="h-12 rounded-xl bg-pink-500 hover:bg-pink-400 text-white font-semibold disabled:opacity-40">
-        {picked.length < 2 ? t('compare.pickTwo', 'Pick at least two songs') : t('compare.createN', 'Compare {{count}} songs', { count: picked.length })}
+        {canCompare
+          ? picked.length === 1 ? t('compare.compareVersions', 'Compare Raw and PP') : t('compare.createN', 'Compare {{count}} songs', { count: picked.length })
+          : t('compare.pickSources', 'Pick two songs or one song with post-processing')}
       </button>
     </div>
   );
