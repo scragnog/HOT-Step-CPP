@@ -28,6 +28,7 @@ export interface LoopRegion { start: number; end: number; }
 export interface AbEngine {
   /** Call from a click/tap handler before play on mobile. */
   unlock: () => Promise<void>;
+  loadBuffer: (id: string) => Promise<AudioBuffer | null>;
   play: () => Promise<void>;
   pause: () => void;
   toggle: () => Promise<void>;
@@ -469,7 +470,7 @@ export function useAbEngine(takes: AbTake[], pair: AbPair): AbEngine {
   );
 
   return {
-    unlock, play, pause, toggle, seek, setActive, setLoop, setLevelMatch,
+    unlock, loadBuffer: decode, play, pause, toggle, seek, setActive, setLoop, setLevelMatch,
     subscribeTime, getCurrentTime, useCurrentTime,
     activeId, isPlaying, loop, levelMatch, duration, decoded, loading, errors, gainsDb,
   };

@@ -13,6 +13,7 @@ import type { CompareAnalysis, CompareSession } from '@/services/compareApi';
 import { useAbEngine, type AbEngine, type AbTake } from './useAbEngine';
 import { TakeRow } from './TakeRow';
 import { DiffTrace } from './DiffTrace';
+import { CompareSpectrum } from './CompareSpectrum';
 import { LoopOverlay, Playhead } from './Waveform';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { formatClock } from '@/utils/format/format';
@@ -58,6 +59,7 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
   const { t } = useTranslation();
   const takes = session.takes;
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showSpectrum, setShowSpectrum] = useState(false);
   const archive = useArchiveCompareSession();
   const remove = useDeleteCompareSession();
 
@@ -157,6 +159,10 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
   };
 
   const titleOf = (id: string | null) => takes.find(tk => tk.songId === id)?.title || id || '';
+  const spectrumSource = (id: string) => {
+    const songId = sources.find(source => source.id === id)?.songId;
+    return { id, label: `${sourceLabel(id)} · ${titleOf(songId ?? null)}` };
+  };
   const btn = 'h-10 px-3 rounded-lg text-xs font-semibold border border-zinc-300 dark:border-white/10 text-zinc-700 dark:text-zinc-300 hover:border-pink-400';
 
   return (
@@ -231,11 +237,20 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
               info={t('compare.rawLevelMatchInfo', 'Matches Raw sources to the quietest measured take. PP sources play at their saved level.')}
             />
           </div>
+          {pair.a && pair.b && (
+            <Toggle size="sm" accent="pink" checked={showSpectrum} onChange={setShowSpectrum}
+              label={t('compare.spectrum', 'Spectrum')}
+              info={t('compare.spectrumInfo', 'Overlay the average spectra of slot A and slot B at their saved levels.')}
+            />
+          )}
         </div>
         <div className="text-[10px] text-zinc-500 mt-1 hidden sm:block">{t('compare.sourceKeysHint', 'Space play/pause, 1-9 play Raw, B switches A/B, drag a waveform to set a loop')}</div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 sm:px-4 py-3 flex flex-col gap-3">
+        {showSpectrum && pair.a && pair.b && (
+          <CompareSpectrum a={spectrumSource(pair.a)} b={spectrumSource(pair.b)} loadBuffer={engine.loadBuffer} />
+        )}
         {library.isError && !library.data && (
           <QueryError error={library.error} onRetry={() => void library.refetch()} />
         )}

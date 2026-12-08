@@ -31,6 +31,8 @@ The "Compare" entry in the sidebar (`/compare`). From the Library you can also s
 | A/B button | Switches between slot A and slot B at the same playhead. The button shows the take number and, for songs with two versions, Raw or PP. At the start A is the Raw baseline and B is the next Raw take, or PP in a one-song comparison. |
 | Set A / Set B | Assigns that source to a slot. Choosing a source that is already in the other slot swaps the two. Selecting a source outside the pair assigns it to the other slot when you are already hearing A or B. |
 | Level match | Off at the start. Turns Raw sources down to the quietest measured integrated loudness and shows the gain applied. PP plays at its saved level. |
+| Spectrum | Overlays the average spectra of A and B on a logarithmic 20 Hz to 20 kHz axis with a dBFS grid. The plot samples across both files at their saved levels and works while playback is paused. |
+| Peak hold | Adds dashed lines for the highest level at each frequency across the sampled windows. |
 | Take details | Under each title: baseline marker, backend, seed, and for a seed blend its second seed and blend amount. |
 | Remove take (bin icon) | Asks first, then takes that song and its scores out of the session. |
 | Metric chips | Integrated LUFS, short-term max, true peak (red above 0 dBTP), RMS, crest, spectral centroid, flatness, stereo correlation. |

@@ -296,7 +296,7 @@ Split a track into stems, or have the DiT regenerate parts. Details: [Stem Separ
 
 ## Compare
 
-A/B listening sessions for Library songs and their Raw and PP versions, with a shared playhead, loop regions, Raw level match and metrics, a difference trace and 1 to 5 scoring. Details: [Compare](docs/user/studios/compare-studio.md)
+A/B listening sessions for Library songs and their Raw and PP versions, with a shared playhead, loop regions, an overlaid spectrum, Raw level match and metrics, a difference trace and 1 to 5 scoring. Details: [Compare](docs/user/studios/compare-studio.md)
 
 | Feature | What it does |
 |---|---|
