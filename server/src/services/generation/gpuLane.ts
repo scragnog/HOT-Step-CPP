@@ -80,6 +80,12 @@ const held = (lease: LaneLease) => exclusive === lease || (!!lease.worker && slo
 
 export function gpuLaneBusy(): boolean { return exclusive !== null || slots.size > 0 || released.size > 0; }
 export function gpuLaneDepth(): number { return pending.length + reacquire.length; }
+/** Jobs ahead of a labelled exclusive waiter, or null once it leaves the queue. */
+export function gpuLaneAhead(label: string): number | null {
+  const index = pending.findIndex(task => task.exclusive && task.label === label);
+  if (index < 0) return null;
+  return index + (exclusive ? 1 : 0) + slots.size + released.size;
+}
 /** The exclusive owner, or the oldest worker lease. */
 export function gpuLaneOwner(): LaneLease | null { return exclusive ?? slots.values().next().value ?? null; }
 /** Every worker lease held now, by worker id. */

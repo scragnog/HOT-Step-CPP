@@ -90,6 +90,20 @@ function deferred() {
   const promise = new Promise<void>(r => { resolve = r; });
   return { promise, resolve };
 }
+
+test('exclusive waiter position follows priority and excludes later jobs', async () => {
+  const gate = deferred();
+  const active = lane.runOnGpuLane(() => gate.promise);
+  const ordinary = lane.runOnGpuLane(async () => {}, { label: 'ordinary' });
+  const target = lane.runOnGpuLane(async () => {}, { label: 'target' });
+  const later = lane.runOnGpuLane(async () => {}, { label: 'later' });
+  assert.equal(lane.gpuLaneAhead('target'), 2);
+  const priority = lane.runOnGpuLane(async () => {}, { label: 'preview', priority: 'training-preview' });
+  assert.equal(lane.gpuLaneAhead('target'), 3);
+  gate.resolve();
+  await Promise.all([active, ordinary, target, later, priority]);
+  assert.equal(lane.gpuLaneAhead('target'), null);
+});
 const tick = () => new Promise(r => setTimeout(r, 5));
 async function until(cond: () => boolean, what: string): Promise<void> {
   for (let i = 0; i < 500 && !cond(); i++) await new Promise(r => setTimeout(r, 10));
