@@ -5,7 +5,7 @@
 //
 // Three metrics (matching original weights):
 //   1. Metallic Sound  (40%) — spectral rolloff at 85th percentile
-//   2. Word Cuts       (40%) — spectral flux discontinuities (z-score)
+//   2. Word continuity (40%) — spectral flux discontinuities (z-score)
 //   3. Noise / Hiss    (20%) — zero-crossing rate
 //
 // NOTE: Scoring curves have been recalibrated from the original step-function
@@ -230,8 +230,10 @@ function scoreMetallic(frames: Float64Array[], sampleRate: number, nFft: number)
 // ── Metric 2: Word Cuts (Spectral Flux) ─────────────────────────────────────
 //
 // Continuous scoring using sigmoid on both severe and moderate cut percentages.
-// Severe (z>4.0): sigmoid centered at 0.04%  (k=100)
-// Moderate (z>3.0): sigmoid centered at 0.5% (k=6)
+// Drum hits contribute to the same flux outliers as discontinuities. These
+// curves allow for those transients and still penalize frequent outliers.
+// Severe (z > 4): midpoint at 2% of frames (k=2)
+// Moderate (3 < z <= 4): midpoint at 3% of frames (k=1.5)
 // Combined: 60% severe score + 40% moderate score
 
 interface WordCutsResult {
@@ -274,7 +276,7 @@ function scoreWordCuts(frames: Float64Array[]): WordCutsResult {
   const stdFlux = Math.sqrt(variance / numFlux);
 
   if (stdFlux < 1e-6) {
-    return { score: 0.0, severeCuts: -1, moderateCuts: 0, severePct: 0, moderatePct: 0 };
+    return { score: 0.5, severeCuts: 0, moderateCuts: 0, severePct: 0, moderatePct: 0 };
   }
 
   // Count severe (z > 4.0) and moderate (3.0 < z ≤ 4.0) discontinuities
@@ -290,8 +292,8 @@ function scoreWordCuts(frames: Float64Array[]): WordCutsResult {
   const moderatePct = (moderate / numFlux) * 100;
 
   // Continuous sigmoid scoring
-  const severeScore = sigmoid(severePct, 0.04, 100);
-  const moderateScore = sigmoid(moderatePct, 0.5, 6);
+  const severeScore = sigmoid(severePct, 2, 2);
+  const moderateScore = sigmoid(moderatePct, 3, 1.5);
   const score = severeScore * 0.6 + moderateScore * 0.4;
 
   return { score, severeCuts: severe, moderateCuts: moderate, severePct, moderatePct };

@@ -60,8 +60,11 @@ flow CFG, adapter scale and model quantization when recorded. The track's
 Stable Audio 3 shows its saved guidance and sampler. Missing values stay hidden; settings
 from another backend's panel do not appear. A track scored by the Quality
 Evaluator (see [Generation](../generation.md)) also shows its score as a
-percentage, Raw and PP when both versions were scored; hover it for the
-metallic, word-cut and noise scores.
+percentage, with Raw and PP badges when both versions were scored. Hover
+or focus a badge to see the overall score and its metallic sound, word
+continuity and noise components. Higher scores are better. The scores come
+from audio signal measurements. Existing badges show the stored scores until
+scoring runs again.
 
 Cover Studio's **Covering band** label appears as a Tag line under the title
 in grid cards and table titles, and beneath the description in list rows.

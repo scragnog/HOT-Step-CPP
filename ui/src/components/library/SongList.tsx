@@ -869,9 +869,9 @@ const QualityBadge: React.FC<{ song: Song }> = ({ song }) => {
       <span className="mb-1 block text-[10px] font-bold text-zinc-700 dark:text-zinc-300">{label}</span>
       <span className="block space-y-0.5">
         {metric(t('library.quality.overall', 'Overall'), q.score)}
-        {metric(t('library.quality.metallic', 'Metallic'), q.metallic)}
-        {metric(t('library.quality.wordCuts', 'Word Cuts'), q.wordCuts)}
-        {metric(t('library.quality.noise', 'Noise'), q.noise)}
+        {metric(t('library.quality.metallic', 'Metallic sound score'), q.metallic)}
+        {metric(t('library.quality.wordCuts', 'Word continuity'), q.wordCuts)}
+        {metric(t('library.quality.noise', 'Noise / hiss score'), q.noise)}
       </span>
     </span>
   );
@@ -893,6 +893,7 @@ const QualityBadge: React.FC<{ song: Song }> = ({ song }) => {
   // loses the comparison that made the pair useful.
   const info = (
     <>
+      <span className="block text-zinc-500">{t('library.quality.higherIsBetter', 'Higher scores are better.')}</span>
       {scores.unmastered && detail(t('library.quality.unmastered', 'Unmastered'), scores.unmastered)}
       {scores.mastered && detail(t('library.quality.mastered', 'Mastered'), scores.mastered)}
     </>

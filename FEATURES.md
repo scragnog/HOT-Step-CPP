@@ -130,7 +130,7 @@ Everything runs on a copy of the render, in a fixed order, under one master swit
 | Final normalizer | LUFS targets for streaming, broadcast or club playback with a look-ahead peak limiter. |
 | Whisper lyrics | Word-level lyric transcription, guided by your lyrics, optionally on an isolated vocal. |
 | Cover art | 1024 x 1024 cover with FLUX.2-klein-4B from the song's subject or lyrics, after or alongside the chain. |
-| Quality evaluator | Spectral scoring of the unprocessed or processed audio, shown as a badge in the Library. |
+| Quality evaluator | Raw and post-processed audio scores appear in Library badges with a component breakdown. Higher scores are better. |
 | Tiled decoder | A postprocess plugin can replace the built-in VAE decode. |
 
 ## Auto-Gen
