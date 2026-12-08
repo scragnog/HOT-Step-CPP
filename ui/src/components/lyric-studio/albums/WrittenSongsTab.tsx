@@ -1,7 +1,7 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Trash2, Pencil, Music2, Wand2, Play, Loader2, ChevronDown, ChevronRight, Send, FileText, Headphones, Sparkles, Zap, Download, Shuffle } from 'lucide-react';
+import { Trash2, Pencil, Music2, Wand2, Play, Loader2, ChevronDown, ChevronRight, Send, FileText, Headphones, Sparkles, Zap, Download, Shuffle, Copy } from 'lucide-react';
 import { lireekApi, skipThinking } from '@/services/lireekApi';
 import { runLyricOperation } from '@/services/lyricWorkflowApi';
 import { useAuth } from '@/context/AuthContext';
@@ -27,6 +27,7 @@ import {
 } from '@/utils/lyrics/yue2CaptionSource';
 import { formatDay } from '@/utils/format/dateUtils';
 import { plural } from '@/utils/format/plural';
+import { copyText } from '@/utils/storage/clipboard';
 
 /**
  * Whether these lyrics have already produced a track, and whether one was kept.
@@ -548,6 +549,14 @@ export const WrittenSongsTab: React.FC<WrittenSongsTabProps> = ({
     metadataMut.mutate({ genId, field, value });
   };
 
+  // Lyrics a section edit just saved. Clicking Copy blurs the panel being
+  // edited, which saves before the click lands but before `gen` refetches.
+  const savedLyrics = useRef<Record<number, string>>({});
+  const handleCopyLyrics = async (gen: Generation) => {
+    const ok = await copyText(savedLyrics.current[gen.id] ?? gen.lyrics ?? '');
+    showToast(ok ? t('lyric.copyLyricsDone', 'Lyrics copied') : t('lyric.copyLyricsFailed', 'Could not copy: the browser blocked the clipboard'));
+  };
+
   // Show streaming panel if either generation or refinement is active
   const showGenerationStream = streaming.visible || generating;
 
@@ -881,6 +890,16 @@ export const WrittenSongsTab: React.FC<WrittenSongsTabProps> = ({
                             {t('lyric.sendToCreate')}
                           </button>
                         )}
+                        {gen.lyrics?.trim() && gen.lyrics.trim() !== '[Instrumental]' && (
+                          <button
+                            onClick={() => void handleCopyLyrics(gen)}
+                            title={t('lyric.copyLyricsHint', 'Copy all sections of these lyrics to the clipboard')}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 text-sky-300 hover:bg-sky-500/30 text-sm font-medium transition-colors border border-sky-500/10"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            {t('lyric.copyLyrics', 'Copy lyrics')}
+                          </button>
+                        )}
                         <div className="flex-1" />
                         <button
                           onClick={() => handleDelete(gen)}
@@ -896,7 +915,7 @@ export const WrittenSongsTab: React.FC<WrittenSongsTabProps> = ({
                         {gen.lyrics?.trim() === '[Instrumental]' ? <p className="text-sm text-zinc-500">{t('lyric.instrumentalNoRefine', 'Instrumental tracks have no lyrics to refine')}</p> : <>
                         <h3 className="text-sm font-semibold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider mb-2">{t('lyric.lyrics')}</h3>
                         <SectionedLyricsEditor genId={gen.id} lyrics={gen.lyrics || ''} provider={refinementModel.provider} model={refinementModel.model}
-                          onSave={(v) => handleSaveField(gen.id, 'lyrics', v)} showToast={showToast} />
+                          onSave={(v) => { savedLyrics.current[gen.id] = v; handleSaveField(gen.id, 'lyrics', v); }} showToast={showToast} />
                         </>}
                       </div>
                     </div>
