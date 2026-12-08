@@ -12,6 +12,9 @@ import {
 export const VST_CHAIN_PRESET = registerDocumentKind<VstChainPresetBody>({
   kind: 'preferences.vst-chain-preset', scope: 'installation', schemaVersion: 1, schema: vstChainPresetBodySchema,
 });
+export const CREATE_STYLE_PRESET = registerDocumentKind<AiContinuePresetBody>({
+  kind: 'preferences.create-style-preset', scope: 'installation', schemaVersion: 1, schema: aiContinuePresetBodySchema,
+});
 export const AI_CONTINUE_STYLE_PRESET = registerDocumentKind<AiContinuePresetBody>({
   kind: 'preferences.ai-continue-style-preset', scope: 'installation', schemaVersion: 1, schema: aiContinuePresetBodySchema,
 });
@@ -50,12 +53,13 @@ const erasePreset = <T extends Record<string, unknown>>(def: TypedDocumentKind<T
  *  (list/create/update/remove); `nameOf` finds the browser-side identity used
  *  for import conflict detection. */
 export const PRESET_FAMILIES: Record<string, ErasedPresetFamily> = {
+  'create-style': erasePreset(CREATE_STYLE_PRESET, b => b.label),
   'vst-chain': erasePreset(VST_CHAIN_PRESET, b => b.name),
   'ai-continue-style': erasePreset(AI_CONTINUE_STYLE_PRESET, b => b.label),
   'ai-continue-lyric': erasePreset(AI_CONTINUE_LYRIC_PRESET, b => b.label),
   'yue2-joint': erasePreset(YUE2_JOINT_PRESET, b => b.name),
 };
-export type PresetFamily = 'vst-chain' | 'ai-continue-style' | 'ai-continue-lyric' | 'yue2-joint';
+export type PresetFamily = 'create-style' | 'vst-chain' | 'ai-continue-style' | 'ai-continue-lyric' | 'yue2-joint';
 
 /** Singleton families: one document per installation, current value only
  *  (no named collection). Same erasure, no `nameOf`. */

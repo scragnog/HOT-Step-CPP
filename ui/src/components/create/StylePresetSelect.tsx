@@ -14,31 +14,8 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 
-interface StylePreset {
-  id: string;
-  label: string;
-  /** The exact caption text the preset writes. Doubles as the option value. */
-  value: string;
-}
-
-// One sentence each: what plays it, how it plays it, what it feels like. Genre
-// coverage is deliberate — jazz to metal to orchestral — and no named artists.
-// Not exported: this file exports the component only, which keeps React's fast
-// refresh happy.
-const STYLE_PRESETS: StylePreset[] = [
-  { id: 'jazz-quartet',      label: 'Smoky jazz quartet',      value: 'A smoky late-night jazz quartet of tenor sax, upright bass, brushed drums and a piano, played slow and unhurried with a warm, smoky mood.' },
-  { id: 'big-band-swing',    label: 'Big-band swing',          value: 'A big-band swing arrangement with a brass section, walking double bass, swinging snare and stride piano, bright and energetic with a loose dance-floor mood.' },
-  { id: 'indie-folk',        label: 'Intimate indie folk',     value: 'An indie folk arrangement of acoustic guitar, banjo, a light hand drum and close harmony vocals, intimate and gentle with a wistful, homesick mood.' },
-  { id: 'worship-ballad',    label: 'Contemporary worship ballad', value: 'A contemporary worship ballad built on piano, acoustic guitar and a soft choir backing, rising gently toward a broad, reverent, uplifting close.' },
-  { id: 'synthwave',         label: 'Eighties synthwave',      value: 'An eighties synthwave setup of analog synthesizers, gated drums and a plucking bass line, neon and driving with a nostalgic, cinematic mood.' },
-  { id: 'heavy-metal',       label: 'Heavy metal band',        value: 'A heavy metal arrangement of distorted guitars, pounding double-bass drums and a bass guitar, dense and aggressive with a dark, defiant mood.' },
-  { id: 'ambient-electronic',label: 'Ambient electronic',      value: 'An ambient electronic piece of soft synthesizer pads, slow pulses and sparse percussion, spacious and slow-moving with a calm, meditative mood.' },
-  { id: 'country-band',      label: 'Country band',            value: 'A country band of electric guitar, fiddle, bass and a plain drum kit, straightforward and warm with a dusty, good-hearted mood.' },
-  { id: 'orchestral',        label: 'Full orchestra',          value: 'A full orchestral arrangement of strings, brass, woodwinds and timpani, sweeping and dynamic with a solemn, cinematic mood.' },
-  { id: 'reggae',            label: 'Reggae band',             value: 'A reggae band of offbeat guitar chops, deep bass, organ and light percussion, relaxed and steady with a sunny, upbeat mood.' },
-  { id: 'bossa-nova',        label: 'Bossa nova group',        value: 'A bossa nova group of nylon-string guitar, light brushes, upright bass and soft flute, breezy and understated with an easygoing, sunlit mood.' },
-  { id: 'funk-band',         label: 'Funk band',               value: 'A funk band with a tight horn section, wah guitar, electric bass and a driving drum kit, syncopated and lively with a gritty dance-floor mood.' },
-];
+import { STYLE_PRESETS } from './stylePresetData';
+import { StylePresetManager, useStylePresets } from './stylePresetManager';
 
 interface Props {
   caption: string;
@@ -47,11 +24,15 @@ interface Props {
 
 export const StylePresetSelect: React.FC<Props> = ({ caption, onCaptionChange }) => {
   const { t } = useTranslation();
-  const selected = STYLE_PRESETS.find(p => p.value === caption)?.value ?? '';
+  const { entries } = useStylePresets();
+  const selectedUser = entries.find(p => p.body.value === caption);
+  const selectedBuiltin = STYLE_PRESETS.find(p => p.value === caption);
+  const selected = selectedUser ? `user:${selectedUser.key}` : selectedBuiltin ? `builtin:${selectedBuiltin.id}` : '';
 
   // A small "Presets" button in the Style Description header; the list opens
   // as wide as it needs, right-aligned to the button.
   return (
+    <>
     <StyledSelect
       accent="pink"
       size="sm"
@@ -61,8 +42,13 @@ export const StylePresetSelect: React.FC<Props> = ({ caption, onCaptionChange })
       title={t('contentSection.stylePresetInfo', 'A ready-made band and mood written into the Style Description. Picking one replaces whatever is in the box; edit the box afterwards and the selection clears. Useful with a lead sheet, where the melody and chords are already fixed and only the arrangement is left to say.')}
       aria-label={t('contentSection.stylePresetAria', 'Style preset')}
       value={selected}
-      onChange={value => onCaptionChange(value)}
-      options={STYLE_PRESETS.map(p => ({ value: p.value, label: p.label, hint: p.value }))}
+      onChange={value => {
+        const preset = value.startsWith('user:') ? entries.find(p => `user:${p.key}` === value)?.body.value : STYLE_PRESETS.find(p => `builtin:${p.id}` === value)?.value;
+        if (preset !== undefined) onCaptionChange(preset);
+      }}
+      options={[...(entries.length ? [{ value: '__my-presets', label: t('stylePresets.mine', 'My presets'), disabled: true }, ...entries.map(p => ({ value: `user:${p.key}`, label: p.body.label, hint: p.body.value }))] : []), { value: '__builtins', label: t('stylePresets.builtins', 'Built-in presets'), disabled: true }, ...STYLE_PRESETS.map(p => ({ value: `builtin:${p.id}`, label: p.label, hint: p.value }))]}
     />
+    <StylePresetManager caption={caption} />
+    </>
   );
 };

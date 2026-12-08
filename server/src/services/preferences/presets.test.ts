@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
+import { CREATE_STYLE_PRESET, AI_CONTINUE_STYLE_PRESET } from './kinds.js';
 import { WorkflowError } from '../workflows/workflowJobs.js';
 import { TypedDocuments, WorkflowDocuments, type TypedDocumentKind } from '../workflows/revisions.js';
 import { getSingleton, importPreset, importSingleton, LOCAL_OWNER, upsertSingleton } from './presets.js';
@@ -101,4 +102,19 @@ test('singleton import: identical content is a no-op; different content needs re
   });
   assert.equal(replaced.outcome, 'replaced');
   assert.equal(getSingleton(td)!.body.template, 'v2');
+});
+
+
+test('Create style presets stay separate from AI continuation and support edits and deletion', () => {
+  const db = new Database(':memory:');
+  const docs = new WorkflowDocuments(db);
+  const create = new TypedDocuments(docs, db, CREATE_STYLE_PRESET);
+  const continuation = new TypedDocuments(docs, db, AI_CONTINUE_STYLE_PRESET);
+  const saved = create.create(LOCAL_OWNER, preset('Evening', 'soft piano'), { origin: 'client' });
+  assert.equal(continuation.list(LOCAL_OWNER).length, 0);
+  const renamed = create.update(saved.id, LOCAL_OWNER, saved.revision, preset('Night', 'soft piano'), { origin: 'client' });
+  const overwritten = create.update(renamed.id, LOCAL_OWNER, renamed.revision, preset('Night', 'brushed drums'), { origin: 'client' });
+  assert.deepEqual(create.list(LOCAL_OWNER).map(d => d.body), [preset('Night', 'brushed drums')]);
+  create.remove(overwritten.id, LOCAL_OWNER, overwritten.revision);
+  assert.equal(create.list(LOCAL_OWNER).length, 0);
 });
