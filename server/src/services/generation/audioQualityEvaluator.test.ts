@@ -38,3 +38,36 @@ test('regular percussion keeps a usable word continuity score', t => {
   assert.ok(result.wordCuts >= 0.5, 'Normal drum hits should not drive the score into red');
   assert.ok(Math.abs(result.score - (0.4 * result.metallic + 0.4 * result.wordCuts + 0.2 * result.noise)) < 1e-12);
 });
+
+function hissSamples(kind: 'tail' | 'stationary' | 'tail over hiss'): Float32Array {
+  let state = 42;
+  let filtered = 0;
+  return Float32Array.from({ length: sampleRate * 4 }, (_, i) => {
+    const time = i / sampleRate;
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const white = state / 0x80000000 - 1;
+    filtered = 0.45 * filtered + white;
+    if (kind === 'stationary') return 0.015 * filtered;
+
+    const hit = 0.5 * Math.sin(2 * Math.PI * 1800 * time) * Math.exp(-time * 180);
+    const tail = 0.15 * Math.exp(-time * 1.4) * filtered;
+    const floor = kind === 'tail over hiss' ? 0.015 * white : 0;
+    return hit + tail + floor;
+  });
+}
+
+test('a percussive hit with a long diffuse reverb tail keeps a clean noise score', t => {
+  const result = scoreSamples(t, hissSamples('tail'));
+  assert.ok(result.raw.zcr > 0.2, 'The tail should register frequent zero crossings');
+  assert.ok(result.noise >= 0.95, `Expected a clean noise score, got ${result.noise}`);
+});
+
+test('stationary hiss earns a low noise score', t => {
+  const result = scoreSamples(t, hissSamples('stationary'));
+  assert.ok(result.noise < 0.1, `Expected a low noise score, got ${result.noise}`);
+});
+
+test('a reverb tail does not hide a persistent hiss floor', t => {
+  const result = scoreSamples(t, hissSamples('tail over hiss'));
+  assert.ok(result.noise < 0.1, `Expected a low noise score, got ${result.noise}`);
+});
