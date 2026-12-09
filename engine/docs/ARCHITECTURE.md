@@ -1084,6 +1084,10 @@ POST /mm3/voc-decode, /mm3/dit-forward, /mm3/flow-sample, /mm3/depth-frame,
                                  "caption" + "lyrics" (assembled like training)
                                  and "eos_trace": true (per-iteration EOS and
                                  emitted-code statistics for every take).
+                                 With eos_trace, "eos_watch": [codes] adds
+                                 watch_p to each take's trace: per iteration,
+                                 the raw conditional probability summed over
+                                 those semantic codes (repeats count once).
 
 GET  /yue2/props                 YuE2 files, config, what is loaded.
 POST /yue2/warm, /yue2/unload    Load or free YuE2 weights.

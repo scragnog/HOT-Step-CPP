@@ -50,6 +50,7 @@
 // real GPU work on an httplib thread and can therefore contend with the ACE
 // worker — that is exactly what /mm3/synth exists to avoid.
 
+#include <algorithm>
 #include "mm3-ar-cache.h"
 #include "mm3-ar-loop.h"
 #include "mm3-cond-graph.h"
@@ -1336,6 +1337,9 @@ static void mm3_handle_lm_plan(const httplib::Request & req, httplib::Response &
                 return;
             }
         }
+        // A repeated code would be counted twice in watch_p.
+        std::sort(opt.eos_watch.begin(), opt.eos_watch.end());
+        opt.eos_watch.erase(std::unique(opt.eos_watch.begin(), opt.eos_watch.end()), opt.eos_watch.end());
     }
     std::vector<int32_t> f_sem, f_ac;
     bool                 has_sem = false, has_ac = false;
