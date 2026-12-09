@@ -2,6 +2,11 @@
   "translation": {
     "metadata.measure": "Measure BPM and key",
     "metadata.measuring": "Measuring...",
+    "metadata.measureQueued": "Waiting for the GPU queue",
+    "metadata.measureQueuePosition": "Waiting for the GPU queue (position {{position}})",
+    "metadata.measureBackground": "Continue in background",
+    "metadata.measureReady": "BPM and key estimates for {{title}} are ready. Reopen Measure BPM and key to review them.",
+    "metadata.measureBackgroundError": "Could not measure BPM and key for {{title}}. {{error}}",
     "metadata.measureAgain": "Measure again",
     "metadata.measureSaved": "Saved",
     "metadata.measureNew": "Measured",

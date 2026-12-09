@@ -2,10 +2,13 @@
  * analyze.ts — Audio analysis routes
  *
  * POST /api/analyze         — BPM + key detection with selectable backends
+ * POST /api/analyze/jobs     - start BPM + key detection in the background
+ * GET  /api/analyze/jobs/:id - queued, running, or completed measurement
  * POST /api/analyze/metadata — music-metadata: ID3/Vorbis/FLAC tag extraction
  */
 import { Router, Request, Response } from 'express';
 import path from 'path';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
@@ -14,15 +17,17 @@ import multer from 'multer';
 import { parseBuffer } from 'music-metadata';
 import { z } from 'zod/v4';
 import { config, withFfmpegOnPath } from '../config.js';
-import { metadataMeasurementBackendsSchema, type MetadataMeasurementResult } from '../contracts/preferences.js';
+import { metadataMeasurementBackendsSchema, type MetadataMeasurementResult, type MetadataMeasurementJobStatus } from '../contracts/preferences.js';
 import { buildGpuEnv } from '../services/gpuDevices.js';
-import { runOnGpuLane } from '../services/generation/gpuLane.js';
+import { gpuLaneAhead, runOnGpuLane } from '../services/generation/gpuLane.js';
 import { abcKeyString } from '../services/training/abcSidecar.js';
 import { aceTrainExe } from '../services/training/aceTrain.js';
-import { analyzeTempoWithBeatThis } from '../services/training/beatThisClient.js';
+import { analyzeTempoWithBeatThis, beatThisAvailable } from '../services/training/beatThisClient.js';
 import { buildYue2SheetArgs, readYue2CoverAbc, resolveYue2SheetModel, writeYue2CoverSheetManifest } from '../services/training/yue2Sheet.js';
 import * as audioMeta from '../services/training/audioMeta.js';
 import { analyzeWithEssentia, reconcileEssentiaBpm } from '../services/training/essentiaClient.js';
+
+import { trackBusy } from '../dataroot/pointer.js';
 
 const router = Router();
 const execFileAsync = promisify(execFile);
@@ -68,13 +73,11 @@ const analyzeSheetKey = async (audioPath: string, signal: AbortSignal): Promise<
         const args = buildYue2SheetArgs({
             manifest, only: '', force: false, fast: false, datasetSlug: '', refined: false,
         });
-        await runOnGpuLane(async () => {
-            signal.throwIfAborted();
-            await execFileAsync(exe, args, {
-                env: withFfmpegOnPath(buildGpuEnv().env),
-                timeout: 300_000, maxBuffer: 10 * 1024 * 1024, signal, windowsHide: true,
-            });
-        }, { label: 'measure:sheetsage2', family: 'yue2' });
+        signal.throwIfAborted();
+        await execFileAsync(exe, args, {
+            env: withFfmpegOnPath(buildGpuEnv().env),
+            timeout: 300_000, maxBuffer: 10 * 1024 * 1024, signal, windowsHide: true,
+        });
         return abcKeyString(readYue2CoverAbc(manifest, name));
     } catch (err) {
         if (!signal.aborted) console.warn('[analyze] SheetSage2 failed:', err);
@@ -86,98 +89,165 @@ const analyzeSheetKey = async (audioPath: string, signal: AbortSignal): Promise<
     }
 };
 
-const defaultAnalyzers = {
+interface Analyzers {
+    beat: typeof analyzeTempoWithBeatThis;
+    sheetKey: typeof analyzeSheetKey;
+    essentia: typeof analyzeWithEssentia;
+    beatAvailable?: () => boolean;
+    sheetKeyAvailable?: () => boolean;
+}
+
+const defaultAnalyzers: Analyzers = {
     beat: analyzeTempoWithBeatThis,
     sheetKey: analyzeSheetKey,
     essentia: analyzeWithEssentia,
+    beatAvailable: beatThisAvailable,
+    sheetKeyAvailable: () => !!aceTrainExe() && !!resolveYue2SheetModel(),
 };
 
 const validKey = (key: string, scale: string) => /^[A-G][#b]?$/.test(key) && /^(major|minor)$/.test(scale);
 
+const ESSENTIA_UNAVAILABLE = 'Essentia is not installed. No metadata was saved.';
+const ANALYSIS_FAILED = 'Audio analysis failed. No metadata was saved.';
+const QUEUE_WAIT_MS = 10 * 60_000;
+const RESULT_TTL_MS = 30 * 60_000;
+
+const jobs = new Map<string, MetadataMeasurementJobStatus>();
+const measureLaneLabel = (id: string) => 'measure:metadata:' + id;
+type MeasurementResponse = { code: number; body: MetadataMeasurementResult | { error: string } };
+
 /** Omitted backends keep the Essentia behavior for existing API callers. */
-export function createAnalyzeHandler(analyzers = defaultAnalyzers) {
+export function createAnalyzeHandler(analyzers = defaultAnalyzers, queueWaitMs = QUEUE_WAIT_MS, background = false) {
     return async (req: Request, res: Response): Promise<void> => {
         const parsed = analyzeBodySchema.safeParse(req.body);
         if (!parsed.success) {
             res.status(400).json({ error: 'Provide an audioUrl and valid measurement backends.' });
             return;
         }
-        const { audioUrl, bpmBackend = 'essentia', keyBackend = 'essentia' } = parsed.data;
-        let essentiaReady: Promise<boolean> | undefined;
-        const essentiaInstalled = () => essentiaReady ??= fs.access(config.essentia.bin).then(() => true, () => false);
-        const unavailable = () => res.status(503).json({ error: 'Essentia is not installed. No metadata was saved.' });
-        if (bpmBackend === 'essentia' && keyBackend === 'essentia' && !await essentiaInstalled()) {
-            unavailable();
-            return;
-        }
-
-        const audioPath = resolveAudioPath(audioUrl);
-        try {
-            await fs.access(audioPath);
-        } catch {
-            res.status(404).json({ error: `Audio file not found: ${audioPath}` });
-            return;
-        }
-
         const controller = new AbortController();
         const { signal } = controller;
+        const id = background ? randomUUID() : undefined;
+        if (id) {
+            jobs.set(id, { status: 'running' });
+            res.status(202).json({ id });
+            await trackBusy('metadata measurement', measure(parsed.data, signal, analyzers, queueWaitMs, id)
+                .then(({ body }) => {
+                    jobs.set(id, 'error' in body ? { status: 'failed', error: body.error } : { status: 'done', result: body });
+                    setTimeout(() => jobs.delete(id), RESULT_TTL_MS).unref();
+                }));
+            return;
+        }
+
         const cancel = () => controller.abort();
         res.once('close', cancel);
         try {
-            const beat = bpmBackend === 'beat-this' ? await analyzers.beat(audioPath, signal) : null;
-            if (signal.aborted) return;
-            const sheet = keyBackend === 'sheetsage2' ? await analyzers.sheetKey(audioPath, signal) : '';
-            if (signal.aborted) return;
-            const [note = '', mode = ''] = sheet.split(' ');
-            const scale = mode.toLowerCase();
-            const hasSheetKey = validKey(note, scale);
-            const bpm = Math.round(beat ?? 0);
-
-            const result: MetadataMeasurementResult = {
-                bpm: bpm > 0 ? bpm : 0,
-                key: hasSheetKey ? note : '',
-                scale: hasSheetKey ? scale : '',
-                bpmBackend: bpm > 0 ? 'beat-this' : null,
-                keyBackend: hasSheetKey ? 'sheetsage2' : null,
-            };
-            if (!result.bpmBackend || !result.keyBackend) {
-                if (await essentiaInstalled()) {
-                    const fallback = await analyzers.essentia(audioPath, signal);
-                    if (fallback) {
-                        if (!result.bpmBackend && fallback.bpm !== null) {
-                            const tagBpm = await audioMeta.readBpmTag(audioPath);
-                            result.bpm = reconcileEssentiaBpm(fallback.bpm, tagBpm) ?? 0;
-                            if (result.bpm > 0) result.bpmBackend = 'essentia';
-                        }
-                        const scale = fallback.scale.toLowerCase();
-                        if (!result.keyBackend && validKey(fallback.key, scale)) {
-                            result.key = fallback.key;
-                            result.scale = scale;
-                            result.keyBackend = 'essentia';
-                        }
-                    } else if (!signal.aborted && !result.bpmBackend && !result.keyBackend) {
-                        res.status(500).json({ error: 'Audio analysis failed. No metadata was saved.' });
-                        return;
-                    }
-                } else if (!result.bpmBackend && !result.keyBackend) {
-                    if (!signal.aborted) unavailable();
-                    return;
-                }
-            }
-            if (!signal.aborted) res.json(result);
-        } catch (err) {
-            if (signal.aborted) return;
-            console.error('[analyze] Audio analysis failed:', err);
-            res.status(500).json({ error: 'Audio analysis failed. No metadata was saved.' });
+            const { code, body } = await measure(parsed.data, signal, analyzers, queueWaitMs);
+            if (!signal.aborted) res.status(code).json(body);
         } finally {
             res.off('close', cancel);
         }
     };
 }
 
-router.post('/', createAnalyzeHandler());
+async function measure(
+    { audioUrl, bpmBackend = 'essentia', keyBackend = 'essentia' }: z.infer<typeof analyzeBodySchema>,
+    signal: AbortSignal, analyzers: Analyzers, queueWaitMs: number, id?: string,
+): Promise<MeasurementResponse> {
+    let essentiaReady: Promise<boolean> | undefined;
+    const essentiaInstalled = () => essentiaReady ??= fs.access(config.essentia.bin).then(() => true, () => false);
+    try {
+        if (bpmBackend === 'essentia' && keyBackend === 'essentia' && !await essentiaInstalled()) {
+            return { code: 503, body: { error: ESSENTIA_UNAVAILABLE } };
+        }
+        const audioPath = resolveAudioPath(audioUrl);
+        try {
+            await fs.access(audioPath);
+        } catch {
+            return { code: 404, body: { error: 'Audio file not found: ' + audioPath } };
+        }
+        const useBeat = bpmBackend === 'beat-this' && (analyzers.beatAvailable?.() ?? true);
+        const useSheet = keyBackend === 'sheetsage2' && (analyzers.sheetKeyAvailable?.() ?? true);
+        let beat: number | null = null;
+        let sheet = '';
+        if (useBeat || useSheet) {
+            const deadline = new AbortController();
+            const timer = setTimeout(() => deadline.abort(), queueWaitMs);
+            if (id) jobs.set(id, { status: 'queued', ahead: null });
+            try {
+                await runOnGpuLane(async () => {
+                    clearTimeout(timer);
+                    if (id) jobs.set(id, { status: 'running' });
+                    signal.throwIfAborted();
+                    if (useBeat) beat = await analyzers.beat(audioPath, signal);
+                    signal.throwIfAborted();
+                    if (useSheet) sheet = await analyzers.sheetKey(audioPath, signal);
+                }, {
+                    label: id ? measureLaneLabel(id) : 'measure:metadata',
+                    family: useBeat ? 'midi' : 'yue2',
+                    signal: AbortSignal.any([signal, deadline.signal]),
+                });
+            } catch (err) {
+                if (!deadline.signal.aborted && !signal.aborted) {
+                    console.warn('[analyze] Model measurement failed:', err);
+                }
+            } finally {
+                clearTimeout(timer);
+                if (id) jobs.set(id, { status: 'running' });
+            }
+        }
+        signal.throwIfAborted();
+        const [note = '', mode = ''] = sheet.split(' ');
+        const scale = mode.toLowerCase();
+        const hasSheetKey = validKey(note, scale);
+        const bpm = Math.round(beat ?? 0);
 
-// ── Metadata extraction (music-metadata) ─────────────────────────────────────
+        const result: MetadataMeasurementResult = {
+            bpm: bpm > 0 ? bpm : 0,
+            key: hasSheetKey ? note : '',
+            scale: hasSheetKey ? scale : '',
+            bpmBackend: bpm > 0 ? 'beat-this' : null,
+            keyBackend: hasSheetKey ? 'sheetsage2' : null,
+        };
+        if (!result.bpmBackend || !result.keyBackend) {
+            if (await essentiaInstalled()) {
+                const fallback = await analyzers.essentia(audioPath, signal);
+                if (fallback) {
+                    if (!result.bpmBackend && fallback.bpm !== null) {
+                        const tagBpm = await audioMeta.readBpmTag(audioPath);
+                        result.bpm = reconcileEssentiaBpm(fallback.bpm, tagBpm) ?? 0;
+                        if (result.bpm > 0) result.bpmBackend = 'essentia';
+                    }
+                    const scale = fallback.scale.toLowerCase();
+                    if (!result.keyBackend && validKey(fallback.key, scale)) {
+                        result.key = fallback.key;
+                        result.scale = scale;
+                        result.keyBackend = 'essentia';
+                    }
+                } else if (!signal.aborted && !result.bpmBackend && !result.keyBackend) {
+                    return { code: 500, body: { error: ANALYSIS_FAILED } };
+                }
+            } else if (!result.bpmBackend && !result.keyBackend) {
+                return { code: 503, body: { error: ESSENTIA_UNAVAILABLE } };
+            }
+        }
+        return { code: 200, body: result };
+    } catch (err) {
+        if (!signal.aborted) console.error('[analyze] Audio analysis failed:', err);
+        return { code: 500, body: { error: ANALYSIS_FAILED } };
+    }
+}
+
+router.post('/', createAnalyzeHandler());
+router.post('/jobs', createAnalyzeHandler(defaultAnalyzers, QUEUE_WAIT_MS, true));
+router.get('/jobs/:id', (req, res) => {
+    const job = jobs.get(req.params.id);
+    if (!job) {
+        res.status(404).json({ error: 'Measurement job not found.' });
+        return;
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json(job.status === 'queued' ? { ...job, ahead: gpuLaneAhead(measureLaneLabel(req.params.id)) } : job);
+});
 
 const metadataUpload = multer({
   storage: multer.memoryStorage(),

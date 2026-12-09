@@ -26,6 +26,12 @@ export interface MetadataMeasurementResult {
   keyBackend: MetadataMeasurementBackends['keyBackend'] | null;
 }
 
+export type MetadataMeasurementJobStatus =
+  | { status: 'queued'; ahead: number | null }
+  | { status: 'running' }
+  | { status: 'done'; result: MetadataMeasurementResult }
+  | { status: 'failed'; error: string };
+
 // ── VST chain presets (named snapshots of the VST3 post-processing chain) ──
 
 export const vstChainPresetEntrySchema = z.object({
