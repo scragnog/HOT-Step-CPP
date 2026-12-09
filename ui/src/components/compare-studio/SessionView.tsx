@@ -249,7 +249,8 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
 
       <div className="flex-1 overflow-y-auto px-3 sm:px-4 py-3 flex flex-col gap-3">
         {showSpectrum && pair.a && pair.b && (
-          <CompareSpectrum a={spectrumSource(pair.a)} b={spectrumSource(pair.b)} loadBuffer={engine.loadBuffer} />
+          <CompareSpectrum a={spectrumSource(pair.a)} b={spectrumSource(pair.b)} loadBuffer={engine.loadBuffer}
+            getAnalyser={engine.getAnalyser} isPlaying={engine.isPlaying} activeId={engine.activeId} />
         )}
         {library.isError && !library.data && (
           <QueryError error={library.error} onRetry={() => void library.refetch()} />

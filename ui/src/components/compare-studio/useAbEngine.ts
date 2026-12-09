@@ -29,6 +29,8 @@ export interface AbEngine {
   /** Call from a click/tap handler before play on mobile. */
   unlock: () => Promise<void>;
   loadBuffer: (id: string) => Promise<AudioBuffer | null>;
+  /** Analyser tapped after the take gains (what is audible), for the live spectrum. Null before the context exists. */
+  getAnalyser: () => AnalyserNode | null;
   play: () => Promise<void>;
   pause: () => void;
   toggle: () => Promise<void>;
@@ -86,6 +88,7 @@ export function wrapPosition(pos: number, loop: LoopRegion | null): number {
 export function useAbEngine(takes: AbTake[], pair: AbPair): AbEngine {
   const ctxRef = useRef<AudioContext | null>(null);
   const masterRef = useRef<GainNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
   const buffers = useRef(new Map<string, AudioBuffer>());
   const lru = useRef<string[]>([]);
   const pending = useRef(new Map<string, Promise<AudioBuffer | null>>());
@@ -188,6 +191,12 @@ export function useAbEngine(takes: AbTake[], pair: AbPair): AbEngine {
       const ctx = new Ctor();
       const master = ctx.createGain();
       master.connect(ctx.destination);
+      // Same 8192-point FFT as averageSpectrum so Live and Average share a scale.
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 8192;
+      analyser.smoothingTimeConstant = 0.8;
+      master.connect(analyser);
+      analyserRef.current = analyser;
       ctxRef.current = ctx;
       masterRef.current = master;
     }
@@ -454,6 +463,7 @@ export function useAbEngine(takes: AbTake[], pair: AbPair): AbEngine {
     const ctx = ctxRef.current;
     ctxRef.current = null;
     masterRef.current = null;
+    analyserRef.current = null;
     if (ctx) void ctx.close().catch(() => { /* already closed */ });
   }, []);
 
@@ -470,7 +480,7 @@ export function useAbEngine(takes: AbTake[], pair: AbPair): AbEngine {
   );
 
   return {
-    unlock, loadBuffer: decode, play, pause, toggle, seek, setActive, setLoop, setLevelMatch,
+    unlock, loadBuffer: decode, getAnalyser: () => analyserRef.current, play, pause, toggle, seek, setActive, setLoop, setLevelMatch,
     subscribeTime, getCurrentTime, useCurrentTime,
     activeId, isPlaying, loop, levelMatch, duration, decoded, loading, errors, gainsDb,
   };

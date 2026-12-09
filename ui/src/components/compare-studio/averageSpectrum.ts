@@ -6,7 +6,7 @@ const MAX_FRAMES = 96;
 const RENDER_QUANTUM = 128;
 // Web Audio's Blackman window has a gain of 0.42. A full-scale sinusoid
 // contributes half its amplitude to each side of the FFT.
-const FULL_SCALE_POWER = (0.42 / 2) ** 2;
+export const FULL_SCALE_POWER = (0.42 / 2) ** 2;
 
 export interface AverageSpectrum {
   binHz: number;
