@@ -16,6 +16,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Slider } from '@/components/shared/controls/Slider';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
+import { KEY_SIGNATURES, keyLabel, keyOption } from '@/utils/abc/keyScale';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { VOCAL_LANGUAGES } from '@/constants/languages';
 import { useCapabilities } from '@/hooks/useCapabilities';
@@ -31,14 +32,6 @@ const DEFAULT_DURATION_MAX = 240;
  *  chip look like it had done nothing. */
 const DURATION_ON_LEAVING_AUTO = 120;
 
-const KEY_SIGNATURES = [
-  '', 'C major', 'C minor', 'C# major', 'C# minor',
-  'D major', 'D minor', 'D# major', 'D# minor',
-  'E major', 'E minor', 'F major', 'F minor',
-  'F# major', 'F# minor', 'G major', 'G minor',
-  'G# major', 'G# minor', 'A major', 'A minor',
-  'A# major', 'A# minor', 'B major', 'B minor',
-];
 
 const TIME_SIGNATURES = ['', '4/4', '3/4', '6/8', '2/4'];
 
@@ -168,10 +161,10 @@ export const MetadataSection: React.FC<MetadataSectionProps> = ({
           <StyledSelect
             accent="pink"
             size="sm"
-            value={keyScale}
+            value={keyOption(keyScale)}
             onChange={onKeyScaleChange}
             className="w-full"
-            options={KEY_SIGNATURES.map(k => ({ value: k, label: k || t('metadataSection.auto') }))}
+            options={KEY_SIGNATURES.map(k => ({ value: k, label: keyLabel(k) || t('metadataSection.auto') }))}
           />
         </div>
 

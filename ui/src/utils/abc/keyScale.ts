@@ -21,3 +21,15 @@ export function normalizeKeyScale(key?: string | null): string {
   if (!m) return raw;
   return `${m[1].toUpperCase()}${m[2] ?? ''} ${m[3].toLowerCase()}`;
 }
+
+/** Dropdown values retain the established request spelling; labels use common key names. */
+export const KEY_SIGNATURES = ['', ...['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'].flatMap(note => [`${note} major`, `${note} minor`])];
+
+const FLATS: Record<string, string> = { 'C# major': 'Db major', 'D# major': 'Eb major', 'G# major': 'Ab major', 'A# major': 'Bb major', 'D# minor': 'Eb minor', 'A# minor': 'Bb minor' };
+export function keyLabel(value: string): string { return FLATS[value] ?? value; }
+
+/** Match flat or legacy sharp spellings without changing the stored request. */
+export function keyOption(value: string): string {
+  const normalized = normalizeKeyScale(value).replace(/♯/g, '#').replace(/♭/g, 'b');
+  return KEY_SIGNATURES.find(key => key === normalized || keyLabel(key) === normalized) ?? normalized;
+}

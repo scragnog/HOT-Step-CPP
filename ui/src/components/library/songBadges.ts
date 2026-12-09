@@ -21,7 +21,7 @@ export function buildSongBadges(song: Song): SongBadge[] {
   const gp = params(song);
   const badges: SongBadge[] = [];
   const add = (label: SongBadge['label'], value: unknown) => {
-    if (typeof value === 'number' && Number.isFinite(value)) badges.push({ label, value: String(value) });
+    if (typeof value === 'number' && Number.isFinite(value)) badges.push({ label, value: String(Number(value.toFixed(3))) });
     else if (typeof value === 'string' && value.trim()) badges.push({ label, value: value.trim() });
   };
   const pretty = (value: unknown) => typeof value === 'string'

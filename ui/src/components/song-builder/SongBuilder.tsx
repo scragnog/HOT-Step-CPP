@@ -32,6 +32,7 @@ import { getGenerationTimeoutMinutes } from '@/utils/audio/generationTimer';
 import { play, playFromList, togglePlay, usePlaybackSelector, songToTrack } from '@/stores/playbackStore';
 import type { Song } from '@/types';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
+import { KEY_SIGNATURES, keyLabel, keyOption } from '@/utils/abc/keyScale';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { readJson } from '@/utils/storage/storageJson';
@@ -53,13 +54,6 @@ function fmtBlock(label: string, lyrics: string): string {
 
 const SECTION_PRESETS = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Bridge', 'Outro', 'Solo', 'Instrumental'];
 
-// '' = Auto (LM picks). Mirrors create/MetadataSection.tsx conventions.
-const KEY_SIGNATURES = [
-  '', 'C major', 'C minor', 'C# major', 'C# minor', 'D major', 'D minor',
-  'D# major', 'D# minor', 'E major', 'E minor', 'F major', 'F minor',
-  'F# major', 'F# minor', 'G major', 'G minor', 'G# major', 'G# minor',
-  'A major', 'A minor', 'A# major', 'A# minor', 'B major', 'B minor',
-];
 const TIME_SIGNATURES = ['', '4/4', '3/4', '6/8', '2/4', '5/4'];
 const BAR_PRESETS = [2, 4, 6, 8, 12, 16, 24, 32];
 
@@ -596,7 +590,7 @@ export const SongBuilder: React.FC = () => {
                     accent="violet"
                     value={newKey}
                     onChange={setNewKey}
-                    options={KEY_SIGNATURES.map(k => ({ value: k, label: k || 'Auto' }))}
+                    options={KEY_SIGNATURES.map(k => ({ value: k, label: keyLabel(k) || 'Auto' }))}
                     className="w-full"
                   />
                 </div>
@@ -721,10 +715,10 @@ export const SongBuilder: React.FC = () => {
               />
               <StyledSelect
                 accent="violet"
-                value={project.key_scale || ''}
+                value={keyOption(project.key_scale || '')}
                 disabled={saveFieldsMut.isPending}
                 onChange={v => saveProjectFields({ keyScale: v })}
-                options={KEY_SIGNATURES.map(k => ({ value: k, label: k || 'Auto' }))}
+                options={KEY_SIGNATURES.map(k => ({ value: k, label: keyLabel(k) || 'Auto' }))}
                 className="w-full"
               />
             </div>
