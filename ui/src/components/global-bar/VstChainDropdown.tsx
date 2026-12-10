@@ -88,7 +88,7 @@ const PluginSearch: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </div>
         ) : filtered.length === 0 ? (
           <div className="text-xs text-zinc-600 text-center py-3 italic">
-            {plugins.length === 0 ? t('vst.noPluginsFound') : t('vst.noMatches')}
+            {scan.isError ? `Scan failed: ${scan.error.message}` : plugins.length === 0 ? t('vst.noPluginsFound') : t('vst.noMatches')}
           </div>
         ) : (
           filtered.map(plugin => {

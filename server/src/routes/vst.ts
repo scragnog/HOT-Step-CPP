@@ -28,6 +28,10 @@ const execFileAsync = promisify(execFile);
 // node_console.log past 100 MB on one machine (#125). Not ours, not logged.
 const isObjcNoise = (line: string): boolean => /^objc\[\d+\]: Class .* is implemented in both/.test(line.trim());
 
+/** stderr minus objc runtime noise, one trimmed line each. */
+export const cleanStderr = (stderr: string): string[] =>
+  stderr.split(/\r?\n/).map(l => l.trim()).filter(l => l && !isObjcNoise(l));
+
 const router = Router();
 
 // ── vst-host lifecycle log (logs/<session>/vst_host.log) ────
@@ -108,16 +112,15 @@ router.get('/scan', async (_req, res) => {
 
     console.log('[VST] Scanning for plugins...');
     const { stdout, stderr } = await execFileAsync(exe, ['--scan'], {
-      timeout: 30_000,
-      maxBuffer: 1024 * 1024, // 1MB should be plenty for JSON
+      // 100+ bundles scan slowly, and maxBuffer counts stderr: on macOS the objc
+      // duplicate-class lines alone can pass 1 MB and kill the child (#429).
+      timeout: 180_000,
+      maxBuffer: 256 * 1024 * 1024,
     });
 
-    if (stderr) {
-      for (const line of stderr.split('\n')) {
-        if (line.trim() && !isObjcNoise(line)) console.log(`[VST] ${line.trim()}`);
-      }
-      vstLog(`[process-chain] ${stderr.trim()}`);
-    }
+    const lines = cleanStderr(stderr ?? '');
+    for (const line of lines) console.log(`[VST] ${line}`);
+    if (lines.length) vstLog(`[scan] ${lines.join('\n')}`);
 
     if (!stdout || stdout.trim().length === 0) {
       cachedPlugins = [];
@@ -286,12 +289,9 @@ router.post('/process', async (req, res) => {
 
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
 
-    if (stderr) {
-      for (const line of stderr.split('\n')) {
-        if (line.trim() && !isObjcNoise(line)) console.log(`[VST] ${line.trim()}`);
-      }
-      vstLog(`[process-chain] ${stderr.trim()}`);
-    }
+    const errLines = cleanStderr(stderr ?? '');
+    for (const line of errLines) console.log(`[VST] ${line}`);
+    if (errLines.length) vstLog(`[process-chain] ${errLines.join('\n')}`);
 
     // Clean up temp chain file
     try { fs.unlinkSync(tempChainFile); } catch {}
