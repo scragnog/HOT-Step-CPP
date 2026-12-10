@@ -6,7 +6,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { parseHTML } from 'linkedom';
 
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
-Object.assign(window, { location: new URL('http://localhost:3000/') });
+Object.assign(window, { location: new URL('http://localhost:3000/'), innerHeight: 800 });
+Object.assign(window.HTMLElement.prototype, {
+  getBoundingClientRect: () => ({ top: 10, bottom: 40, left: 10, width: 160 }),
+  scrollIntoView: () => {},
+});
 Object.assign(globalThis, { window, document, IS_REACT_ACT_ENVIRONMENT: true });
 const { MeasureMetadataDialog } = await import('./MeasureMetadataDialog');
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -78,7 +82,7 @@ test('only confirmation writes BPM and key, leaving unrelated metadata alone', a
   await scenario(async ({ click, calls, closed }) => {
     assert.equal(calls.some(c => c.url.endsWith('/analyze/jobs')), false, 'opening is not analysis');
     await click('Measure BPM and key');
-    assert.deepEqual(calls.find(c => c.url.endsWith('/analyze/jobs'))?.body, { audioUrl: '/audio/track.wav', bpmBackend: 'beat-this', keyBackend: 'sheetsage2' });
+    assert.deepEqual(calls.find(c => c.url.endsWith('/analyze/jobs'))?.body, { audioUrl: '/audio/track.wav', bpmBackend: 'beat-this', keyBackend: 'sheetsage2', device: 'auto' });
     assert.ok(document.body.textContent?.includes('80'));
     assert.ok(document.body.textContent?.includes('123'));
     const resultRows = Array.from(document.querySelectorAll('tbody tr'));
@@ -91,6 +95,23 @@ test('only confirmation writes BPM and key, leaving unrelated metadata alone', a
     assert.deepEqual(calls.filter(c => c.method === 'PATCH').map(c => c.body), [{ bpm: 123, key_scale: 'G Major' }]);
     assert.equal(closed(), 1);
   });
+});
+
+test('choosing CPU or GPU sends it with the selected detectors', async () => {
+  for (const device of ['CPU', 'GPU']) {
+    await scenario(async ({ click, calls }) => {
+      const trigger = document.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Detector device"]');
+      assert.ok(trigger);
+      assert.equal(trigger.textContent, 'Auto');
+      await act(async () => { trigger.click(); });
+      await click(device);
+      assert.equal(trigger.textContent, device);
+      await click('Measure BPM and key');
+      assert.deepEqual(calls.find(c => c.url.endsWith('/analyze/jobs'))?.body, {
+        audioUrl: '/audio/track.wav', bpmBackend: 'beat-this', keyBackend: 'sheetsage2', device: device.toLowerCase(),
+      });
+    });
+  }
 });
 
 test('cancel and missing Essentia never save', async () => {

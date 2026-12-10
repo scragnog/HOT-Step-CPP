@@ -341,16 +341,22 @@ for the track.
 
 Choose **Measure BPM and key** in a track's menu. The dialog starts with
 your defaults from **Settings → General**. Choose the BPM and key detectors
-for this run, then start the measurement on the original audio.
-Beat This! measures BPM and SheetSage2 measures key by default. Both use the
-shared GPU queue and can be installed from Model Manager. The dialog shows
-the measurement's position while it waits for the GPU. Choose **Continue in
-background** to close the dialog and keep working. When the measurement finishes,
-a notification tells you to reopen **Measure BPM and key** for that track.
+and the detector device for this run, then start the measurement on the
+original audio. Beat This! measures BPM and SheetSage2 measures key by default.
+Both models are available in Model Manager.
 
-Essentia runs on the CPU. It measures either field if the GPU queue wait
-exceeds 10 minutes or the selected model can't produce an estimate. The
-results show which detector supplied each value.
+- **Auto** uses the GPU when the shared lane is free and switches to the CPU
+  immediately when the lane is busy.
+- **GPU** waits for the shared lane. The dialog shows the queue position.
+  After 10 minutes in the queue, the measurement falls back to Essentia.
+- **CPU** runs the selected models without entering the GPU queue.
+
+Essentia always runs on the CPU. It also measures a field if the selected model
+can't produce an estimate. The results show which detector supplied each value.
+
+Choose **Continue in background** to close the dialog and keep working. When
+the measurement finishes, a notification tells you to reopen **Measure BPM
+and key** for that track.
 
 The dialog shows the saved values beside the measured estimates. Only
 **Replace saved values** writes the result, through the same metadata save

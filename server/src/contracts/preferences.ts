@@ -11,10 +11,14 @@
 import { z } from 'zod/v4';
 
 
+export const metadataMeasurementDeviceSchema = z.enum(['auto', 'gpu', 'cpu']);
+export type MetadataMeasurementDevice = z.infer<typeof metadataMeasurementDeviceSchema>;
+
 /** Defaults selected in General settings and sent with each library measurement. */
 export const metadataMeasurementBackendsSchema = z.object({
   bpmBackend: z.enum(['beat-this', 'essentia']),
   keyBackend: z.enum(['sheetsage2', 'essentia']),
+  device: metadataMeasurementDeviceSchema,
 });
 export type MetadataMeasurementBackends = z.infer<typeof metadataMeasurementBackendsSchema>;
 

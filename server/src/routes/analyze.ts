@@ -16,10 +16,11 @@ import os from 'os';
 import multer from 'multer';
 import { parseBuffer } from 'music-metadata';
 import { z } from 'zod/v4';
-import { config, withFfmpegOnPath } from '../config.js';
-import { metadataMeasurementBackendsSchema, type MetadataMeasurementResult, type MetadataMeasurementJobStatus } from '../contracts/preferences.js';
+import { config, getFFmpegPath, withFfmpegOnPath } from '../config.js';
+import { metadataMeasurementBackendsSchema, type MetadataMeasurementResult, type MetadataMeasurementJobStatus, type MetadataMeasurementDevice } from '../contracts/preferences.js';
 import { buildGpuEnv } from '../services/gpuDevices.js';
-import { gpuLaneAhead, runOnGpuLane } from '../services/generation/gpuLane.js';
+import { gpuLaneAhead, gpuLaneBusy, gpuLaneDepth, runOnGpuLane } from '../services/generation/gpuLane.js';
+import { aceMidiExe, BEAT_MODEL, modelDir, readGrid } from '../services/muscriptor.js';
 import { abcKeyString } from '../services/training/abcSidecar.js';
 import { aceTrainExe } from '../services/training/aceTrain.js';
 import { analyzeTempoWithBeatThis, beatThisAvailable } from '../services/training/beatThisClient.js';
@@ -62,7 +63,61 @@ const analyzeBodySchema = metadataMeasurementBackendsSchema.partial().extend({
     audioUrl: z.string().min(1),
 });
 
-const analyzeSheetKey = async (audioPath: string, signal: AbortSignal): Promise<string> => {
+type DetectorDevice = Exclude<MetadataMeasurementDevice, 'auto'>;
+
+const toolOptions = { timeout: 300_000, maxBuffer: 10 * 1024 * 1024, windowsHide: true };
+
+async function runDetector(
+    name: string, exe: string, args: string[], device: DetectorDevice, signal: AbortSignal,
+): Promise<string> {
+    const start = Date.now();
+    const env = device === 'cpu' ? { ...process.env, GGML_BACKEND: 'CPU' } : buildGpuEnv().env;
+    const { stderr } = await execFileAsync(exe, args, { ...toolOptions, env: withFfmpegOnPath(env), signal });
+    if (device === 'cpu') {
+        const backend = stderr.match(/^\[Load\] .* backend: CPU\b/m)?.[0];
+        console.log('[analyze] %s finished in %d ms with CPU requested%s',
+            name, Date.now() - start, backend ? ' ' + backend : '');
+    }
+    return stderr;
+}
+
+async function analyzeBeat(audioPath: string, signal: AbortSignal, device: DetectorDevice): Promise<number | null> {
+    if (device === 'gpu') return analyzeTempoWithBeatThis(audioPath, signal);
+    const exe = aceMidiExe();
+    if (!exe) return null;
+    // The training helper always takes the GPU lane. The CPU CLI runs directly.
+    let dir: string | undefined;
+    try {
+        dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hotstep-measure-beat-'));
+        let input = audioPath;
+        if (!['.wav', '.mp3'].includes(path.extname(input).toLowerCase())) {
+            const ffmpeg = getFFmpegPath();
+            if (!ffmpeg) return null;
+            input = path.join(dir, 'input.wav');
+            await execFileAsync(ffmpeg, ['-y', '-loglevel', 'error', '-i', audioPath, '-ar', '44100', '-ac', '2', input],
+                { ...toolOptions, signal });
+        }
+        const beats = path.join(dir, 'beats.json');
+        const stderr = await runDetector('Beat This!', exe,
+            ['--track', input, '--beat-model', modelDir(BEAT_MODEL), '--beats-out', beats], device, signal);
+        if (/writing 120 BPM/.test(stderr)) return null;
+        const grid = readGrid(await fs.readFile(beats, 'utf8'));
+        return grid && Number.isFinite(grid.bpm) && grid.bpm > 0 ? grid.bpm : null;
+    } catch (err) {
+        if (!signal.aborted) console.warn('[analyze] Beat This! failed:', err);
+        return null;
+    } finally {
+        await cleanupDetectorDir(dir);
+    }
+}
+
+async function cleanupDetectorDir(dir: string | undefined): Promise<void> {
+    if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(err => {
+        console.warn('[analyze] Detector cleanup failed:', err);
+    });
+}
+
+const analyzeSheetKey = async (audioPath: string, signal: AbortSignal, device: DetectorDevice): Promise<string> => {
     const exe = aceTrainExe();
     if (!exe || !resolveYue2SheetModel()) return '';
 
@@ -73,24 +128,18 @@ const analyzeSheetKey = async (audioPath: string, signal: AbortSignal): Promise<
         const args = buildYue2SheetArgs({
             manifest, only: '', force: false, fast: false, datasetSlug: '', refined: false,
         });
-        signal.throwIfAborted();
-        await execFileAsync(exe, args, {
-            env: withFfmpegOnPath(buildGpuEnv().env),
-            timeout: 300_000, maxBuffer: 10 * 1024 * 1024, signal, windowsHide: true,
-        });
+        await runDetector('SheetSage2', exe, args, device, signal);
         return abcKeyString(readYue2CoverAbc(manifest, name));
     } catch (err) {
         if (!signal.aborted) console.warn('[analyze] SheetSage2 failed:', err);
         return '';
     } finally {
-        if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(err => {
-            console.warn('[analyze] SheetSage2 cleanup failed:', err);
-        });
+        await cleanupDetectorDir(dir);
     }
 };
 
 interface Analyzers {
-    beat: typeof analyzeTempoWithBeatThis;
+    beat: typeof analyzeBeat;
     sheetKey: typeof analyzeSheetKey;
     essentia: typeof analyzeWithEssentia;
     beatAvailable?: () => boolean;
@@ -98,7 +147,7 @@ interface Analyzers {
 }
 
 const defaultAnalyzers: Analyzers = {
-    beat: analyzeTempoWithBeatThis,
+    beat: analyzeBeat,
     sheetKey: analyzeSheetKey,
     essentia: analyzeWithEssentia,
     beatAvailable: beatThisAvailable,
@@ -150,7 +199,7 @@ export function createAnalyzeHandler(analyzers = defaultAnalyzers, queueWaitMs =
 }
 
 async function measure(
-    { audioUrl, bpmBackend = 'essentia', keyBackend = 'essentia' }: z.infer<typeof analyzeBodySchema>,
+    { audioUrl, bpmBackend = 'essentia', keyBackend = 'essentia', device = 'gpu' }: z.infer<typeof analyzeBodySchema>,
     signal: AbortSignal, analyzers: Analyzers, queueWaitMs: number, id?: string,
 ): Promise<MeasurementResponse> {
     let essentiaReady: Promise<boolean> | undefined;
@@ -169,30 +218,39 @@ async function measure(
         const useSheet = keyBackend === 'sheetsage2' && (analyzers.sheetKeyAvailable?.() ?? true);
         let beat: number | null = null;
         let sheet = '';
+        const runDetectors = async (target: DetectorDevice) => {
+            signal.throwIfAborted();
+            if (useBeat) beat = await analyzers.beat(audioPath, signal, target);
+            signal.throwIfAborted();
+            if (useSheet) sheet = await analyzers.sheetKey(audioPath, signal, target);
+        };
         if (useBeat || useSheet) {
-            const deadline = new AbortController();
-            const timer = setTimeout(() => deadline.abort(), queueWaitMs);
-            if (id) jobs.set(id, { status: 'queued', ahead: null });
-            try {
-                await runOnGpuLane(async () => {
+            // Check and acquire synchronously so Auto cannot join a busy queue.
+            const useCpu = device === 'cpu' || (device === 'auto' && (gpuLaneBusy() || gpuLaneDepth() > 0));
+            if (useCpu) {
+                await runDetectors('cpu');
+            } else {
+                const deadline = new AbortController();
+                const timer = setTimeout(() => deadline.abort(), queueWaitMs);
+                if (id) jobs.set(id, { status: 'queued', ahead: null });
+                try {
+                    await runOnGpuLane(async () => {
+                        clearTimeout(timer);
+                        if (id) jobs.set(id, { status: 'running' });
+                        await runDetectors('gpu');
+                    }, {
+                        label: id ? measureLaneLabel(id) : 'measure:metadata',
+                        family: useBeat ? 'midi' : 'yue2',
+                        signal: AbortSignal.any([signal, deadline.signal]),
+                    });
+                } catch (err) {
+                    if (!deadline.signal.aborted && !signal.aborted) {
+                        console.warn('[analyze] Model measurement failed:', err);
+                    }
+                } finally {
                     clearTimeout(timer);
                     if (id) jobs.set(id, { status: 'running' });
-                    signal.throwIfAborted();
-                    if (useBeat) beat = await analyzers.beat(audioPath, signal);
-                    signal.throwIfAborted();
-                    if (useSheet) sheet = await analyzers.sheetKey(audioPath, signal);
-                }, {
-                    label: id ? measureLaneLabel(id) : 'measure:metadata',
-                    family: useBeat ? 'midi' : 'yue2',
-                    signal: AbortSignal.any([signal, deadline.signal]),
-                });
-            } catch (err) {
-                if (!deadline.signal.aborted && !signal.aborted) {
-                    console.warn('[analyze] Model measurement failed:', err);
                 }
-            } finally {
-                clearTimeout(timer);
-                if (id) jobs.set(id, { status: 'running' });
             }
         }
         signal.throwIfAborted();

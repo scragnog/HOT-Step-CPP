@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom';
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { MetadataMeasurementBackends, MetadataMeasurementJobStatus, MetadataMeasurementResult } from '../../../../server/src/contracts/preferences';
+import type { MetadataMeasurementBackends, MetadataMeasurementDevice, MetadataMeasurementJobStatus, MetadataMeasurementResult } from '../../../../server/src/contracts/preferences';
 import type { Song } from '@/types';
 import { notify } from '@/components/shared/feedback/Toast';
 import { SelectRow } from '../settings/SettingsPrimitives';
@@ -19,22 +19,39 @@ import { measuredMetadata } from './measuredMetadata';
 const DEFAULT_METADATA_BACKENDS: MetadataMeasurementBackends = {
   bpmBackend: 'beat-this',
   keyBackend: 'sheetsage2',
+  device: 'auto',
 };
 
 const backendNames = { 'beat-this': 'Beat This!', sheetsage2: 'SheetSage2', essentia: 'Essentia' };
 const BPM_BACKEND_OPTIONS = (['beat-this', 'essentia'] as const).map(value => ({ value, label: backendNames[value] }));
 const KEY_BACKEND_OPTIONS = (['sheetsage2', 'essentia'] as const).map(value => ({ value, label: backendNames[value] }));
 
+function useMeasurementDeviceControl() {
+  const { t } = useTranslation();
+  const options: { value: MetadataMeasurementDevice; label: string }[] = [
+    { value: 'auto', label: t('metadata.measureDeviceAuto', 'Auto') },
+    { value: 'gpu', label: t('metadata.measureDeviceGpu', 'GPU') },
+    { value: 'cpu', label: t('metadata.measureDeviceCpu', 'CPU') },
+  ];
+  return {
+    label: t('metadata.measureDevice', 'Detector device'),
+    description: t('metadata.measureDeviceDesc', 'For Beat This! and SheetSage2. Auto uses the GPU when its queue is free and the CPU when it is busy. GPU waits its turn. CPU skips the GPU queue.'),
+    options,
+  };
+}
+
 function useMetadataMeasurementDefaults() {
   return usePersistedState('hs-metadata-measurement-backends', DEFAULT_METADATA_BACKENDS, stored => ({
     bpmBackend: stored?.bpmBackend === 'essentia' ? 'essentia' : DEFAULT_METADATA_BACKENDS.bpmBackend,
     keyBackend: stored?.keyBackend === 'essentia' ? 'essentia' : DEFAULT_METADATA_BACKENDS.keyBackend,
+    device: stored?.device === 'cpu' || stored?.device === 'gpu' ? stored.device : DEFAULT_METADATA_BACKENDS.device,
   }));
 }
 
 export function MetadataMeasurementSettings() {
   const { t } = useTranslation();
   const [measurementDefaults, setMeasurementDefaults] = useMetadataMeasurementDefaults();
+  const deviceControl = useMeasurementDeviceControl();
   return (
     <>
       <SelectRow id="measure-default-bpm" label={t('metadata.measureBpmFrom', 'BPM from')}
@@ -47,6 +64,11 @@ export function MetadataMeasurementSettings() {
         value={measurementDefaults.keyBackend} options={KEY_BACKEND_OPTIONS}
         defaultValue={DEFAULT_METADATA_BACKENDS.keyBackend}
         onChange={value => setMeasurementDefaults(prev => ({ ...prev, keyBackend: value === 'essentia' ? 'essentia' : 'sheetsage2' }))} />
+      <SelectRow id="measure-default-device" {...deviceControl}
+        value={measurementDefaults.device} defaultValue={DEFAULT_METADATA_BACKENDS.device}
+        onChange={value => setMeasurementDefaults(prev => ({
+          ...prev, device: value === 'cpu' || value === 'gpu' ? value : 'auto',
+        }))} />
     </>
   );
 }
@@ -66,6 +88,7 @@ type Measurement = {
 export const MeasureMetadataDialog: React.FC<{ songId: string; onClose: () => void }> = ({ songId, onClose }) => {
   const { t } = useTranslation();
   const client = useQueryClient();
+  const deviceControl = useMeasurementDeviceControl();
   const songQuery = songOptions(songId);
   const { data, isPending, error: songError, refetch } = useQuery({ ...songQuery, staleTime: 0 });
   const [defaults] = useMetadataMeasurementDefaults();
@@ -187,6 +210,12 @@ export const MeasureMetadataDialog: React.FC<{ songId: string; onClose: () => vo
             <StyledSelect className="w-full" accent="cyan" aria-label={t('metadata.measureKeyFrom', 'Key from')}
               value={backends.keyBackend} options={KEY_BACKEND_OPTIONS} disabled={busy}
               onChange={keyBackend => changeBackends({ ...backends, keyBackend })} />
+          </div>
+          <div className="space-y-1">
+            <ParamLabel label={deviceControl.label} info={deviceControl.description} />
+            <StyledSelect className="w-full" accent="cyan" aria-label={deviceControl.label}
+              value={backends.device} options={deviceControl.options} disabled={busy}
+              onChange={device => changeBackends({ ...backends, device })} />
           </div>
         </div>
         {measuring && <p role="status" className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300">

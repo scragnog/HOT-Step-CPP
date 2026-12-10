@@ -4,7 +4,7 @@ import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { promises as fs } from 'node:fs';
 import type { Request, Response } from 'express';
-import { gpuLaneDepth, holdGpuLane } from '../services/generation/gpuLane.js';
+import { gpuLaneDepth, gpuLaneOwner, holdGpuLane } from '../services/generation/gpuLane.js';
 import router, { createAnalyzeHandler } from './analyze.js';
 
 const route = (path: string) => router.stack.find(layer => layer.route?.path === path)!.route!.stack[0].handle;
@@ -30,9 +30,11 @@ test('missing Essentia returns a plain unavailable message before reading audio'
   assert.equal(access.mock.callCount(), 1);
 });
 
-test('rejects backend choices for the wrong metadata field', async () => {
-  const response = await request({ audioUrl: '/audio/track.wav', bpmBackend: 'sheetsage2' });
-  assert.equal(response.status, 400);
+test('rejects invalid backend and device choices', async () => {
+  for (const choices of [{ bpmBackend: 'sheetsage2' }, { device: 'cuda' }]) {
+    const response = await request({ audioUrl: '/audio/track.wav', ...choices });
+    assert.equal(response.status, 400);
+  }
 });
 
 const essentia = async () => ({ bpm: 97, key: 'F', scale: 'major', loudness: null, danceability: null });
@@ -68,6 +70,40 @@ test('successful model estimates do not require the Essentia executable', async 
   assert.equal(access.mock.callCount(), 1, 'only the audio path was read');
   assert.equal(analyze.mock.callCount(), 0);
 });
+for (const { device, busy, expected } of [
+  { device: 'auto', busy: false, expected: 'gpu' },
+  { device: 'auto', busy: true, expected: 'cpu' },
+  { device: 'cpu', busy: false, expected: 'cpu' },
+  { device: 'cpu', busy: true, expected: 'cpu' },
+]) {
+  test(`${device} runs both detectors on ${expected} with a ${busy ? 'busy' : 'free'} GPU lane`, async t => {
+    t.mock.method(fs, 'access', async () => {});
+    const unlock = busy ? await holdGpuLane('generation') : undefined;
+    try {
+      const originalOwner = gpuLaneOwner();
+      const checkDevice = (target: string) => {
+        assert.equal(target, expected);
+        assert.equal(gpuLaneDepth(), 0);
+        if (target === 'cpu') assert.equal(gpuLaneOwner(), originalOwner);
+        else assert.equal(gpuLaneOwner()?.label, 'measure:metadata');
+      };
+      const handler = createAnalyzeHandler({
+        beat: async (_path, _signal, target) => { checkDevice(target); return 112; },
+        sheetKey: async (_path, _signal, target) => { checkDevice(target); return 'G Major'; },
+        essentia,
+      }, 50);
+      assert.deepEqual(await request({
+        audioUrl: '/audio/track.wav', bpmBackend: 'beat-this', keyBackend: 'sheetsage2', device,
+      }, handler), {
+        status: 200,
+        result: { bpm: 112, key: 'G', scale: 'major', bpmBackend: 'beat-this', keyBackend: 'sheetsage2' },
+      });
+    } finally {
+      unlock?.();
+    }
+  });
+}
+
 test('a GPU queue timeout removes the waiter and falls back to Essentia before the lane opens', async t => {
   t.mock.method(fs, 'access', async () => {});
   const unlock = await holdGpuLane('generation');
@@ -95,7 +131,7 @@ test('background measurement reports its GPU position and returns the fallback a
   try {
     let accepted: unknown;
     const handler = createAnalyzeHandler({ beat: async () => 112, sheetKey: async () => 'G Major', essentia }, 50, true);
-    const submit = request({ audioUrl: '/audio/track.wav', bpmBackend: 'beat-this', keyBackend: 'sheetsage2' },
+    const submit = request({ audioUrl: '/audio/track.wav', bpmBackend: 'beat-this', keyBackend: 'sheetsage2', device: 'gpu' },
       handler, {}, value => { accepted = value; });
     assert.ok(accepted);
     const { id } = accepted as { id: string };
