@@ -646,7 +646,10 @@ router.get('/mm3/stream/:id', async (req, res) => {
 
   try {
     // This request runs outside the job's lease: address the job's own worker.
-    const streamUrl = inWorkerScope(workerForJob(job), () => mm3StreamUrl(job.aceJobId!));
+    // ACE Music Flash streams through the same player; only the engine route differs.
+    const streamUrl = inWorkerScope(workerForJob(job), () => job.envelope.backendId === 'flash'
+      ? `${config.aceServer.url}/flash/stream?id=${encodeURIComponent(job.aceJobId!)}`
+      : mm3StreamUrl(job.aceJobId!));
     const engUrl = take > 0
       ? `${streamUrl}${streamUrl.includes('?') ? '&' : '?'}take=${take}`
       : streamUrl;

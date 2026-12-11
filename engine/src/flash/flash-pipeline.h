@@ -3,6 +3,7 @@
 #include "flash-contract.h"
 #include "audio-decoder.h"
 #include "dit-generate.h"
+#include "flash-stream.h"
 #include "lm.h"
 #include "sampler.h"
 
@@ -22,6 +23,7 @@ struct Request {
     double duration = 0;
     int depth = 2;
     uint64_t seed = 0;
+    bool stream = false;  // render 768-frame windows while the LM writes the music
 };
 
 struct Result {
@@ -31,6 +33,7 @@ struct Result {
 
 enum class Stage { Plan, Score, Music, Dit, Decode };
 using Progress = std::function<void(Stage, int, int)>;
+using Chunk = std::function<void(const std::vector<float> &)>;  // interleaved stereo, 48 kHz
 
 struct Cancelled {};
 
@@ -46,8 +49,15 @@ public:
         }
     }
 
-    Result render(const Request & req, const char * lm_path, const char * dit_path, const char * decoder_path) {
+    // With req.stream, `chunk` receives the final audio in order as each window is decoded, and
+    // the WAV holds the same samples.
+    Result render(const Request & req, const char * lm_path, const char * dit_path, const char * decoder_path,
+                  const Chunk & chunk = nullptr) {
         Result result;
+        if (req.stream) {
+            stream(req, lm_path, dit_path, decoder_path, chunk, result);
+            return result;
+        }
         const auto music = compose(req, lm_path, result);
         check_cancel();
         progress(Stage::Dit, 0, 16);
@@ -93,7 +103,8 @@ private:
     }
 
     std::vector<int> sample(FlashLM & lm, const std::string & prefix, const FlashRecipe & recipe,
-                            Stage stage, std::string * text, const char * end, int limit, uint64_t seed) {
+                            Stage stage, std::string * text, const char * end, int limit, uint64_t seed,
+                            const std::function<void(int)> & on_token = nullptr) {
         check_cancel();
         flash_lm_reset(&lm);
         auto ids = flash_tokenizer_encode(&tokenizer, prefix);
@@ -110,6 +121,8 @@ private:
             }
             i += n;
         }
+        // A long song stops where the context ends.
+        limit = std::min(limit, lm.max_ctx - (int) ids.size());
         std::mt19937_64 random(seed);
         FlashDistribution distribution;
         std::vector<int> tokens;
@@ -130,6 +143,7 @@ private:
             }
             if (stop) break;
             tokens.push_back(id);
+            if (on_token) on_token(id);
             if (i % 16 == 0) progress(stage, i + 1, limit);
             if (i + 1 < limit && !flash_lm_decode(&lm, &id, 1, first, count, logits.data())) {
                 throw std::runtime_error("Flash LM decode failed");
@@ -138,12 +152,17 @@ private:
         return tokens;
     }
 
-    std::vector<int32_t> compose(const Request & req, const char * path, Result & result) {
+    // Streaming: `before_music` runs once the plan and score are written, and `on_music` gets
+    // each music token (0-based in the music vocabulary) as it is sampled.
+    std::vector<int32_t> compose(const Request & req, const char * path, Result & result,
+                                 const std::function<void()> & before_music = nullptr,
+                                 const std::function<void(int32_t)> & on_music = nullptr) {
         progress(Stage::Plan, 0, 0);
         check_cancel();
         const int limit = req.duration ? (int) std::floor(req.duration * token_rate) : max_music_tokens;
         // Reserve the requested music tokens plus the prompt, plan and score.
-        const int capacity = (int) GGML_PAD(limit + plan_limit + score_limit + 4608, 256);
+        // Upstream's C++ backend runs this LM at its trained 24,576-token context (backend/cpp/lm.py).
+        const int capacity = std::min((int) GGML_PAD(limit + plan_limit + score_limit + 4608, 256), 24576);
         auto lm = std::unique_ptr<FlashLM, void (*)(FlashLM *)>(new FlashLM{}, [](FlashLM * model) {
             flash_lm_free(model);
             delete model;
@@ -201,8 +220,10 @@ private:
             ? chat_prompt(req.caption, req.lyrics, false) + plan + "\n\n"
             : chat + plan + "\n<abc>\n" + (end == std::string::npos ? result.score + "\n</abc>" : score) + "\n\n";
 
+        if (before_music) before_music();
         progress(Stage::Music, 0, limit);
-        const auto ids = sample(*lm, music_prefix, musician, Stage::Music, nullptr, nullptr, limit, req.seed + 1);
+        const auto ids = sample(*lm, music_prefix, musician, Stage::Music, nullptr, nullptr, limit, req.seed + 1,
+                                on_music ? std::function<void(int)>([&](int id) { on_music(id - first); }) : nullptr);
         if (ids.empty()) throw std::runtime_error("Flash LM returned no music tokens");
         std::vector<int32_t> music;
         music.reserve(ids.size());
@@ -210,22 +231,87 @@ private:
         return music;
     }
 
-    std::vector<float> denoise(const Request & req, const Plan & plan, const std::vector<int32_t> & music, const char * path) {
-        auto dit = std::unique_ptr<Dit, void (*)(Dit *)>(new Dit{}, [](Dit * model) {
+    using DitPtr = std::unique_ptr<Dit, void (*)(Dit *)>;
+    using DecoderPtr = std::unique_ptr<AudioDecoder, void (*)(AudioDecoder *)>;
+
+    static DitPtr load_dit(const char * path) {
+        DitPtr dit(new Dit{}, [](Dit * model) {
             dit_free(model);
             delete model;
         });
         dit_load(dit.get(), path);
-        check_cancel();
+        return dit;
+    }
+
+    static DecoderPtr load_decoder(const char * path) {
+        DecoderPtr decoder(new AudioDecoder{}, [](AudioDecoder * model) {
+            audio_decoder_free(model);
+            delete model;
+        });
+        audio_decoder_load(decoder.get(), path);
+        return decoder;
+    }
+
+    // The DiT's caption and lyric encodings for a plan.
+    void encode_condition(Dit * dit, const Request & req, const Plan & plan, std::vector<float> & prompt,
+                          std::vector<float> & lyric) {
         const auto caption = flash_tokenizer_encode(&tokenizer, caption_condition(plan));
         const auto lyrics = flash_tokenizer_encode(&tokenizer, "# Languages\n" + dit_language(plan, req.lyrics) +
             "\n\n# Lyric\n" + req.lyrics + "<|endoftext|>\n");
-        DitCondition condition;
-        condition.prompt = dit_encode_text(dit.get(), dit->prompt, dit->prompt_embed, caption.data(),
-                                           (int) std::min<size_t>(caption.size(), 512));
+        prompt = dit_encode_text(dit, dit->prompt, dit->prompt_embed, caption.data(),
+                                 (int) std::min<size_t>(caption.size(), 512));
         check_cancel();
-        condition.lyric = dit_encode_text(dit.get(), dit->lyric, dit->lyric_embed, lyrics.data(),
-                                          (int) std::min<size_t>(lyrics.size(), 2048));
+        lyric = dit_encode_text(dit, dit->lyric, dit->lyric_embed, lyrics.data(),
+                                (int) std::min<size_t>(lyrics.size(), 2048));
+    }
+
+    // All three models stay loaded: DiT windows render between music tokens.
+    void stream(const Request & req, const char * lm_path, const char * dit_path, const char * decoder_path,
+                const Chunk & chunk, Result & result) {
+        DitPtr dit(nullptr, nullptr);
+        DecoderPtr decoder(nullptr, nullptr);
+        std::unique_ptr<StreamAudio> audio;
+        std::vector<int32_t> music;
+        std::vector<float> pcm;
+        auto open = [&] {
+            check_cancel();
+            dit = load_dit(dit_path);
+            check_cancel();
+            decoder = load_decoder(decoder_path);
+            check_cancel();
+            audio.reset(new StreamAudio{dit.get(), decoder.get(), {}, Timeline(16), nullptr, nullptr, nullptr});
+            encode_condition(dit.get(), req, result.plan, audio->base.prompt, audio->base.lyric);
+            audio->base.seed = req.seed;
+            audio->base.sampler = "ab3";
+            audio->base.steps = 15;
+            audio->emit = [&](const std::vector<float> & samples) {
+                pcm.insert(pcm.end(), samples.begin(), samples.end());
+                if (chunk) chunk(samples);
+            };
+            audio->check_cancel = [this] { check_cancel(); };
+        };
+        compose(req, lm_path, result, open, [&](int32_t token) {
+            music.push_back(token);
+            audio->feed(music, false);
+        });
+        if (music.empty()) throw std::runtime_error("Flash LM returned no music tokens");
+        progress(Stage::Decode, 0, 0);
+        audio->feed(music, true);
+        check_cancel();
+        const int samples = (int) (pcm.size() / 2);
+        std::vector<float> planar(pcm.size());
+        for (int i = 0; i < samples; ++i) {
+            planar[i] = pcm[(size_t) i * 2];
+            planar[samples + i] = pcm[(size_t) i * 2 + 1];
+        }
+        result.wav = audio_encode_wav_s16(planar.data(), samples, 48000);
+    }
+
+    std::vector<float> denoise(const Request & req, const Plan & plan, const std::vector<int32_t> & music, const char * path) {
+        auto dit = load_dit(path);
+        check_cancel();
+        DitCondition condition;
+        encode_condition(dit.get(), req, plan, condition.prompt, condition.lyric);
 
         // Same full-context recipe as dit_generate. Drive its solver here so each
         // velocity evaluation can observe cancellation and report its own progress.
@@ -267,11 +353,7 @@ private:
     }
 
     std::string decode(const std::vector<float> & latent, int frames, const char * path) {
-        auto decoder = std::unique_ptr<AudioDecoder, void (*)(AudioDecoder *)>(new AudioDecoder{}, [](AudioDecoder * model) {
-            audio_decoder_free(model);
-            delete model;
-        });
-        audio_decoder_load(decoder.get(), path);
+        auto decoder = load_decoder(path);
         const int samples = frames * decoder->samples_per_latent;
         std::vector<float> planar((size_t) samples * 2);
         int position = 0;

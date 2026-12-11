@@ -5,6 +5,17 @@
 
 namespace flash {
 
+// Live audio of streaming jobs, served by GET /flash/stream?id= as concatenated WAVs. The
+// queue, its cap and its close rules are MM3's (minimax/mm3-job.h).
+static std::mutex streams_mutex;
+static std::map<std::string, std::shared_ptr<MM3StreamQueue>> streams;
+
+static std::shared_ptr<MM3StreamQueue> stream_queue(const std::string & id) {
+    std::lock_guard<std::mutex> lock(streams_mutex);
+    const auto it = streams.find(id);
+    return it == streams.end() ? nullptr : it->second;
+}
+
 struct ModelPaths {
     std::vector<ModelEntry> lm, dit, decoder;
     bool ready() const { return !lm.empty() && !dit.empty() && !decoder.empty(); }
@@ -84,6 +95,10 @@ static Request parse_request(const std::string & body) {
         }
         request.depth = (int) yyjson_get_uint(depth);
     }
+    if (auto * stream = yyjson_obj_get(root, "stream")) {
+        if (!yyjson_is_bool(stream)) throw std::runtime_error("Flash stream must be true or false");
+        request.stream = yyjson_get_bool(stream);
+    }
     if (auto * seed = yyjson_obj_get(root, "seed")) {
         if (!yyjson_is_uint(seed)) throw std::runtime_error("Flash seed must be an unsigned integer");
         request.seed = yyjson_get_uint(seed);
@@ -94,6 +109,8 @@ static Request parse_request(const std::string & body) {
 }
 
 static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, const Request & request) {
+    const auto queue = stream_queue(job->id);
+    std::string stream_error = "failed";
     try {
         if (job->cancel) throw Cancelled{};
         const auto & lm = paths.lm.front().path;
@@ -112,7 +129,19 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
         SongPipeline pipeline(*tokenizer, job->cancel, [&](Stage stage, int step, int total) {
             job_set_phase(*job, phases[(size_t) stage], step, total);
         });
-        Result result = pipeline.render(request, lm.c_str(), dit.c_str(), decoder.c_str());
+        Chunk chunk = nullptr;
+        if (queue) {
+            chunk = [&](const std::vector<float> & samples) {
+                const int count = (int) (samples.size() / 2);
+                std::vector<float> planar(samples.size());
+                for (int i = 0; i < count; ++i) {
+                    planar[i] = samples[(size_t) i * 2];
+                    planar[count + i] = samples[(size_t) i * 2 + 1];
+                }
+                mm3_stream_push(*queue, audio_encode_wav_s16(planar.data(), count, 48000), 48000);
+            };
+        }
+        Result result = pipeline.render(request, lm.c_str(), dit.c_str(), decoder.c_str(), chunk);
         if (job->cancel) throw Cancelled{};
         if (result.wav.empty()) throw std::runtime_error("Flash WAV encoding failed");
 
@@ -130,9 +159,11 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
         job->result_abc = std::move(result.score);
         job->result_body = std::move(result.wav);
         job->result_mime = "audio/wav";
+        stream_error.clear();
         job_set_phase(*job, JobPhase::DONE);
         job->status.store(1);
     } catch (const Cancelled &) {
+        stream_error = "cancelled";
         job_set_phase(*job, JobPhase::CANCELLED);
         job->status.store(3);
     } catch (const std::exception & error) {
@@ -141,6 +172,7 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
         job_set_phase(*job, JobPhase::FAILED);
         job->status.store(2);
     }
+    if (queue) mm3_stream_close(*queue, stream_error);
 }
 
 static void register_routes(httplib::Server & server) {
@@ -177,10 +209,60 @@ static void register_routes(httplib::Server & server) {
             return;
         }
         const auto job = job_create();
+        if (request.stream) {
+            std::lock_guard<std::mutex> lock(streams_mutex);
+            // Forget streams that have ended and been drained or dropped.
+            for (auto it = streams.begin(); it != streams.end();) {
+                std::lock_guard<std::mutex> queue_lock(it->second->mtx);
+                const bool spent = it->second->finished && !it->second->attached.load() &&
+                                   (it->second->chunks.empty() || it->second->abandoned);
+                it = spent ? streams.erase(it) : std::next(it);
+            }
+            streams[job->id] = std::make_shared<MM3StreamQueue>();
+        }
+        const bool request_stream = request.stream;
         work_push([job, paths, request = std::move(request)] { run_job(job, *paths, request); });
         json_response(response, [&](auto * doc, auto * root) {
             yyjson_mut_obj_add_strcpy(doc, root, "job_id", job->id.c_str());
+            yyjson_mut_obj_add_bool(doc, root, "streaming", request_stream);
         });
+    });
+    // One reader per job; chunks are consumed as they are sent. Same transport as GET /mm3/stream.
+    server.Get("/flash/stream", [](const httplib::Request & http, httplib::Response & response) {
+        const auto queue = stream_queue(http.get_param_value("id"));
+        const auto refuse = [&](int status, const char * error) {
+            response.status = status;
+            json_response(response, [&](auto * doc, auto * root) { yyjson_mut_obj_add_str(doc, root, "error", error); });
+        };
+        if (!queue) return refuse(404, "no streaming Flash job with that id");
+        {
+            std::lock_guard<std::mutex> lock(queue->mtx);
+            if (queue->abandoned) return refuse(409, "the stream was dropped because nothing read it");
+            if (queue->attached.load()) return refuse(409, "this job's stream already has a reader");
+            if (queue->finished && queue->chunks.empty()) return refuse(409, "this job has finished");
+            queue->attached.store(true);
+        }
+        response.set_header("Cache-Control", "no-cache");
+        response.set_header("X-Accel-Buffering", "no");
+        response.set_chunked_content_provider(
+            "audio/wav",
+            [queue](size_t, httplib::DataSink & sink) {
+                std::unique_lock<std::mutex> lock(queue->mtx);
+                // Wake at least once a second so httplib notices a reader that has gone.
+                queue->cv.wait_for(lock, std::chrono::seconds(1),
+                                   [&] { return !queue->chunks.empty() || queue->finished || queue->abandoned; });
+                while (!queue->chunks.empty()) {
+                    std::string chunk = std::move(queue->chunks.front());
+                    queue->chunks.pop_front();
+                    queue->bytes_queued -= (int64_t) chunk.size();
+                    lock.unlock();
+                    if (!sink.write(chunk.data(), chunk.size())) return false;
+                    lock.lock();
+                }
+                if (queue->finished || queue->abandoned) sink.done();
+                return true;
+            },
+            [queue](bool) { queue->attached.store(false); });
     });
 }
 

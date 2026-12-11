@@ -1,7 +1,7 @@
 // flash-audio-probe: parity gates of the Flash DiT and audio decoder against the oracle fixtures
 //
 //   flash-audio-probe --fixtures DIR --dit dit.gguf --decoder decoder.gguf [--out DIR]
-//                     [--expected DIR] [--stage all|dit|decoder]
+//                     [--expected DIR] [--stage all|dit|decoder|stream]
 //
 // DIR is the audio fixture folder written by engine/tools/flash-fixtures/capture_audio.py.
 // --expected reads the oracle outputs (first_eval/velocity.npy, window1.npy, window2.npy,
@@ -12,9 +12,16 @@
 // oracle's full latent. Prints the SNR of each against the oracle, and the scheduler's
 // placement of every graph. Exit 1 if a gate misses or any graph node runs on the CPU.
 // GGML_BACKEND picks the device (CUDA0, MTL0, ...).
+//
+// --stage stream renders full_music_tokens.npy as the streaming pipeline does, one token at a
+// time, and writes to --out each window's latent (window<k>.npy) and decoded samples before
+// stitching (window<k>_pcm.npy), the stitched audio (stream_pcm.npy) and windows.json. With
+// --expected, each window must reach 40 dB against <expected>/window<k>.npy (written by
+// flash-fixtures/stream_oracle.py), and the stitched audio's SNR is printed.
 
 #include "../src/flash/audio-decoder.h"
 #include "../src/flash/dit-generate.h"
+#include "../src/flash/flash-stream.h"
 #include "yyjson.h"
 
 #include <chrono>
@@ -165,7 +172,66 @@ int main(int argc, char ** argv) {
     const uint64_t seed = yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(doc), "seed"));
     yyjson_doc_free(doc);
 
-    if (stage != "decoder") {
+    if (stage == "stream") {
+        flash::Dit dit;
+        flash::dit_load(&dit, opt["dit"].c_str());
+        flash::AudioDecoder dec = {};
+        flash::audio_decoder_load(&dec, opt["decoder"].c_str());
+        const auto prompt_ids = npy_load(dir + "prompt_ids.npy").i, lyric_ids = npy_load(dir + "lyric_ids.npy").i;
+        const auto tokens = npy_load(dir + "full_music_tokens.npy").i;
+        flash::StreamAudio audio{ &dit, &dec, {}, flash::Timeline(16), nullptr, [] {}, nullptr };
+        audio.base.prompt  = flash::dit_encode_text(&dit, dit.prompt, dit.prompt_embed, prompt_ids.data(), (int) prompt_ids.size());
+        audio.base.lyric   = flash::dit_encode_text(&dit, dit.lyric, dit.lyric_embed, lyric_ids.data(), (int) lyric_ids.size());
+        audio.base.seed    = seed;
+        audio.base.sampler = "ab3";
+        audio.base.steps   = 15;
+        std::vector<float> stitched;
+        auto t = clock::now();
+        double first_audio = -1;
+        audio.emit = [&](const std::vector<float> & samples) {
+            if (first_audio < 0) first_audio = since(t);
+            stitched.insert(stitched.end(), samples.begin(), samples.end());
+        };
+        std::string windows = "[";
+        int count = 0;
+        audio.on_window = [&](const flash::StreamWindow & w, const std::vector<float> & latent) {
+            const int64_t start = audio.timeline.pcm_start(w);
+            const auto    pcm   = flash::audio_decoder_decode(&dec, latent.data(), w.end - w.start, start, false);
+            const std::string name = "window" + std::to_string(++count);
+            save((name + ".npy").c_str(), latent, w.end - w.start);
+            save((name + "_pcm.npy").c_str(), pcm, (int64_t) pcm.size() / 2);
+            windows += std::string(count > 1 ? "," : "") + "{\"start\":" + std::to_string(w.start) + ",\"end\":" +
+                       std::to_string(w.end) + ",\"overlap\":" + std::to_string(w.overlap) + ",\"redo\":" +
+                       std::to_string(w.redo) + ",\"final\":" + (w.final ? "true" : "false") +
+                       ",\"pcm_start\":" + std::to_string(start) + "}";
+            if (opt.count("expected")) {
+                gate(name.c_str(), latent, npy_load(expect + name + ".npy").f, 40, 0);
+            }
+        };
+        std::vector<int32_t> music;
+        for (int32_t token : tokens) {
+            music.push_back(token);
+            audio.feed(music, false);
+        }
+        audio.feed(music, true);
+        const double total = since(t);
+        save("stream_pcm.npy", stitched, (int64_t) stitched.size() / 2);
+        if (!out.empty()) {
+            FILE * file = fopen((out + "windows.json").c_str(), "wb");
+            fprintf(file, "%s]\n", windows.c_str());
+            fclose(file);
+        }
+        printf("stream windows=%d samples=%zu (tokens %zu x 1920) first_audio=%.2f s total=%.2f s\n", count,
+               stitched.size() / 2, tokens.size(), first_audio, total);
+        failures += stitched.size() / 2 != tokens.size() * 1920;
+        if (opt.count("expected")) {
+            double max_abs = 0;
+            const double snr = snr_db(stitched, npy_load(expect + "stream_pcm.npy").f, &max_abs);
+            printf("stream_pcm snr=%.2f dB max_abs=%.3g (reported, no bound)\n", snr, max_abs);
+        }
+        flash::audio_decoder_free(&dec);
+        flash::dit_free(&dit);
+    } else if (stage != "decoder") {
         flash::Dit dit;
         flash::dit_load(&dit, opt["dit"].c_str());
         // The text graphs are freed inside the encoder, so their placement is read from the hook.
@@ -235,7 +301,7 @@ int main(int argc, char ** argv) {
         flash::dit_free(&dit);
     }
 
-    if (stage != "dit") {
+    if (stage != "dit" && stage != "stream") {
         // The decoder reads the oracle's latent so its gate is independent of the DiT's.
         flash::AudioDecoder dec = {};
         flash::audio_decoder_load(&dec, opt["decoder"].c_str());

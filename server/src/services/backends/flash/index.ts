@@ -70,7 +70,16 @@ async function capabilities(): Promise<BackendCapabilities> {
       streaming: false, training: false, midi: false, stems: false, understand: false,
       conceptSteering: false,
     },
-    extensions: [{ key: 'flashDepth', label: 'LM depth', type: 'slider', default: 2, min: 1, max: 3, step: 1 }],
+    extensions: [
+      { key: 'flashDepth', label: 'LM depth', type: 'slider', default: 2, min: 1, max: 3, step: 1 },
+      {
+        key: 'flashStream', type: 'toggle', label: 'Play While Rendering', default: true,
+        hint: 'Start listening while the language model is still writing the song. Flash renders it in '
+          + '30-second windows that overlap by 10 seconds, so audio starts after the first window. '
+          + 'Off renders the whole song in one pass; the two give slightly different audio for the same seed. '
+          + 'Streaming keeps all three models loaded at once.',
+      },
+    ],
   };
 }
 
@@ -91,6 +100,8 @@ function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedReque
   }
   const depth = input.flashDepth ?? 2;
   if (depth !== 1 && depth !== 2 && depth !== 3) throw new Error('Flash depth must be 1, 2 or 3');
+  const stream = input.flashStream ?? true;
+  if (typeof stream !== 'boolean') throw new Error('Flash streaming must be on or off');
   if (input.batchSize !== undefined && input.batchSize !== 1) throw new Error('Flash renders one song per request');
   const caption = firstText(input, ['caption', 'prompt', 'songDescription', 'style']);
   const lyrics = input.instrumental === true ? '' : input.lyrics ?? '';
@@ -108,7 +119,7 @@ function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedReque
     operation: typeof input.taskType === 'string' ? input.taskType : 'text2music',
     common: { caption, lyrics, duration, seed, title: firstText(input, ['title']) },
     models: {},
-    options: { flashDepth: depth },
+    options: { flashDepth: depth, flashStream: stream },
     policy: { retry: { maxAttempts: 1, reseedOnRetry: false } },
   };
 }
@@ -117,8 +128,9 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   const started = performance.now();
   const { caption, lyrics, duration, seed: requestedSeed, title: inputTitle } = ctx.envelope.common;
   const depth = ctx.envelope.options.flash?.flashDepth;
+  const stream = ctx.envelope.options.flash?.flashStream !== false;
   const seed = requestedSeed ?? randomInt(2 ** 32);
-  const wire = { caption, lyrics, duration, seed, depth };
+  const wire = { caption, lyrics, duration, seed, depth, stream };
   ctx.signal.throwIfAborted();
   ctx.attempt.effective.seed = seed;
   job.status = 'synth_running';
@@ -135,8 +147,12 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     const body = await response.json().catch(() => null) as { error?: string } | null;
     throw new Error(body?.error || 'Flash engine returned HTTP ' + response.status);
   }
-  const { job_id: engineJob } = await response.json() as { job_id: string };
+  const { job_id: engineJob, streaming } = await response.json() as { job_id: string; streaming?: boolean };
   job.aceJobId = engineJob;
+  // The live player (GET /api/generate/mm3/stream/:id) is shared with MM3 and keys on these.
+  job.mm3Streaming = streaming === true;
+  job.mm3Duration = duration ?? 0;
+  job.mm3Takes = 1;
   ctx.attempt.engineJobIds.push(engineJob);
   ctx.hooks.onEngineJob(engineJob);
   return finishJob(job, ctx, engineJob, wire, inputTitle, started);
@@ -144,7 +160,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
 
 async function finishJob(
   job: GenerationJob, ctx: GenerationContext, engineJob: string,
-  wire: { caption: string; lyrics: string; duration?: number; seed: number; depth: unknown },
+  wire: { caption: string; lyrics: string; duration?: number; seed: number; depth: unknown; stream: boolean },
   inputTitle: string | undefined, started: number,
 ): Promise<GenerationOutcome> {
   // Use the phases the shared poller already fetched for this job.
@@ -189,7 +205,7 @@ async function finishJob(
     if (!(duration > 0)) throw new Error('Flash returned an invalid WAV');
     const stored = {
       backend: 'flash', caption: wire.caption, lyrics: wire.lyrics, seed: wire.seed, randomSeed: false,
-      duration: wire.duration, flashDepth: wire.depth, flashPlan: plan, flashScore: abc ?? '',
+      duration: wire.duration, flashDepth: wire.depth, flashStream: wire.stream, flashPlan: plan, flashScore: abc ?? '',
     };
     getDb().prepare(
       'INSERT INTO songs (id, user_id, title, lyrics, style, caption, audio_url, duration, bpm, key_scale, time_signature, generation_params, backend)'
