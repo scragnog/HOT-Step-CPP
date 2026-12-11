@@ -808,6 +808,10 @@ endif()
 add_executable(flash-corpus tools/flash-corpus.cpp)
 target_link_libraries(flash-corpus PRIVATE acestep-core yyjson)
 link_ggml_backends(flash-corpus)
+# Flash token head listening renders: audio from given tokens (HOTSTEP-1512).
+add_executable(flash-roundtrip tools/flash-roundtrip.cpp)
+target_link_libraries(flash-roundtrip PRIVATE acestep-core yyjson)
+link_ggml_backends(flash-roundtrip)
 # HeartCodec decode parity probe (RVQ, flow, scalar decoder) against S1's fixtures.
 add_executable(heartcodec-probe tools/heartcodec-probe.cpp)
 target_link_libraries(heartcodec-probe PRIVATE yyjson)
