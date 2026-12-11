@@ -816,6 +816,9 @@ link_ggml_backends(flash-corpus)
 add_executable(flash-roundtrip tools/flash-roundtrip.cpp)
 target_link_libraries(flash-roundtrip PRIVATE acestep-core yyjson)
 link_ggml_backends(flash-roundtrip)
+# Flash LM LoRA training graph: parity gates 2 and 3 against the PyTorch oracle (HOTSTEP-1516).
+add_executable(flash-lm-train-gate tools/flash-lm-train-gate.cpp)
+link_ggml_backends(flash-lm-train-gate)
 # HeartCodec decode parity probe (RVQ, flow, scalar decoder) against S1's fixtures.
 add_executable(heartcodec-probe tools/heartcodec-probe.cpp)
 target_link_libraries(heartcodec-probe PRIVATE yyjson)

@@ -63,6 +63,8 @@ at `dd00bae` (Apache-2.0); each header names its reference file.
 | `flash-pipeline.h` | Plan, score, music, DiT, decode as one job with progress and cancel checks between steps |
 | `flash-stream.h` | The streaming render, below |
 | `flash-server.h` | `/flash/props`, `/flash/synth` and `/flash/stream` |
+| `flash-lm-train-graph.h` | LoRA training graph for one LM layer, the loop boundary and the head, built only from ops with a backward pass: the causal conv as shifted views, exact attention with the KV heads expanded, `GATED_DELTA_NET_BACK` for the delta rule |
+| `flash-lm-train-stack.h` | The stack walker: per-layer recompute, LoRA gradients summed over both core visits, the prelude's gradient through the loop write only, a detached prefix that leaves conv and delta state and K/V for the window, and a `supports_op` probe that fails before a step if any node cannot run on the backend |
 
 Streaming (`stream: true` on `/flash/synth`, the "Play While Rendering" toggle in
 the UI, on by default) runs DiT windows while the LM is still writing music
@@ -87,6 +89,10 @@ Probes, each of which exits 1 when a gate misses or a graph node runs on the CPU
   `full_music_tokens.npy` one token at a time as the streaming pipeline does;
   with `--expected` every window must reach 40 dB against the oracle's.
   `GGML_BACKEND` picks the device (`CUDA0`, `MTL0`).
+- `flash-lm-train-gate <lm.gguf> <fixtures dir> --gate 2|3 [--backend NAME] [--native] [--fixture-prefix]`:
+  LoRA gradient parity against the PyTorch oracle in `engine/tools/flash-train-oracle`.
+  Gate 2 is one delta layer with its MLP on the CPU; gate 3 is the whole model at
+  depth 2 after a detached prefix, on `CUDA0`. Weights load as F32 unless `--native`.
 
 `flash-tokenizer-test` takes the converted LM, oracle tokenizer JSON, the
 24-layer intermediate, DiT and decoder GGUF paths, in that order. It checks
