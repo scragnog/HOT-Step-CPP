@@ -15,7 +15,7 @@ import { CoverImage } from '@/components/shared/songs/CoverImage';
 import { displayTitle, songArtist, songSubject } from '@/utils/songDisplay';
 import { Yue2CoverDrift } from './Yue2CoverDrift';
 import {
-  BACKEND_LABELS, buildFactGroups, buildTrackChips, songBackend,
+  BACKEND_LABELS, buildFactGroups, buildTrackChips, flashScore, songBackend,
   type Fact,
 } from './songFacts';
 
@@ -55,6 +55,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   const { t } = useTranslation();
 
   const backend = songBackend(song);
+  const score = flashScore(song);
   const chips = React.useMemo(() => buildTrackChips(song), [song]);
   const groups = React.useMemo(() => buildFactGroups(song), [song]);
   const artist = songArtist(song);
@@ -223,6 +224,12 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 </div>
               ))}
             </div>
+          </Collapsible>
+        )}
+
+        {score && (
+          <Collapsible title="ABC score">
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{score}</pre>
           </Collapsible>
         )}
 

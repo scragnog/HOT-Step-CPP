@@ -13,6 +13,7 @@ import { minimaxBackend } from './minimax/index.js';
 import { yue2Backend } from './yue2/index.js';
 import { sa3Backend } from './sa3/index.js';
 import { heartmulaBackend } from './heartmula/index.js';
+import { flashBackend } from './flash/index.js';
 
 const SETTING_KEY = 'active_backend_id';
 const DEFAULT_BACKEND_ID = 'ace';
@@ -28,6 +29,7 @@ const backends: Record<string, EngineBackend> = {
   // the toggle, after the two it does not change.
   sa3: sa3Backend,
   heartmula: heartmulaBackend,
+  flash: flashBackend,
 };
 
 /** Look up a backend by id, or undefined if unregistered. */

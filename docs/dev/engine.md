@@ -11,7 +11,7 @@ This page is the map. For the request JSON and every CLI flag, see
 tiers fit together, see [architecture.md](architecture.md). For build scripts and
 toolchains, see [building.md](building.md).
 
-## ACE Music Flash bring-up
+## ACE Music Flash
 
 The three `engine/tools/convert-flash-*.py` scripts preserve the upstream
 converters at ACE Music v1 Flash commit `dd00bae43af42eac3c458f260ebafca70b1c1e94`
@@ -29,8 +29,19 @@ python engine/tools/convert-flash-decoder.py --decoder DECODER_DIR --f16 --out D
 
 These tools need the upstream converter's Python dependencies. The LM GGUF
 provides the BPE vocabulary, merges and control-token types. The engine
-classifies Flash files separately from ACE-Step files; this is groundwork
-for the Flash inference pipeline, not a working generation backend.
+classifies Flash files separately from ACE-Step files. Put the looped
+LM, refiner DiT and audio decoder GGUFs in the models directory or its
+`flash/` subdirectory, then restart the engine. The 24-layer LM intermediate
+cannot render a song.
+
+`GET /flash/props` lists the three model buckets and reports `synth_ready`
+when all three are present. `POST /flash/synth` accepts a caption, lyrics,
+optional duration in seconds, depth 1 to 3 (default 2) and a seed.
+The shared `/job` endpoints report progress, return a 48 kHz stereo WAV and
+handle cancellation. The completed status contains the plan and the ABC score
+when the planner produced playable bars. In the classic UI, select ACE Music
+Flash and open the finished song's details to see its plan and score.
+The whole-song path renders the DiT after the LM finishes.
 `flash-tokenizer-test` takes the converted LM, oracle tokenizer JSON, the
 24-layer intermediate, DiT and decoder GGUF paths, in that order. It checks
 family detection, tokenizer caching and exact IDs for every fixture case.

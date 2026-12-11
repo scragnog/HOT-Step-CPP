@@ -1,0 +1,192 @@
+#pragma once
+// Whole-song stage and conditioning protocol adapted from ACE Music v1 Flash
+// (acemusic/lm/{contract,conditions,stages}.py at dd00bae).
+// Copyright ACE Music. Licensed under the Apache License, Version 2.0.
+// https://www.apache.org/licenses/LICENSE-2.0
+
+#include "tokenizer.h"
+
+#include <yyjson.h>
+
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <locale>
+#include <map>
+#include <regex>
+#include <sstream>
+#include <string>
+#include <string_view>
+
+namespace flash {
+
+constexpr int token_rate = 25;
+constexpr int max_duration = 600;
+constexpr int max_music_tokens = max_duration * token_rate;
+constexpr int plan_limit = 1024;
+constexpr int score_limit = 8192;
+constexpr const char * instruction = "Generate audio semantic tokens based on the given conditions:";
+
+static std::string trim(std::string_view text) {
+    const auto first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos) return {};
+    return std::string(text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1));
+}
+
+static bool instrumental(const std::string & lyrics) {
+    size_t pos = 0;
+    while ((pos = lyrics.find_first_not_of(" \t\r\n", pos)) != std::string::npos) {
+        if (lyrics[pos++] != '[') return false;
+        const auto end = lyrics.find_first_of("]\r\n", pos);
+        if (end == std::string::npos || lyrics[end] != ']') return false;
+        pos = end + 1;
+    }
+    return true;
+}
+
+static std::string chat_prompt(const std::string & caption, const std::string & lyrics, bool abc) {
+    std::string normalized;
+    for (size_t i = 0; i < lyrics.size(); ++i) {
+        if (lyrics[i] != '\r') normalized += lyrics[i];
+        else if (i + 1 == lyrics.size() || lyrics[i + 1] != '\n') normalized += '\n';
+    }
+    std::string lyric;
+    if (instrumental(normalized)) {
+        lyric = "[Instrumental]\n";
+    } else {
+        std::istringstream lines(normalized);
+        for (std::string line; std::getline(lines, line);) lyric += trim(line) + "\n";
+    }
+    std::string user = "# Caption\n" + trim(caption) + "\n\n# Lyric\n" + lyric;
+    // Upstream slices Unicode code points, not UTF-8 bytes.
+    size_t offset = 0;
+    for (int n = 0; offset < user.size() && n < 4096; ++n) {
+        int length = 1;
+        utf8_codepoint(user.c_str() + offset, &length);
+        offset += length;
+    }
+    user.resize(offset);
+    return std::string("<|im_start|>system\n# Instruction\n") + instruction + "<|im_end|>\n"
+        "<|im_start|>user\n" + user + "\n\n# Reference\nnone\nuse_abc: " + (abc ? "true" : "false") +
+        "<|im_end|>\n<|im_start|>assistant\n";
+}
+
+struct Plan {
+    std::string caption, bpm, key, metre, language;
+    double duration = 0;
+};
+
+static std::string duration_text(double seconds) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out.precision(15);
+    out << seconds;
+    return out.str();
+}
+
+struct PlanField {
+    size_t offset;
+    size_t length;
+    std::string value;
+};
+
+// The model emits a flat map in field order. Accept its plain, quoted, wrapped
+// and folded scalars without treating model text as executable YAML tags.
+static bool plan_fields(const std::string & text, std::map<std::string, PlanField> & fields) {
+    const auto begin = text.find("<think>");
+    const auto end = text.find("</think>");
+    if (begin == std::string::npos || end == std::string::npos || end <= begin) return false;
+    static const std::regex key_line(R"((^|\n)([a-z_]+):[ \t]*)");
+    const auto body = text.substr(begin + 7, end - begin - 7);
+    const std::sregex_iterator stop;
+    auto it = std::sregex_iterator(body.begin(), body.end(), key_line);
+    while (it != stop) {
+        const auto match = *it++;
+        const size_t offset = match.position() + match.length();
+        const size_t field_end = it == stop ? body.size() : (size_t) it->position();
+        std::string value = trim(std::string_view(body).substr(offset, field_end - offset));
+        const auto length = value.size();
+        if (!value.empty() && (value.front() == '>' || value.front() == '|') && value.find('\n') != std::string::npos) {
+            value = trim(value.substr(value.find('\n') + 1));
+        }
+        if (value.size() > 1 && value.front() == value.back() && (value.front() == '"' || value.front() == '\'')) {
+            if (value.front() == '"') {
+                if (yyjson_doc * doc = yyjson_read(value.data(), value.size(), 0)) {
+                    value = yyjson_get_str(yyjson_doc_get_root(doc));
+                    yyjson_doc_free(doc);
+                } else {
+                    value = value.substr(1, value.size() - 2);
+                }
+            } else {
+                value = value.substr(1, value.size() - 2);
+                for (size_t pos = 0; (pos = value.find("''", pos)) != std::string::npos; ++pos) value.erase(pos, 1);
+            }
+        }
+        static const std::regex wrap(R"([ \t]*\r?\n[ \t]*)");
+        value = std::regex_replace(value, wrap, " ");
+        if (!fields.emplace(match[2].str(), PlanField{ begin + 7 + offset, length, trim(value) }).second) return false;
+    }
+    return !fields.empty();
+}
+
+static std::string metadata_value(const std::map<std::string, PlanField> & fields, const char * key) {
+    const auto field = fields.find(key);
+    if (field == fields.end()) return {};
+    std::string value = field->second.value;
+    std::string lower = value;
+    for (auto & ch : lower) ch = (char) std::tolower((unsigned char) ch);
+    if (lower == "n/a" || lower == "none" || lower == "null" || lower == "~" || lower == "-1") return {};
+    return value;
+}
+
+static bool parse_plan(const std::map<std::string, PlanField> & fields, Plan & plan) {
+    const std::string text = metadata_value(fields, "duration");
+    std::istringstream duration(text);
+    duration.imbue(std::locale::classic());
+    if (!(duration >> plan.duration) || duration.peek() != EOF || !std::isfinite(plan.duration)) return false;
+    plan.caption = metadata_value(fields, "caption");
+    plan.bpm = metadata_value(fields, "bpm");
+    plan.key = metadata_value(fields, "keyscale");
+    plan.metre = metadata_value(fields, "timesignature");
+    const auto label = plan.metre.find("time signature");
+    if (label != std::string::npos) plan.metre = trim(plan.metre.erase(label, 14));
+    plan.language = metadata_value(fields, "language");
+    return true;
+}
+
+static std::string recover_score(const std::string & text) {
+    const size_t key = text.rfind("\nK:");
+    if (key == std::string::npos && text.rfind("K:", 0) != 0) return {};
+    const size_t header_end = text.find('\n', key == std::string::npos ? 0 : key + 1);
+    if (header_end == std::string::npos) return {};
+    static const std::regex excluded(R"abc((^|\n)[ \t]*[A-Za-z]:[^\n]*|"[^"\n]*"|%[^\n]*)abc");
+    static const std::regex bar(R"(\|(\||\]|:)?|:\|)");
+    const std::string body = text.substr(header_end + 1);
+    std::string notation = body;
+    for (auto it = std::sregex_iterator(body.begin(), body.end(), excluded); it != std::sregex_iterator(); ++it) {
+        notation.replace(it->position(), it->length(), it->length(), ' ');
+    }
+    size_t boundary = 0;
+    for (auto it = std::sregex_iterator(notation.begin(), notation.end(), bar); it != std::sregex_iterator(); ++it) {
+        boundary = it->position() + it->length();
+    }
+    if (!boundary || notation.find_first_of("ABCDEFGabcdefgzZ") >= boundary) return {};
+    return text.substr(0, header_end + 1 + boundary);
+}
+
+static std::string dit_language(const Plan & plan, const std::string & lyrics) {
+    if (instrumental(lyrics)) return "zxx";
+    const std::string first = trim(plan.language.substr(0, plan.language.find(',')));
+    if (first.empty() || first == "unknown" || first == "und" || first == "zxx") return "en";
+    return first;
+}
+
+static std::string caption_condition(const Plan & plan) {
+    const auto value = [](const std::string & field) { return field.empty() ? "N/A" : field; };
+    return std::string("# Instruction\n") + instruction + "\n\n# Caption\n" + plan.caption +
+        "\n\n# Metas\n- bpm: " + value(plan.bpm) + "\n- timesignature: " + value(plan.metre) +
+        "\n- keyscale: " + value(plan.key) + "\n- duration: " + duration_text(std::ceil(plan.duration)) +
+        " seconds\n<|endoftext|>\n";
+}
+
+}  // namespace flash

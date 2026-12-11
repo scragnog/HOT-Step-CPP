@@ -82,6 +82,11 @@ export const BackendToggle: React.FC<{ collapsed?: boolean }> = ({ collapsed = f
         {!collapsed && <ChevronDown size={14} className={`flex-shrink-0 text-pink-400 transition-transform ${pos ? 'rotate-180' : ''}`} />}
       </button>
 
+      {active.id === 'flash' && (
+        <a href="https://acemusic.ai" target="_blank" rel="noreferrer"
+          className="block text-center text-xs text-zinc-600 underline dark:text-zinc-300">ACE Music</a>
+      )}
+
       {pos && createPortal(
         <div
           ref={listRef}

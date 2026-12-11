@@ -340,6 +340,8 @@ enum class JobPhase : int {
     LOADING_REFINER    = 18,
     REFINE_CONDITION   = 19,
     REFINE_BRIDGE      = 20,
+    FLASH_SCORE        = 21,
+    FLASH_MUSIC        = 22,
 };
 
 static const char * job_phase_str(JobPhase p) {
@@ -365,6 +367,8 @@ static const char * job_phase_str(JobPhase p) {
         case JobPhase::LOADING_REFINER:    return "loading_refiner";
         case JobPhase::REFINE_CONDITION:   return "refine_condition";
         case JobPhase::REFINE_BRIDGE:      return "refine_bridge";
+        case JobPhase::FLASH_SCORE:        return "score";
+        case JobPhase::FLASH_MUSIC:        return "music";
     }
     return "unknown";
 }
@@ -395,6 +399,7 @@ struct Job {
     // JSON once the job is done. Empty for every other family and for a
     // cot=off render (no plan stage).
     std::string       result_abc;
+    std::string       result_flash_plan; // serialized plan metadata, published on completion
     // YuE2 batches (docs/plans/yue2/30-upstream-backports.md #6): one entry
     // per track of a multipart result, song-major, as a pre-built JSON array
     // string — [{"song":0,"variation":0,"seed":..,"noise_seed":..,
@@ -531,6 +536,7 @@ static const char * job_status_str(int s) {
 // site is yue2_register_routes(svr, models_dir) next to mm3_register_routes().
 // Checked by verify-hooks.ps1.
 #include "yue2/yue2-server.h"
+#include "flash/flash-server.h"
 
 // HOT-STEP: HeartMuLa backend (engine/src/heartmula/). Same posture as yue2-server.h:
 // it needs the job system above, and reclaims idle MM3/YuE2 weights through their
@@ -3394,7 +3400,12 @@ int main(int argc, char ** argv) {
 
     // scan models directory (reads GGUF metadata only)
     fprintf(stderr, "[Server] Scanning models in %s\n", models_dir);
-    if (!registry_scan(&g_registry, models_dir)) {
+    const bool root_models = registry_scan(&g_registry, models_dir);
+    const std::string flash_dir = std::string(models_dir) + REGISTRY_SEP + "flash";
+    ModelRegistry flash_registry;
+    registry_scan(&flash_registry, flash_dir.c_str());
+    g_registry.flash.insert(g_registry.flash.end(), flash_registry.flash.begin(), flash_registry.flash.end());
+    if (!root_models && g_registry.flash.empty()) {
         // HOT-STEP: an MM3-only install (mm3-*.gguf in <models>/mm3/ or the
         // root) has nothing the ACE registry recognizes, but the server must
         // still boot to serve /mm3/*. Exiting here left the Node tier with a
@@ -3670,6 +3681,7 @@ int main(int argc, char ** argv) {
     // routes above for progress/result/cancel — no /yue2/job route exists).
     // No-op (routes report available:false) when no YuE2 weights are present.
     yue2_register_routes(svr, models_dir);
+    flash::register_routes(svr);
 
     // HOT-STEP: HeartMuLa backend, /heartmula/* (engine/docs/HEARTMULA_CONTRACT.md).
     // Progress, result and cancel ride the shared /job routes like YuE2.
@@ -3831,7 +3843,7 @@ int main(int argc, char ** argv) {
             body += nr == 1 ? ",\"nar_render\":\"lane\"}" : ",\"nar_render\":\"inline\"}";
         }
         if (!job->result_end_reason.empty() || !job->result_stage_end_reasons.empty() || !job->result_abc.empty() ||
-            !job->result_tracks.empty()) {
+            !job->result_tracks.empty() || !job->result_flash_plan.empty()) {
             body.pop_back();  // drop the closing '}'
             if (!job->result_end_reason.empty()) {
                 body += ",\"end_reason\":\"" + job->result_end_reason + "\"";
@@ -3841,6 +3853,9 @@ int main(int argc, char ** argv) {
             }
             if (!job->result_tracks.empty()) {
                 body += ",\"tracks\":" + job->result_tracks;
+            }
+            if (!job->result_flash_plan.empty()) {
+                body += ",\"flash_plan\":" + job->result_flash_plan;
             }
             if (!job->result_abc.empty()) {
                 // ABC is free text (quotes, backslashes, newlines) — let

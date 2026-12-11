@@ -16,7 +16,7 @@ import { formatPercent } from '@/utils/format/format';
 import { plural } from '@/utils/format/plural';
 import { isPresent } from '@/utils/guards';
 
-export type Backend = 'ace' | 'minimax-m3' | 'yue2' | 'sa3' | 'heartmula';
+export type Backend = 'ace' | 'minimax-m3' | 'yue2' | 'sa3' | 'heartmula' | 'flash';
 
 export interface Fact {
   label: string;
@@ -40,6 +40,7 @@ export const BACKEND_LABELS: Record<Backend, string> = {
   'yue2': 'YuE2',
   'sa3': 'Stable Audio 3',
   'heartmula': 'HeartMuLa',
+  'flash': 'ACE Music Flash',
 };
 
 export function songBackend(song: Song): Backend {
@@ -49,7 +50,13 @@ export function songBackend(song: Song): Backend {
   if (raw === 'yue2') return 'yue2';
   if (raw === 'sa3' || raw === 'stable-audio-3') return 'sa3';
   if (raw === 'heartmula') return 'heartmula';
+  if (raw === 'flash') return 'flash';
   return 'ace';
+}
+
+export function flashScore(song: Song): string {
+  const score = params(song)?.flashScore;
+  return songBackend(song) === 'flash' && typeof score === 'string' ? score : '';
 }
 
 function params(song: Song): any {
@@ -463,6 +470,20 @@ export function buildFactGroups(song: Song): FactGroup[] {
     case 'yue2': groups = yue2Facts(gp); break;
     case 'sa3': groups = sa3Facts(gp); break;
     case 'heartmula': groups = heartmulaFacts(gp); break;
+    case 'flash': {
+      const plan: Fact[] = [];
+      add(plan, 'Tempo', num(gp.flashPlan?.bpm));
+      add(plan, 'Key', gp.flashPlan?.keyscale);
+      add(plan, 'Metre', gp.flashPlan?.timesignature);
+      add(plan, 'Planned length', formatDuration(gp.flashPlan?.duration));
+      const settings: Fact[] = [];
+      add(settings, 'LM depth', num(gp.flashDepth));
+      add(settings, 'Seed', num(gp.seed), { mono: true });
+      groups = [];
+      if (plan.length) groups.push({ title: 'Flash plan', facts: plan });
+      if (settings.length) groups.push({ title: 'Generation', facts: settings });
+      break;
+    }
     default: groups = aceFacts(gp);
   }
   return cover.length ? [{ title: 'Cover Studio', facts: cover }, ...groups] : groups;

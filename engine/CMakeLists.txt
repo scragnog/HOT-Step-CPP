@@ -495,6 +495,10 @@ set_source_files_properties(${WEBUI_OUTPUT} PROPERTIES GENERATED TRUE)
 # NOTE: upstream ace-server.cpp is kept as reference but NOT compiled.
 #       Our server binary is hot-step-server.cpp with extension layer support.
 add_executable(ace-server tools/hot-step-server.cpp ${WEBUI_OUTPUT})
+target_sources(ace-server PRIVATE
+    src/flash/flash-server.h
+    src/flash/flash-pipeline.h
+    src/flash/flash-contract.h)
 target_include_directories(ace-server PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 if(hip_FOUND)
     target_link_libraries(ace-server PRIVATE acestep-core httplib supersep hip::host)
