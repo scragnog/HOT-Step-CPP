@@ -11,6 +11,7 @@
 // separate map with the same keying scheme minus the eviction logic.
 
 #include "model-store.h"
+#include "flash/tokenizer.h"
 
 #include <cstring>
 
@@ -160,6 +161,7 @@ struct ModelStore {
     // CPU resident tables. Keyed by source path (LM GGUF for BPE/FSM, DiT
     // GGUF for silence/DiTMeta). Small total footprint, never evicted.
     std::unordered_map<std::string, CpuEntry> bpe_by_path;
+    std::unordered_map<std::string, CpuEntry> flash_bpe_by_path;
     std::unordered_map<std::string, CpuEntry> silence_by_path;
     std::unordered_map<std::string, CpuEntry> fsm_by_path;
     std::unordered_map<std::string, CpuEntry> dit_meta_by_path;
@@ -323,6 +325,9 @@ void store_free(ModelStore * s) {
 
     // CPU modules.
     for (auto & kv : s->bpe_by_path) {
+        kv.second.deleter(kv.second.ptr);
+    }
+    for (auto & kv : s->flash_bpe_by_path) {
         kv.second.deleter(kv.second.ptr);
     }
     for (auto & kv : s->silence_by_path) {
@@ -936,6 +941,18 @@ void store_release(ModelStore * s, void * handle) {
 
 // Each accessor has the same shape: lookup, load on miss, return cached
 // pointer. Deleter is a lightweight lambda since these types are simple.
+FlashTokenizer * store_flash_tokenizer(ModelStore * s, const char * lm_path) {
+    if (!s || !lm_path || !*lm_path) return nullptr;
+    std::lock_guard<std::mutex> lock(s->mtx);
+    auto it = s->flash_bpe_by_path.find(lm_path);
+    if (it != s->flash_bpe_by_path.end()) return static_cast<FlashTokenizer *>(it->second.ptr);
+    auto * tok = new FlashTokenizer();
+    if (!flash_tokenizer_load(tok, lm_path)) { delete tok; return nullptr; }
+    CpuEntry entry = { tok, [](void * p) { delete static_cast<FlashTokenizer *>(p); } };
+    s->flash_bpe_by_path.emplace(lm_path, entry);
+    return tok;
+}
+
 BPETokenizer * store_bpe(ModelStore * s, const char * lm_path) {
     std::lock_guard<std::mutex> lock(s->mtx);
     std::string                 key = lm_path ? lm_path : "";

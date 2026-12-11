@@ -3179,6 +3179,7 @@ static void handle_props(const httplib::Request &, httplib::Response & res) {
     add_names(models, "embedding", g_registry.text_enc);
     add_names(models, "dit", g_registry.dit);
     add_names(models, "vae", g_registry.vae);
+    add_names(models, "flash", g_registry.flash);
 
     // adapters: available adapter names
     yyjson_mut_val * adapters_arr = yyjson_mut_arr(doc);

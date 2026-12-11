@@ -11,6 +11,30 @@ This page is the map. For the request JSON and every CLI flag, see
 tiers fit together, see [architecture.md](architecture.md). For build scripts and
 toolchains, see [building.md](building.md).
 
+## ACE Music Flash bring-up
+
+The three `engine/tools/convert-flash-*.py` scripts preserve the upstream
+converters at ACE Music v1 Flash commit `dd00bae43af42eac3c458f260ebafca70b1c1e94`
+(Apache-2.0). First convert the LM checkpoint with the pinned upstream
+llama.cpp `convert_hf_to_gguf.py`, then run the Flash LM converter on that
+GGUF and the checkpoint's LM directory. The upstream LM script imports
+`convert_dit`; because the local copy has a different filename, load it
+under that name before running the unmodified script:
+
+```powershell
+python -c "import importlib.util,runpy,sys; p='engine/tools/'; s=importlib.util.spec_from_file_location('convert_dit',p+'convert-flash-dit.py'); m=importlib.util.module_from_spec(s); sys.modules[s.name]=m; s.loader.exec_module(m); sys.argv=['convert-flash-lm.py']+sys.argv[1:]; runpy.run_path(p+'convert-flash-lm.py',run_name='__main__')" --gguf LM-24.gguf --lm LM_DIR --out LM.gguf
+python engine/tools/convert-flash-dit.py --dit DIT_DIR --out DIT.gguf
+python engine/tools/convert-flash-decoder.py --decoder DECODER_DIR --f16 --out DECODER.gguf
+```
+
+These tools need the upstream converter's Python dependencies. The LM GGUF
+provides the BPE vocabulary, merges and control-token types. The engine
+classifies Flash files separately from ACE-Step files; this is groundwork
+for the Flash inference pipeline, not a working generation backend.
+`flash-tokenizer-test` takes the converted LM, oracle tokenizer JSON, the
+24-layer intermediate, DiT and decoder GGUF paths, in that order. It checks
+family detection, tokenizer caching and exact IDs for every fixture case.
+
 ## ACE-Step parity controls
 
 `AceRequest` parses and serializes `cfg_interval_start`/`cfg_interval_end`

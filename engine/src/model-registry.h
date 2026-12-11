@@ -13,6 +13,7 @@
 
 #include "config-json.h"
 #include "gguf.h"
+#include "flash/gguf.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -46,6 +47,7 @@ struct ModelRegistry {
     std::vector<ModelEntry>   text_enc;
     std::vector<ModelEntry>   vae;
     std::vector<ModelEntry>   pp_vae;  // PP-VAE (post-processing VAE, auto-detected)
+    std::vector<ModelEntry>   flash;   // Flash files are not ACE-Step models
     std::vector<AdapterEntry> adapters;
     std::vector<AdapterEntry> lm_adapters;  // planner-LM LoRAs from <adapters>/lm/ (local HOT-Step feature)
 };
@@ -109,7 +111,11 @@ static std::string registry_classify_gguf(const char * path) {
     if (idx >= 0) {
         arch = gguf_get_val_str(ctx, idx);
     }
+    const char * flash = flash_gguf_family(ctx);
+    std::string flash_type = flash ? flash : "";
     gguf_free(ctx);
+
+    if (!flash_type.empty()) return flash_type;
 
     // map GGUF architecture string to bucket name
     if (arch == "acestep-lm") {
@@ -266,7 +272,9 @@ static bool registry_scan(ModelRegistry * reg, const char * models_dir) {
         }
 
         ModelEntry entry = { fname, full };
-        if (type == "LM") {
+        if (type.compare(0, 6, "Flash ") == 0) {
+            reg->flash.push_back(entry);
+        } else if (type == "LM") {
             reg->lm.push_back(entry);
         } else if (type == "DiT") {
             reg->dit.push_back(entry);

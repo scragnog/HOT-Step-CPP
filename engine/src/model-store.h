@@ -61,6 +61,10 @@
 #include <string>
 
 struct ModelStore;
+struct FlashTokenizer;
+
+// CPU-resident Flash vocabulary, owned by the store until store_free.
+FlashTokenizer * store_flash_tokenizer(ModelStore * s, const char * lm_path);
 
 // MiniMax-Music3 latent refiner modules (engine/src/minimax/mm3-refiner*.h). Opaque
 // here: only model-store.cpp and the refiner include their definitions, so this
