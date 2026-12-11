@@ -788,6 +788,12 @@ link_ggml_backends(heartmula-probe)
 add_executable(flash-tokenizer-test tools/flash-tokenizer-test.cpp)
 target_link_libraries(flash-tokenizer-test PRIVATE acestep-core)
 link_ggml_backends(flash-tokenizer-test)
+# Flash LM parity gates (logits, sampler, greedy, speed, placement) against the oracle fixtures.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/flash-lm-probe.cpp)
+    add_executable(flash-lm-probe tools/flash-lm-probe.cpp)
+    target_link_libraries(flash-lm-probe PRIVATE yyjson)
+    link_ggml_backends(flash-lm-probe)
+endif()
 # HeartCodec decode parity probe (RVQ, flow, scalar decoder) against S1's fixtures.
 add_executable(heartcodec-probe tools/heartcodec-probe.cpp)
 target_link_libraries(heartcodec-probe PRIVATE yyjson)
