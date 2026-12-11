@@ -96,6 +96,11 @@ static bool flash_lm_set_visits(FlashLM * m, int visits) {
         fprintf(stderr, "[Flash-LM] depth %d outside 1..%d\n", visits, m->loop_depth);
         return false;
     }
+    // New visits would have no state for the prefix, and the coda's was built at the old depth.
+    if (m->n_past != 0) {
+        fprintf(stderr, "[Flash-LM] reset the sequence before changing depth\n");
+        return false;
+    }
     if (m->dec.graph.galloc || m->dec.graph.sched_allocated) {
         static_graph_release(&m->dec.graph, m->sched);
     }
@@ -191,13 +196,22 @@ static bool flash_lm_load(FlashLM * m, const char * path, int max_ctx, int visit
     m->sched       = backend_sched_new(bp, FLASH_LM_NODES);
 
     wctx_init(&m->wctx, (int) gguf_get_n_tensors(g.gguf));
-    m->tok_embd     = gf_load_tensor(&m->wctx, g, "token_embd.weight");
-    m->output_norm  = gf_load_tensor_f32(&m->wctx, g, "output_norm.weight");
-    m->loop_proj    = gf_load_tensor(&m->wctx, g, "loop.projection");
-    m->loop_scale   = gf_load_tensor_f32(&m->wctx, g, "loop.scale");
-    m->loop_decay   = gf_load_tensor_f32(&m->wctx, g, "loop.decay");
-    m->loop_initial = gf_load_tensor_f32(&m->wctx, g, "loop.initial_state");
-    m->n_vocab      = (int) m->tok_embd->ne[1];
+    // The shared loaders exit on a missing tensor; check first so the caller gets an error.
+    int  missing = 0;
+    auto load    = [&](const std::string & name, bool f32) -> ggml_tensor * {
+        if (gguf_find_tensor(g.gguf, name.c_str()) < 0) {
+            fprintf(stderr, "[Flash-LM] %s: tensor %s missing\n", path, name.c_str());
+            missing++;
+            return nullptr;
+        }
+        return f32 ? gf_load_tensor_f32(&m->wctx, g, name) : gf_load_tensor(&m->wctx, g, name);
+    };
+    m->tok_embd     = load("token_embd.weight", false);
+    m->output_norm  = load("output_norm.weight", true);
+    m->loop_proj    = load("loop.projection", false);
+    m->loop_scale   = load("loop.scale", true);
+    m->loop_decay   = load("loop.decay", true);
+    m->loop_initial = load("loop.initial_state", true);
 
     const int stored_end = m->loop_start + m->loop_length * m->loop_depth;
     for (int il = 0; il < m->n_layer; il++) {
@@ -209,28 +223,33 @@ static bool flash_lm_load(FlashLM * m, const char * path, int max_ctx, int visit
         auto name = [&](const char * suffix) { return "blk." + std::to_string(il) + "." + suffix; };
         L           = {};
         L.recurrent = recurrent[il] != 0;
-        L.attn_norm = gf_load_tensor_f32(&m->wctx, g, name("attn_norm.weight"));
-        L.post_norm = gf_load_tensor_f32(&m->wctx, g, name("post_attention_norm.weight"));
-        L.ffn_gate  = gf_load_tensor(&m->wctx, g, name("ffn_gate.weight"));
-        L.ffn_up    = gf_load_tensor(&m->wctx, g, name("ffn_up.weight"));
-        L.ffn_down  = gf_load_tensor(&m->wctx, g, name("ffn_down.weight"));
+        L.attn_norm = load(name("attn_norm.weight"), true);
+        L.post_norm = load(name("post_attention_norm.weight"), true);
+        L.ffn_gate  = load(name("ffn_gate.weight"), false);
+        L.ffn_up    = load(name("ffn_up.weight"), false);
+        L.ffn_down  = load(name("ffn_down.weight"), false);
         if (L.recurrent) {
-            L.qkv_gate   = gf_load_tensor(&m->wctx, g, name("attn_qkv_gate.weight"));
-            L.beta_alpha = gf_load_tensor(&m->wctx, g, name("ssm_beta_alpha.weight"));
-            L.conv1d     = gf_load_tensor_f32(&m->wctx, g, name("ssm_conv1d.weight"));
-            L.dt_bias    = gf_load_tensor_f32(&m->wctx, g, name("ssm_dt.bias"));
-            L.ssm_a      = gf_load_tensor_f32(&m->wctx, g, name("ssm_a"));
-            L.ssm_norm   = gf_load_tensor_f32(&m->wctx, g, name("ssm_norm.weight"));
-            L.ssm_out    = gf_load_tensor(&m->wctx, g, name("ssm_out.weight"));
+            L.qkv_gate   = load(name("attn_qkv_gate.weight"), false);
+            L.beta_alpha = load(name("ssm_beta_alpha.weight"), false);
+            L.conv1d     = load(name("ssm_conv1d.weight"), true);
+            L.dt_bias    = load(name("ssm_dt.bias"), true);
+            L.ssm_a      = load(name("ssm_a"), true);
+            L.ssm_norm   = load(name("ssm_norm.weight"), true);
+            L.ssm_out    = load(name("ssm_out.weight"), false);
         } else {
-            L.wq     = gf_load_tensor(&m->wctx, g, name("attn_q.weight"));
-            L.wk     = gf_load_tensor(&m->wctx, g, name("attn_k.weight"));
-            L.wv     = gf_load_tensor(&m->wctx, g, name("attn_v.weight"));
-            L.wo     = gf_load_tensor(&m->wctx, g, name("attn_output.weight"));
-            L.q_norm = gf_load_tensor_f32(&m->wctx, g, name("attn_q_norm.weight"));
-            L.k_norm = gf_load_tensor_f32(&m->wctx, g, name("attn_k_norm.weight"));
+            L.wq     = load(name("attn_q.weight"), false);
+            L.wk     = load(name("attn_k.weight"), false);
+            L.wv     = load(name("attn_v.weight"), false);
+            L.wo     = load(name("attn_output.weight"), false);
+            L.q_norm = load(name("attn_q_norm.weight"), true);
+            L.k_norm = load(name("attn_k_norm.weight"), true);
         }
     }
+    if (missing) {
+        flash_lm_free(m);
+        return false;
+    }
+    m->n_vocab = (int) m->tok_embd->ne[1];
     if (!wctx_alloc(&m->wctx, m->backend)) {
         flash_lm_free(m);
         return false;
@@ -455,6 +474,7 @@ static bool flash_lm_decode(FlashLM * m, const int * ids, int n, int first, int 
         if (batch == 1) {
             FlashLMDecode & d = m->dec;
             if (!d.built || d.n_kv_pad != n_kv_pad || d.first != first || d.count != out_n) {
+                d.built = false;  // a failed rebuild must not leave the old key on freed inputs
                 if (d.graph.galloc || d.graph.sched_allocated) {
                     static_graph_release(&d.graph, m->sched);
                 }

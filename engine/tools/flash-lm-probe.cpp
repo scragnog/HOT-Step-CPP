@@ -322,7 +322,8 @@ int main(int argc, char ** argv) {
 
     if (!skip_logits) {
         for (int d : { 2, 1, 3 }) {
-            flash_lm_set_visits(&m, d);
+            flash_lm_reset(&m);
+            if (!flash_lm_set_visits(&m, d)) return 1;
             std::map<std::string, Tally> tally;
             Timer                        timer;
             if (!teacher_forced(&m, calls, depths[d], tally, d)) {
@@ -331,9 +332,14 @@ int main(int argc, char ** argv) {
                 continue;
             }
             pass &= report(tally, d, 99.5);
+            if (d == 2 && tally["music"].positions < 2000) {
+                printf("LOGITS d2: FAIL  %ld music positions, the gate needs 2,000\n", tally["music"].positions);
+                pass = false;
+            }
             fprintf(stderr, "[Probe] depth %d replay took %.1f s\n", d, timer.ms() / 1000.0);
         }
-        flash_lm_set_visits(&m, 2);
+        flash_lm_reset(&m);
+        if (!flash_lm_set_visits(&m, 2)) return 1;
     }
 
     // greedy: first 48 tokens per stage from the stage's first prompt
@@ -349,24 +355,22 @@ int main(int argc, char ** argv) {
         if (sample_run(&m, probe, r, 48, probe.seed, got, &sec) < 0) return 1;
         size_t same = 0;
         while (same < got.size() && same < greedy[s].size() && got[same] == greedy[s][same]) same++;
-        const bool ok = got == greedy[s];
+        const bool ok = greedy[s].size() == 48 && got == greedy[s];
         printf("GREEDY %-5s: %s  %zu / %zu tokens equal\n", s, ok ? "PASS" : "FAIL", same, greedy[s].size());
         pass &= ok;
     }
 
-    // music-stage speed: the oracle's music call, its recipe and seed, as many tokens as it drew
+    // music-stage speed: the oracle's music call with its full recipe and seed, until a stop
     {
         size_t k = 0;
         while (calls[k].stage != "music") k++;
-        FlashRecipe r = calls[k].recipe;
-        r.stops.clear();  // run the full length; the head window stays the same
+        const int        room = ctx - (int) (calls[k].prompt.size() + calls[k].history.size());
         std::vector<int> got;
         double           sec = 0;
-        const int        produced = sample_run(&m, calls[k], r, (int) calls[k].generated.size(), calls[k].seed, got, &sec);
+        const int        produced = sample_run(&m, calls[k], calls[k].recipe, room, calls[k].seed, got, &sec);
         if (produced < 0) return 1;
-        const double tps = produced / sec;
-        printf("SPEED music: %d tokens in %.2f s = %.1f tokens/s; oracle %.1f tokens/s; ratio %.2f\n", produced, sec,
-               tps, oracle_tps, tps / oracle_tps);
+        printf("SPEED music: %d tokens in %.2f s = %.1f tokens/s (fixture capture on its own GPU: %.1f)\n", produced,
+               sec, produced / sec, oracle_tps);
     }
 
     flash_lm_free(&m);
