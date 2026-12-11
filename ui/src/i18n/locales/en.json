@@ -2514,6 +2514,8 @@
     "contentSection.beatIOTooltip": "Ask for a clean percussive intro and outro for DJ mixing",
     "contentSection.bars": "bars",
     "metadataSection.musicParameters": "Music Parameters",
+    "metadataSection.abcMismatch": "The lead sheet key or tempo differs from Song Info.",
+    "metadataSection.useAbcMetadata": "Use ABC key/BPM",
     "metadataSection.bpm": "BPM",
     "metadataSection.bpmInfo": "Target tempo for the song, in beats per minute. Raising or lowering it asks for a faster or slower song; set it to 0 to leave the tempo on Auto, letting the model pick.",
     "metadataSection.bpmMeta": "default Auto (0) · range 0-240",
