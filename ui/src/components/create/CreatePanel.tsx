@@ -7,7 +7,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'react-toastify';
-import { Zap, ListPlus, Sparkles } from 'lucide-react';
+import { Zap, ListPlus, Sparkles, Music2, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { useGlobalParamsStore } from '@/context/GlobalParamsContext';
@@ -379,14 +379,19 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   const yue2AbcSupplied = useGlobalParamsStore((s: any) => typeof s.backendParams?.yue2Abc === 'string' && !!s.backendParams.yue2Abc.trim());
   const [scorePreview, setScorePreview] = useState<{ open: boolean; params: Partial<GenerationParams> | null; data: Yue2ScorePreviewData | null; error: string | null }>(
     { open: false, params: null, data: null, error: null });
-  const planScore = useCallback(async (params: Partial<GenerationParams>, freshSeed: boolean) => {
+  // Minimised: the sheet is hidden but the plan stays until Continue, Retry or Cancel.
+  const [scoreMin, setScoreMin] = useState(false);
+  const planScore = useCallback(async (params: Partial<GenerationParams>, freshSeed: boolean, typedSeed?: number) => {
     if (!token) return;
+    setScoreMin(false);
     setScorePreview({ open: true, params, data: null, error: null });
     try {
       // The plan and the render must share a seed for the render to be
       // reproducible from the sheet the user approved. Retry asks for a new
       // draw; the first attempt honours the global seed control.
-      const seedParams = freshSeed
+      const seedParams = typedSeed !== undefined
+        ? { ...params, randomSeed: false, seed: typedSeed }
+        : freshSeed
         ? { ...params, randomSeed: true, seed: -1 }
         : { ...params, randomSeed: gpRandomSeed, seed: gpSeed };
       const data = await generateApi.yue2Plan(seedParams);
@@ -837,6 +842,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       {/* Generate button */}
       {yue2Ui && <div className="px-4 pb-3"><Yue2Continuation value={continuation} onChange={setContinuation} /></div>}
       <div className="px-4 py-3 border-t border-zinc-200 dark:border-white/5 space-y-2">
+        {scorePreview.open && scoreMin && (
+          <button onClick={() => setScoreMin(false)}
+            className="w-full flex items-center justify-center gap-2 py-1.5 rounded-lg text-xs font-semibold border border-amber-500/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10">
+            {scorePreview.data ? <Music2 size={12} /> : <Loader2 size={12} className="animate-spin" />}
+            {scorePreview.error ? t('createPanel.yue2ScoreChipError', 'Lead sheet failed — reopen')
+              : scorePreview.data ? t('createPanel.yue2ScoreChipReady', 'Lead sheet ready — reopen')
+              : t('createPanel.yue2ScoreChipPlanning', 'Planning the lead sheet…')}
+          </button>
+        )}
         <button
           className="w-full flex items-center justify-center gap-2 py-3 rounded-xl font-semibold text-sm transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 hover:shadow-lg hover:shadow-pink-500/20 text-white"
           onClick={handleGenerate}
@@ -875,13 +889,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       {/* YuE2 lead-sheet preview: continue renders the approved score with
           its seed pinned; retry plans again with a fresh seed. */}
       <Yue2ScorePreviewModal
-        open={scorePreview.open}
+        open={scorePreview.open && !scoreMin}
         data={scorePreview.data}
         error={scorePreview.error}
-        onCancel={() => setScorePreview({ open: false, params: null, data: null, error: null })}
-        onRetry={() => { if (scorePreview.params) void planScore(scorePreview.params, true); }}
+        onAbcChange={abc => setScorePreview(prev => (prev.data ? { ...prev, data: { ...prev.data, abc } } : prev))}
+        onMinimize={() => setScoreMin(true)}
+        onCancel={() => { setScoreMin(false); setScorePreview({ open: false, params: null, data: null, error: null }); }}
+        onRetry={seed => { if (scorePreview.params) void planScore(scorePreview.params, true, seed); }}
         onContinue={() => {
           const { params, data } = scorePreview;
+          setScoreMin(false);
           setScorePreview({ open: false, params: null, data: null, error: null });
           if (!params || !data) return;
           const approved = { ...params, yue2Abc: data.abc, seed: data.seed, randomSeed: false } as Partial<GenerationParams>;

@@ -12,10 +12,10 @@
 // needs before an AudioContext may make sound, and it also fetches abcjs's
 // soundfont from its default CDN. Nothing is bundled.
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, CheckCircle2, Download, Loader2, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, Loader2, Minimize2, RefreshCw, X } from 'lucide-react';
 import abcjs from 'abcjs';
 import 'abcjs/abcjs-audio.css';
 import { followNoteInBox } from '@/utils/abc/abcFollow';
@@ -35,17 +35,31 @@ interface Props {
   data: Yue2ScorePreviewData | null;
   error: string | null;
   onContinue: () => void;
-  onRetry: () => void;
+  /** A typed seed plans with exactly that seed; undefined draws a fresh one. */
+  onRetry: (seed?: number) => void;
+  /** The user edited the ABC; Continue renders the edited text. */
+  onAbcChange: (abc: string) => void;
+  /** Hide the sheet but keep the plan (the Create panel shows a chip to reopen it). */
+  onMinimize: () => void;
   onCancel: () => void;
 }
 
-export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onContinue, onRetry, onCancel }) => {
+export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onContinue, onRetry, onAbcChange, onMinimize, onCancel }) => {
   const { t } = useTranslation();
   const scoreRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLDivElement | null>(null);
+  const [seedText, setSeedText] = useState('');
+  const seedNum = seedText.trim() === '' ? undefined : Number(seedText);
+  const seedBad = seedNum !== undefined && !Number.isInteger(seedNum);
 
   useEffect(() => {
     if (!open || !data?.abc || !scoreRef.current) return;
+    // Typing re-renders; wait for a pause so each keystroke does not rebuild the synth.
+    let stop: (() => void) | undefined;
+    const timer = window.setTimeout(() => { stop = draw(); }, 300);
+    return () => { window.clearTimeout(timer); stop?.(); };
+    function draw(): (() => void) | undefined {
+    if (!data || !scoreRef.current) return;
     scoreRef.current.innerHTML = '';
     let tunes: ReturnType<typeof abcjs.renderAbc> | undefined;
     try {
@@ -72,6 +86,7 @@ export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onCo
     // Continue/Cancel/Retry all close or replace the sheet; the synth keeps
     // playing on its own AudioContext unless it is told to stop.
     return () => { try { control.pause(); } catch { /* nothing was playing */ } };
+    }
   }, [open, data?.abc]);
 
   // The whole score is already in the client, so this needs no server round-trip.
@@ -104,9 +119,14 @@ export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onCo
               {t('createPanel.yue2ScorePreviewHint', 'The planner wrote this score for your caption and lyrics. Continue renders exactly this; Retry plans again with a new seed.')}
             </p>
           </div>
-          <button onClick={onCancel} className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white" title={t('common.cancel', 'Cancel')}>
-            <X size={16} />
-          </button>
+          <div className="flex items-center gap-1">
+            <button onClick={onMinimize} className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white" title={t('createPanel.yue2ScoreMinimise', 'Minimise (keeps the plan)')}>
+              <Minimize2 size={16} />
+            </button>
+            <button onClick={onCancel} className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white" title={t('common.cancel', 'Cancel')}>
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 min-h-0 overflow-auto px-5 py-3 space-y-3">
@@ -139,10 +159,11 @@ export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onCo
                 <div ref={scoreRef} className="text-black p-2 [&_svg]:fill-current [&_.abcjs-highlight]:fill-amber-500 [&_.abcjs-highlight]:stroke-amber-500" />
               </div>
               <div ref={audioRef} className="text-xs" />
-              <details className="text-[11px] text-zinc-500">
-                <summary className="cursor-pointer">{t('createPanel.yue2ScoreRaw', 'Raw ABC')}</summary>
-                <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[10px] text-zinc-600 dark:text-zinc-400">{data.abc}</pre>
-              </details>
+              <label className="block text-[11px] text-zinc-500">
+                {t('createPanel.yue2ScoreEdit', 'ABC (editable — Continue renders what is here)')}
+                <textarea value={data.abc} onChange={e => onAbcChange(e.target.value)} spellCheck={false}
+                  className="mt-1 w-full h-48 resize-y rounded-lg border border-zinc-300 dark:border-white/10 bg-zinc-50 dark:bg-black/30 p-2 font-mono text-[10px] text-zinc-800 dark:text-zinc-300" />
+              </label>
             </>
           )}
         </div>
@@ -156,9 +177,11 @@ export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onCo
             className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-zinc-300 dark:border-white/10 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/5 disabled:opacity-40 flex items-center gap-1.5">
             <Download size={12} /> {t('createPanel.yue2ScoreDownload', 'Download .abc')}
           </button>
-          <button onClick={onRetry} disabled={!data && !error}
+          <input value={seedText} onChange={e => setSeedText(e.target.value)} inputMode="numeric" placeholder={t('createPanel.yue2ScoreSeedPlaceholder', 'seed (blank = new)')}
+            className={`w-28 px-2 py-1.5 rounded-lg text-xs border bg-transparent text-zinc-700 dark:text-zinc-300 ${seedBad ? 'border-red-500' : 'border-zinc-300 dark:border-white/10'}`} />
+          <button onClick={() => onRetry(seedNum)} disabled={(!data && !error) || seedBad}
             className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-amber-500/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-40 flex items-center gap-1.5">
-            <RefreshCw size={12} /> {t('createPanel.yue2ScoreRetry', 'Retry (new seed)')}
+            <RefreshCw size={12} /> {t('createPanel.yue2ScoreRetry', 'Retry')}
           </button>
           <button onClick={onContinue} disabled={!data}
             className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-pink-600 to-purple-600 text-white hover:from-pink-500 hover:to-purple-500 disabled:opacity-40">
