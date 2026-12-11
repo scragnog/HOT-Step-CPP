@@ -28,6 +28,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -75,6 +76,9 @@ struct Dit {
     int                   graph_prompt, graph_lyric, graph_audio;
     struct ggml_tensor *  in_value, *in_source, *in_mask, *in_marks, *in_codes, *in_prompt, *in_lyric, *in_time;
     struct ggml_tensor *  in_positions, *in_reverse, *velocity;
+
+    // Called after each text-encoder compute, before its scheduler is reset (placement checks).
+    std::function<void(const char * name, ggml_backend_sched_t, ggml_cgraph *)> on_text_graph;
 
     double seconds_backbone;  // time spent in backbone evaluations since load
     int    evaluations;
@@ -477,7 +481,14 @@ static std::vector<float> dit_encode_text_once(Dit *               m,
     ggml_backend_tensor_set(tokens, rows.data(), 0, rows.size() * sizeof(float));
     ggml_backend_tensor_set(positions, order.data(), 0, order.size() * sizeof(int32_t));
     ggml_backend_tensor_set(mask, causal.data(), 0, causal.size() * sizeof(ggml_fp16_t));
-    ggml_backend_sched_graph_compute(m->sched, graph);
+    if (!backend_compute_ok(ggml_backend_sched_graph_compute(m->sched, graph))) {
+        fprintf(stderr, "[DiT] FATAL: text encoder compute failed for %d tokens\n", n);
+        exit(1);
+    }
+    if (m->on_text_graph) {
+        m->on_text_graph(&t == &m->lyric ? (scale_final_projection ? "lyric-retry" : "lyric") : "prompt", m->sched,
+                         graph);
+    }
     ggml_backend_tensor_get(out, rows.data(), 0, rows.size() * sizeof(float));
     ggml_backend_sched_reset(m->sched);
     ggml_free(ctx);
@@ -625,7 +636,10 @@ static void dit_velocity(Dit * m, const DitCondition & c, const float * value, f
     set(m->in_time, wave.data());
     set(m->in_positions, positions.data());
     set(m->in_reverse, reverse.data());
-    ggml_backend_sched_graph_compute(m->sched, m->graph);
+    if (!backend_compute_ok(ggml_backend_sched_graph_compute(m->sched, m->graph))) {
+        fprintf(stderr, "[DiT] FATAL: backbone compute failed for %d frames\n", c.frames);
+        exit(1);
+    }
     ggml_backend_tensor_get(m->velocity, velocity, 0, ggml_nbytes(m->velocity));
     m->seconds_backbone += std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     m->evaluations++;

@@ -121,14 +121,15 @@ static void gate(const char * name, const std::vector<float> & x, const std::vec
     failures += !pass;
 }
 
-// No silent CPU fallback: every computed node of the graph must sit on the GPU backend.
+// No silent CPU fallback: every computed node of the graph must sit on a GPU backend. On a
+// CPU-only backend every node counts as a CPU node, so the gate fails there too.
 static void placement(const char * name, ggml_backend_sched_t sched, ggml_cgraph * graph, const BackendPair & bp) {
     std::map<std::string, int> cpu;
     int                        on_cpu = 0;
     const int                  n      = ggml_graph_n_nodes(graph);
     for (int i = 0; i < n; i++) {
         ggml_tensor * t = ggml_graph_node(graph, i);
-        if (bp.cpu_backend != bp.backend && ggml_backend_sched_get_tensor_backend(sched, t) == bp.cpu_backend) {
+        if (!bp.has_gpu || ggml_backend_sched_get_tensor_backend(sched, t) == bp.cpu_backend) {
             cpu[ggml_op_desc(t)]++;
             on_cpu++;
         }
@@ -167,12 +168,19 @@ int main(int argc, char ** argv) {
     if (stage != "decoder") {
         flash::Dit dit;
         flash::dit_load(&dit, opt["dit"].c_str());
+        // The text graphs are freed inside the encoder, so their placement is read from the hook.
+        dit.on_text_graph = [&](const char * name, ggml_backend_sched_t sched, ggml_cgraph * graph) {
+            placement(name, sched, graph, dit.backends);
+        };
         const auto prompt_ids = npy_load(dir + "prompt_ids.npy").i, lyric_ids = npy_load(dir + "lyric_ids.npy").i;
         auto       t          = clock::now();
         flash::DitRequest base;
         base.prompt = flash::dit_encode_text(&dit, dit.prompt, dit.prompt_embed, prompt_ids.data(), (int) prompt_ids.size());
         base.lyric  = flash::dit_encode_text(&dit, dit.lyric, dit.lyric_embed, lyric_ids.data(), (int) lyric_ids.size());
         const double encode_seconds = since(t);
+        // The scaled FP16 retry runs only when the first lyric encoding overflows; build it once
+        // regardless so its placement is checked on every backend. Its output is not used.
+        flash::dit_encode_text_once(&dit, dit.lyric, dit.lyric_embed, lyric_ids.data(), (int) lyric_ids.size(), true);
         gate("prompt_enc", base.prompt, npy_load(dir + "first_eval/prompt.npy").f, 0, encode_seconds);
         gate("lyric_enc", base.lyric, npy_load(dir + "first_eval/lyric.npy").f, 0, encode_seconds);
         base.seed         = seed;

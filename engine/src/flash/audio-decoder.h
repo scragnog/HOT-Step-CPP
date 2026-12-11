@@ -261,7 +261,10 @@ static void audio_decoder_chunk(AudioDecoder * m, const float * latent, int fram
     }
     auto started = clock::now();
     ggml_backend_tensor_set(m->input, latent, 0, (size_t) frames * m->latent_channels * sizeof(float));
-    ggml_backend_sched_graph_compute(m->sched, m->graph);
+    if (!backend_compute_ok(ggml_backend_sched_graph_compute(m->sched, m->graph))) {
+        fprintf(stderr, "[AudioDecoder] FATAL: compute failed for %d frames\n", frames);
+        exit(1);
+    }
     const int samples = frames * m->samples_per_latent;
     m->spectrum.resize(ggml_nelements(m->left));
     struct ggml_tensor * sides[2] = { m->left, m->right };
