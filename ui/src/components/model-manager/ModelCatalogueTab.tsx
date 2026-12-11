@@ -18,7 +18,7 @@ import { usePersistedState, writePersistedState } from '@/hooks/usePersistedStat
 import { useCapabilities } from '@/hooks/useCapabilities';
 import type { RegistryFile, DownloadJob } from '@/types';
 
-export type FamilyTab = 'as1.5' | 'mm3' | 'yue2' | 'sa3' | 'heartmula' | 'shared';
+export type FamilyTab = 'as1.5' | 'mm3' | 'yue2' | 'sa3' | 'heartmula' | 'flash' | 'shared';
 
 export const FAMILY_TABS: { id: FamilyTab; label: string }[] = [
   { id: 'as1.5', label: 'ACE-Step 1.5' },
@@ -26,10 +26,11 @@ export const FAMILY_TABS: { id: FamilyTab; label: string }[] = [
   { id: 'yue2', label: 'YuE2' },
   { id: 'sa3', label: 'Stable Audio 3' },
   { id: 'heartmula', label: 'HeartMuLa' },
+  { id: 'flash', label: 'ACE Music Flash' },
   { id: 'shared', label: 'Shared' },
 ];
 
-type RoleTab = 'dit' | 'lm' | 'embedding' | 'vae' | 'pp-vae' | 'stablestep' | 'supersep' | 'whisper' | 'mm3' | 'moss' | 'yue2' | 'heartmula' | 'muscriptor';
+type RoleTab = 'dit' | 'lm' | 'embedding' | 'vae' | 'pp-vae' | 'stablestep' | 'supersep' | 'whisper' | 'mm3' | 'moss' | 'yue2' | 'heartmula' | 'muscriptor' | 'flash';
 
 /** Role → family fallback, for entries with no `family` field of their own
  *  (a hand-edited catalogue, or one written before this field existed). Every
@@ -38,7 +39,7 @@ type RoleTab = 'dit' | 'lm' | 'embedding' | 'vae' | 'pp-vae' | 'stablestep' | 's
 const ROLE_FAMILY_FALLBACK: Record<RoleTab, FamilyTab> = {
   dit: 'as1.5', lm: 'as1.5', embedding: 'as1.5', vae: 'as1.5', 'pp-vae': 'as1.5',
   stablestep: 'sa3', supersep: 'shared', whisper: 'shared', moss: 'shared',
-  mm3: 'mm3', yue2: 'yue2', heartmula: 'heartmula', muscriptor: 'shared',
+  mm3: 'mm3', yue2: 'yue2', heartmula: 'heartmula', muscriptor: 'shared', flash: 'flash',
 };
 
 /** Family for one registry file, honoring an explicit `family` first. The
@@ -99,6 +100,7 @@ const FAMILY_SECTIONS: Record<FamilyTab, { id: RoleTab; label: string }[]> = {
   ],
   sa3: [{ id: 'stablestep', label: 'Stable Audio 3' }],
   heartmula: [{ id: 'heartmula', label: 'HeartMuLa' }],
+  flash: [{ id: 'flash', label: 'ACE Music Flash' }],
   shared: [
     { id: 'supersep', label: 'Stem Separation' },
     { id: 'whisper', label: 'Whisper' },
@@ -837,6 +839,8 @@ export const ModelCatalogueTab: React.FC<Props> = ({ files, downloadJobs, onDown
         {activeSection === 'pp-vae' && renderSimpleGroup(ppVaeFiles, ROLE_INFO['pp-vae'])}
         {activeSection === 'heartmula' && <div className="space-y-3"><MulacoverPackNotice />{renderSimpleGroup(files.filter(f => f.role === 'heartmula'),
           t('models.heartmula.info', 'Choose matching global and local models from one variant, plus codec flow, waveform decoder, RVQ and tokenizer. Encoder files are optional. Global and local precision can differ, but their model variant must match.'))}</div>}
+        {activeSection === 'flash' && renderSimpleGroup(files.filter(f => f.role === 'flash'),
+          t('models.flash.info', 'ACE Music v1 Flash needs all three files: the looped language model, the DiT and the decoder. Weights are under the ACE Music v1 Flash Community License.'))}
         {activeSection === 'stablestep' && (
           <StableStepTab
             files={stablestepFiles}

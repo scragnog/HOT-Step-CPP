@@ -17,10 +17,10 @@ const svc = modelDownloadService as any;
 
 const catalogue = JSON.parse(fs.readFileSync(new URL('../data/model-registry.json', import.meta.url), 'utf8'));
 
-test('all five generation backends have complete packs referencing real catalogue entries', () => {
+test('all six generation backends have complete packs referencing real catalogue entries', () => {
   const ids = catalogue.files.map((f: any) => f.id);
   assert.equal(new Set(ids).size, ids.length, 'file ids must be unique');
-  for (const family of ['as1.5', 'mm3', 'yue2', 'sa3', 'heartmula']) {
+  for (const family of ['as1.5', 'mm3', 'yue2', 'sa3', 'heartmula', 'flash']) {
     assert.ok(catalogue.files.some((f: any) => f.family === family), family);
     assert.ok(catalogue.packs.some((p: any) => p.family === family && p.fileIds.length > 0), family);
   }

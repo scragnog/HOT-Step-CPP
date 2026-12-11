@@ -552,6 +552,17 @@
         "dettato-drums",
         "muscriptor-beat-this"
       ]
+    },
+    {
+      "id": "flash-recommended",
+      "family": "flash",
+      "name": "ACE Music v1 Flash",
+      "description": "ACE Music v1 Flash, a generation backend of its own: a looped Qwen3.5 LM, a flow-matching DiT and a convolutional decoder, 48 kHz stereo from a caption and lyrics. BF16 LM and DiT plus the F16 decoder, ~10.4 GB total. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "fileIds": [
+        "flash-lm-bf16",
+        "flash-dit-bf16",
+        "flash-decoder-f16"
+      ]
     }
   ],
   "files": [
@@ -10940,6 +10951,72 @@
         {
           "filename": "NOTICE",
           "repoPath": "NOTICE"
+        }
+      ]
+    },
+    {
+      "id": "flash-lm-bf16",
+      "filename": "flash-lm-bf16.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "ACE Music Flash LM (BF16)",
+      "variant": "lm",
+      "quant": "BF16",
+      "sizeBytes": 4119343648,
+      "sha256": "4b3ca74a262cc76c337c5b029f7aa22817dfac113ebf31b298a7927b5674ec64",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "Looped Qwen3.5-2B language model: writes the plan, the optional ABC score and the music tokens. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "tags": [
+        "recommended"
+      ],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-dit-bf16",
+      "filename": "flash-dit-bf16.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "ACE Music Flash DiT (BF16)",
+      "variant": "dit",
+      "quant": "BF16",
+      "sizeBytes": 5930142496,
+      "sha256": "a19ba7c26667d0d0046e96777841cf5aec7bb13b1e500980a9a7d80fa564996a",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "2B flow-matching DiT: turns music tokens into 25 fps latents, in 30.72 s windows. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "tags": [
+        "recommended"
+      ],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-decoder-f16",
+      "filename": "flash-decoder-f16.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "ACE Music Flash decoder (F16)",
+      "variant": "decoder",
+      "quant": "F16",
+      "sizeBytes": 362271648,
+      "sha256": "084bc05be3790bc7331104c9a826e98eded162091c18c59bef93eacbf7cedbc2",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "Convolutional decoder with iSTFT: latents to 48 kHz stereo audio. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "tags": [
+        "recommended"
+      ],
+      "companions": [
+        {
+          "filename": "LICENSE"
         }
       ]
     }

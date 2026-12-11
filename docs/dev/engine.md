@@ -42,6 +42,48 @@ handle cancellation. The completed status contains the plan and the ABC score
 when the planner produced playable bars. In the classic UI, select ACE Music
 Flash and open the finished song's details to see its plan and score.
 The whole-song path renders the DiT after the LM finishes.
+### Flash sources and probes
+
+Everything lives in `engine/src/flash/`. The model code is ported from upstream
+at `dd00bae` (Apache-2.0); each header names its reference file.
+
+| Header | Role |
+|---|---|
+| `gguf.h` | Tells a Flash GGUF from other Qwen3.5 files by its 32,768 music tokens, even in the unlooped `lm-24` intermediate. The model registry files these as `Flash ...` and keeps them out of the ACE-Step lists |
+| `tokenizer.h` | Qwen BPE from the vocabulary, merges and token types stored in the LM GGUF. The same ids feed the DiT's text tower |
+| `lm.h` | The looped Qwen3.5 LM. A prelude of `loop_start` layers, a core of `loop_length` layers visited 1 to 3 times, then a coda; three of every four layers are gated delta nets. Each executed layer keeps its own cache slot (KV, or conv and delta state), so later visits of the core do not share state. One sequence per model. The head scores only the rows of the current stage's token range |
+| `sampler.h` | `distribution()` and `pick()` from upstream's `acemusic-lm.cpp`, reading a logits window that starts at the stage's first token. The uniform draw comes from `mt19937_64` bits, so one seed gives one song on every standard library |
+| `flash-contract.h` | The stage protocol: plan, optional ABC score, then music tokens, with the conditioning text and the token ranges of each stage |
+| `dit.h`, `dit-generate.h` | The 2B DiT (a Qwen3.5-style tower plus a text tower) and its flow solver: 15 AB3 steps plus one midpoint, 16 evaluations per window, conditional only (no APG) |
+| `audio-decoder.h`, `istft.h` | The convolutional decoder, which predicts a spectrum, and the inverse STFT (FFT 4096, hop 480) to 48 kHz stereo. 1920 samples per latent frame |
+| `flash-pipeline.h` | Plan, score, music, DiT, decode as one job with progress and cancel checks between steps |
+| `flash-stream.h` | The streaming render, below |
+| `flash-server.h` | `/flash/props`, `/flash/synth` and `/flash/stream` |
+
+Streaming (`stream: true` on `/flash/synth`, the "Play While Rendering" toggle in
+the UI, on by default) runs DiT windows while the LM is still writing music
+tokens, so all three models stay loaded at once. Windows are 768 latent frames
+(30.72 s): the last 256 frames of the previous window plus 512 new ones. Of the
+256 overlap frames, the last 16 are denoised again and the rest are held.
+Audio up to 256 frames before a window's end is final and is published at once;
+the unstable tail waits for the next window and is crossfaded into it.
+`GET /flash/stream?id=` serves the live audio as concatenated WAVs through MM3's
+stream queue. With streaming off, the DiT renders the whole song after the LM
+finishes; the two modes give slightly different audio for the same seed.
+
+Probes, each of which exits 1 when a gate misses or a graph node runs on the CPU:
+
+- `flash-lm-probe <lm.gguf> <fixtures dir> [--ctx N] [--skip-logits]`: sampler
+  replay, teacher-forced logits at depths 2, 1 and 3, greedy stage prefixes,
+  music-stage speed and op placement, against the oracle fixtures in
+  `engine/tools/flash-fixtures`.
+- `flash-audio-probe --fixtures DIR --dit dit.gguf --decoder decoder.gguf [--out DIR] [--expected DIR] [--stage all|dit|decoder|stream]`:
+  the first velocity, both windows, the full-context latent and the decoder,
+  each scored as SNR against the oracle. `--stage stream` renders
+  `full_music_tokens.npy` one token at a time as the streaming pipeline does;
+  with `--expected` every window must reach 40 dB against the oracle's.
+  `GGML_BACKEND` picks the device (`CUDA0`, `MTL0`).
+
 `flash-tokenizer-test` takes the converted LM, oracle tokenizer JSON, the
 24-layer intermediate, DiT and decoder GGUF paths, in that order. It checks
 family detection, tokenizer caching and exact IDs for every fixture case.

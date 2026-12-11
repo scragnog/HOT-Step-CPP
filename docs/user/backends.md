@@ -1,7 +1,7 @@
 # Generation backends
 
-HOT-Step CPP registers five music models, which the app calls backends: ACE-Step 1.5,
-MiniMax-Music3, YuE2, Stable Audio 3 and HeartMuLa. HeartMuLa is registered for
+HOT-Step CPP registers six music models, which the app calls backends: ACE-Step 1.5,
+MiniMax-Music3, YuE2, Stable Audio 3, HeartMuLa and ACE Music v1 Flash. HeartMuLa is registered for
 integration testing; its native engine routes are still pending. Backends run inside the same C++/GGML engine
 process, so switching between them changes which model's weights are loaded, not which
 program is running. Each one turns a text description into stereo audio, but they
@@ -578,6 +578,29 @@ and, with `samplerPluginsEnabled`, the shared `inferMethod`, `scheduler`, `guida
 `heartmulaGlobalModel`, `heartmulaLocalModel`, `heartmulaFlowModel`,
 `heartmulaScalarDecoderModel` and `heartmulaAdapter`. Engine request fields and
 validation bounds are defined in the [engine contract](../../engine/docs/HEARTMULA_CONTRACT.md).
+
+## ACE Music v1 Flash
+
+ACE Music v1 Flash writes a plan (tempo, key, metre, length), an optional ABC score and
+then the music itself, and renders 48 kHz stereo from that. It takes a caption and
+lyrics. You can set a duration or leave it on Auto and let the plan choose. It makes
+one song per request and supports seeds.
+
+- **LM depth** (1 to 3, default 2) is how many times the language model runs its
+  looped middle block. More passes cost time.
+- **Play While Rendering** (on by default) starts playback while the language model
+  is still writing, so audio begins after the first 30-second window. It keeps all
+  three models in VRAM at once. Turn it off to render the whole song in one pass; the
+  same seed gives slightly different audio either way.
+- The finished song's details show the plan and, when the planner wrote playable bars,
+  the ABC score.
+
+Flash has no adapters, post-processing, Cover Studio or other studios yet; the
+sidebar lists only what it can use. Install the "ACE Music v1 Flash" pack from the
+Model Manager. It needs the language model, the DiT and the decoder, about 10.4 GB.
+The weights use the ACE Music v1 Flash Community License: commercial use is allowed
+under USD 500k annual revenue, and apps must credit [ACE Music](https://acemusic.ai),
+which HOT-Step shows while Flash is selected and on the About page.
 
 ## Related
 
