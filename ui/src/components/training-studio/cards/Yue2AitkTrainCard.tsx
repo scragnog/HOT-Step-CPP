@@ -1327,9 +1327,10 @@ export const Yue2AitkTrainCard: React.FC<{ datasetId: string; legacyManifest?: s
             disabled={!!resumeChoice || active || starting || preparing || yue2RunAllActive || bases.length === 0}
             className="w-full"
             onChange={value => set('base', value)}
-            options={bases.filter(b => b.runnable).map(b => ({
+            options={bases.filter(b => b.runnable || b.generationOnly).map(b => ({
               value: b.id,
-              label: `${b.convrot ? `${t('trainingStudio.yue2.method.baseConvrot', 'ConvRot int8')}${b.id === 'convrot' ? '' : ` ${b.id.replace(/-convrot$/, '')}`}` : `GGUF ${b.id}`} ·${formatDecimal((b.bytes / 1e9), 1)} GB`,
+              label: `${b.convrot ? `${t('trainingStudio.yue2.method.baseConvrot', 'ConvRot int8')}${b.id === 'convrot' ? '' : ` ${b.id.replace(/-convrot$/, '')}`}` : `GGUF ${b.id}`} ·${formatDecimal((b.bytes / 1e9), 1)} GB${b.generationOnly ? ` · ${t('trainingStudio.yue2.method.generationOnly', 'generation only')}` : ''}`,
+              disabled: !b.runnable,
             }))}
           />
         </label>

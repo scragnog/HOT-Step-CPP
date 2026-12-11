@@ -71,11 +71,17 @@ export function yue2LmVariant(type: string): string {
  *  whose path style is not the one reading it — path.basename knows only the
  *  host's, so a Windows path read on Linux would keep its directories. */
 export function yue2AdapterHome(baseSha: string | undefined): string {
-  const name = (baseSha ?? '').split(/[\\/]/).pop() ?? '';
+  return yue2LmVariant(yue2LmTypeOfCheckpoint(baseSha));
+}
+
+/** The engine's LM selector id, including the quant, from a training checkpoint. */
+export function yue2LmTypeOfCheckpoint(checkpoint: string | undefined): string {
+  const name = (checkpoint ?? '').split(/[\\/]/).pop() ?? '';
   const m = /^yue2-lm-(.+)\.gguf$/i.exec(name);
-  if (m) return yue2LmVariant(m[1]);
+  if (m) return m[1];
   const c = /^yue2_(.+)_int8_convrot\.safetensors$/i.exec(name);
-  return c && c[1] !== '3b' ? c[1].replace(/_/g, '-') : '';
+  if (!c) return '';
+  return c[1] === '3b' ? 'convrot' : `${c[1].replace(/_/g, '-')}-convrot`;
 }
 
 /** The tokenizer's companion decoder adapter to train over, looked up in the

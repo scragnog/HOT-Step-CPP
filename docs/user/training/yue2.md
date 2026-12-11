@@ -22,8 +22,8 @@ The older Legacy seven-stage trainer was removed from the Training Studio on 202
 - A GPU the app's build supports: CUDA (NVIDIA) or Vulkan (AMD, Intel, NVIDIA). On a Vulkan build Joint Training trains on a GGUF base and runs several times slower than on CUDA; roughly 4 to 5 minutes per update of 4 songs on an RTX 4090 over Vulkan, against about 1 minute over CUDA.
 - A base model, picked with **Base model** on the Joint Training card:
   - **ConvRot int8** (`yue2_3b_int8_convrot.safetensors`) is the checkpoint the recipe was tuned and ear-tested on. It needs a CUDA build, and it is the default there. Other ConvRot files in the models folder, such as the 4.6B's `yue2_rs_ftw_4.6b_int8_convrot.safetensors`, are listed as **ConvRot int8** followed by the model name (the recipe was not tuned on them).
-  - A native yue2.cpp GGUF (the 4.6B's own `.gguf` files) generates but cannot be a training base; use that model's ConvRot file.
-  - **GGUF** is any installed `yue2-lm-*.gguf`, on any build. bf16 is full precision; the quantized files hold the base in less memory (Q4_K_M is about 2 GB) and trained within about 1% of bf16's first-step loss. On a build without CUDA the default is bf16 when it is installed.
+  - Native yue2.cpp GGUFs, such as the 4.6B's original files, appear as disabled **generation only** entries. For training, use a HOT-Step conversion or that model's ConvRot file on CUDA.
+  - **GGUF** training bases use the HOT-Step format and run on any build. bf16 is full precision. The quantized files hold the base in less memory (Q4_K_M is about 2 GB) and trained within about 1% of bf16's first-step loss. On a build without CUDA the default is bf16 when it is installed.
   The adapter a run produces works with every base at generation time.
 - The YuE2 Joint Training Pack, installed from the Model Manager. The card warns if model paths are missing.
 - YuE2 selected as the active backend. Under YuE2 the Training Studio shows Dataset, Prepare, Optimise, Train and Review. The caches are built on the Prepare page, and **Perform all stages** on the Train page builds any that are missing.
@@ -257,6 +257,8 @@ Once ladders are scored, **Finish scored (N)** on the Review phase finishes them
 In **Train → Checkpoint previews**, use **Preview track** to choose an included track. The ladder uses that track’s prepared style and lyrics across checkpoints. The caption and lyrics override fields still take priority. **Automatic** takes the caption from the first sung track and uses the selected lyrics source. The first take uses the preview seed (424242 by default). Extra main-run takes use fresh seeds.
 
 In the ladder on **Train** or **Review**, choose **Run preview prompt** to keep the run’s prompt, or select a track to try its own style and lyrics at any rung. Turn off **Random seed**, enter a seed, and click **Render more** to add one fixed-seed take. If the prepared cache is gone, manual track selection uses the track's current caption and lyrics. The track and seed settings apply to each rung you render, so you can repeat the same test across checkpoints. With **Random seed** on, each take gets a fresh seed. The initial render on an empty rung still starts with the run’s fixed seed by default.
+
+Checkpoint previews, including manual renders from the ladder, use the run's training base. Install that base on the machine rendering previews for a run copied from a worker.
 
 A preview that reaches its length cap stopped at the preview limit, not at a natural ending.
 

@@ -93,6 +93,44 @@ test('renderer uses selected style/lyrics, writes audio, and restores selection'
   assert.ok(fs.readdirSync(path.join(f.output, 'previews')).some(n => n.startsWith(`step-4-artist-s${YUE2_JOINT_PREVIEW_DEFAULTS.seed}`) && n.endsWith('.wav')));
 });
 
+test('preview selects the run checkpoint for every take and restores the Create LM', async () => {
+  const f = previewFixture();
+  const { deps, calls } = mockDeps();
+  const createLm = 'rs-ftw-4.6b-bf16';
+  const persisted = deps.persisted();
+  deps.persisted = () => ({ ...persisted, lm: createLm });
+  const runOptions = { checkpoint: String.raw`D:\models\yue2\yue2-lm-bf16.gguf` };
+  try {
+    await renderYue2JointPreview({ output: f.output, dataset: f.dataset, step: 4,
+      options: { ...YUE2_JOINT_PREVIEW_DEFAULTS, baseline: true, control: true },
+      ...runOptions, arAdapter: 'ar.safetensors', narAdapter: 'nar.safetensors', deps });
+    const picks = calls.filter(c => c.name === 'select').map(c => (c.value as { lm: string }).lm);
+    assert.deepEqual(picks, ['bf16', 'bf16', 'bf16', createLm]);
+  } finally {
+    fs.rmSync(f.output, { recursive: true, force: true });
+  }
+});
+
+test('preview can recover an imported run base from the adapter header', async () => {
+  const f = previewFixture();
+  const { deps, calls } = mockDeps();
+  const arAdapter = path.join(f.output, 'ar.safetensors');
+  const metadata = Buffer.from(JSON.stringify({
+    __metadata__: { base_sha: '/models/yue2_rs_ftw_4.6b_int8_convrot.safetensors' },
+  }));
+  const headerSize = Buffer.alloc(8);
+  headerSize.writeBigUInt64LE(BigInt(metadata.length));
+  try {
+    fs.writeFileSync(arAdapter, Buffer.concat([headerSize, metadata]));
+    await renderYue2JointPreview({ output: f.output, dataset: f.dataset, step: 4,
+      options: { ...YUE2_JOINT_PREVIEW_DEFAULTS }, arAdapter, narAdapter: 'nar.safetensors', deps });
+    const picks = calls.filter(c => c.name === 'select').map(c => (c.value as { lm: string }).lm);
+    assert.deepEqual(picks, ['rs-ftw-4.6b-convrot', 'base-lm']);
+  } finally {
+    fs.rmSync(f.output, { recursive: true, force: true });
+  }
+});
+
 test('preview track resolves flattened names in the parent audio cache and keeps an instrumental lyric empty', async () => {
   const f = previewFixture();
   try {

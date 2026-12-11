@@ -4530,7 +4530,7 @@ router.get('/datasets/:id/yue2-joint-prepare', (req: Request, res: Response) => 
     }
     const bases = yue2JointBases();
     res.json({ ready, defaults: defaults.options, missing: defaults.missing, provenance: defaults.provenance,
-      bases: bases.map(({ id, bytes, convrot, runnable }) => ({ id, bytes, convrot, runnable })),
+      bases: bases.map(({ id, bytes, convrot, runnable, generationOnly }) => ({ id, bytes, convrot, runnable, generationOnly })),
       defaultBase: defaultYue2JointBase(bases), defaultDevice: defaultYue2JointDevice(),
       ...(manifest ? { manifest } : {}), activeJob: active?.kind === 'yue2-prepare-aitk' ? queue.toSummary(active) : null, jobs });
   } catch (err: any) {
@@ -4891,7 +4891,8 @@ router.post('/datasets/:id/yue2-joint-previews/render', async (req: Request, res
       lyrics: (typeof b.lyrics === 'string' && b.lyrics.trim()) || (alternate ? track?.lyrics : prior?.lyrics ?? runPreview?.lyrics ?? track?.lyrics) };
     const last = await runOnGpuLane(async () => {
       await evictOtherFamilies('yue2');
-      return renderYue2JointPreview({ output: run.output, step, options, arAdapter: ckpt.arPath!, narAdapter: ckpt.narPath!, dataset });
+      const checkpoint = typeof run.options.checkpoint === 'string' ? run.options.checkpoint : undefined;
+      return renderYue2JointPreview({ output: run.output, step, options, arAdapter: ckpt.arPath!, narAdapter: ckpt.narPath!, checkpoint, dataset });
     }, { label: 'yue2 refine preview', family: 'yue2' });
     res.json({ run: run.jobId, step, previews: [last] });
   } catch (err: any) {

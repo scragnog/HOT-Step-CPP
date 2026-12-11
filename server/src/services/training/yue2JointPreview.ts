@@ -11,6 +11,8 @@ import { promisify } from 'util';
 import type { TrainingSample, Yue2JointPreviewOptions } from './types.js';
 import { readYue2StagedSources, selectYue2Audio } from './yue2AudioStaging.js';
 import { prepareFixedRecipeCaption } from './fixedRecipeCaption.js';
+import { yue2LmTypeOfCheckpoint } from './yue2Train.js';
+import { readSafetensorsMeta } from './yue2Runs.js';
 import { applyYue2StyleTemplate } from '../backends/yue2/style.js';
 import { aceClient } from '../aceClient.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
@@ -284,13 +286,18 @@ export function renderYue2JointPreview(
 
 async function renderYue2JointPreviewOnLane(input: {
   output: string; step: number; options: Yue2JointPreviewOptions;
-  arAdapter: string; narAdapter: string; dataset?: string; signal?: AbortSignal;
+  arAdapter: string; narAdapter: string; checkpoint?: string; dataset?: string; signal?: AbortSignal;
   deps?: { select: typeof yue2SelectModel; warm: typeof yue2Warm; synth: typeof yue2Synth;
     poll: typeof aceClient.pollJob; result: typeof aceClient.getJobResult; cancel: typeof aceClient.cancelJob; unload: typeof yue2Unload;
     detail?: typeof yue2FinalDetail; persisted?: () => Yue2PersistedSelection };
 }): Promise<Yue2JointPreviewRecord> {
   const started = Date.now();
   const base = input.deps?.persisted ? input.deps.persisted() : yue2PersistedSelection();
+  // Imported runs may only record their base in the adapter header.
+  const lm = yue2LmTypeOfCheckpoint(input.checkpoint)
+    || yue2LmTypeOfCheckpoint(readSafetensorsMeta(input.arAdapter)?.baseSha)
+    || yue2LmTypeOfCheckpoint(readSafetensorsMeta(input.narAdapter)?.baseSha)
+    || base.lm;
   const kinds: Array<'artist' | 'baseline' | 'control'> = input.options.baselineOnly ? ['baseline'] : ['artist'];
   if (input.options.baseline && !input.options.baselineOnly) kinds.push('baseline');
   if (input.options.control) kinds.push('control');
@@ -345,7 +352,7 @@ async function renderYue2JointPreviewOnLane(input: {
     for (const { kind, seeds, shared, seedKind } of groups) {
       if (input.signal?.aborted) throw new Error('preview cancelled');
       const unity = { global: 1, attn: 1, mlp: 1, early: 1, mid: 1, late: 1 };
-      const selected: Yue2Selection = { lm: base.lm, lm_adapter: kind === 'baseline' ? [] : [
+      const selected: Yue2Selection = { lm, lm_adapter: kind === 'baseline' ? [] : [
         { path: input.arAdapter, scales: { ...unity, global: input.options.arScale ?? YUE2_JOINT_PREVIEW_DEFAULTS.arScale! } }, { path: input.narAdapter, scales: unity },
       ], vae_variant: isYue2VaeVariant(base.vae_variant) ? base.vae_variant : 'standard' };
       await api.select(selected);

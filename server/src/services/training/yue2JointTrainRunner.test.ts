@@ -6,9 +6,38 @@ import os from 'node:os';
 import path from 'node:path';
 import { applyFixedRecipe, relayJsonLine, buildYue2JointTrainArgs, planPlannerGateHoldout, resolvePlannerGateItems, yue2GateSongIds, yue2PlannerGatePreview, legacyYue2DoraError, parseYue2JointEvent, parseYue2JointStopMode, reconKeepDecision, updateYue2JointParams, yue2JointExpectedStep, yue2JointLivePace } from './yue2JointTrainRunner.js';
 import { createJob } from './labelingQueue.js';
-import { restoreYue2JointSchedule, nextYue2JointSegment, yue2JointSegment, isYue2JointContinuation, seedTrainClock, yue2JointRunIsLive } from './yue2JointTrainRunner.js';
+import { restoreYue2JointSchedule, nextYue2JointSegment, yue2JointSegment, isYue2JointContinuation, seedTrainClock, yue2JointRunIsLive, isNativeYue2Gguf } from './yue2JointTrainRunner.js';
 import { renderYue2JointPreview, YUE2_JOINT_PREVIEW_DEFAULTS } from './yue2JointPreview.js';
 import { runOnWorkerLane } from '../generation/gpuLane.js';
+
+test('native joint bases have a config key and no embedding length key', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yue2-gguf-'));
+  const file = path.join(dir, 'base.gguf');
+  const string = (value: string) => {
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64LE(BigInt(Buffer.byteLength(value)));
+    return Buffer.concat([length, Buffer.from(value)]);
+  };
+  const config = Buffer.concat([string('yue2.config_json'), Buffer.from([8, 0, 0, 0]), string('{"note":"yue2.embedding_length"}')]);
+  const embedding = Buffer.concat([string('yue2.embedding_length'), Buffer.from([4, 0, 0, 0, 0, 16, 0, 0])]);
+  const header = Buffer.alloc(24);
+  header.write('GGUF');
+  header.writeUInt32LE(3, 4);
+  const write = (...metadata: Buffer[]) => {
+    header.writeBigUInt64LE(BigInt(metadata.length), 16);
+    fs.writeFileSync(file, Buffer.concat([header, ...metadata]));
+  };
+  try {
+    write(config);
+    assert.equal(isNativeYue2Gguf(file), true);
+    write(embedding);
+    assert.equal(isNativeYue2Gguf(file), false);
+    write(config, embedding);
+    assert.equal(isNativeYue2Gguf(file), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('joint training preview runs before queued generations and holds the GPU lane through cleanup', async () => {
   const calls: string[] = [];
