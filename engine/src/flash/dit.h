@@ -17,7 +17,6 @@
 // Transformers' Qwen3_5DecoderLayer. Hidden states are [hidden, tokens], the token index
 // slowest, as numpy stores [tokens, hidden].
 
-#include <string>  // ../backend.h uses std::wstring on Windows without including it
 #include "../backend.h"
 #include "ggml-backend.h"
 #include "ggml.h"

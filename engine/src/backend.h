@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <thread>
 
 #ifdef _WIN32
@@ -23,7 +24,6 @@
 #  include <windows.h>
 #elif defined(__linux__)
 #  include <dlfcn.h>
-#  include <string>
 #  include <unistd.h>
 #elif defined(__APPLE__)
 #  include <sys/sysctl.h>

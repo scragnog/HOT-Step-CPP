@@ -14,7 +14,6 @@
 // convert/convert_audio_decoder.py rewrites the transposed convolutions into that form (one
 // output channel per phase) and depth_to_space below interleaves the phases.
 
-#include <string>  // ../backend.h uses std::wstring on Windows without including it
 #include "../backend.h"
 #include "../gguf-weights.h"
 #include "istft.h"
