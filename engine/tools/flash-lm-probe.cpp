@@ -94,9 +94,30 @@ static void top2(const FlashRecipe & r, const float * row, int first, int width,
 
 struct Tally {
     long positions = 0, agree = 0, near_misses = 0, far_misses = 0;
-    double max_abs = 0, sum_abs = 0;
+    double max_abs = 0, sum_abs = 0, sum_kl = 0;
     long   cells   = 0;
 };
+
+// KL(oracle || ours) in nats over the ids the recipe may draw, at temperature 1.
+static double kl_allowed(const FlashRecipe & r, const float * ours, const float * theirs, int first, int width) {
+    double mo = -INFINITY, mt = -INFINITY;
+    for (int i = 0; i < width; i++) {
+        if (!allowed(r, first + i)) continue;
+        mo = std::max(mo, (double) ours[i]), mt = std::max(mt, (double) theirs[i]);
+    }
+    double zo = 0, zt = 0;
+    for (int i = 0; i < width; i++) {
+        if (!allowed(r, first + i)) continue;
+        zo += exp(ours[i] - mo), zt += exp(theirs[i] - mt);
+    }
+    double kl = 0;
+    for (int i = 0; i < width; i++) {
+        if (!allowed(r, first + i)) continue;
+        const double lt = theirs[i] - mt - log(zt), lo = ours[i] - mo - log(zo);
+        kl += exp(lt) * (lt - lo);
+    }
+    return kl;
+}
 
 static bool teacher_forced(FlashLM * m, const std::vector<Call> & calls, const std::vector<Rows> & depth,
                            std::map<std::string, Tally> & tally, int label) {
@@ -129,6 +150,7 @@ static bool teacher_forced(FlashLM * m, const std::vector<Call> & calls, const s
             top2(call.recipe, ours.data(), first, count, &ob, &om);
             top2(call.recipe, theirs.data(), first, count, &tb, &tm);
             t.positions++;
+            t.sum_kl += kl_allowed(call.recipe, ours.data(), theirs.data(), first, count);
             if (ob == tb) {
                 t.agree++;
             } else if (tm < 0.1f) {
@@ -158,16 +180,17 @@ static bool teacher_forced(FlashLM * m, const std::vector<Call> & calls, const s
 static bool report(const std::map<std::string, Tally> & tally, int depth, double bound) {
     Tally all;
     for (auto & [stage, t] : tally) {
-        printf("  d%d %-5s positions %5ld  top-1 %6.2f%%  near-tie misses %ld  other misses %ld  max|d| %.4f  mean|d| %.5f\n",
+        printf("  d%d %-5s positions %5ld  top-1 %6.2f%%  near-tie misses %ld  other misses %ld  max|d| %.4f  mean|d| %.5f  KL %.3e\n",
                depth, stage.c_str(), t.positions, 100.0 * t.agree / t.positions, t.near_misses, t.far_misses,
-               t.max_abs, t.sum_abs / std::max(1L, t.cells));
+               t.max_abs, t.sum_abs / std::max(1L, t.cells), t.sum_kl / std::max(1L, t.positions));
         all.positions += t.positions, all.agree += t.agree, all.near_misses += t.near_misses,
-            all.far_misses += t.far_misses;
+            all.far_misses += t.far_misses, all.sum_kl += t.sum_kl;
     }
     const double pct = 100.0 * all.agree / std::max(1L, all.positions);
     const bool   ok  = pct >= bound && all.far_misses == 0;
-    printf("LOGITS d%d: %s  top-1 %.2f%% over %ld positions (bound %.1f%%), %ld misses not near ties\n", depth,
-           ok ? "PASS" : "FAIL", pct, all.positions, bound, all.far_misses);
+    printf("LOGITS d%d: %s  top-1 %.2f%% over %ld positions (bound %.1f%%), %ld misses not near ties, mean KL %.3e\n",
+           depth, ok ? "PASS" : "FAIL", pct, all.positions, bound, all.far_misses,
+           all.sum_kl / std::max(1L, all.positions));
     return ok;
 }
 

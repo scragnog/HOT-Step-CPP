@@ -55,6 +55,16 @@
 // ggml has no get_rows path that would make sense for a positional table read
 // by a plain index gather rather than a matmul. See should_quantize() below.
 //
+// ACE MUSIC FLASH POLICY (the qwen35 LM with loop keys, arch ace-music-flash-dit)
+// ------------------------------------------------------------------------------
+// Only the big matmuls of the layers are quantized. The LM keeps its tied
+// embedding/head, the loop's projection, decay and initial state, and each delta
+// net's conv kernel and beta/alpha projection (they set the state's decay). The
+// DiT keeps its tables (the text tables are read raw from the file as F16), the
+// input/output and timestep projections, the refiner, and each delta net's conv
+// and a/b projections. The decoder is never quantized. DiT names number their
+// layers "<tower>.layer.N.", so each tower gets its own bump curve.
+//
 // Usage: quantize <input.gguf> <output.gguf> <type> [--imatrix <file.gguf>]
 // Types: Q2_K Q3_K_S Q3_K_M Q3_K_L Q4_K_S Q4_K_M Q5_K_S Q5_K_M Q6_K Q8_0 NVFP4 MXFP4
 //        IQ1_S IQ1_M IQ2_XXS IQ2_XS IQ3_XXS IQ4_XS
@@ -170,12 +180,19 @@ static bool name_is(const char * name, const char * want) {
 // The group matters: the synth file holds a 36-layer DiT and a 4-layer depth
 // decoder in one GGUF, and the "M" bump curve is relative to a stack's own
 // depth. Sharing one layer count across both would bump the wrong tensors.
+// Set for the Flash DiT only: other files have ".layer." names that must keep their old curve.
+static bool g_dot_layer = false;
+
 static int split_layer(const char * name, std::string * group) {
     const char * p   = strstr(name, "blk.");
     size_t       adv = 4;
     if (!p) {
         p   = strstr(name, "layers.");
         adv = 7;
+    }
+    if (!p && g_dot_layer) {
+        p   = strstr(name, "layer.");
+        adv = 6;
     }
     if (!p) {
         if (group) {
@@ -199,12 +216,14 @@ static int extract_layer(const char * name) {
 static bool is_important_sm(const char * name) {
     return strstr(name, "v_proj.weight") || strstr(name, "down_proj.weight")   // ACE / HF
         || strstr(name, "attn_v.weight") || strstr(name, "ffn_down.weight")    // llama.cpp
-        || strstr(name, "ffn_out.weight");                                     // MM3 DiT
+        || strstr(name, "ffn_out.weight")                                      // MM3 DiT
+        || strstr(name, ".mlp.down") || strstr(name, ".attn.v");               // Flash DiT
 }
 
 // Important tensors for L: adds the attention output projection.
 static bool is_important_l(const char * name) {
-    return is_important_sm(name) || strstr(name, "o_proj.weight") || strstr(name, "attn_output.weight");
+    return is_important_sm(name) || strstr(name, "o_proj.weight") || strstr(name, "attn_output.weight") ||
+           strstr(name, ".attn.o");
 }
 
 // HeartMuLa LM tensors on a table or logit boundary (get_rows inputs, the
@@ -243,6 +262,19 @@ static bool should_quantize(const char * name, int n_dims, const char * arch) {
     }
     if (n_dims < 2) {
         return false;
+    }
+    // ACE Music Flash (see the policy above).
+    if (strcmp(arch, "ace-music-flash-audio-decoder") == 0) {
+        return false;
+    }
+    if (strcmp(arch, "ace-music-flash-lm") == 0) {
+        return strncmp(name, "blk.", 4) == 0 && !strstr(name, ".ssm_conv1d.") && !strstr(name, ".ssm_beta_alpha.");
+    }
+    if (strcmp(arch, "ace-music-flash-dit") == 0) {
+        const size_t n    = strlen(name);
+        auto         ends = [&](const char * s) { return n >= strlen(s) && strcmp(name + n - strlen(s), s) == 0; };
+        return strstr(name, ".layer.") && !strstr(name, ".refiner_") && !ends(".gdn.a") && !ends(".gdn.b") &&
+               !ends(".gdn.conv");
     }
     // SheetSage2 merges MERT into this file. Unlike upstream's layout, our
     // converter squeezes depthwise and pointwise conv kernels to 2-D.
@@ -614,6 +646,10 @@ int main(int argc, char ** argv) {
 
     // MiniMax-Music3 files carry mm3.model in both the LM and the synth GGUF.
     const bool is_mm3 = gguf_find_key(inp, "mm3.model") >= 0;
+    // The Flash LM is a qwen35 file with loop keys; its policy has a name of its own.
+    const char * policy = strcmp(arch, "qwen35") == 0 && gguf_find_key(inp, "qwen35.loop.depth") >= 0
+                              ? "ace-music-flash-lm" : arch;
+    g_dot_layer = strcmp(arch, "ace-music-flash-dit") == 0;
 
     // Read block count for bump policy
     int n_layers = 0;
@@ -693,7 +729,7 @@ int main(int argc, char ** argv) {
             }
         }
 
-        enum ggml_type target = pick_type(name, n_dims, arch, *variant, stack_depth, is_mm3);
+        enum ggml_type target = pick_type(name, n_dims, policy, *variant, stack_depth, is_mm3);
 
         // Promote 1D norms/biases BF16/F16 -> F32
         if (target == GGML_TYPE_COUNT && should_promote_f32(n_dims) &&

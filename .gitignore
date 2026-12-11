@@ -83,6 +83,7 @@ tools/*
 !tools/update-gate/
 !tools/mm3-refiner/
 !tools/flash-corpus/
+!tools/flash-quant-ladder.mjs
 tools/mm3-refiner/artifacts/
 !tools/prod/
 !tools/cg

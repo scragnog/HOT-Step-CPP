@@ -804,6 +804,10 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/flash-lm-probe.cpp)
     target_link_libraries(flash-lm-probe PRIVATE yyjson)
     link_ggml_backends(flash-lm-probe)
 endif()
+# Flash quant ladder: imatrix collection and listening renders through the song pipeline.
+add_executable(flash-quant tools/flash-quant.cpp)
+target_link_libraries(flash-quant PRIVATE acestep-core yyjson)
+link_ggml_backends(flash-quant)
 # Flash training corpus: songs with their tokens and latents (HOTSTEP-1511).
 add_executable(flash-corpus tools/flash-corpus.cpp)
 target_link_libraries(flash-corpus PRIVATE acestep-core yyjson)

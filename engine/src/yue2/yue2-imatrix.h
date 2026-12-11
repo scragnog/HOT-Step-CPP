@@ -262,7 +262,9 @@ static int64_t yue2_imatrix_total_rows() {
     return n;
 }
 
-static bool yue2_imatrix_save(const std::string & path, std::string * err) {
+// The Flash collector (engine/tools/flash-imatrix.cpp) reuses this state and names its own file.
+static bool yue2_imatrix_save(const std::string & path, std::string * err, const char * arch = "yue2",
+                              const char * label = "YuE2 LM imatrix") {
     if (g_yue2_imatrix.ent.empty()) {
         if (err) {
             *err = "nothing collected — arm it, run at least one /yue2/synth, then save";
@@ -329,8 +331,8 @@ static bool yue2_imatrix_save(const std::string & path, std::string * err) {
 
     gguf_context * out = gguf_init_empty();
     gguf_set_val_str(out, "general.type", "imatrix");
-    gguf_set_val_str(out, "general.architecture", "yue2");
-    gguf_set_val_str(out, "general.name", "YuE2 LM imatrix");
+    gguf_set_val_str(out, "general.architecture", arch);
+    gguf_set_val_str(out, "general.name", label);
     gguf_set_val_u32(out, "imatrix.chunk_count", (uint32_t) g_yue2_imatrix.runs);
     gguf_set_val_u32(out, "imatrix.chunk_size", 0);
     if (!g_yue2_imatrix.sources.empty()) {

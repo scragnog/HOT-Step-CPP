@@ -22,6 +22,7 @@
 #include "ggml.h"
 #include "../gguf-weights.h"
 #include "../weight-ctx.h"
+#include "gguf.h"
 
 #include <algorithm>
 #include <chrono>
@@ -193,6 +194,9 @@ static void dit_load(Dit * m, const char * path, const char * expected_refiner =
     }
     m->backends = backend_init("DiT");
     m->sched    = backend_sched_new(m->backends, 8192);
+    if (flash_eval_callback) {
+        ggml_backend_sched_set_eval_callback(m->sched, flash_eval_callback, flash_eval_data);
+    }
     wctx_init(&m->weights, 1400);
     dit_load_tower(m, &m->backbone, "backbone");
     dit_load_tower(m, &m->prompt, "prompt");
@@ -500,7 +504,7 @@ static std::vector<float> dit_encode_text(Dit *               m,
                                           const int32_t *     ids,
                                           int                 n) {
     auto rows = dit_encode_text_once(m, t, table, ids, n, false);
-    if (&t != &m->lyric || t.layers.empty() || t.layers.back().down->type != GGML_TYPE_F16) {
+    if (&t != &m->lyric || t.layers.empty()) {
         return rows;
     }
 

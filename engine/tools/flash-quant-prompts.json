@@ -1,0 +1,26 @@
+{
+ "calib": [
+  { "id": "c01", "caption": "Upbeat synth-pop with a bright female vocal, punchy drums and a summery hook.", "lyrics": "[Verse]\nSun on the pavement, windows rolled down\nEvery light is green on the way out of town\n[Chorus]\nTake me higher, take me home\nNever want to be alone", "seconds": 40, "seed": 100, "depth": 2 },
+  { "id": "c02", "caption": "Driving hard rock: distorted electric guitars, pounding drums, gritty male vocal.", "lyrics": "[Verse]\nRain on the tin roof, thunder in my chest\nI've been running all night, I can't find rest\n[Chorus]\nLight it up, burn it down\nWe don't need this town", "seconds": 40, "seed": 101, "depth": 2 },
+  { "id": "c03", "caption": "Laid-back boom bap hip hop, dusty drum break, vinyl crackle, male rapper.", "lyrics": "[Verse]\nMorning coffee, city noise, pen and a notebook\nEvery line a brick I lay, every bar a hook\n[Hook]\nKeep it moving, keep it true", "seconds": 40, "seed": 102, "depth": 2 },
+  { "id": "c04", "caption": "Cinematic orchestral piece: swelling strings, french horns and timpani, instrumental.", "lyrics": "", "seconds": 45, "seed": 103, "depth": 2 },
+  { "id": "c05", "caption": "Four-on-the-floor deep house, warm sub bass, airy female vocal chops, club mix.", "lyrics": "[Verse]\nLose yourself in the neon glow\nFeel the bass and let it go\n[Drop]\nHands up, hands up", "seconds": 40, "seed": 104, "depth": 3 },
+  { "id": "c06", "caption": "Heavy metal with double-kick drums, down-tuned riffs and aggressive growled vocals.", "lyrics": "[Verse]\nIron sky, the horizon bleeds\nMarching forward on broken knees\n[Chorus]\nRise, rise, never fall", "seconds": 35, "seed": 105, "depth": 2 },
+  { "id": "c07", "caption": "Solo felt piano, slow and intimate, soft pedal noise, instrumental.", "lyrics": "", "seconds": 40, "seed": 106, "depth": 1 },
+  { "id": "c08", "caption": "Reggaeton with a dembow beat, Spanish male vocal and bright plucked synths.", "lyrics": "[Verso]\nLa noche empieza cuando tu llegas\nLas luces bajan y el ritmo te lleva\n[Coro]\nBaila conmigo hasta el amanecer", "seconds": 40, "seed": 107, "depth": 2 },
+  { "id": "c09", "caption": "French chanson-style indie pop, accordion, brushed snare and a breathy female voice.", "lyrics": "[Couplet]\nSous la pluie de septembre je t'attends encore\nLes cafes se vident, la ville s'endort\n[Refrain]\nReviens, reviens", "seconds": 40, "seed": 108, "depth": 2 },
+  { "id": "c10", "caption": "J-pop anime opening: fast tempo, bright guitars, energetic female vocal in Japanese.", "lyrics": "[Verse]\n空を見上げて走り出せ\n明日への扇を開けて\n[Chorus]\nもっと遠くへ", "seconds": 40, "seed": 109, "depth": 2 },
+  { "id": "c11", "caption": "Ambient drone with evolving pads, distant field recordings and no drums.", "lyrics": "", "seconds": 45, "seed": 110, "depth": 2 },
+  { "id": "c12", "caption": "Country ballad with pedal steel, acoustic guitar and a warm male baritone.", "lyrics": "[Verse]\nThe porch light's on but the truck is gone\nI kept the radio playing our song\n[Chorus]\nCome on back to Tennessee", "seconds": 40, "seed": 111, "depth": 2 },
+  { "id": "c13", "caption": "Drum and bass at 174 BPM, rolling breakbeats, reese bass, instrumental.", "lyrics": "", "seconds": 35, "seed": 112, "depth": 3 },
+  { "id": "c14", "caption": "Gospel choir with Hammond organ, handclaps and a soaring lead vocal.", "lyrics": "[Verse]\nWhen the night is long and the road is steep\nI've got a promise that I mean to keep\n[Chorus]\nLift me up, lift me up", "seconds": 40, "seed": 113, "depth": 2 },
+  { "id": "c15", "caption": "Lo-fi chillhop beat, mellow Rhodes chords, soft kick and snare, instrumental.", "lyrics": "", "seconds": 40, "seed": 114, "depth": 1 },
+  { "id": "c16", "caption": "Afrobeat groove with horns, interlocking guitars, talking drum and call-and-response vocals.", "lyrics": "[Verse]\nMove your body to the morning sun\nEverybody dance, the work is done\n[Chorus]\nOle, ole, we move as one", "seconds": 40, "seed": 115, "depth": 2 }
+ ],
+ "heldout": [
+  { "id": "h01", "caption": "Energetic pop-punk with fast power chords, live drums and a shouted male chorus.", "lyrics": "[Verse]\nSkipping school to watch the trains go by\nWriting our names across the summer sky\n[Chorus]\nWe were young and we were loud\nSinging out above the crowd", "seconds": 45, "seed": 2024, "depth": 2 },
+  { "id": "h02", "caption": "Dreamy R&B slow jam, smooth female vocal, lush synth pads and a deep 808.", "lyrics": "[Verse]\nCandlelight and quiet rain\nWhisper softly, say my name\n[Chorus]\nStay with me until the morning", "seconds": 45, "seed": 2025, "depth": 2 },
+  { "id": "h03", "caption": "Epic Celtic folk instrumental: fiddle, tin whistle, bodhran and acoustic guitar.", "lyrics": "", "seconds": 45, "seed": 2026, "depth": 2 },
+  { "id": "h04", "caption": "Dark synthwave with an arpeggiated bassline, gated drums and a moody male vocal.", "lyrics": "[Verse]\nNeon rivers in a city made of chrome\nDriving through the night so far from home\n[Chorus]\nCarry me away", "seconds": 45, "seed": 2027, "depth": 2 }
+ ]
+}

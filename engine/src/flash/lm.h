@@ -194,6 +194,9 @@ static bool flash_lm_load(FlashLM * m, const char * path, int max_ctx, int visit
     m->backend     = bp.backend;
     m->cpu_backend = bp.cpu_backend;
     m->sched       = backend_sched_new(bp, FLASH_LM_NODES);
+    if (flash_eval_callback) {
+        ggml_backend_sched_set_eval_callback(m->sched, flash_eval_callback, flash_eval_data);
+    }
 
     wctx_init(&m->wctx, (int) gguf_get_n_tensors(g.gguf));
     // The shared loaders exit on a missing tensor; check first so the caller gets an error.
@@ -471,7 +474,7 @@ static bool flash_lm_decode(FlashLM * m, const int * ids, int n, int first, int 
         const int n_kv_pad = kv_pad < m->max_ctx ? kv_pad : m->max_ctx;
         const int out_n    = batch == n ? count : 1;
         ggml_tensor * out;
-        if (batch == 1) {
+        if (batch == 1 && !flash_eval_callback) {  // a replayed graph may skip the scheduler's callback
             FlashLMDecode & d = m->dec;
             if (!d.built || d.n_kv_pad != n_kv_pad || d.first != first || d.count != out_n) {
                 d.built = false;  // a failed rebuild must not leave the old key on freed inputs

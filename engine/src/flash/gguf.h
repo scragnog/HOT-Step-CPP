@@ -1,6 +1,13 @@
 #pragma once
 #include <gguf.h>
+#include <ggml-backend.h>
 #include <cstring>
+
+// Set by a tool that watches every matmul (flash-quant --mode collect). The LM and DiT
+// loaders install it on their schedulers, and the LM then runs single tokens through the
+// scheduler as well.
+static ggml_backend_sched_eval_callback flash_eval_callback = nullptr;
+static void *                           flash_eval_data     = nullptr;
 
 // Qwen3.5 is shared with other models. Flash's 32,768 music tokens make
 // the vocabulary distinctive even in the unlooped lm-24 intermediate.
