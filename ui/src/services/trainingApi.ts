@@ -3010,7 +3010,7 @@ export async function startYue2AitkPrepare(
 
 /** A base the joint trainer can load: the ConvRot checkpoint or a yue2-lm GGUF.
  *  `runnable` is false for ConvRot on a build without CUDA. */
-export interface Yue2JointBaseInfo { id: string; bytes: number; convrot: boolean; runnable: boolean; generationOnly?: true }
+export interface Yue2JointBaseInfo { id: string; bytes: number; convrot: boolean; runnable: boolean }
 
 export async function getYue2AitkPrepare(
   id: string, output?: string, reqOpts?: TrainingReadOptions,

@@ -39,7 +39,7 @@ export function yue2ConvRotCheckpoint(): string {
   return path.join(yue2ModelDir(), 'yue2_3b_int8_convrot.safetensors');
 }
 
-export interface Yue2JointBase { id: string; file: string; bytes: number; convrot: boolean; runnable: boolean; generationOnly?: true }
+export interface Yue2JointBase { id: string; file: string; bytes: number; convrot: boolean; runnable: boolean }
 
 /** Every installed yue2_<name>_int8_convrot.safetensors, with the engine's LM
  *  type as id: 'convrot' for the 3B, '<name>-convrot' (underscores as dashes)
@@ -55,66 +55,6 @@ export function yue2ConvRotCheckpoints(): { id: string; file: string }[] {
   }).sort((a, b) => Number(b.id === YUE2_JOINT_CONVROT) - Number(a.id === YUE2_JOINT_CONVROT) || a.id.localeCompare(b.id));
 }
 
-// GGUF metadata scalar sizes indexed by type. Strings and arrays are variable.
-const GGUF_SCALAR_BYTES = [1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8];
-
-/** Match the joint trainer's native-layout check using only GGUF metadata. */
-export function isNativeYue2Gguf(file: string): boolean {
-  let fd: number;
-  try { fd = fs.openSync(file, 'r'); } catch { return false; }
-  try {
-    const size = fs.fstatSync(fd).size;
-    // Native files can embed the tokenizer vocabulary as a string array.
-    const buffer = Buffer.alloc(64 * 1024);
-    let bufferStart = 0;
-    let bufferEnd = 0;
-    let pos = 0;
-    const skip = (bytes: number) => {
-      if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > size - pos) throw new Error('Invalid GGUF metadata length');
-      pos += bytes;
-    };
-    const read = (bytes: number) => {
-      const start = pos;
-      skip(bytes);
-      if (pos > bufferEnd) {
-        bufferStart = start;
-        bufferEnd = start + fs.readSync(fd, buffer, 0, buffer.length, start);
-        if (pos > bufferEnd) throw new Error('Truncated GGUF metadata');
-      }
-      return buffer.subarray(start - bufferStart, pos - bufferStart);
-    };
-    const u32 = () => read(4).readUInt32LE();
-    const u64 = () => Number(read(8).readBigUInt64LE());
-    const skipValue = (type: number, count: number) => {
-      if (type === 8) {
-        if (count > 1_000_000) throw new Error('Oversized GGUF string array');
-        for (let i = 0; i < count; i++) skip(u64());
-      } else {
-        const bytes = GGUF_SCALAR_BYTES[type];
-        if (!bytes) throw new Error('Invalid GGUF metadata type');
-        skip(bytes * count);
-      }
-    };
-    if (read(4).toString('ascii') !== 'GGUF' || ![2, 3].includes(u32())) return false;
-    skip(8); // Tensor count.
-    const keys = u64();
-    if (keys > 4096) return false;
-    let configJson = false;
-    for (let i = 0; i < keys; i++) {
-      const length = u64();
-      if (length > buffer.length) return false;
-      const key = read(length).toString('utf8');
-      if (key === 'yue2.embedding_length') return false;
-      if (key === 'yue2.config_json') configJson = true;
-      const type = u32();
-      if (type === 9) skipValue(u32(), u64());
-      else skipValue(type, 1);
-    }
-    return configJson;
-  } catch { return false; }
-  finally { fs.closeSync(fd); }
-}
-
 export function yue2JointBases(backend: EngineGpuBackend = engineGpuBackend()): Yue2JointBase[] {
   const convrotRuns = backend === 'cuda' || backend === 'unknown';
   const out: Yue2JointBase[] = [];
@@ -124,8 +64,7 @@ export function yue2JointBases(backend: EngineGpuBackend = engineGpuBackend()): 
     out.push({ id: c.id, file: c.file, bytes, convrot: true, runnable: convrotRuns });
   }
   for (const { id, file, bytes } of availableYue2Bases()) {
-    const generationOnly = isNativeYue2Gguf(file);
-    out.push({ id, file, bytes, convrot: false, runnable: !generationOnly, ...(generationOnly ? { generationOnly: true } : {}) });
+    out.push({ id, file, bytes, convrot: false, runnable: true });
   }
   return out;
 }
@@ -144,7 +83,6 @@ export function resolveYue2JointBase(asked: string): { checkpoint: string } | { 
       ? `raw ConvRot checkpoint is missing: ${yue2ConvRotCheckpoint()}. Install it, or pick a GGUF base.`
       : `YuE2 base "${id}" is not installed (no yue2-lm-${id}.gguf in ${yue2ModelDir()}).` };
   }
-  if (base.generationOnly) return { error: 'This native YuE2 GGUF is generation only. Pick a HOT-Step GGUF for joint training.' };
   if (!base.runnable) return { error: 'The ConvRot checkpoint needs a CUDA build of the engine. Pick a GGUF base instead.' };
   return { checkpoint: base.file };
 }

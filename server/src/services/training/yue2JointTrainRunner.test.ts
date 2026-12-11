@@ -6,35 +6,35 @@ import os from 'node:os';
 import path from 'node:path';
 import { applyFixedRecipe, relayJsonLine, buildYue2JointTrainArgs, planPlannerGateHoldout, resolvePlannerGateItems, yue2GateSongIds, yue2PlannerGatePreview, legacyYue2DoraError, parseYue2JointEvent, parseYue2JointStopMode, reconKeepDecision, updateYue2JointParams, yue2JointExpectedStep, yue2JointLivePace } from './yue2JointTrainRunner.js';
 import { createJob } from './labelingQueue.js';
-import { restoreYue2JointSchedule, nextYue2JointSegment, yue2JointSegment, isYue2JointContinuation, seedTrainClock, yue2JointRunIsLive, isNativeYue2Gguf } from './yue2JointTrainRunner.js';
+import { restoreYue2JointSchedule, nextYue2JointSegment, yue2JointSegment, isYue2JointContinuation, seedTrainClock, yue2JointRunIsLive, resolveYue2JointBase, yue2JointBases } from './yue2JointTrainRunner.js';
 import { renderYue2JointPreview, YUE2_JOINT_PREVIEW_DEFAULTS } from './yue2JointPreview.js';
+import { config } from '../../config.js';
 import { runOnWorkerLane } from '../generation/gpuLane.js';
 
-test('native joint bases have a config key and no embedding length key', () => {
+test('native YuE2 GGUFs are listed and resolve as joint training bases', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yue2-gguf-'));
-  const file = path.join(dir, 'base.gguf');
+  const previousModels = config.aceServer.models;
+  const id = 'rs-ftw-4.6b-bf16';
+  const file = path.join(dir, 'yue2', `yue2-lm-${id}.gguf`);
   const string = (value: string) => {
     const length = Buffer.alloc(8);
     length.writeBigUInt64LE(BigInt(Buffer.byteLength(value)));
     return Buffer.concat([length, Buffer.from(value)]);
   };
-  const config = Buffer.concat([string('yue2.config_json'), Buffer.from([8, 0, 0, 0]), string('{"note":"yue2.embedding_length"}')]);
-  const embedding = Buffer.concat([string('yue2.embedding_length'), Buffer.from([4, 0, 0, 0, 0, 16, 0, 0])]);
+  // A native GGUF carries yue2.config_json instead of yue2.embedding_length.
   const header = Buffer.alloc(24);
   header.write('GGUF');
   header.writeUInt32LE(3, 4);
-  const write = (...metadata: Buffer[]) => {
-    header.writeBigUInt64LE(BigInt(metadata.length), 16);
-    fs.writeFileSync(file, Buffer.concat([header, ...metadata]));
-  };
+  header.writeBigUInt64LE(1n, 16);
+  const gguf = Buffer.concat([header, string('yue2.config_json'), Buffer.from([8, 0, 0, 0]), string('{}')]);
   try {
-    write(config);
-    assert.equal(isNativeYue2Gguf(file), true);
-    write(embedding);
-    assert.equal(isNativeYue2Gguf(file), false);
-    write(config, embedding);
-    assert.equal(isNativeYue2Gguf(file), false);
+    config.aceServer.models = dir;
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, gguf);
+    assert.deepEqual(yue2JointBases('cuda'), [{ id, file, bytes: gguf.length, convrot: false, runnable: true }]);
+    assert.deepEqual(resolveYue2JointBase(id), { checkpoint: file });
   } finally {
+    config.aceServer.models = previousModels;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

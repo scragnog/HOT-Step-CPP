@@ -4530,7 +4530,7 @@ router.get('/datasets/:id/yue2-joint-prepare', (req: Request, res: Response) => 
     }
     const bases = yue2JointBases();
     res.json({ ready, defaults: defaults.options, missing: defaults.missing, provenance: defaults.provenance,
-      bases: bases.map(({ id, bytes, convrot, runnable, generationOnly }) => ({ id, bytes, convrot, runnable, generationOnly })),
+      bases: bases.map(({ id, bytes, convrot, runnable }) => ({ id, bytes, convrot, runnable })),
       defaultBase: defaultYue2JointBase(bases), defaultDevice: defaultYue2JointDevice(),
       ...(manifest ? { manifest } : {}), activeJob: active?.kind === 'yue2-prepare-aitk' ? queue.toSummary(active) : null, jobs });
   } catch (err: any) {
