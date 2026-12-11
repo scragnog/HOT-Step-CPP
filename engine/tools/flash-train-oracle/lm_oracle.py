@@ -374,7 +374,7 @@ def main():
     parser.add_argument("--threads", type=int, default=16)
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
-    os.environ.setdefault("ACEMUSIC_LOOP_DEPTH", "2")
+    os.environ["ACEMUSIC_LOOP_DEPTH"] = "2"  # upstream reads the depth from here; the fixtures are depth 2
     sys.path.insert(0, str(args.flash / "source"))
     from acemusic.backend.pytorch.lm_transformers import load_looped_model, logical_layout
 
@@ -382,6 +382,8 @@ def main():
     started = time.perf_counter()
     model, config = load_looped_model(args.flash / "assets/lm", device="cpu", dtype=torch.float32)
     layout = list(logical_layout(2))
+    if not config.num_hidden_layers == len(model.model.layers) == len(layout) == 32:
+        raise RuntimeError(f"expected the 32-layer depth-2 loop, got {config.num_hidden_layers} layers")
     weight_diff = adopt_gguf(model, layout, args.flash / "gguf/lm.gguf")
     factors = install_lora(model, layout, seed=3)
     print(f"model ready in {time.perf_counter() - started:.0f} s; checkpoint vs GGUF: {json.dumps(weight_diff)}")
