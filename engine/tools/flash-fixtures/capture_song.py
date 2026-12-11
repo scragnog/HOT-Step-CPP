@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import sys
 
-from capture_tokenizer import CAPTION, CJK
+from capture_tokenizer import CAPTION, CJK, chat_prompt
 
 
 def capture(root, output, seed):
@@ -48,10 +48,7 @@ def capture(root, output, seed):
     state = {"stage": "plan", "ids": [], "music_tokens": []}
     options = {"seed": seed, "caption": CAPTION, "lyrics": CJK, "abc": True, "music": True, "duration": 96}
     try:
-        from acemusic.lm.contract import build_chat_prompt, prepare_user_prompt
-
-        chat = build_chat_prompt(prepare_user_prompt(CAPTION, CJK) + "\n\n# Reference\nnone\nuse_abc: true")
-        state["prefix"] = lm.encode(chat)
+        state["prefix"] = lm.encode(chat_prompt())
         result = lm.run({"options": options, "state": state, "cancel": str(cancel_path)}, emit)
         if result["status"] != "complete" or len(state["music_tokens"]) < 2000 or not state.get("abc"):
             raise RuntimeError("This seed did not produce a complete plan, score, and 2,000 music tokens")

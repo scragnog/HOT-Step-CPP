@@ -19,7 +19,7 @@ def capture(program, model, cases):
     ) as worker:
         try:
             ready = worker.stdout.readline().split()
-            if len(ready) < 3 or ready[0] != b"ready":
+            if len(ready) < 2 or ready[0] != b"ready":
                 raise RuntimeError(f"Oracle tokenizer failed to start: {ready!r}")
             vocab_size = int(ready[1])
             rows = []
@@ -43,6 +43,13 @@ def capture(program, model, cases):
                 worker.kill()
 
 
+def chat_prompt():
+    from acemusic.lm.contract import build_chat_prompt, prepare_user_prompt
+
+    user = prepare_user_prompt(CAPTION, CJK)
+    return build_chat_prompt(user + "\n\n# Reference\nnone\nuse_abc: true")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -50,13 +57,12 @@ def main():
     args = parser.parse_args()
     root = args.root.resolve()
     sys.path.insert(0, str(root / "source"))
-    from acemusic.lm.contract import build_chat_prompt, prepare_user_prompt
 
     cases = [
         ("caption", CAPTION),
         ("cjk_lyrics", CJK),
         ("abc", ABC),
-        ("chat", build_chat_prompt(prepare_user_prompt(CAPTION, CJK))),
+        ("chat", chat_prompt()),
         ("control_tokens", "<|im_start|><|im_end|><|endoftext|><think></think><|00000|><|32767|>"),
     ]
     program = root / "build" / ("acemusic-lm.exe" if os.name == "nt" else "acemusic-lm")

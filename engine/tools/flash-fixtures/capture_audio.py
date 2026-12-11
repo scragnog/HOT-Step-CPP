@@ -55,7 +55,6 @@ def capture(root, request_path, output):
             subprocess.run([executable, *args], check=True, stderr=log)
         return log_path.read_text(encoding="utf-8", errors="replace")
 
-
     def dit(name, codes, *extra):
         latent = output / f"{name}.npy"
         token_path = output / f"{name}_music_tokens.npy"
@@ -87,7 +86,7 @@ def capture(root, request_path, output):
     def compare(stage, reference_path, *args):
         check = source / "src/tools/dev/check_pytorch_audio.py"
         result = subprocess.check_output(
-            [sys.executable, check, stage, "--assets", root / "assets", "--device", "cuda",
+            [sys.executable, check, stage, "--assets", root / "assets" / stage, "--device", "cuda",
              "--reference", reference_path, "--out", output / f"pytorch_{stage}.npy", *args],
             cwd=source, text=True,
         )

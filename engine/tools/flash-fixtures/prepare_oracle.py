@@ -15,16 +15,20 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
-def build(root):
+def build(root, cuda_arch, trace):
     source = root / "source"
     if not source.exists():
         run("git", "clone", "--no-checkout", UPSTREAM, source)
         run("git", "-C", source, "checkout", "--detach", SOURCE_REV)
     require_source(source)
+    if trace:
+        from instrument_lm import instrument_lm
+
+        instrument_lm(source)
     build_dir = root / "build"
     run(
         "cmake", "-S", source / "src/cpp", "-B", build_dir, "-G", "Ninja",
-        "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CUDA_ARCHITECTURES=89",
+        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CUDA_ARCHITECTURES={cuda_arch}",
         "-DBUILD_SHARED_LIBS=OFF", "-DGGML_CUDA=ON",
     )
     run("cmake", "--build", build_dir, "--target", "acemusic-lm", "acemusic-audio", "acemusic-dit", "acemusic-decode")
@@ -75,13 +79,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=["build", "download", "convert"])
     parser.add_argument("root", type=Path, help="Dedicated work directory outside the HOT-Step checkout")
+    parser.add_argument("--cuda-arch", default="120", help="CUDA architecture (120 for RTX 5090, 89 for RTX 4090)")
+    parser.add_argument("--trace", action="store_true", help="enable LM teacher-forced trace command")
     args = parser.parse_args()
     root = args.root.resolve()
     repo = Path(__file__).resolve().parents[3]
     if root.is_relative_to(repo):
         parser.error("the work directory must be outside the HOT-Step checkout")
     root.mkdir(parents=True, exist_ok=True)
-    {"build": build, "download": download, "convert": convert}[args.step](root)
+    if args.step == "build":
+        build(root, args.cuda_arch, args.trace)
+    else:
+        {"download": download, "convert": convert}[args.step](root)
 
 
 if __name__ == "__main__":
