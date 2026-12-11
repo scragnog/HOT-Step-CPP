@@ -788,6 +788,12 @@ link_ggml_backends(heartmula-probe)
 add_executable(flash-tokenizer-test tools/flash-tokenizer-test.cpp)
 target_link_libraries(flash-tokenizer-test PRIVATE acestep-core)
 link_ggml_backends(flash-tokenizer-test)
+# Flash DiT and decoder parity gates against the oracle fixtures (engine/src/flash/).
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/flash-audio-probe.cpp)
+    add_executable(flash-audio-probe tools/flash-audio-probe.cpp)
+    target_link_libraries(flash-audio-probe PRIVATE yyjson)
+    link_ggml_backends(flash-audio-probe)
+endif()
 # Flash LM parity gates (logits, sampler, greedy, speed, placement) against the oracle fixtures.
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/flash-lm-probe.cpp)
     add_executable(flash-lm-probe tools/flash-lm-probe.cpp)
