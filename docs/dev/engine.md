@@ -1709,13 +1709,14 @@ Other adapter paths:
 - Native yue2.cpp GGUFs (`yue2.config_json`, HF tensor names, no
   `latent_pos_embed`; the YuE2-RS-FTW-4.6B release ships these) load as they are,
   named `yue2-lm-<variant>-<quant>.gguf` like any LM file.
-  `yue2_gguf_adopt_native` (`yue2-model.h`) runs after `gf_load`: it sets the
+  `yue2_gguf_adopt_native` (`yue2-native-gguf.h`) runs after `gf_load`: it sets the
   `yue2.*` keys from the JSON (protocol ids and sampling defaults are the 3B
   conversion's) and renames the tensors in memory. `latent_pos_embed` is rebuilt
   at load from the sinusoid formula in fp32 and rounded to BF16, as yue2.cpp
   does; about 1.7% of entries differ from the shipped buffer by one BF16 ulp.
-  The GGUF-base joint trainer refuses native files; train on the model's ConvRot
-  checkpoint or a HOT-Step conversion.
+  The GGUF-base joint trainer (`Yue2AitkModel::load_gguf`) runs the same
+  adoption and rebuilds the same table, so a joint adapter trains on a native
+  file (any backend, Metal included) against the positions it renders with.
 - SA3 `dora-rows-v1` adapters from `models/sa3-adapters` merge at load
   (`sa3-dit-ggml.h`).
 

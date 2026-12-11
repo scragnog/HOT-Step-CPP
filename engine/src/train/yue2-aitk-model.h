@@ -9,6 +9,7 @@
 #include "yue2-aitk-checkpoint.h"
 #include "safetensors.h"
 #include "../gguf-weights.h"
+#include "../yue2/yue2-native-gguf.h"
 #include "../../ggml/include/ggml.h"
 #include "../../ggml/include/ggml-backend.h"
 #include "../../ggml/include/ggml-alloc.h"
@@ -157,12 +158,17 @@ public:
         if (!gf_load(&gf, path)) return fail(error, std::string("cannot read GGUF base ") + path);
         struct Closer { GGUFModel * g; ~Closer() { gf_close(g); } } closer{&gf};
         auto meta = [&](const std::string & n) { return ggml_get_tensor(gf.meta, n.c_str()); };
-        if (gguf_find_key(gf.gguf, "yue2.config_json") >= 0 && gguf_find_key(gf.gguf, "yue2.embedding_length") < 0)
-            return fail(error, std::string("native yue2.cpp GGUF ") + path +
-                               " generates but does not train; train on its ConvRot checkpoint or a HOT-Step conversion");
+        // A native yue2.cpp GGUF (the RS-FTW 4.6B release) is mapped onto our
+        // names and keys as generation maps it; its latent_pos_embed is rebuilt
+        // below the way generation rebuilds it, so the adapter trains on the
+        // table it will render with.
+        const bool rebuild_pe = yue2_gguf_is_native(gf) && !meta("latent_pos_embed.weight");
+        std::string native_err;
+        if (!yue2_gguf_adopt_native(&gf, &native_err)) return fail(error, native_err);
         for (const char * n : { "token_embd.weight", "output.weight", "output_norm.weight", "vae2llm.weight",
                                 "llm2vae.weight", "time_embd.0.weight", "time_embd.1.weight", "latent_pos_embed.weight" })
-            if (!meta(n)) return fail(error, std::string("GGUF base has no ") + n + " (not a YuE2 LM GGUF?)");
+            if (!meta(n) && !(rebuild_pe && std::string(n) == "latent_pos_embed.weight"))
+                return fail(error, std::string("GGUF base has no ") + n + " (not a YuE2 LM GGUF?)");
         const uint32_t layers = gf_get_u32(gf, "yue2.block_count");
         if (!layers || layers > 4096) return fail(error, "invalid YuE2 GGUF block count");
         backend_ = backend;
@@ -213,7 +219,11 @@ public:
         ar_.final_norm = ordinary("text_encoders.model.norm.weight", "output_norm.weight");
         nar_.final_norm = ar_.final_norm;
         ordinary_.push_back({ "model.diffusion_model.model.norm.weight", ar_.final_norm });
-        if (!ordinary("model.diffusion_model.latent_pos_embed.pe", "latent_pos_embed.weight") ||
+        if (rebuild_pe)
+            ordinary_.push_back({ "model.diffusion_model.latent_pos_embed.pe",
+                                  yue2_build_latent_pos_embed(&wctx_, gf_get_u32(gf, "yue2.embedding_length"),
+                                                              gf_get_u32(gf, "yue2.max_latent_frames")) });
+        if ((!rebuild_pe && !ordinary("model.diffusion_model.latent_pos_embed.pe", "latent_pos_embed.weight")) ||
             !ordinary("model.diffusion_model.vae2llm.weight", "vae2llm.weight") ||
             !ordinary("model.diffusion_model.vae2llm.bias", "vae2llm.bias") ||
             !ordinary("model.diffusion_model.llm2vae.bias", "llm2vae.bias") ||
