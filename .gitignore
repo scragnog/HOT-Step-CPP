@@ -82,6 +82,7 @@ models/onnx/dit-stream/
 tools/*
 !tools/update-gate/
 !tools/mm3-refiner/
+!tools/flash-corpus/
 tools/mm3-refiner/artifacts/
 !tools/prod/
 !tools/cg
