@@ -598,6 +598,11 @@ one song per request and supports seeds.
 Flash has no adapters, post-processing, Cover Studio or other studios yet; the
 sidebar lists only what it can use. Install the "ACE Music v1 Flash" pack from the
 Model Manager. It needs the language model, the DiT and the decoder, about 10.4 GB.
+Two smaller packs quantize the language model and the DiT: "(Q8_0)", about 6.9 GB
+and closest to the full pack, and "(Q4_K_M)", about 5.1 GB, which drifts further
+from the full-precision render of the same seed. With more than one installed,
+pick the files under Models in the generation bar; with none picked, Flash uses
+the largest installed.
 The weights use the ACE Music v1 Flash Community License: commercial use is allowed
 under USD 500k annual revenue, and apps must credit [ACE Music](https://acemusic.ai),
 which HOT-Step shows while Flash is selected and on the About page.

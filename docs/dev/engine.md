@@ -36,7 +36,11 @@ cannot render a song.
 
 `GET /flash/props` lists the three model buckets and reports `synth_ready`
 when all three are present. `POST /flash/synth` accepts a caption, lyrics,
-optional duration in seconds, depth 1 to 3 (default 2) and a seed.
+optional duration in seconds, depth 1 to 3 (default 2), a seed and optional
+`lm`, `dit` and `decoder` file names from `/flash/props`. The engine lists each
+bucket largest file first and renders with the first when no name is given, so
+the full-precision files win over quants. The server keeps the Model picker's
+choice in the `flash_models` setting.
 The shared `/job` endpoints report progress, return a 48 kHz stereo WAV and
 handle cancellation. The completed status contains the plan and the ABC score
 when the planner produced playable bars. In the classic UI, select ACE Music
@@ -87,6 +91,52 @@ Probes, each of which exits 1 when a gate misses or a graph node runs on the CPU
 `flash-tokenizer-test` takes the converted LM, oracle tokenizer JSON, the
 24-layer intermediate, DiT and decoder GGUF paths, in that order. It checks
 family detection, tokenizer caching and exact IDs for every fixture case.
+
+### Flash quant ladder
+
+`quantize` has a Flash policy: only the layers' big matmuls are quantized. The LM
+keeps its tied embedding and head, the loop projection, decay and initial state,
+and each delta net's conv kernel and beta/alpha projection. The DiT keeps its
+text tables (read raw from the file as F16), its input, output and timestep
+projections, the refiner and each delta net's conv and a/b projections. The
+decoder is never quantized. That leaves a floor of about 1.35 GB in the LM and
+1 GB in the DiT.
+
+Every rung is built with an importance matrix:
+
+```
+flash-quant --mode collect --lm lm.gguf --dit dit.gguf --decoder decoder.gguf   --prompts engine/tools/flash-quant-prompts.json --out flash.imatrix.gguf
+node tools/flash-quant-ladder.mjs build --src <dir with lm.gguf, dit.gguf>   --imatrix flash.imatrix.gguf --out-dir <dir>
+node tools/flash-quant-ladder.mjs eval --src <dir> --out-dir <dir> --fixtures <oracle fixtures>
+```
+
+`collect` renders the 16 `calib` prompts (genres, vocal and instrumental, five
+languages, depths 1 to 3) through the song pipeline with an eval callback on
+both schedulers, so each visit of the looped core counts and generated tokens
+count as well as prompts. One file serves both models. `--mode render` writes
+the `heldout` prompts as WAVs for listening. `eval` scores the LM on the
+oracle's teacher-forced logits (top-1 and KL against the oracle) and the DiT on
+the oracle's conditioning and seed against the F16 DiT's own outputs, so the
+SNR is the quantization error alone.
+
+Measured 2026-12-11 on an RTX 5090. LM speed is the probe's music stage with the
+GPU otherwise idle. The DiT takes about 0.04 s per evaluation at every rung: it is
+compute-bound, so quantizing it saves memory, not time.
+
+| Rung | LM GB | LM top-1 d2 | LM KL d2 | LM music tok/s | DiT GB | DiT SNR window 1 / full |
+|---|---|---|---|---|---|---|
+| F16 | 4.12 | 100% | 5.6e-7 | 273 | 5.93 | reference |
+| Q8_0 | 2.83 | 98.2% | 6.7e-4 | 368 | 3.71 | 32.7 / 33.2 dB |
+| Q6_K | 2.50 | 97.2% | 1.5e-3 | 403 | 3.14 | 27.5 / 25.5 dB |
+| Q5_K_M | 2.34 | 96.8% | 2.3e-3 | 425 | 2.86 | 25.4 / 19.7 dB |
+| Q4_K_M | 2.19 | 94.1% | 6.8e-3 | 442 | 2.59 | 21.5 / 17.3 dB |
+| Q4_K_S | 2.15 | 94.0% | 7.7e-3 | 448 | 2.54 | 21.4 / 15.9 dB |
+| IQ4_XS | 2.10 | 92.7% | 1.1e-2 | 449 | 2.46 | 20.1 / 15.8 dB |
+| Q3_K_M | 2.01 | 83.6% | 6.3e-2 | 434 | 2.27 | 13.1 / 11.3 dB |
+
+The packs use Q8_0 (`flash-balanced`, ~6.9 GB with the decoder) and Q4_K_M
+(`flash-compact`, ~5.1 GB). IQ4_XS loses to Q4_K_S on both models, and Q3_K_M's
+LM divergence is ten times Q4's.
 
 ## ACE-Step parity controls
 

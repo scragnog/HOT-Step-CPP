@@ -24,6 +24,7 @@ struct Request {
     int depth = 2;
     uint64_t seed = 0;
     bool stream = false;  // render 768-frame windows while the LM writes the music
+    std::string lm, dit, decoder;  // model file names; empty takes the largest installed
 };
 
 struct Result {

@@ -3,6 +3,9 @@
 
 #include "flash-pipeline.h"
 
+#include <algorithm>
+#include <filesystem>
+
 namespace flash {
 
 // Live audio of streaming jobs, served by GET /flash/stream?id= as concatenated WAVs. The
@@ -57,7 +60,22 @@ static ModelPaths discover(const std::vector<ModelEntry> & entries) {
         }
         gguf_free(ctx);
     }
+    // Largest first: the full-precision file is the default, then the quant ladder downwards.
+    for (auto * list : { &paths.lm, &paths.dit, &paths.decoder }) {
+        std::stable_sort(list->begin(), list->end(), [](const ModelEntry & a, const ModelEntry & b) {
+            std::error_code ea, eb;
+            return std::filesystem::file_size(a.path, ea) > std::filesystem::file_size(b.path, eb);
+        });
+    }
     return paths;
+}
+
+static const std::string & pick_model(const std::vector<ModelEntry> & models, const std::string & name, const char * role) {
+    if (name.empty()) return models.front().path;
+    for (const auto & model : models) {
+        if (model.name == name) return model.path;
+    }
+    throw std::runtime_error(std::string("The Flash ") + role + " " + name + " is not installed");
 }
 
 static void json_response(httplib::Response & response,
@@ -115,6 +133,9 @@ static Request parse_request(const std::string & body) {
         if (!yyjson_is_bool(stream)) throw std::runtime_error("Flash stream must be true or false");
         request.stream = yyjson_get_bool(stream);
     }
+    request.lm = request_text(root, "lm", 512);
+    request.dit = request_text(root, "dit", 512);
+    request.decoder = request_text(root, "decoder", 512);
     if (auto * seed = yyjson_obj_get(root, "seed")) {
         if (!yyjson_is_uint(seed)) throw std::runtime_error("Flash seed must be an unsigned integer");
         request.seed = yyjson_get_uint(seed);
@@ -129,9 +150,9 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
     std::string stream_error = "failed";
     try {
         if (job->cancel) throw Cancelled{};
-        const auto & lm = paths.lm.front().path;
-        const auto & dit = paths.dit.front().path;
-        const auto & decoder = paths.decoder.front().path;
+        const auto & lm = pick_model(paths.lm, request.lm, "LM");
+        const auto & dit = pick_model(paths.dit, request.dit, "DiT");
+        const auto & decoder = pick_model(paths.decoder, request.decoder, "decoder");
         for (const auto * path : { &lm, &dit, &decoder }) {
             if (!registry_is_file(path->c_str())) throw std::runtime_error("A Flash model file is missing");
         }

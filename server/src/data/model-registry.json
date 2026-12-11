@@ -563,6 +563,28 @@
         "flash-dit-bf16",
         "flash-decoder-f16"
       ]
+    },
+    {
+      "id": "flash-balanced",
+      "family": "flash",
+      "name": "ACE Music v1 Flash (Q8_0)",
+      "description": "ACE Music v1 Flash with the LM and DiT at Q8_0 (importance matrix) and the F16 decoder, ~6.9 GB total instead of ~10.4 GB, closest to the full-precision pack. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "fileIds": [
+        "flash-lm-q8_0",
+        "flash-dit-q8_0",
+        "flash-decoder-f16"
+      ]
+    },
+    {
+      "id": "flash-compact",
+      "family": "flash",
+      "name": "ACE Music v1 Flash (Q4_K_M)",
+      "description": "ACE Music v1 Flash with the LM and DiT at Q4_K_M (importance matrix) and the F16 decoder, ~5.1 GB total, for smaller GPUs. Same songs in style, with more drift from the full-precision render for a given seed. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "fileIds": [
+        "flash-lm-q4_k_m",
+        "flash-dit-q4_k_m",
+        "flash-decoder-f16"
+      ]
     }
   ],
   "files": [
@@ -11014,6 +11036,86 @@
       "tags": [
         "recommended"
       ],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-lm-q8_0",
+      "filename": "flash-lm-Q8_0.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "ACE Music Flash LM (Q8_0)",
+      "variant": "lm",
+      "quant": "Q8_0",
+      "sizeBytes": 2833527520,
+      "sha256": "bf0a757e9536f35a18ae35e0d3e519a93b5485b4b1c42ed4ce883cf9e8943fef",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "Looped Qwen3.5-2B language model, Q8_0 with an importance matrix. The tied embedding and head, the loop state and the delta nets' decay inputs stay F16/F32. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-dit-q8_0",
+      "filename": "flash-dit-Q8_0.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "ACE Music Flash DiT (Q8_0)",
+      "variant": "dit",
+      "quant": "Q8_0",
+      "sizeBytes": 3712404544,
+      "sha256": "2dba3a269ebe149c5b5247d657ab8c8626da3ccbbb9ac566f989136485d50a40",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "2B flow-matching DiT, Q8_0 with an importance matrix. The text tables, input/output projections and the delta nets' decay inputs stay F16/F32. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-lm-q4_k_m",
+      "filename": "flash-lm-Q4_K_M.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "ACE Music Flash LM (Q4_K_M)",
+      "variant": "lm",
+      "quant": "Q4_K_M",
+      "sizeBytes": 2194256608,
+      "sha256": "d9dc20aa51569242a0b133ddc424be4c6ce78da2ee9e1dd55c5163470e9b7659",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "Looped Qwen3.5-2B language model, Q4_K_M with an importance matrix. The tied embedding and head, the loop state and the delta nets' decay inputs stay F16/F32. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-dit-q4_k_m",
+      "filename": "flash-dit-Q4_K_M.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "ACE Music Flash DiT (Q4_K_M)",
+      "variant": "dit",
+      "quant": "Q4_K_M",
+      "sizeBytes": 2587733056,
+      "sha256": "fbd5aaad41cf119e668eb09823c45e0c8f90b4955a47acdcebc883bf726480c1",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "2B flow-matching DiT, Q4_K_M with an importance matrix. The text tables, input/output projections and the delta nets' decay inputs stay F16/F32. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "tags": [],
       "companions": [
         {
           "filename": "LICENSE"

@@ -3,13 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../../../config.js';
 import { getDb } from '../../../db/database.js';
+import { getSetting, setSetting } from '../../../db/lireekDb.js';
 import { engineReady } from '../../../engineState.js';
 import { aceClient, type AceJobStatus } from '../../aceClient.js';
 import { isEngineSuspended } from '../../aceEngineProcess.js';
 import { wavDurationSec } from '../../audioCrop.js';
 import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
-import type { BackendCapabilities, EngineBackend, GenerationContext, GenerationOutcome, ResolvedRequest } from '../types.js';
+import type {
+  BackendCapabilities, BackendModelSelection, EngineBackend, GenerationContext, GenerationOutcome, ResolvedRequest,
+} from '../types.js';
 
 const MAX_DURATION = 600;
 const MIN_DURATION = 2 / 25;
@@ -51,6 +54,15 @@ async function props(): Promise<FlashProps | null> {
   }
 }
 
+// The chosen LM, DiT and decoder files. Empty lets the engine take the largest installed.
+const SETTING = 'flash_models';
+const ROLES = ['lm', 'dit', 'decoder'] as const;
+export function flashSelection(): BackendModelSelection {
+  let saved: BackendModelSelection = {};
+  try { saved = JSON.parse(getSetting(SETTING, '{}')); } catch { /* use defaults */ }
+  return Object.fromEntries(ROLES.map(k => [k, typeof saved?.[k] === 'string' ? saved[k] : '']));
+}
+
 async function capabilities(): Promise<BackendCapabilities> {
   const model = await props();
   return {
@@ -63,7 +75,7 @@ async function capabilities(): Promise<BackendCapabilities> {
       modelsMissingHint: 'the Flash LM, DiT and decoder GGUFs',
     },
     features: {
-      models: false, lm: false, plugins: false, samplerPlugins: false,
+      models: true, lm: false, plugins: false, samplerPlugins: false,
       adapters: false, lmAdapters: false, lmAdapterSelectable: false,
       postProcess: false, stableStep: false, whisper: false, lyricTimestamps: false,
       forcedAlignment: false, cover: false, repaint: false, lego: false, extract: false,
@@ -118,7 +130,7 @@ function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedReque
   return {
     operation: typeof input.taskType === 'string' ? input.taskType : 'text2music',
     common: { caption, lyrics, duration, seed, title: firstText(input, ['title']) },
-    models: {},
+    models: flashSelection(),
     options: { flashDepth: depth, flashStream: stream },
     policy: { retry: { maxAttempts: 1, reseedOnRetry: false } },
   };
@@ -130,7 +142,13 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   const depth = ctx.envelope.options.flash?.flashDepth;
   const stream = ctx.envelope.options.flash?.flashStream !== false;
   const seed = requestedSeed ?? randomInt(2 ** 32);
-  const wire = { caption, lyrics, duration, seed, depth, stream };
+  // A chosen file deleted since falls back to the default, as the picker shows it.
+  const listed = await props();
+  const [lm, dit, decoder] = ROLES.map(k => {
+    const name = ctx.envelope.models[k] ?? '';
+    return listed?.[k].includes(name) ? name : '';
+  });
+  const wire = { caption, lyrics, duration, seed, depth, stream, lm, dit, decoder };
   ctx.signal.throwIfAborted();
   ctx.attempt.effective.seed = seed;
   job.status = 'synth_running';
@@ -160,7 +178,8 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
 
 async function finishJob(
   job: GenerationJob, ctx: GenerationContext, engineJob: string,
-  wire: { caption: string; lyrics: string; duration?: number; seed: number; depth: unknown; stream: boolean },
+  wire: { caption: string; lyrics: string; duration?: number; seed: number; depth: unknown; stream: boolean;
+    lm: string; dit: string },
   inputTitle: string | undefined, started: number,
 ): Promise<GenerationOutcome> {
   // Use the phases the shared poller already fetched for this job.
@@ -206,6 +225,7 @@ async function finishJob(
     const stored = {
       backend: 'flash', caption: wire.caption, lyrics: wire.lyrics, seed: wire.seed, randomSeed: false,
       duration: wire.duration, flashDepth: wire.depth, flashStream: wire.stream, flashPlan: plan, flashScore: abc ?? '',
+      flashLm: wire.lm || undefined, flashDit: wire.dit || undefined,
     };
     getDb().prepare(
       'INSERT INTO songs (id, user_id, title, lyrics, style, caption, audio_url, duration, bpm, key_scale, time_signature, generation_params, backend)'
@@ -243,8 +263,20 @@ export const flashBackend: EngineBackend = {
   async models() {
     const model = await props();
     const buckets = { lm: model?.lm ?? [], dit: model?.dit ?? [], decoder: model?.decoder ?? [] };
-    const defaults = Object.fromEntries(Object.entries(buckets).map(([key, names]) => [key, names[0] ?? '']));
+    // The engine lists the largest file first and renders with it when nothing is chosen.
+    const saved = flashSelection();
+    const defaults = Object.fromEntries(Object.entries(buckets).map(([key, names]) =>
+      [key, names.includes(saved[key]) ? saved[key] : names[0] ?? '']));
     return { buckets, defaults };
+  },
+  async selectModel(update) {
+    const previous = flashSelection();
+    for (const key of Object.keys(update)) {
+      if (!(key in previous) || typeof update[key] !== 'string') throw new Error(`Unknown Flash model bucket: ${key}`);
+    }
+    const next = { ...previous, ...update };
+    setSetting(SETTING, JSON.stringify(next));
+    return { changed: ROLES.some(k => previous[k] !== next[k]) };
   },
   operations: ['text2music'],
   resolveRequest,

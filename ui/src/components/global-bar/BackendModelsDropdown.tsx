@@ -104,6 +104,7 @@ const BUCKET_LABELS: Record<string, string> = {
   local: 'Local decoder',
   flow: 'Codec flow model',
   scalar_decoder: 'Waveform decoder',
+  decoder: 'Audio decoder',
 };
 
 export const BackendModelsDropdown: React.FC = () => {
