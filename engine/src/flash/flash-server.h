@@ -10,6 +10,22 @@ namespace flash {
 static std::mutex streams_mutex;
 static std::map<std::string, std::shared_ptr<MM3StreamQueue>> streams;
 
+// Drop queues without a reader whose job has been evicted, or that ended and were drained or
+// dropped. Runs on every Flash route; the server polls /flash/props.
+static void purge_streams() {
+    std::lock_guard<std::mutex> lock(streams_mutex);
+    for (auto it = streams.begin(); it != streams.end();) {
+        bool spent;
+        {
+            std::lock_guard<std::mutex> queue_lock(it->second->mtx);
+            const bool idle = !it->second->attached.load();
+            spent = idle && ((it->second->finished && (it->second->chunks.empty() || it->second->abandoned)) ||
+                             !job_find(it->first));
+        }
+        it = spent ? streams.erase(it) : std::next(it);
+    }
+}
+
 static std::shared_ptr<MM3StreamQueue> stream_queue(const std::string & id) {
     std::lock_guard<std::mutex> lock(streams_mutex);
     const auto it = streams.find(id);
@@ -178,6 +194,7 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
 static void register_routes(httplib::Server & server) {
     const auto paths = std::make_shared<const ModelPaths>(discover(g_registry.flash));
     server.Get("/flash/props", [paths](const httplib::Request &, httplib::Response & response) {
+        purge_streams();
         json_response(response, [&](auto * doc, auto * root) {
             yyjson_mut_obj_add_str(doc, root, "backend", "flash");
             yyjson_mut_obj_add_bool(doc, root, "synth_ready", paths->ready());
@@ -209,15 +226,9 @@ static void register_routes(httplib::Server & server) {
             return;
         }
         const auto job = job_create();
+        purge_streams();
         if (request.stream) {
             std::lock_guard<std::mutex> lock(streams_mutex);
-            // Forget streams that have ended and been drained or dropped.
-            for (auto it = streams.begin(); it != streams.end();) {
-                std::lock_guard<std::mutex> queue_lock(it->second->mtx);
-                const bool spent = it->second->finished && !it->second->attached.load() &&
-                                   (it->second->chunks.empty() || it->second->abandoned);
-                it = spent ? streams.erase(it) : std::next(it);
-            }
             streams[job->id] = std::make_shared<MM3StreamQueue>();
         }
         const bool request_stream = request.stream;
@@ -229,6 +240,7 @@ static void register_routes(httplib::Server & server) {
     });
     // One reader per job; chunks are consumed as they are sent. Same transport as GET /mm3/stream.
     server.Get("/flash/stream", [](const httplib::Request & http, httplib::Response & response) {
+        purge_streams();
         const auto queue = stream_queue(http.get_param_value("id"));
         const auto refuse = [&](int status, const char * error) {
             response.status = status;

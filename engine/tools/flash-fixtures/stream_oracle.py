@@ -37,7 +37,8 @@ def oracle(source, build, gguf, fixtures, out):
     seed = json.loads((fixtures / "request.json").read_text(encoding="utf-8"))["seed"]
     timeline = tl.Timeline(16, fixed_window=True)
     windows, parts = [], []
-    while (window := timeline.next_window(len(tokens), True)) is not None:
+    # Live order, as in replay: windows fire on their tokens; the source closes after the last one.
+    while (window := timeline.next_window(len(tokens), False) or timeline.next_window(len(tokens), True)) is not None:
         k = len(windows) + 1
         np.save(out / "tokens.npy", tokens[window.start : window.end])
         np.save(out / "reference.npy", timeline.reference(window))
@@ -74,7 +75,8 @@ def replay(source, probe):
     parts = []
     available = windows[-1]["end"]
     for k, saved in enumerate(windows, 1):
-        window = timeline.next_window(available, True)
+        # Live order: every window fires as soon as its tokens exist; the source closes after the last token.
+        window = timeline.next_window(available, False) or timeline.next_window(available, True)
         got = dict(start=window.start, end=window.end, overlap=window.overlap, redo=window.redo, final=window.final)
         if got != {key: saved[key] for key in got}:
             raise SystemExit(f"window {k}: upstream plans {got}, probe rendered {saved}")
