@@ -65,6 +65,7 @@ at `dd00bae` (Apache-2.0); each header names its reference file.
 | `flash-server.h` | `/flash/props`, `/flash/synth` and `/flash/stream` |
 | `flash-lm-train-graph.h` | LoRA training graph for one LM layer, the loop boundary and the head, built only from ops with a backward pass: the causal conv as shifted views, exact attention with the KV heads expanded, `GATED_DELTA_NET_BACK` for the delta rule |
 | `flash-lm-train-stack.h` | The stack walker: per-layer recompute, LoRA gradients summed over both core visits, the prelude's gradient through the loop write only, a detached prefix that leaves conv and delta state and K/V for the window, and a `supports_op` probe that fails before a step if any node cannot run on the backend |
+| `flash-dit-train-graph.h` | DiT LoRA training: the 24 backbone layers from ops with a backward pass (the conv's padding and the refiner's concat become ACC, exact unmasked attention, reversed delta layers as GET_ROWS around the causal scan), the refiner read with its gradient into the query, the flow loss, the per-layer walker and its `supports_op` probe. Text towers and the backbone input stay frozen. Matmuls run strict F32: F16 compute underflows the flow loss's gradients |
 
 Streaming (`stream: true` on `/flash/synth`, the "Play While Rendering" toggle in
 the UI, on by default) runs DiT windows while the LM is still writing music
@@ -96,6 +97,11 @@ Probes, each of which exits 1 when a gate misses or a graph node runs on the CPU
   Gate 4 loads the fixture adapter into the inference LM (`lm.h`) and checks its
   next-token logits against the training graph's: cosine at least 0.999 and a gap
   at most a tenth of the adapter's own effect, so a misplaced pair fails.
+- `flash-dit-train-gate <dit.gguf> <dit-oracle dir> --gate 2|3 [--backend NAME] [--native] [--tf32]`:
+  DiT LoRA gradient parity against the same oracle. Gate 2 is backbone layers 16,
+  17, 21 and 23 (forward delta, reversed delta, both refiner kinds) alone on the
+  CPU; gate 3 is the whole backbone on one corpus window, on `CUDA0`. `--tf32`
+  drops strict F32 matmuls, for comparison.
 
 ### Flash LM LoRA training
 
