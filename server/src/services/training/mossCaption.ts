@@ -32,6 +32,7 @@ import { execFile } from 'child_process';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { config, getFFmpegPath } from '../../config.js';
+import { trainingBaseDir } from './paths.js';
 import { CAPTION_INSTRUCTIONS } from './captionPrompt.js';
 import { normalizeYue2Caption } from '../lireek/prompts.js';
 import { normaliseLyricTags } from './lyricTags.js';
@@ -997,6 +998,92 @@ export function dropLocalLyrics(audioPath: string): void {
  * dataset filenames collide across albums, and two tracks resolving to the same
  * base would silently overwrite one caption with another's.
  */
+// ── Durable per-track batch cache ──────────────────────────────────────────
+// Batch output lands in an os.tmpdir() work dir (see runMossBatch) and the
+// per-track promises settle as the engine finishes each track. A shutdown —
+// the normal way a long labelling job ends on a workstation — destroys /tmp
+// (tmpfs on many distros) along with every encode the batch had finished but
+// the consumer lane had not yet written into a sidecar, so the next run
+// re-encodes the whole dataset from zero. settle() therefore ALSO writes each
+// finished track here, keyed by audio path + file stat + decode settings;
+// the next batch serves hits instantly and encodes only the misses. Best
+// effort: any cache failure just falls back to the pre-cache behaviour.
+interface MossCacheMeta {
+  audioPath: string; model: string; modes: MossMode[];
+  size: number; mtimeMs: number;
+  temperature: number; repPenalty: number; freqPenalty: number;
+  maxSeconds?: number; maxTokens?: number;
+}
+function mossCacheDir(): string {
+  return path.join(trainingBaseDir, 'moss-cache');
+}
+function mossCacheKey(audioPath: string, model: string, opts: MossRunOptions, st: fs.Stats): string {
+  return crypto.createHash('sha1').update(JSON.stringify({
+    audioPath, model, size: st.size, mtimeMs: Math.round(st.mtimeMs),
+    temperature: opts.temperature ?? MOSS_TEMPERATURE,
+    repPenalty: opts.repPenalty ?? MOSS_REP_PENALTY,
+    freqPenalty: opts.freqPenalty ?? MOSS_FREQ_PENALTY,
+    maxSeconds: opts.maxSeconds, maxTokens: opts.maxTokens,
+    prompts: opts.modes.map(m => opts.prompts?.[m] ?? ''),
+  })).digest('hex');
+}
+function readMossCache(audioPath: string, model: string, opts: MossRunOptions): Partial<Record<MossMode, string>> | undefined {
+  try {
+    const st = fs.statSync(audioPath);
+    const key = mossCacheKey(audioPath, model, opts, st);
+    const dir = mossCacheDir();
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, `${key}.json`), 'utf8')) as MossCacheMeta;
+    if (meta.audioPath !== audioPath || meta.model !== model || meta.size !== st.size
+      || Math.round(meta.mtimeMs) !== Math.round(st.mtimeMs)) return undefined;
+    if (!opts.modes.every(m => meta.modes.includes(m))) return undefined;
+    const out: Partial<Record<MossMode, string>> = {};
+    for (const mode of opts.modes) {
+      const text = fs.readFileSync(path.join(dir, `${key}.${mode}.txt`), 'utf8').trim();
+      if (!text) return undefined;
+      out[mode] = text;
+    }
+    return out;
+  } catch { return undefined; }
+}
+// Cache files are written via a temp file + rename so a shutdown or crash
+// mid-write can never leave a half-written caption for readMossCache to serve
+// as complete. rename(2) is atomic within a directory; the meta JSON is
+// committed last, only after every mode text file it references is in place.
+let mossCacheWriteSeq = 0;
+function writeMossCacheFileAtomic(file: string, data: string): void {
+  const tmp = `${file}.${process.pid}.${++mossCacheWriteSeq}.tmp`;
+  fs.writeFileSync(tmp, data, 'utf8');
+  try {
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
+    throw err;
+  }
+}
+function writeMossCache(audioPath: string, model: string, modeText: Partial<Record<MossMode, string>>, opts: MossRunOptions): void {
+  try {
+    const st = fs.statSync(audioPath);
+    const key = mossCacheKey(audioPath, model, opts, st);
+    const dir = mossCacheDir();
+    fs.mkdirSync(dir, { recursive: true });
+    let modes = opts.modes.slice();
+    try {
+      const prev = JSON.parse(fs.readFileSync(path.join(dir, `${key}.json`), 'utf8')) as MossCacheMeta;
+      if (Array.isArray(prev.modes)) modes = [...new Set([...prev.modes, ...modes])];
+    } catch { /* first write for this key */ }
+    for (const [mode, text] of Object.entries(modeText)) {
+      if (text) writeMossCacheFileAtomic(path.join(dir, `${key}.${mode}.txt`), text);
+    }
+    const meta: MossCacheMeta = {
+      audioPath, model, modes, size: st.size, mtimeMs: st.mtimeMs,
+      temperature: opts.temperature ?? MOSS_TEMPERATURE,
+      repPenalty: opts.repPenalty ?? MOSS_REP_PENALTY,
+      freqPenalty: opts.freqPenalty ?? MOSS_FREQ_PENALTY,
+      maxSeconds: opts.maxSeconds, maxTokens: opts.maxTokens,
+    };
+    writeMossCacheFileAtomic(path.join(dir, `${key}.json`), JSON.stringify(meta));
+  } catch { /* best-effort: the sidecar write downstream is the real commit */ }
+}
 function runMossBatch(
   audioPaths: string[],
   opts: MossRunOptions,
@@ -1008,18 +1095,36 @@ function runMossBatch(
   }
   const model = opts.model ?? 'moss';
   const name = LOCAL_CAPTIONER_NAMES[model];
+  // Serve durable-cache hits now; the engine list below holds only misses.
+  const todoPaths: string[] = [];
+  {
+    const seen = new Set<string>();
+    for (const audioPath of audioPaths) {
+      if (seen.has(audioPath)) continue;
+      seen.add(audioPath);
+      const cached = readMossCache(audioPath, model, opts);
+      if (cached) {
+        const resolve = settlers.get(audioPath);
+        if (resolve) { settlers.delete(audioPath); resolve(cached); }
+      } else todoPaths.push(audioPath);
+    }
+  }
 
   const done = serialised(async () => {
+    if (todoPaths.length === 0) {
+      opts.log?.('info', `${name}: all ${audioPaths.length} track(s) served from the durable cache`);
+      return;
+    }
     const resolved = resolveMossPaths(model);
     if ('missing' in resolved) throw new Error(`${name} unavailable: ${resolved.missing}`);
     const { exe, modelsDir } = resolved.paths;
 
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'hs_mossb_'));
-    const bases = audioPaths.map((_, i) => path.join(work, `t${i}`));
+    const bases = todoPaths.map((_, i) => path.join(work, `t${i}`));
     try {
       fs.writeFileSync(
         path.join(work, 'list.txt'),
-        audioPaths.map((p, i) => {
+        todoPaths.map((p, i) => {
           const hint = (opts.hints?.get(p) ?? '').replace(/[\t\r\n]+/g, ' ').trim();
           return hint ? `${p}\t${bases[i]}\t${hint}` : `${p}\t${bases[i]}`;
         }).join('\n'),
@@ -1049,7 +1154,7 @@ function runMossBatch(
 
       // Reads whatever landed for track i and settles its entry.
       const settle = (i: number) => {
-        const audioPath = audioPaths[i];
+        const audioPath = todoPaths[i];
         const resolve = settlers.get(audioPath);
         if (!resolve) return;
         settlers.delete(audioPath);
@@ -1063,16 +1168,20 @@ function runMossBatch(
             .find(t => t.length > 0);
           if (text) modeText[mode] = text;
         }
-        resolve(Object.keys(modeText).length > 0 ? modeText : undefined);
+        const result = Object.keys(modeText).length > 0 ? modeText : undefined;
+        // Durable before resolvable: a shutdown after this track must not
+        // lose the encode (see the moss-cache note above runMossBatch).
+        if (result) writeMossCache(audioPath, model, result, opts);
+        resolve(result);
       };
 
-      opts.onProgress?.('caption-loading', audioPaths[0]);
+      opts.onProgress?.('caption-loading', todoPaths[0]);
       await new Promise<void>((resolve, reject) => {
         // A non-zero exit means SOME file failed, not that all did — the CLI
         // captions every readable track first. So resolve either way; per-file
         // settle() decides what actually landed.
         const child = execFile(exe, args,
-          { timeout: 6 * 60 * 60_000, maxBuffer: 64 * 1024 * 1024, signal: opts.signal },
+          { timeout: Math.max(6 * 60 * 60_000, todoPaths.length * 10 * 60_000), maxBuffer: 64 * 1024 * 1024, signal: opts.signal },
           (error) => {
             if (error && (error as NodeJS.ErrnoException).name === 'AbortError') { reject(error); return; }
             resolve();
@@ -1082,7 +1191,7 @@ function runMossBatch(
         // per written file. A track is complete when all its requested modes
         // have reported.
         const reported = new Map<number, number>();
-        if (child.stderr) watchMossProgress(child.stderr, opts, audioPaths[0], outputPath => {
+        if (child.stderr) watchMossProgress(child.stderr, opts, todoPaths[0], outputPath => {
           const base = outputPath.replace(/\.(?:prose|mm3|lyrics|yue2)\.txt$/, '').replace(/\.txt$/, '');
           const i = bases.indexOf(base);
           if (i < 0) return;
@@ -1092,8 +1201,8 @@ function runMossBatch(
         });
       });
 
-      audioPaths.forEach((_, i) => settle(i));   // stragglers: read what exists
-      opts.log?.('info', `${name}: batch of ${audioPaths.length} tracks complete`);
+      todoPaths.forEach((_, i) => settle(i));   // stragglers: read what exists
+      opts.log?.('info', `${name}: batch of ${todoPaths.length} tracks complete (${audioPaths.length - todoPaths.length} from cache)`);
     } finally {
       // Everything unsettled — spawn failure, abort, missing weights — falls
       // back to a per-track run rather than hanging its consumer.
