@@ -20,7 +20,10 @@ import torch
 import torch.nn.functional as F
 
 S, H = 128, 16
-LENGTHS = (1, 7, 64, 300)
+# (T, zero initial state): the LM gate's lengths from a carried state, then the DiT addendum,
+# a scan as long as the DiT's (text plus a 768-frame window, rounded up) from the zero state
+# every DiT layer starts from.
+CASES = ((1, False), (7, False), (64, False), (300, False), (2048, True))
 GRADS = ("dq", "dk", "dv", "dg", "dbeta")
 
 
@@ -93,7 +96,7 @@ def rel(a, b):
     return float((a.double() - b.double()).norm() / b.double().norm())
 
 
-def make_inputs(T, seed):
+def make_inputs(T, seed, zero_state):
     gen = torch.Generator().manual_seed(seed)
     randn = lambda *shape: torch.randn(*shape, generator=gen)  # noqa: E731
     # Shapes and ranges as the model feeds the op: unit q and k, beta in (0, 1), log gates <= 0
@@ -106,7 +109,7 @@ def make_inputs(T, seed):
         v=randn(T, H, S),
         g=-F.softplus(randn(T, H)) * rate,
         beta=torch.sigmoid(randn(T, H)),
-        s0=0.1 * randn(H, S, S),
+        s0=torch.zeros(H, S, S) if zero_state else 0.1 * randn(H, S, S),
     ), randn(T, H, S)
 
 
@@ -119,13 +122,14 @@ def main():
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
     rules = transformers_rules()
-    for T in LENGTHS:
-        inputs, d_o = make_inputs(T, seed=1000 + T)
+    for T, zero_state in CASES:
+        inputs, d_o = make_inputs(T, seed=1000 + T, zero_state=zero_state)
         inputs = {name: x.float() for name, x in inputs.items()}  # the op's inputs, rounded once
         d_o = d_o.float()
         f64 = {name: x.double() for name, x in inputs.items()}
         o, s_final, ref = autograd(forward, f64, d_o.double())
-        meta = {"T": T, "S_v": S, "H": H, "seed": 1000 + T, "norms": {}, "nonzero_fraction": {}}
+        meta = {"T": T, "S_v": S, "H": H, "seed": 1000 + T, "zero_state": zero_state, "norms": {},
+                "nonzero_fraction": {}}
         for name in GRADS:
             g = ref[name]
             meta["norms"][name] = float(g.norm())
