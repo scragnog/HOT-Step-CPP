@@ -89,14 +89,13 @@ static bool compare_grads(const FlashLM * m, const FlashTrainAdapter * a, const 
                     continue;
                 }
                 const char *    name = ggml_get_name(k ? w.b : w.a);
-                const STEntry * e    = st_find(st, name);
-                if (!e || (size_t) (e->data_end - e->data_start) != ggml_nbytes(t)) {
-                    fprintf(stderr, "  %s: missing in the fixture\n", name);
+                const float *   ref  = flash_st_f32(st, name, { t->ne[1], t->ne[0] });
+                if (!ref) {
+                    fprintf(stderr, "  %s: missing in the fixture, not F32 or the wrong size\n", name);
                     fails++;
                     continue;
                 }
                 std::vector<float> ours = get(t);
-                const float *      ref  = (const float *) st_data(st, *e);
                 Cmp                c    = compare(ours.data(), ref, ours.size());
                 for (size_t i = 0; i < ours.size(); i++) {
                     ab += (double) ours[i] * ref[i], aa += (double) ours[i] * ours[i], rr += (double) ref[i] * ref[i];
@@ -205,15 +204,14 @@ static bool load_fixture_prefix(const FlashLM * m, FlashTrainWindow * w, const s
         const std::string  k = "layer" + std::to_string(i);
         FlashLayerPrefix & p = w->pre[i];
         if (p.conv) {
-            const STEntry * ec = st_find(st, (k + ".conv").c_str());
-            const STEntry * es = st_find(st, (k + ".ssm").c_str());
-            ok                 = ec && es && ec->shape[0] == conv_ch;
+            // the oracle keeps the last d_conv inputs; the window needs the last d_conv - 1
+            const int64_t keep = m->d_conv, tail = m->d_conv - 1;
+            const float * cs   = flash_st_f32(st, (k + ".conv").c_str(), { conv_ch, keep });
+            const float * ss   = flash_st_f32(st, (k + ".ssm").c_str(), { H, S, S });
+            ok                 = cs && ss;
             if (!ok) {
                 break;
             }
-            const int64_t      keep = ec->shape[1], tail = m->d_conv - 1;
-            const float *      cs   = (const float *) st_data(st, *ec);
-            const float *      ss   = (const float *) st_data(st, *es);
             std::vector<float> conv((size_t) conv_ch * tail), ssm((size_t) S * S * H);
             for (int64_t t = 0; t < tail; t++) {
                 for (int64_t c = 0; c < conv_ch; c++) {
@@ -230,12 +228,13 @@ static bool load_fixture_prefix(const FlashLM * m, FlashTrainWindow * w, const s
             ggml_backend_tensor_set(p.conv, conv.data(), 0, ggml_nbytes(p.conv));
             ggml_backend_tensor_set(p.ssm, ssm.data(), 0, ggml_nbytes(p.ssm));
         } else {
-            const STEntry * ek = st_find(st, (k + ".k").c_str());
-            const STEntry * ev = st_find(st, (k + ".v").c_str());
-            ok = ek && ev && (size_t) (ek->data_end - ek->data_start) == ggml_nbytes(p.k);
+            // torch (Hkv, P, D) is ggml [D, P, Hkv]
+            const float * kd = flash_st_f32(st, (k + ".k").c_str(), { p.k->ne[2], p.k->ne[1], p.k->ne[0] });
+            const float * vd = flash_st_f32(st, (k + ".v").c_str(), { p.v->ne[2], p.v->ne[1], p.v->ne[0] });
+            ok               = kd && vd;
             if (ok) {
-                ggml_backend_tensor_set(p.k, st_data(st, *ek), 0, ggml_nbytes(p.k));
-                ggml_backend_tensor_set(p.v, st_data(st, *ev), 0, ggml_nbytes(p.v));
+                ggml_backend_tensor_set(p.k, kd, 0, ggml_nbytes(p.k));
+                ggml_backend_tensor_set(p.v, vd, 0, ggml_nbytes(p.v));
             }
         }
     }
@@ -288,12 +287,14 @@ static bool gate3(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, c
     FlashTrainExec   x;
     x.backend = be;
     bool ok   = flash_train_window_init(&pre, m, be, P, 0, false, false) &&
-              flash_train_window_init(&win, m, be, n, P, true, true);
+              flash_train_window_init(&win, m, be, n, P, true, true) &&
+              flash_train_window_set(&pre, m, tok.data(), nullptr) &&
+              flash_train_window_set(&win, m, tok.data() + P, tok.data() + P + 1);
     if (!ok) {
+        flash_train_window_free(&pre);
+        flash_train_window_free(&win);
         return false;
     }
-    flash_train_window_set(&pre, m, tok.data(), nullptr);
-    flash_train_window_set(&win, m, tok.data() + P, tok.data() + P + 1);
     Timer t;
     ok = flash_train_forward(&x, m, a, &pre, &win);
     ggml_backend_synchronize(be);

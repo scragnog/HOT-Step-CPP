@@ -21,6 +21,7 @@
 #include "ggml-alloc.h"
 
 #include <cstdlib>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -65,7 +66,10 @@ static bool flash_train_load(FlashLM * m, const char * path, ggml_backend_t back
 
     int64_t sec = gguf_find_key(g.gguf, "qwen35.rope.dimension_sections");
     int64_t rec = gguf_find_key(g.gguf, "qwen35.attention.recurrent_layers");
-    if (m->loop_depth < 1 || visits < 1 || visits > m->loop_depth || m->n_layer > FLASH_LM_MAX_LAYERS || sec < 0 ||
+    // positive sizes first: later checks and the graphs divide by them
+    if (m->n_embd <= 0 || m->n_head <= 0 || m->n_head_kv <= 0 || m->head_dim <= 0 || m->d_state <= 0 ||
+        m->dt_rank <= 0 || m->n_group <= 0 || m->d_conv < 2 || m->loop_start < 0 || m->loop_length <= 0 ||
+        m->n_layer <= 0 || m->loop_depth < 1 || visits < 1 || visits > m->loop_depth || m->n_layer > FLASH_LM_MAX_LAYERS || sec < 0 ||
         rec < 0 || gguf_get_arr_n(g.gguf, sec) != 4 || (int) gguf_get_arr_n(g.gguf, rec) < m->n_layer ||
         m->d_inner != m->dt_rank * m->d_state || m->head_dim * m->n_head != m->n_embd || m->n_group != m->dt_rank ||
         m->n_head % m->n_head_kv != 0) {
@@ -234,6 +238,29 @@ static bool flash_train_adapter_init(FlashTrainAdapter * a, const FlashLM * m, g
     return true;
 }
 
+// An F32 entry of exactly this shape (torch order, slowest first) whose bytes lie inside
+// the mapped file, or null. safetensors.h does not bound an entry's offsets by the file
+// size, so a truncated file would otherwise read past the mapping.
+static const float * flash_st_f32(const STFile & st, const char * name, std::initializer_list<int64_t> shape) {
+    const STEntry * e = st_find(st, name);
+    if (!e || e->dtype != "F32" || e->n_dims != (int) shape.size()) {
+        return nullptr;
+    }
+    size_t n = 1;
+    int    d = 0;
+    for (int64_t s : shape) {
+        if (s <= 0 || e->shape[d++] != s) {
+            return nullptr;
+        }
+        n *= (size_t) s;
+    }
+    const size_t room = st.file_size - st.data_offset;  // st_open checked data_offset <= file_size
+    if (e->data_end < e->data_start || e->data_end > room || e->data_end - e->data_start != n * sizeof(float)) {
+        return nullptr;
+    }
+    return (const float *) st_data(st, *e);
+}
+
 // Fill the pairs from a safetensors file: blk.<block>.<tensor>.lora_a (r, in) and .lora_b
 // (out, r), F32. Every pair the model has must be present.
 static bool flash_train_adapter_read(FlashTrainAdapter * a, const FlashLM * m, const char * path) {
@@ -249,14 +276,14 @@ static bool flash_train_adapter_read(FlashTrainAdapter * a, const FlashLM * m, c
                 if (!t) {
                     continue;
                 }
-                const STEntry * e = st_find(st, ggml_get_name(t));
-                if (!e || e->dtype != "F32" || (size_t) (e->data_end - e->data_start) != ggml_nbytes(t) ||
-                    e->n_dims != 2 || e->shape[0] != t->ne[1] || e->shape[1] != t->ne[0]) {
-                    fprintf(stderr, "[Flash-Train] adapter %s: %s missing or wrong shape\n", path, ggml_get_name(t));
+                const float * data = flash_st_f32(st, ggml_get_name(t), { t->ne[1], t->ne[0] });
+                if (!data) {
+                    fprintf(stderr, "[Flash-Train] adapter %s: %s missing, not F32 or the wrong size\n", path,
+                            ggml_get_name(t));
                     bad++;
                     continue;
                 }
-                ggml_backend_tensor_set(t, st_data(st, *e), 0, ggml_nbytes(t));
+                ggml_backend_tensor_set(t, data, 0, ggml_nbytes(t));
             }
         }
     }
@@ -367,9 +394,16 @@ static bool flash_train_window_init(FlashTrainWindow * w, const FlashLM * m, ggm
     return true;
 }
 
-// tokens: n window ids; targets: n next-token ids (backward only).
-static void flash_train_window_set(FlashTrainWindow * w, const FlashLM * m, const int32_t * tokens,
+// tokens: n window ids; targets: n next-token ids (backward only). Every id must be a row
+// of the vocabulary: the embedding lookup and the label rows index with them unchecked.
+static bool flash_train_window_set(FlashTrainWindow * w, const FlashLM * m, const int32_t * tokens,
                                    const int32_t * targets) {
+    for (int t = 0; t < w->n; t++) {
+        if (tokens[t] < 0 || tokens[t] >= m->n_vocab || (targets && (targets[t] < 0 || targets[t] >= m->n_vocab))) {
+            fprintf(stderr, "[Flash-Train] token %d of the window is outside the %d-row vocabulary\n", t, m->n_vocab);
+            return false;
+        }
+    }
     ggml_backend_tensor_set(w->tok, tokens, 0, ggml_nbytes(w->tok));
     if (targets && w->labels) {
         std::vector<float> one((size_t) m->n_vocab * w->n, 0.0f);
@@ -378,6 +412,7 @@ static void flash_train_window_set(FlashTrainWindow * w, const FlashLM * m, cons
         }
         ggml_backend_tensor_set(w->labels, one.data(), 0, ggml_nbytes(w->labels));
     }
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------
