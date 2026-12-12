@@ -403,7 +403,12 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
   notes.push(...styled.notes);
 
   const lyricsRaw: string = params.instrumental ? '' : (params.lyrics || '');
-  const lyrics = lyricsRaw.normalize('NFC');
+  // Section tags with no words (#430: "[Intro] [Verse] [Chorus] [Outro]") plan
+  // a vocal song whose Vocal staff never sings: a silent runaway. Render it as
+  // the instrumental it is.
+  const tagsOnly = !!lyricsRaw.trim() && !lyricsRaw.replace(/\[[^\]]*\]/g, '').trim();
+  if (tagsOnly) notes.push('Lyrics are section tags with no words — rendering as an instrumental.');
+  const lyrics = tagsOnly ? '' : lyricsRaw.normalize('NFC');
   // Instrumental: upstream's wording on the base model. An adapter's style is
   // the template it trained on, so it is left as composed.
   const adapted = !!(styled.halves.ar.path || styled.halves.nar.path);

@@ -327,6 +327,15 @@ test('yue2PlanMode: every auto-replan, instrumental, cot and supplied-score comb
   assert.equal(yue2PlanMode({ yue2AutoReplan: false }, { cot: 'off', lyrics }, true), null);
 });
 
+test('lyrics of section tags alone render as an instrumental (#430)', () => {
+  const { req } = mapYue2Params({ caption: 'cumbia, instrumental', lyrics: '[Intro]\n\n[Verse]\n\n[Chorus]\n\n[Outro]\n' }, pick);
+  assert.ok(!req.lyrics);
+  assert.match(req.style, /^Instrumental\b/);
+  assert.equal(yue2PlanMode({ yue2AutoReplan: false }, req), 'once');
+  // One sung word keeps it a song.
+  assert.equal(mapYue2Params({ caption: 'folk', lyrics: '[Verse]\nla\n[Chorus]' }, pick).req.lyrics, '[Verse]\nla\n[Chorus]');
+});
+
 test('a supplied score is moved for an instrumental whatever re-planning is, and left alone for a vocal cover', () => {
   const native = ['X:1', 'T:', 'M:4/4', 'L:1/32', 'Q:1/4=90', 'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"',
     'V: Ins clef=treble name="Ins Melody" snm="Inst."', 'K:C', '% verse', 'V: Vocal', '"C"c16"G"d16|', 'V: Ins', 'Z|', ''].join('\n');
