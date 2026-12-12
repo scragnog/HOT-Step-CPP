@@ -136,6 +136,14 @@ seeds. A base render is bit-identical across runs.
 24-layer intermediate, DiT and decoder GGUF paths, in that order. It checks
 family detection, tokenizer caching and exact IDs for every fixture case.
 
+### Flash audio-to-latent encoder
+
+The experiment trains a PyTorch encoder on the audio and latents from
+`flash-corpus`. The evaluation measures paired flow loss with
+`flash-dit-base-loss` and compares real recordings with reconstructions
+from encoder and refined latents. See the [encoder runbook](../../engine/tools/flash-encoder/README.md)
+for training, refinement and the blind listening test.
+
 ### Flash quant ladder
 
 `quantize` has a Flash policy: only the layers' big matmuls are quantized. The LM

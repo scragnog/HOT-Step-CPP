@@ -1370,6 +1370,25 @@ An adapter file holds `blk.<block>.<tensor>.lora_a` (r, in) and `.lora_b` (out, 
 in F32 plus `lora.scale`. `flash-corpus` writes `music_end` (stop token, `length` or `context`) per manifest line, and its prompt lines take optional `lora` (path)
 and `lora_scale` (multiplier, default 1) fields to render with it.
 
+## Flash DiT base loss
+
+`flash-dit-base-loss LM.gguf DIT.gguf jobs.jsonl losses.jsonl` loads the
+frozen DiT and the Flash tokenizer. The tokenizer is the only part of the
+LM GGUF it uses. Each job contains:
+
+- `frames` from 1 to 768 and an unsigned `seed` for Threefry noise.
+- `tokens` pointing to `frames` little-endian int32 music IDs.
+- `encoded` and `reference` pointing to two little-endian float32 arrays
+  shaped `[frames, 128]` in row-major order.
+- Flash conditioning fields `caption`, `lyrics`, `plan_caption`, `plan_bpm`,
+  `plan_key`, `plan_timesig`, `plan_language` and `plan_duration`.
+
+The tool uses the same text condition, noise, mask and time marks for both
+latents. It evaluates MSE against the velocity target `noise - latent`
+at flow times 0.2, 0.5 and 0.8. The output has one JSON line per job,
+with the zero-based `index` and the `encoded` and `reference` mean losses.
+`GGML_BACKEND` selects the backend.
+
 ## Stable Audio 3 training CLI
 
 ```text
