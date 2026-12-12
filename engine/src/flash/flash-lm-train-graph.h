@@ -13,46 +13,13 @@
 // - The delta net's initial state is a constant of the graph (the detached prefix); its
 //   backward is GGML_OP_GATED_DELTA_NET_BACK.
 //
-// LoRA: y = W x + scale * B (A x), A as ggml [in, r] and B as [r, out] (torch (r, in)
-// and (out, r)). One pair per GGUF tensor, fused tensors included (qkv then z, beta
-// then alpha). Core layers share their pair across loop visits.
+// LoRA: the slots and pairs of lm.h, y = W x + scale * B (A x). Training keeps its own
+// pairs (with gradient sums) in flash-lm-train-stack.h; the model's inference pairs stay empty.
 
 #include "lm.h"
 
 #include <cmath>
 #include <vector>
-
-enum FlashLoraSlot {
-    FLASH_LORA_QKV_GATE,
-    FLASH_LORA_BETA_ALPHA,
-    FLASH_LORA_SSM_OUT,
-    FLASH_LORA_Q,
-    FLASH_LORA_K,
-    FLASH_LORA_V,
-    FLASH_LORA_O,
-    FLASH_LORA_FFN_GATE,
-    FLASH_LORA_FFN_UP,
-    FLASH_LORA_FFN_DOWN,
-    FLASH_LORA_SLOTS
-};
-
-// GGUF tensor names, as the adapter keys use them: blk.<gguf block>.<name>.lora_a / .lora_b
-static const char * const flash_lora_slot_names[FLASH_LORA_SLOTS] = {
-    "attn_qkv_gate", "ssm_beta_alpha", "ssm_out", "attn_q",   "attn_k",
-    "attn_v",        "attn_output",    "ffn_gate", "ffn_up", "ffn_down",
-};
-
-static bool flash_lora_slot_on(bool recurrent, int slot) {
-    if (slot >= FLASH_LORA_FFN_GATE) {
-        return true;
-    }
-    return recurrent ? slot <= FLASH_LORA_SSM_OUT : slot >= FLASH_LORA_Q;
-}
-
-struct FlashLoraPair {
-    ggml_tensor * a = nullptr;  // [in, r]
-    ggml_tensor * b = nullptr;  // [r, out]
-};
 
 struct FlashLoraLayer {
     FlashLoraPair f[FLASH_LORA_SLOTS];
@@ -233,8 +200,13 @@ static ggml_tensor * flash_lt_initial(const FlashLM * m, ggml_context * ctx, con
     return ggml_get_rows(ctx, m->loop_initial, ggml_view_1d(ctx, in.pos, in.n, 0));
 }
 
-// Mean cross-entropy of the tied head over every vocabulary row. labels: F32 one-hot [n_vocab, n].
-static ggml_tensor * flash_lt_head_loss(const FlashLM * m, ggml_context * ctx, ggml_tensor * h, ggml_tensor * labels) {
-    ggml_tensor * logits = ggml_mul_mat(ctx, m->tok_embd, flash_lm_rms(ctx, h, m->output_norm, m->eps));
+// Mean cross-entropy of the tied head over vocabulary rows [first, first + count), count the
+// labels' rows. labels: F32 one-hot [count, n]. The gates score every row; the trainer scores
+// the music rows only, the softmax the music stage samples from.
+static ggml_tensor * flash_lt_head_loss(const FlashLM * m, ggml_context * ctx, ggml_tensor * h, ggml_tensor * labels,
+                                        int first = 0) {
+    ggml_tensor * head   = ggml_view_2d(ctx, m->tok_embd, m->n_embd, labels->ne[0], m->tok_embd->nb[1],
+                                        (size_t) first * m->tok_embd->nb[1]);
+    ggml_tensor * logits = ggml_mul_mat(ctx, head, flash_lm_rms(ctx, h, m->output_norm, m->eps));
     return ggml_cross_entropy_loss(ctx, logits, labels);
 }

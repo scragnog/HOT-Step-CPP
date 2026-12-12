@@ -25,6 +25,8 @@ struct Request {
     uint64_t seed = 0;
     bool stream = false;  // render 768-frame windows while the LM writes the music
     std::string lm, dit, decoder;  // model file names; empty takes the largest installed
+    std::string lora;  // LM adapter from ace-train flash-lm-train; empty runs the base LM untouched
+    float lora_scale = 1.0f;  // times the adapter's own alpha / rank
 };
 
 struct Result {
@@ -169,6 +171,9 @@ private:
             delete model;
         });
         if (!flash_lm_load(lm.get(), path, capacity, req.depth)) throw std::runtime_error("Could not load Flash LM");
+        if (!req.lora.empty() && !flash_lm_load_lora(lm.get(), req.lora.c_str(), req.lora_scale)) {
+            throw std::runtime_error("Could not load the Flash LM adapter");
+        }
         const int first = token_id("<|00000|>"), last = token_id("<|32767|>");
         const int eos = token_id("<|endoftext|>"), im_end = token_id("<|im_end|>");
         const FlashRecipe planner{30, 0, 1.0, 0.9, 1.0, -1, -1, first, last, {eos, im_end, token_id("</think>")}};

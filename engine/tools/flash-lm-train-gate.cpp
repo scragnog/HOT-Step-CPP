@@ -1,7 +1,7 @@
 // flash-lm-train-gate: parity gates 2 and 3 of Flash LM LoRA training against the PyTorch
 // oracle's fixtures (engine/tools/flash-train-oracle, README there for the layouts).
 //
-//   flash-lm-train-gate <lm.gguf> <fixtures dir> --gate 2|3 [--backend NAME] [--native]
+//   flash-lm-train-gate <lm.gguf> <fixtures dir> --gate 2|3|4 [--backend NAME] [--native]
 //                       [--fixture-prefix]
 //
 // Gate 2: GGUF block 0 (delta net plus MLP) alone, 256 tokens from a cold state, loss
@@ -9,6 +9,9 @@
 // Gate 3: the whole model at depth 2, a detached 1705-token prefix, then a 512-token window
 //   with mean cross-entropy over the tied head. Pass: |loss - ref| <= 1e-3 and every factor
 //   gradient at cosine >= 0.999.
+// Gate 4: the inference LM (lm.h) with the fixture adapter loaded against the training graph,
+//   next-token logits after gate 3's window. Pass: cosine >= 0.999 and the gap at most a tenth
+//   of the adapter's effect. Always native weights, as inference runs.
 // Weights load as F32 unless --native (the GGUF's own types, as training runs).
 // --fixture-prefix starts the window from the oracle's prefix states instead of our own.
 
@@ -18,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -348,10 +352,96 @@ static bool gate3(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, c
     return ok_loss && ok_g;
 }
 
+// Next-token logits of the inference LM (lm.h, F16 KV cache, flash attention) over every row.
+static bool infer_logits(const std::string & path, const char * lora, const std::vector<int32_t> & tok, int n,
+                         std::vector<float> * out) {
+    FlashLM lm;
+    bool    ok = flash_lm_load(&lm, path.c_str(), (int) GGML_PAD(n, 256), 2) &&
+              (!lora || flash_lm_load_lora(&lm, lora, 1.0f));
+    if (ok) {
+        out->resize(lm.n_vocab);
+        std::vector<int> ids(tok.begin(), tok.begin() + n);
+        ok = flash_lm_decode(&lm, ids.data(), n, 0, lm.n_vocab, out->data());
+    }
+    flash_lm_free(&lm);
+    return ok;
+}
+
+// Gate 4: the inference LM with the fixture adapter loaded (flash_lm_load_lora) against the
+// training graph's forward, on gate 3's prefix and window: next-token logits of the last
+// window token. Pass: cosine >= 0.999 and the gap at most a tenth of the adapter's effect on
+// the inference logits, so a misplaced or transposed pair cannot pass.
+static bool gate4(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, const std::string & path,
+                  const std::string & dir) {
+    const int            P = 1705, n = 512;
+    std::vector<int32_t> tok = read_vec<int32_t>(dir + "/gate3/tokens.i32");
+    if ((int) tok.size() < P + n) {
+        fprintf(stderr, "gate 3 tokens missing in %s/gate3\n", dir.c_str());
+        return false;
+    }
+    const std::string lora = (std::filesystem::temp_directory_path() / "flash-lm-gate4-adapter.safetensors").string();
+    if (!flash_train_adapter_save(a, m, lora.c_str())) {
+        fprintf(stderr, "cannot write %s\n", lora.c_str());
+        return false;
+    }
+    FlashTrainWindow pre, win;
+    FlashTrainExec   x;
+    x.backend = be;
+    bool ok   = flash_train_window_init(&pre, m, be, P, 0, false, false) &&
+              flash_train_window_init(&win, m, be, n, P, true, false) &&
+              flash_train_window_set(&pre, m, tok.data(), nullptr) && flash_train_window_set(&win, m, tok.data() + P, nullptr) &&
+              flash_train_forward(&x, m, a, &pre, &win) && flash_train_forward(&x, m, a, &win, nullptr);
+    std::vector<float> h(m->n_embd), norm(m->n_embd), emb, train;
+    if (ok) {
+        const int L = (int) win.order.size();
+        ggml_backend_tensor_get(win.h[L], h.data(), (size_t) (n - 1) * m->n_embd * sizeof(float), h.size() * sizeof(float));
+        ggml_backend_tensor_get(m->output_norm, norm.data(), 0, norm.size() * sizeof(float));
+        emb = get(m->tok_embd);
+        double ss = 0;
+        for (float v : h) {
+            ss += (double) v * v;
+        }
+        const float r = 1.0f / sqrtf((float) (ss / m->n_embd) + m->eps);
+        for (int i = 0; i < m->n_embd; i++) {
+            h[i] *= r * norm[i];
+        }
+        train.resize(m->n_vocab);
+        for (int v = 0; v < m->n_vocab; v++) {
+            double s = 0;
+            for (int i = 0; i < m->n_embd; i++) {
+                s += (double) emb[(size_t) v * m->n_embd + i] * h[i];
+            }
+            train[v] = (float) s;
+        }
+    } else {
+        fprintf(stderr, "%s\n", x.error.c_str());
+    }
+    flash_train_exec_free(&x);
+    flash_train_window_free(&pre);
+    flash_train_window_free(&win);
+    std::vector<float> base, with;
+    ok = ok && infer_logits(path, nullptr, tok, P + n, &base) && infer_logits(path, lora.c_str(), tok, P + n, &with);
+    std::filesystem::remove(lora);
+    if (!ok) {
+        return false;
+    }
+    double gap = 0, effect = 0, ref = 0;
+    for (int v = 0; v < m->n_vocab; v++) {
+        gap += ((double) with[v] - train[v]) * ((double) with[v] - train[v]);
+        effect += ((double) with[v] - base[v]) * ((double) with[v] - base[v]);
+        ref += (double) train[v] * train[v];
+    }
+    const Cmp  c    = compare(with.data(), train.data(), with.size());
+    const bool pass = c.cos >= 0.999 && sqrt(gap) <= 0.1 * sqrt(effect);
+    printf("inference with adapter vs training graph: cosine %.6f, rel L2 %.3e; adapter effect on inference "
+           "rel L2 %.3e -> %s\n", c.cos, sqrt(gap / ref), sqrt(effect / ref), pass ? "pass" : "FAIL");
+    return pass;
+}
+
 int main(int argc, char ** argv) {
     if (argc < 5) {
         fprintf(stderr,
-                "usage: %s <lm.gguf> <fixtures dir> --gate 2|3 [--backend NAME] [--native] [--fixture-prefix]\n",
+                "usage: %s <lm.gguf> <fixtures dir> --gate 2|3|4 [--backend NAME] [--native] [--fixture-prefix]\n",
                 argv[0]);
         return 2;
     }
@@ -370,8 +460,8 @@ int main(int argc, char ** argv) {
             fixture_prefix = true;
         }
     }
-    if (gate != 2 && gate != 3) {
-        fprintf(stderr, "--gate 2 or 3\n");
+    if (gate < 2 || gate > 4) {
+        fprintf(stderr, "--gate 2, 3 or 4\n");
         return 2;
     }
     if (backend.empty()) {
@@ -385,6 +475,7 @@ int main(int argc, char ** argv) {
     FlashLM           m;
     FlashTrainAdapter a;
     Timer             t;
+    native = native || gate == 4;
     if (!flash_train_load(&m, path.c_str(), be, !native, 2) ||
         !flash_train_adapter_init(&a, &m, be, 8, 16.0f) ||
         !flash_train_adapter_read(&a, &m, (dir + "/adapter.safetensors").c_str())) {
@@ -392,7 +483,8 @@ int main(int argc, char ** argv) {
     }
     printf("loaded %s on %s (%s weights) in %.0f ms\n", path.c_str(), ggml_backend_name(be), native ? "native" : "F32",
            t.ms());
-    const bool ok = gate == 2 ? gate2(&m, &a, be, dir) : gate3(&m, &a, be, dir, fixture_prefix);
+    const bool ok = gate == 2 ? gate2(&m, &a, be, dir) :
+                    gate == 3 ? gate3(&m, &a, be, dir, fixture_prefix) : gate4(&m, &a, be, path, dir);
     printf("GATE %d: %s\n", gate, ok ? "PASS" : "FAIL");
     flash_train_adapter_free(&a);
     flash_train_unload(&m);

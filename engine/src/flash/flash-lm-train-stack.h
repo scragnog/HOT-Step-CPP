@@ -17,6 +17,7 @@
 // K/V in the window's prefix canvases. Nothing differentiates through them.
 
 #include "../safetensors.h"
+#include "../train/st-write.h"
 #include "flash-lm-train-graph.h"
 #include "ggml-alloc.h"
 
@@ -238,29 +239,6 @@ static bool flash_train_adapter_init(FlashTrainAdapter * a, const FlashLM * m, g
     return true;
 }
 
-// An F32 entry of exactly this shape (torch order, slowest first) whose bytes lie inside
-// the mapped file, or null. safetensors.h does not bound an entry's offsets by the file
-// size, so a truncated file would otherwise read past the mapping.
-static const float * flash_st_f32(const STFile & st, const char * name, std::initializer_list<int64_t> shape) {
-    const STEntry * e = st_find(st, name);
-    if (!e || e->dtype != "F32" || e->n_dims != (int) shape.size()) {
-        return nullptr;
-    }
-    size_t n = 1;
-    int    d = 0;
-    for (int64_t s : shape) {
-        if (s <= 0 || e->shape[d++] != s) {
-            return nullptr;
-        }
-        n *= (size_t) s;
-    }
-    const size_t room = st.file_size - st.data_offset;  // st_open checked data_offset <= file_size
-    if (e->data_end < e->data_start || e->data_end > room || e->data_end - e->data_start != n * sizeof(float)) {
-        return nullptr;
-    }
-    return (const float *) st_data(st, *e);
-}
-
 // Fill the pairs from a safetensors file: blk.<block>.<tensor>.lora_a (r, in) and .lora_b
 // (out, r), F32. Every pair the model has must be present.
 static bool flash_train_adapter_read(FlashTrainAdapter * a, const FlashLM * m, const char * path) {
@@ -291,6 +269,32 @@ static bool flash_train_adapter_read(FlashTrainAdapter * a, const FlashLM * m, c
     return bad == 0;
 }
 
+// Write the pairs in the layout flash_train_adapter_read and flash_lm_load_lora read, plus
+// lora.scale (alpha / rank).
+static bool flash_train_adapter_save(const FlashTrainAdapter * a, const FlashLM * m, const char * path) {
+    std::vector<std::vector<float>> data;
+    std::vector<STWTensor>          ts;
+    data.reserve(2 * FLASH_LM_MAX_LAYERS * FLASH_LORA_SLOTS + 1);
+    for (int il = 0; il < m->n_layer; il++) {
+        for (const FlashLoraPair & p : a->w[il].f) {
+            for (ggml_tensor * t : { p.a, p.b }) {
+                if (!t) {
+                    continue;
+                }
+                data.emplace_back(ggml_nelements(t));
+                ggml_backend_tensor_get(t, data.back().data(), 0, ggml_nbytes(t));
+                ts.push_back({ ggml_get_name(t), { t->ne[1], t->ne[0] }, data.back().data() });
+            }
+        }
+    }
+    data.push_back({ a->scale });
+    ts.push_back({ "lora.scale", { 1 }, data.back().data() });
+    const std::vector<std::pair<std::string, std::string>> meta = {
+        { "format", "flash-lm-lora-v1" }, { "rank", std::to_string(a->rank) },
+        { "alpha", std::to_string(a->scale * a->rank) } };
+    return st_write_file(path, ts, meta, STW_F32);
+}
+
 static void flash_train_adapter_zero_grad(FlashTrainAdapter * a) {
     for (auto & L : a->grad) {
         for (auto & p : L.f) {
@@ -307,11 +311,12 @@ static void flash_train_adapter_zero_grad(FlashTrainAdapter * a) {
 
 struct FlashTrainWindow {
     int                             n = 0, prefix = 0;
+    int                             head_first = 0, head_count = 0;  // scored vocabulary rows
     bool                            keep  = false;  // all checkpoints (backward) or two (forward only)
     std::vector<int>                order;          // GGUF layer per logical layer
     FlashWindowInputs               in;
     ggml_tensor *                   tok   = nullptr;  // I32 [n]
-    ggml_tensor *                   labels = nullptr;  // F32 one-hot [n_vocab, n], backward only
+    ggml_tensor *                   labels = nullptr;  // F32 one-hot [head_count, n], backward only
     std::vector<ggml_tensor *>      h;                // checkpoints [n_embd, n]
     ggml_tensor *                   write = nullptr, *dwrite = nullptr;
     ggml_tensor *                   grad[2] = { nullptr, nullptr };
@@ -335,12 +340,22 @@ static ggml_tensor * flash_train_h(const FlashTrainWindow * w, int i) {
 }
 
 // keep: every layer input stays for the backward. backward: gradient buffers and labels.
+// The loss scores vocabulary rows [head_first, head_first + head_count); 0 rows: all of them.
 static bool flash_train_window_init(FlashTrainWindow * w, const FlashLM * m, ggml_backend_t backend, int n, int prefix,
-                                    bool keep, bool backward) {
+                                    bool keep, bool backward, int head_first = 0, int head_count = 0) {
     *w        = {};
-    w->n      = n;
-    w->prefix = prefix;
-    w->keep   = keep;
+    if (head_count <= 0) {
+        head_first = 0, head_count = m->n_vocab;
+    }
+    if (head_first < 0 || head_first + head_count > m->n_vocab) {
+        fprintf(stderr, "[Flash-Train] head rows %d..%d outside the vocabulary\n", head_first, head_first + head_count);
+        return false;
+    }
+    w->n          = n;
+    w->prefix     = prefix;
+    w->head_first = head_first;
+    w->head_count = head_count;
+    w->keep       = keep;
     w->order  = flash_lm_schedule(m);
     const int L = (int) w->order.size();
     ggml_init_params ip = { (size_t) (8 * L + 64) * ggml_tensor_overhead() + 1024, nullptr, true };
@@ -359,7 +374,7 @@ static bool flash_train_window_init(FlashTrainWindow * w, const FlashLM * m, ggm
         w->dwrite  = ggml_new_tensor_2d(c, GGML_TYPE_F32, m->n_embd, n);
         w->grad[0] = ggml_new_tensor_2d(c, GGML_TYPE_F32, m->n_embd, n);
         w->grad[1] = ggml_new_tensor_2d(c, GGML_TYPE_F32, m->n_embd, n);
-        w->labels  = ggml_new_tensor_2d(c, GGML_TYPE_F32, m->n_vocab, n);
+        w->labels  = ggml_new_tensor_2d(c, GGML_TYPE_F32, head_count, n);
     }
     const int64_t conv_ch = flash_lm_conv_channels(m), S = m->d_inner / m->dt_rank;
     for (int i = 0; i < L; i++) {
@@ -394,21 +409,23 @@ static bool flash_train_window_init(FlashTrainWindow * w, const FlashLM * m, ggm
     return true;
 }
 
-// tokens: n window ids; targets: n next-token ids (backward only). Every id must be a row
-// of the vocabulary: the embedding lookup and the label rows index with them unchecked.
+// tokens: n window ids; targets: n next-token ids (backward only). Every token must be a row
+// of the vocabulary and every target a scored head row: the embedding lookup and the label
+// rows index with them unchecked.
 static bool flash_train_window_set(FlashTrainWindow * w, const FlashLM * m, const int32_t * tokens,
                                    const int32_t * targets) {
+    const int lo = w->head_first, hi = w->head_first + w->head_count;
     for (int t = 0; t < w->n; t++) {
-        if (tokens[t] < 0 || tokens[t] >= m->n_vocab || (targets && (targets[t] < 0 || targets[t] >= m->n_vocab))) {
-            fprintf(stderr, "[Flash-Train] token %d of the window is outside the %d-row vocabulary\n", t, m->n_vocab);
+        if (tokens[t] < 0 || tokens[t] >= m->n_vocab || (targets && (targets[t] < lo || targets[t] >= hi))) {
+            fprintf(stderr, "[Flash-Train] token %d of the window is outside the vocabulary or the scored rows\n", t);
             return false;
         }
     }
     ggml_backend_tensor_set(w->tok, tokens, 0, ggml_nbytes(w->tok));
     if (targets && w->labels) {
-        std::vector<float> one((size_t) m->n_vocab * w->n, 0.0f);
+        std::vector<float> one((size_t) w->head_count * w->n, 0.0f);
         for (int t = 0; t < w->n; t++) {
-            one[(size_t) t * m->n_vocab + targets[t]] = 1.0f;
+            one[(size_t) t * w->head_count + targets[t] - lo] = 1.0f;
         }
         ggml_backend_tensor_set(w->labels, one.data(), 0, ggml_nbytes(w->labels));
     }
@@ -594,7 +611,7 @@ static bool flash_train_backward(FlashTrainExec * x, const FlashLM * m, FlashTra
     {
         FlashTrainCtx   c;
         FlashParamGuard pg(w->h[L]);
-        ggml_tensor *   l  = flash_lt_head_loss(m, c.ctx, w->h[L], w->labels);
+        ggml_tensor *   l  = flash_lt_head_loss(m, c.ctx, w->h[L], w->labels, w->head_first);
         ggml_cgraph *   gf = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, true);
         ggml_set_loss(l);
         ggml_set_output(l);

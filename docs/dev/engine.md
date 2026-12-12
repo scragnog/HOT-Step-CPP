@@ -55,12 +55,12 @@ at `dd00bae` (Apache-2.0); each header names its reference file.
 |---|---|
 | `gguf.h` | Tells a Flash GGUF from other Qwen3.5 files by its 32,768 music tokens, even in the unlooped `lm-24` intermediate. The model registry files these as `Flash ...` and keeps them out of the ACE-Step lists |
 | `tokenizer.h` | Qwen BPE from the vocabulary, merges and token types stored in the LM GGUF. The same ids feed the DiT's text tower |
-| `lm.h` | The looped Qwen3.5 LM. A prelude of `loop_start` layers, a core of `loop_length` layers visited 1 to 3 times, then a coda; three of every four layers are gated delta nets. Each executed layer keeps its own cache slot (KV, or conv and delta state), so later visits of the core do not share state. One sequence per model. The head scores only the rows of the current stage's token range |
+| `lm.h` | The looped Qwen3.5 LM. A prelude of `loop_start` layers, a core of `loop_length` layers visited 1 to 3 times, then a coda; three of every four layers are gated delta nets. Each executed layer keeps its own cache slot (KV, or conv and delta state), so later visits of the core do not share state. One sequence per model. The head scores only the rows of the current stage's token range. `flash_lm_load_lora` adds an adapter from `ace-train flash-lm-train` beside the weights rather than merging it, because bf16 weights would round away most of a LoRA delta; with no adapter the graph is unchanged |
 | `sampler.h` | `distribution()` and `pick()` from upstream's `acemusic-lm.cpp`, reading a logits window that starts at the stage's first token. The uniform draw comes from `mt19937_64` bits, so one seed gives one song on every standard library |
 | `flash-contract.h` | The stage protocol: plan, optional ABC score, then music tokens, with the conditioning text and the token ranges of each stage |
 | `dit.h`, `dit-generate.h` | The 2B DiT (a Qwen3.5-style tower plus a text tower) and its flow solver: 15 AB3 steps plus one midpoint, 16 evaluations per window, conditional only (no APG) |
 | `audio-decoder.h`, `istft.h` | The convolutional decoder, which predicts a spectrum, and the inverse STFT (FFT 4096, hop 480) to 48 kHz stereo. 1920 samples per latent frame |
-| `flash-pipeline.h` | Plan, score, music, DiT, decode as one job with progress and cancel checks between steps |
+| `flash-pipeline.h` | Plan, score, music, DiT, decode as one job with progress and cancel checks between steps. `Request::lora` (and `lora_scale`) loads an LM adapter for the job |
 | `flash-stream.h` | The streaming render, below |
 | `flash-server.h` | `/flash/props`, `/flash/synth` and `/flash/stream` |
 | `flash-lm-train-graph.h` | LoRA training graph for one LM layer, the loop boundary and the head, built only from ops with a backward pass: the causal conv as shifted views, exact attention with the KV heads expanded, `GATED_DELTA_NET_BACK` for the delta rule |
@@ -89,10 +89,40 @@ Probes, each of which exits 1 when a gate misses or a graph node runs on the CPU
   `full_music_tokens.npy` one token at a time as the streaming pipeline does;
   with `--expected` every window must reach 40 dB against the oracle's.
   `GGML_BACKEND` picks the device (`CUDA0`, `MTL0`).
-- `flash-lm-train-gate <lm.gguf> <fixtures dir> --gate 2|3 [--backend NAME] [--native] [--fixture-prefix]`:
+- `flash-lm-train-gate <lm.gguf> <fixtures dir> --gate 2|3|4 [--backend NAME] [--native] [--fixture-prefix]`:
   LoRA gradient parity against the PyTorch oracle in `engine/tools/flash-train-oracle`.
   Gate 2 is one delta layer with its MLP on the CPU; gate 3 is the whole model at
   depth 2 after a detached prefix, on `CUDA0`. Weights load as F32 unless `--native`.
+  Gate 4 loads the fixture adapter into the inference LM (`lm.h`) and checks its
+  next-token logits against the training graph's: cosine at least 0.999 and a gap
+  at most a tenth of the adapter's own effect, so a misplaced pair fails.
+
+### Flash LM LoRA training
+
+`ace-train flash-lm-train` trains a LoRA on the Flash LM from songs that
+`flash-corpus` rendered, whose music tokens are exact:
+
+```
+ace-train flash-lm-train --lm lm.gguf --corpus DIR --out DIR [--match <caption text>]
+    [--holdout 3] [--rank 16] [--alpha 16] [--lr 1e-4] [--steps 2000] [--save-every 250]
+    [--window 512] [--chunk 1024] [--depth 2]
+```
+
+Each step trains one window of `--window` music tokens at a random offset in one
+song. Everything before the window (prompt, plan, score and earlier music) runs
+forward only, in chunks of `--chunk` tokens, as its detached prefix. The loss is
+the mean cross-entropy over the 32,768 music rows of the head, the rows the music
+stage samples from. AdamW with a linear warm-up. The trainer rebuilds each song's
+music prefix from `manifest.jsonl`. The corpus keeps the plan's fields but not its
+text, so the plan is written back in the model's field order; a long caption may
+wrap differently from what the model wrote. `--match` keeps the songs whose
+caption contains the text; the last `--holdout` of them by id stay out of
+training and are listed in `songs.json`. The output folder gets
+`adapter-stepNNNNNN.safetensors` files and `train_log.jsonl`. There is no resume.
+
+`flash-corpus` takes an optional `lora` path and `lora_scale` per prompt line, so
+one prompt list renders the base model and every saved adapter with the same
+seeds. A base render is bit-identical across runs.
 
 `flash-tokenizer-test` takes the converted LM, oracle tokenizer JSON, the
 24-layer intermediate, DiT and decoder GGUF paths, in that order. It checks

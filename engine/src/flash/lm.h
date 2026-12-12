@@ -18,15 +18,52 @@
 #include "../backend.h"
 #include "../gguf-weights.h"
 #include "../graph-arena.h"
+#include "../safetensors.h"
 #include "../static-graph.h"
 #include "gguf.h"
 
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <vector>
 
 #define FLASH_LM_MAX_LAYERS 64
 #define FLASH_LM_NODES      16384
+
+// LoRA (ace-train flash-lm-train): y = W x + scale * B (A x), A as ggml [in, r] and B as
+// [r, out] (torch (r, in) and (out, r)). One pair per GGUF tensor, fused tensors included
+// (qkv then z, beta then alpha). Core layers share their pair across loop visits.
+enum FlashLoraSlot {
+    FLASH_LORA_QKV_GATE,
+    FLASH_LORA_BETA_ALPHA,
+    FLASH_LORA_SSM_OUT,
+    FLASH_LORA_Q,
+    FLASH_LORA_K,
+    FLASH_LORA_V,
+    FLASH_LORA_O,
+    FLASH_LORA_FFN_GATE,
+    FLASH_LORA_FFN_UP,
+    FLASH_LORA_FFN_DOWN,
+    FLASH_LORA_SLOTS
+};
+
+// GGUF tensor names, as the adapter keys use them: blk.<gguf block>.<name>.lora_a / .lora_b
+static const char * const flash_lora_slot_names[FLASH_LORA_SLOTS] = {
+    "attn_qkv_gate", "ssm_beta_alpha", "ssm_out", "attn_q",   "attn_k",
+    "attn_v",        "attn_output",    "ffn_gate", "ffn_up", "ffn_down",
+};
+
+static bool flash_lora_slot_on(bool recurrent, int slot) {
+    if (slot >= FLASH_LORA_FFN_GATE) {
+        return true;
+    }
+    return recurrent ? slot <= FLASH_LORA_SSM_OUT : slot >= FLASH_LORA_Q;
+}
+
+struct FlashLoraPair {
+    ggml_tensor * a = nullptr;  // [in, r]
+    ggml_tensor * b = nullptr;  // [r, out]
+};
 
 struct FlashLMLayer {
     bool          recurrent;
@@ -35,6 +72,7 @@ struct FlashLMLayer {
     ggml_tensor * qkv_gate, *beta_alpha, *conv1d, *dt_bias, *ssm_a, *ssm_norm, *ssm_out;
     // full attention
     ggml_tensor * wq, *wk, *wv, *wo, *q_norm, *k_norm;
+    FlashLoraPair lora[FLASH_LORA_SLOTS];  // inference adapter, empty unless flash_lm_load_lora
 };
 
 // The decode graph, replayed while its shape holds (window, head range).
@@ -71,6 +109,10 @@ struct FlashLM {
 
     GraphArena    arena_prefill, arena_decode;
     FlashLMDecode dec;
+
+    float                 lora_scale;
+    ggml_context *        lora_ctx;
+    ggml_backend_buffer_t lora_buf;
 };
 
 static int flash_lm_conv_channels(const FlashLM * m) {
@@ -115,6 +157,12 @@ static void flash_lm_free(FlashLM * m) {
     }
     graph_arena_free(&m->arena_prefill);
     graph_arena_free(&m->arena_decode);
+    if (m->lora_buf) {
+        ggml_backend_buffer_free(m->lora_buf);
+    }
+    if (m->lora_ctx) {
+        ggml_free(m->lora_ctx);
+    }
     if (m->state_buf) {
         ggml_backend_buffer_free(m->state_buf);
     }
@@ -293,6 +341,128 @@ static bool flash_lm_load(FlashLM * m, const char * path, int max_ctx, int visit
     return true;
 }
 
+// An F32 entry of exactly this shape (torch order, slowest first) whose bytes lie inside
+// the mapped file, or null. safetensors.h does not bound an entry's offsets by the file
+// size, so a truncated file would otherwise read past the mapping.
+static const float * flash_st_f32(const STFile & st, const char * name, std::initializer_list<int64_t> shape) {
+    const STEntry * e = st_find(st, name);
+    if (!e || e->dtype != "F32" || e->n_dims != (int) shape.size()) {
+        return nullptr;
+    }
+    size_t n = 1;
+    int    d = 0;
+    for (int64_t s : shape) {
+        if (s <= 0 || e->shape[d++] != s) {
+            return nullptr;
+        }
+        n *= (size_t) s;
+    }
+    const size_t room = st.file_size - st.data_offset;  // st_open checked data_offset <= file_size
+    if (e->data_end < e->data_start || e->data_end > room || e->data_end - e->data_start != n * sizeof(float)) {
+        return nullptr;
+    }
+    return (const float *) st_data(st, *e);
+}
+
+static ggml_tensor * flash_lm_lora_base(const FlashLMLayer & L, int slot) {
+    ggml_tensor * const w[FLASH_LORA_SLOTS] = { L.qkv_gate, L.beta_alpha, L.ssm_out, L.wq,     L.wk,
+                                                L.wv,       L.wo,         L.ffn_gate, L.ffn_up, L.ffn_down };
+    return w[slot];
+}
+
+// Load an adapter written by ace-train flash-lm-train and run it beside the weights, scaled
+// by its lora.scale (alpha / rank) times `multiplier`. Pairs the file lacks stay off. Runs
+// in the graph rather than merging: W in bf16 would round away most of a LoRA delta.
+static bool flash_lm_load_lora(FlashLM * m, const char * path, float multiplier) {
+    STFile st = {};
+    if (!st_open(&st, path)) {
+        fprintf(stderr, "[Flash-LM] cannot open adapter %s\n", path);
+        return false;
+    }
+    const float * scale = flash_st_f32(st, "lora.scale", { 1 });
+    struct Want {
+        int           il, slot;
+        const float * a, *b;
+        int64_t       r;
+    };
+    std::vector<Want> want;
+    int               bad = 0;
+    const int         core_end = m->loop_start + m->loop_length * m->loop_depth;
+    for (int il = 0; il < m->n_layer && scale; il++) {
+        if (il >= m->loop_start + m->loop_length && il < core_end) {
+            continue;  // later core visits share their block's pair
+        }
+        for (int s = 0; s < FLASH_LORA_SLOTS; s++) {
+            if (!flash_lora_slot_on(m->layers[il].recurrent, s)) {
+                continue;
+            }
+            const std::string base = "blk." + std::to_string(il) + "." + flash_lora_slot_names[s];
+            const STEntry *   ea   = st_find(st, (base + ".lora_a").c_str());
+            if (!ea) {
+                continue;
+            }
+            const ggml_tensor * w = flash_lm_lora_base(m->layers[il], s);
+            const int64_t       r = ea->n_dims == 2 ? ea->shape[0] : 0;
+            const float *       a = flash_st_f32(st, (base + ".lora_a").c_str(), { r, w->ne[0] });
+            const float *       b = flash_st_f32(st, (base + ".lora_b").c_str(), { w->ne[1], r });
+            if (!a || !b) {
+                fprintf(stderr, "[Flash-LM] adapter %s: %s does not fit the model\n", path, base.c_str());
+                bad++;
+                continue;
+            }
+            want.push_back({ il, s, a, b, r });
+        }
+    }
+    if (!scale || bad || want.empty()) {
+        fprintf(stderr, "[Flash-LM] adapter %s: %s\n", path, !scale ? "no lora.scale" : bad ? "rejected" : "no pairs");
+        st_close(&st);
+        return false;
+    }
+    ggml_init_params ip = { (2 * want.size() + 1) * ggml_tensor_overhead(), nullptr, true };
+    m->lora_ctx         = ggml_init(ip);
+    for (const Want & w : want) {
+        const ggml_tensor * base = flash_lm_lora_base(m->layers[w.il], w.slot);
+        FlashLoraPair &     p    = m->layers[w.il].lora[w.slot];
+        p.a                      = ggml_new_tensor_2d(m->lora_ctx, GGML_TYPE_F32, base->ne[0], w.r);
+        p.b                      = ggml_new_tensor_2d(m->lora_ctx, GGML_TYPE_F32, w.r, base->ne[1]);
+    }
+    m->lora_buf = ggml_backend_alloc_ctx_tensors(m->lora_ctx, m->backend);
+    if (!m->lora_buf) {
+        fprintf(stderr, "[Flash-LM] cannot allocate adapter %s\n", path);
+        st_close(&st);
+        return false;  // flash_lm_free releases the context
+    }
+    for (const Want & w : want) {
+        const FlashLoraPair & p = m->layers[w.il].lora[w.slot];
+        ggml_backend_tensor_set(p.a, w.a, 0, ggml_nbytes(p.a));
+        ggml_backend_tensor_set(p.b, w.b, 0, ggml_nbytes(p.b));
+    }
+    m->lora_scale = *scale * multiplier;  // before st_close unmaps it
+    st_close(&st);
+    for (int il = m->loop_start + m->loop_length; il < core_end && il < m->n_layer; il++) {
+        memcpy(m->layers[il].lora, m->layers[m->loop_start + (il - m->loop_start) % m->loop_length].lora,
+               sizeof(m->layers[il].lora));
+    }
+    if (m->dec.graph.galloc || m->dec.graph.sched_allocated) {
+        static_graph_release(&m->dec.graph, m->sched);
+    }
+    m->dec.built = false;
+    fprintf(stderr, "[Flash-LM] adapter %s: %zu pairs, rank %lld, scale %g\n", path, want.size(),
+            (long long) want[0].r, m->lora_scale);
+    return true;
+}
+
+// W x, plus the adapter's pair for this slot when one is loaded.
+static ggml_tensor * flash_lm_mm(ggml_context * ctx, const FlashLM * m, const FlashLMLayer & L, int slot,
+                                 ggml_tensor * w, ggml_tensor * x) {
+    ggml_tensor *         y = ggml_mul_mat(ctx, w, x);
+    const FlashLoraPair & p = L.lora[slot];
+    if (p.a) {
+        y = ggml_add(ctx, y, ggml_scale(ctx, ggml_mul_mat(ctx, p.b, ggml_mul_mat(ctx, p.a, x)), m->lora_scale));
+    }
+    return y;
+}
+
 static ggml_tensor * flash_lm_rms(ggml_context * ctx, ggml_tensor * x, ggml_tensor * w, float eps) {
     return ggml_mul(ctx, ggml_rms_norm(ctx, x, eps), w);
 }
@@ -310,12 +480,12 @@ static ggml_tensor * flash_lm_delta_net(FlashLM * m, ggml_context * ctx, ggml_cg
     const int64_t        key_dim = hk * nk;
     const int64_t        conv_ch = flash_lm_conv_channels(m);
 
-    ggml_tensor * qkvz = ggml_mul_mat(ctx, L.qkv_gate, x);  // [conv_ch + d_inner, n]
+    ggml_tensor * qkvz = flash_lm_mm(ctx, m, L, FLASH_LORA_QKV_GATE, L.qkv_gate, x);  // [conv_ch + d_inner, n]
     ggml_tensor * qkv  = ggml_view_3d(ctx, qkvz, conv_ch, n, 1, qkvz->nb[1], qkvz->nb[1] * n, 0);
     ggml_tensor * z    = ggml_view_4d(ctx, qkvz, hv, nv, n, 1, ggml_row_size(qkvz->type, hv), qkvz->nb[1],
                                       qkvz->nb[1] * n, ggml_row_size(qkvz->type, conv_ch));
 
-    ggml_tensor * ba    = ggml_mul_mat(ctx, L.beta_alpha, x);  // [2 nv, n]: beta then alpha
+    ggml_tensor * ba    = flash_lm_mm(ctx, m, L, FLASH_LORA_BETA_ALPHA, L.beta_alpha, x);  // [2 nv, n]: beta then alpha
     ggml_tensor * beta  = ggml_sigmoid(ctx, ggml_view_4d(ctx, ba, 1, nv, n, 1, ggml_element_size(ba), ba->nb[1],
                                                          ba->nb[1] * n, 0));
     ggml_tensor * alpha = ggml_view_3d(ctx, ba, nv, n, 1, ba->nb[1], ba->nb[1] * n, ggml_row_size(ba->type, nv));
@@ -348,7 +518,7 @@ static ggml_tensor * flash_lm_delta_net(FlashLM * m, ggml_context * ctx, ggml_cg
         z = ggml_cont(ctx, z);  // a strided unary op falls back to the CPU on CUDA
     }
     out = ggml_mul(ctx, flash_lm_rms(ctx, out, L.ssm_norm, m->eps), ggml_silu(ctx, z));
-    return ggml_mul_mat(ctx, L.ssm_out, ggml_reshape_2d(ctx, out, m->d_inner, n));
+    return flash_lm_mm(ctx, m, L, FLASH_LORA_SSM_OUT, L.ssm_out, ggml_reshape_2d(ctx, out, m->d_inner, n));
 }
 
 static ggml_tensor * flash_lm_attention(FlashLM * m, ggml_context * ctx, ggml_cgraph * gf, int il, ggml_tensor * x,
@@ -357,12 +527,12 @@ static ggml_tensor * flash_lm_attention(FlashLM * m, ggml_context * ctx, ggml_cg
     const int            D = m->head_dim, H = m->n_head, Hkv = m->n_head_kv;
 
     // the query projection holds query then gate per head
-    ggml_tensor * qg   = ggml_mul_mat(ctx, L.wq, x);  // [2 D H, n]
+    ggml_tensor * qg   = flash_lm_mm(ctx, m, L, FLASH_LORA_Q, L.wq, x);  // [2 D H, n]
     const size_t  es   = ggml_element_size(qg);
     ggml_tensor * q    = ggml_view_3d(ctx, qg, D, H, n, es * D * 2, es * D * 2 * H, 0);
     ggml_tensor * gate = ggml_cont_2d(ctx, ggml_view_3d(ctx, qg, D, H, n, es * D * 2, es * D * 2 * H, es * D), D * H, n);
-    ggml_tensor * k    = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, L.wk, x), D, Hkv, n);
-    ggml_tensor * v    = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, L.wv, x), D, Hkv, n);
+    ggml_tensor * k    = ggml_reshape_3d(ctx, flash_lm_mm(ctx, m, L, FLASH_LORA_K, L.wk, x), D, Hkv, n);
+    ggml_tensor * v    = ggml_reshape_3d(ctx, flash_lm_mm(ctx, m, L, FLASH_LORA_V, L.wv, x), D, Hkv, n);
     q                  = flash_lm_rms(ctx, q, L.q_norm, m->eps);
     k                  = flash_lm_rms(ctx, k, L.k_norm, m->eps);
 
@@ -384,7 +554,7 @@ static ggml_tensor * flash_lm_attention(FlashLM * m, ggml_context * ctx, ggml_cg
     ggml_tensor * a  = ggml_flash_attn_ext(ctx, q, kw, vw, mask, 1.0f / sqrtf((float) D), 0.0f, 0.0f);
     ggml_prec_set_acc(a, GGML_PREC_F32);
     a = ggml_mul(ctx, ggml_reshape_2d(ctx, a, D * H, n), ggml_sigmoid(ctx, gate));
-    return ggml_mul_mat(ctx, L.wo, a);
+    return flash_lm_mm(ctx, m, L, FLASH_LORA_O, L.wo, a);
 }
 
 struct FlashLMInputs {
@@ -426,8 +596,9 @@ static ggml_tensor * flash_lm_build(FlashLM * m, ggml_context * ctx, ggml_cgraph
                             flash_lm_attention(m, ctx, gf, il, cur, in->pos, in->mask, in->rows, n, n_kv_pad);
         h   = ggml_add(ctx, cur, h);
         cur = flash_lm_rms(ctx, h, L.post_norm, m->eps);
-        cur = ggml_swiglu_split(ctx, ggml_mul_mat(ctx, L.ffn_gate, cur), ggml_mul_mat(ctx, L.ffn_up, cur));
-        h   = ggml_add(ctx, ggml_mul_mat(ctx, L.ffn_down, cur), h);
+        cur = ggml_swiglu_split(ctx, flash_lm_mm(ctx, m, L, FLASH_LORA_FFN_GATE, L.ffn_gate, cur),
+                                flash_lm_mm(ctx, m, L, FLASH_LORA_FFN_UP, L.ffn_up, cur));
+        h   = ggml_add(ctx, flash_lm_mm(ctx, m, L, FLASH_LORA_FFN_DOWN, L.ffn_down, cur), h);
     }
     if (n > 1) {
         h = ggml_view_1d(ctx, h, m->n_embd, (size_t) (n - 1) * h->nb[1]);
