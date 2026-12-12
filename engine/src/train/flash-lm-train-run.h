@@ -159,6 +159,11 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
     {
         // Claim the run folder: create_directory is one mkdir, so of two runs started on the
         // same --out only one creates it; the other stops before writing anything.
+        // Trailing separators off first: the parent of "run/" is "run" itself, which would be
+        // created here and then fail the claim.
+        while (g.out.size() > 1 && (g.out.back() == '/' || g.out.back() == '\\') && g.out[g.out.size() - 2] != ':') {
+            g.out.pop_back();
+        }
         std::error_code             ec;
         const std::filesystem::path out(g.out);
         if (out.has_parent_path()) {
