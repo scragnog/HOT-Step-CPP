@@ -194,6 +194,7 @@ int main(int argc, char ** argv) {
             d("render_s_dit", secs(t1, t2));
             d("render_s_decode", secs(t2, t3));
             s("recipe", "flash-bf16 lm-depth" + std::to_string(request.depth) + " dit-ab3-16 decoder");
+            s("music_end", result.music_end);  // stop token, "length" or "context"
             if (!request.lora.empty()) {
                 s("lora", request.lora);
                 d("lora_scale", request.lora_scale);

@@ -157,14 +157,16 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         return 2;
     }
     {
-        std::error_code ec;
-        if (std::filesystem::exists(g.out, ec) && !std::filesystem::is_empty(g.out, ec)) {
-            fprintf(stderr, "flash-lm-train: %s is not empty; give each run its own --out\n", g.out.c_str());
-            return 1;
+        // Claim the run folder: create_directory is one mkdir, so of two runs started on the
+        // same --out only one creates it; the other stops before writing anything.
+        std::error_code             ec;
+        const std::filesystem::path out(g.out);
+        if (out.has_parent_path()) {
+            std::filesystem::create_directories(out.parent_path(), ec);
         }
-        std::filesystem::create_directories(g.out, ec);
-        if (ec) {
-            fprintf(stderr, "flash-lm-train: cannot create %s\n", g.out.c_str());
+        if (!std::filesystem::create_directory(out, ec)) {
+            fprintf(stderr, "flash-lm-train: %s already exists or cannot be created; give each run a new --out\n",
+                    g.out.c_str());
             return 1;
         }
     }
@@ -187,7 +189,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         return 1;
     }
     const int im_end = end_it->second;
-    int       n_stopped = 0;
+    int       n_stopped = 0, n_unsure = 0;
 
     std::vector<FlashTrainSong> songs;
     {
@@ -212,12 +214,17 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                 FlashTrainSong       s;
                 std::vector<int32_t> music;
                 s.id = flash_train_str(o, "id");
-                // A song shorter than its limit (compose: floor(seconds * 25), or the 600 s cap)
-                // ended on a stop token: <|im_end|>, which the model gives about -0.3 log-probability
-                // there and <|endoftext|> about -25.
-                const double secs    = yyjson_get_num(yyjson_obj_get(o, "seconds_requested"));
-                const int    limit   = secs > 0 ? (int) std::floor(secs * flash::token_rate) : flash::max_music_tokens;
-                bool         stopped = false;
+                // How the music ended. Newer rows say (music_end: the stop token, "length" or
+                // "context"). For older rows, a song shorter than its limit (compose: floor(seconds
+                // * 25), else the 600 s cap) ended on a stop token unless the LM's context ran out
+                // first; the context left is known only roughly, since the prefix is rebuilt, so a
+                // song within 512 tokens of it gets no stop label. The stop is <|im_end|>: the base
+                // model gives it about -0.3 log-probability there and <|endoftext|> about -25.
+                const double      secs     = yyjson_get_num(yyjson_obj_get(o, "seconds_requested"));
+                const int         limit    = secs > 0 ? (int) std::floor(secs * flash::token_rate) : flash::max_music_tokens;
+                const int         capacity = std::min((int) GGML_PAD(limit + flash::plan_limit + flash::score_limit + 4608, 256), 24576);
+                const std::string ended    = flash_train_str(o, "music_end");
+                int               stop_id  = -1;  // -1: no stop, -2: unknown, so no label
                 if (!flash_train_read_npy_i32(g.corpus + "/" + flash_train_str(o, "tokens"), &music) ||
                     (int) music.size() + 1 < g.window) {
                     fprintf(stderr, "flash-lm-train: %s: tokens unreadable or shorter than the window, skipped\n",
@@ -232,12 +239,19 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                         ok = ok && t >= 0 && t < music_count;
                         s.seq.push_back(music_first + t);
                     }
-                    stopped = (int) music.size() < limit;
-                    if (stopped) {
-                        s.seq.push_back(im_end);
+                    if (!ended.empty()) {
+                        const auto it = tok.bpe.vocab.find(ended);
+                        stop_id       = ended == "length" || ended == "context" ? -1 :
+                                        it != tok.bpe.vocab.end() && (it->second == im_end || it->second == eos_it->second) ? it->second : -2;
+                    } else if ((int) music.size() < limit) {
+                        stop_id = (int) music.size() + 512 < capacity - s.n_prefix ? im_end : -2;
+                    }
+                    if (stop_id >= 0) {
+                        s.seq.push_back(stop_id);
                     }
                     if (ok && (int) s.seq.size() - s.n_prefix >= g.window) {
-                        n_stopped += stopped;
+                        n_stopped += stop_id >= 0;
+                        n_unsure += stop_id == -2;
                         songs.push_back(std::move(s));
                     } else {
                         fprintf(stderr, "flash-lm-train: %s: a music token is outside the vocabulary, skipped\n",
@@ -274,8 +288,9 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         music_tokens += songs[i].seq.size() - songs[i].n_prefix;
         longest = std::max(longest, songs[i].seq.size());
     }
-    printf("flash-lm-train: %d training songs (%zu music tokens, longest sequence %zu), %d held out; %d of all %zu "
-           "matching songs end on <|im_end|>\n", n_train, music_tokens, longest, g.holdout, n_stopped, songs.size());
+    printf("flash-lm-train: %d training songs (%zu music tokens, longest sequence %zu), %d held out; of all %zu "
+           "matching songs %d end on a stop token, %d have an unknown end and no stop label\n", n_train, music_tokens,
+           longest, g.holdout, songs.size(), n_stopped, n_unsure);
 
     // ── model, adapter, optimiser ──
     ggml_backend_load_all();

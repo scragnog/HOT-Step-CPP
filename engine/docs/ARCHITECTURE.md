@@ -1356,7 +1356,7 @@ backend that passes its `supports_op` probe; there is no resume.
 |---|---|---|
 | `--lm <lm.gguf>` | required | Flash LM; also the tokenizer |
 | `--corpus <dir>` | required | `flash-corpus` output folder |
-| `--out <dir>` | required | Must be empty or new. Gets `songs.json` (train and held-out ids), `train_log.jsonl` and `adapter-stepNNNNNN.safetensors` |
+| `--out <dir>` | required | Must not exist yet (claimed with one directory create). Gets `songs.json` (train and held-out ids), `train_log.jsonl` and `adapter-stepNNNNNN.safetensors` |
 | `--match <text>` | all songs | Keep songs whose caption contains the text |
 | `--holdout <n>` | 3 | The last n matching songs by id stay out of training |
 | `--rank`, `--alpha` | 16, 16 | LoRA rank and alpha; the adapter's scale is alpha / rank |
@@ -1367,7 +1367,7 @@ backend that passes its `supports_op` probe; there is no resume.
 | `--seed` | 1 | Song, offset and A-initialisation draws |
 
 An adapter file holds `blk.<block>.<tensor>.lora_a` (r, in) and `.lora_b` (out, r)
-in F32 plus `lora.scale`. `flash-corpus` prompt lines take optional `lora` (path)
+in F32 plus `lora.scale`. `flash-corpus` writes `music_end` (stop token, `length` or `context`) per manifest line, and its prompt lines take optional `lora` (path)
 and `lora_scale` (multiplier, default 1) fields to render with it.
 
 ## Stable Audio 3 training CLI

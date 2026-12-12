@@ -112,16 +112,20 @@ Each step trains one window of `--window` music tokens at a random offset in one
 song. Everything before the window (prompt, plan, score and earlier music) runs
 forward only, in chunks of `--chunk` tokens, as its detached prefix. The loss is
 the mean cross-entropy over the rows the music stage samples from: the 32,768
-music rows and both stop tokens. A song that ended before its requested length
-gets `<|im_end|>` as its last target (the base model gives it about -0.3
-log-probability there, `<|endoftext|>` about -25), so an adapter learns when songs
-end, not only what they play. AdamW with a linear warm-up. The trainer rebuilds each song's
+music rows and both stop tokens. A song whose music ended on a stop token gets
+that token as its last target, so an adapter learns when songs end, not only what
+they play. `flash-corpus` records how each song's music ended in `music_end` (the
+stop token, `length` or `context`). Older rows lack it: a song shorter than its
+requested length counts as ended on `<|im_end|>` (the base model gives it about
+-0.3 log-probability there, `<|endoftext|>` about -25), unless it came within 512
+tokens of where the LM's context would run out, in which case it gets no stop
+label. AdamW with a linear warm-up. The trainer rebuilds each song's
 music prefix from `manifest.jsonl`. The corpus keeps the plan's fields but not its
 text, so the plan is written back in the model's field order; a long caption may
 wrap differently from what the model wrote. `--match` keeps the songs whose
 caption contains the text; the last `--holdout` of them by id stay out of
-training and are listed in `songs.json`. `--out` must be empty or new; the
-trainer writes `adapter-stepNNNNNN.safetensors` files and `train_log.jsonl` there.
+training and are listed in `songs.json`. `--out` must not exist yet: the trainer
+claims it with one directory create, so two runs cannot share it, and writes `adapter-stepNNNNNN.safetensors` files and `train_log.jsonl` there.
 There is no resume.
 
 `flash-corpus` takes an optional `lora` path and `lora_scale` per prompt line, so

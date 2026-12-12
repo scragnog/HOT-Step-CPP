@@ -32,6 +32,9 @@ struct Request {
 struct Result {
     Plan plan;
     std::string score, wav;
+    // How the music stage ended: the stop token it sampled (<|im_end|>, <|endoftext|>),
+    // "length" at the requested duration, or "context" where the LM's context ran out.
+    std::string music_end;
 };
 
 enum class Stage { Plan, Score, Music, Dit, Decode };
@@ -78,6 +81,7 @@ private:
     Progress progress;
     std::unordered_map<int, char> bytes;
     std::unordered_set<int> special;
+    int last_stop = -1, last_limit = 0;  // how the latest sample() ended: stop token id or -1, token cap
 
     void check_cancel() const {
         if (cancel.load()) throw Cancelled{};
@@ -126,6 +130,7 @@ private:
         }
         // A long song stops where the context ends.
         limit = std::min(limit, lm.max_ctx - (int) ids.size());
+        last_stop = -1, last_limit = limit;
         std::mt19937_64 random(seed);
         FlashDistribution distribution;
         std::vector<int> tokens;
@@ -144,7 +149,10 @@ private:
                     break;
                 }
             }
-            if (stop) break;
+            if (stop) {
+                last_stop = id;
+                break;
+            }
             tokens.push_back(id);
             if (on_token) on_token(id);
             if (i % 16 == 0) progress(stage, i + 1, limit);
@@ -231,6 +239,7 @@ private:
         const auto ids = sample(*lm, music_prefix, musician, Stage::Music, nullptr, nullptr, limit, req.seed + 1,
                                 on_music ? std::function<void(int)>([&](int id) { on_music(id - first); }) : nullptr);
         if (ids.empty()) throw std::runtime_error("Flash LM returned no music tokens");
+        result.music_end = last_stop >= 0 ? tokenizer.bpe.id_to_str.at(last_stop) : last_limit < limit ? "context" : "length";
         std::vector<int32_t> music;
         music.reserve(ids.size());
         for (int id : ids) music.push_back(id - first);
