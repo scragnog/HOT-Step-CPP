@@ -349,15 +349,16 @@ static const float * flash_st_f32(const STFile & st, const char * name, std::ini
     if (!e || e->dtype != "F32" || e->n_dims != (int) shape.size()) {
         return nullptr;
     }
-    size_t n = 1;
-    int    d = 0;
+    const size_t room = st.file_size - st.data_offset;  // st_open checked data_offset <= file_size
+    size_t       n    = 1;
+    int          d    = 0;
     for (int64_t s : shape) {
-        if (s <= 0 || e->shape[d++] != s) {
+        // bound each factor before multiplying, so n * sizeof(float) cannot wrap
+        if (s <= 0 || e->shape[d++] != s || (uint64_t) s > room / sizeof(float) / n) {
             return nullptr;
         }
         n *= (size_t) s;
     }
-    const size_t room = st.file_size - st.data_offset;  // st_open checked data_offset <= file_size
     if (e->data_end < e->data_start || e->data_end > room || e->data_end - e->data_start != n * sizeof(float)) {
         return nullptr;
     }
@@ -402,6 +403,8 @@ static bool flash_lm_load_lora(FlashLM * m, const char * path, float multiplier)
                 continue;
             }
             const ggml_tensor * w = flash_lm_lora_base(m->layers[il], s);
+            // r comes from the file; flash_st_f32 rejects r <= 0 and any shape whose bytes do not
+            // fit the file before multiplying, so a huge r cannot wrap the size checks
             const int64_t       r = ea->n_dims == 2 ? ea->shape[0] : 0;
             const float *       a = flash_st_f32(st, (base + ".lora_a").c_str(), { r, w->ne[0] });
             const float *       b = flash_st_f32(st, (base + ".lora_b").c_str(), { w->ne[1], r });

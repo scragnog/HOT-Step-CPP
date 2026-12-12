@@ -307,16 +307,66 @@ static void flash_train_adapter_zero_grad(FlashTrainAdapter * a) {
 }
 
 // ---------------------------------------------------------------------------------------
+// The rows the loss scores: their vocabulary ids in row order, each id's row (-1 when not
+// scored), and the F32 [n_embd, rows] matrix of those embedding rows on the device.
+
+struct FlashTrainHead {
+    std::vector<int>      ids, row;
+    ggml_tensor *         w   = nullptr;
+    ggml_context *        ctx = nullptr;
+    ggml_backend_buffer_t buf = nullptr;
+};
+
+static void flash_train_head_free(FlashTrainHead * hd) {
+    if (hd->buf) {
+        ggml_backend_buffer_free(hd->buf);
+    }
+    if (hd->ctx) {
+        ggml_free(hd->ctx);
+    }
+    *hd = {};
+}
+
+static bool flash_train_head_init(FlashTrainHead * hd, const FlashLM * m, ggml_backend_t backend,
+                                  const std::vector<int> & ids) {
+    *hd     = {};
+    hd->ids = ids;
+    hd->row.assign(m->n_vocab, -1);
+    for (size_t r = 0; r < ids.size(); r++) {
+        if (ids[r] < 0 || ids[r] >= m->n_vocab || hd->row[ids[r]] >= 0) {
+            fprintf(stderr, "[Flash-Train] head row %d is outside the vocabulary or repeated\n", ids[r]);
+            return false;
+        }
+        hd->row[ids[r]] = (int) r;
+    }
+    ggml_init_params ip = { 2 * ggml_tensor_overhead(), nullptr, true };
+    hd->ctx             = ggml_init(ip);
+    hd->w               = ggml_new_tensor_2d(hd->ctx, GGML_TYPE_F32, m->n_embd, (int64_t) ids.size());
+    hd->buf             = ggml_backend_alloc_ctx_tensors(hd->ctx, backend);
+    if (!hd->buf) {
+        flash_train_head_free(hd);
+        return false;
+    }
+    const size_t       row_bytes = (size_t) m->n_embd * sizeof(float);  // tok_embd stays F32
+    std::vector<float> v((size_t) m->n_embd);
+    for (size_t r = 0; r < ids.size(); r++) {
+        ggml_backend_tensor_get(m->tok_embd, v.data(), (size_t) ids[r] * row_bytes, row_bytes);
+        ggml_backend_tensor_set(hd->w, v.data(), r * row_bytes, row_bytes);
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------
 // One window: its inputs, the layer checkpoints and the prefix canvases, on the device.
 
 struct FlashTrainWindow {
     int                             n = 0, prefix = 0;
-    int                             head_first = 0, head_count = 0;  // scored vocabulary rows
+    const FlashTrainHead *          head = nullptr;  // scored rows; null scores every row
     bool                            keep  = false;  // all checkpoints (backward) or two (forward only)
     std::vector<int>                order;          // GGUF layer per logical layer
     FlashWindowInputs               in;
     ggml_tensor *                   tok   = nullptr;  // I32 [n]
-    ggml_tensor *                   labels = nullptr;  // F32 one-hot [head_count, n], backward only
+    ggml_tensor *                   labels = nullptr;  // F32 one-hot [scored rows, n], backward only
     std::vector<ggml_tensor *>      h;                // checkpoints [n_embd, n]
     ggml_tensor *                   write = nullptr, *dwrite = nullptr;
     ggml_tensor *                   grad[2] = { nullptr, nullptr };
@@ -340,22 +390,14 @@ static ggml_tensor * flash_train_h(const FlashTrainWindow * w, int i) {
 }
 
 // keep: every layer input stays for the backward. backward: gradient buffers and labels.
-// The loss scores vocabulary rows [head_first, head_first + head_count); 0 rows: all of them.
+// head: the rows the loss scores (kept by the caller), or null for every row.
 static bool flash_train_window_init(FlashTrainWindow * w, const FlashLM * m, ggml_backend_t backend, int n, int prefix,
-                                    bool keep, bool backward, int head_first = 0, int head_count = 0) {
+                                    bool keep, bool backward, const FlashTrainHead * head = nullptr) {
     *w        = {};
-    if (head_count <= 0) {
-        head_first = 0, head_count = m->n_vocab;
-    }
-    if (head_first < 0 || head_first + head_count > m->n_vocab) {
-        fprintf(stderr, "[Flash-Train] head rows %d..%d outside the vocabulary\n", head_first, head_first + head_count);
-        return false;
-    }
-    w->n          = n;
-    w->prefix     = prefix;
-    w->head_first = head_first;
-    w->head_count = head_count;
-    w->keep       = keep;
+    w->n      = n;
+    w->prefix = prefix;
+    w->head   = head;
+    w->keep   = keep;
     w->order  = flash_lm_schedule(m);
     const int L = (int) w->order.size();
     ggml_init_params ip = { (size_t) (8 * L + 64) * ggml_tensor_overhead() + 1024, nullptr, true };
@@ -374,7 +416,7 @@ static bool flash_train_window_init(FlashTrainWindow * w, const FlashLM * m, ggm
         w->dwrite  = ggml_new_tensor_2d(c, GGML_TYPE_F32, m->n_embd, n);
         w->grad[0] = ggml_new_tensor_2d(c, GGML_TYPE_F32, m->n_embd, n);
         w->grad[1] = ggml_new_tensor_2d(c, GGML_TYPE_F32, m->n_embd, n);
-        w->labels  = ggml_new_tensor_2d(c, GGML_TYPE_F32, head_count, n);
+        w->labels  = ggml_new_tensor_2d(c, GGML_TYPE_F32, head ? (int64_t) head->ids.size() : m->n_vocab, n);
     }
     const int64_t conv_ch = flash_lm_conv_channels(m), S = m->d_inner / m->dt_rank;
     for (int i = 0; i < L; i++) {
@@ -414,18 +456,19 @@ static bool flash_train_window_init(FlashTrainWindow * w, const FlashLM * m, ggm
 // rows index with them unchecked.
 static bool flash_train_window_set(FlashTrainWindow * w, const FlashLM * m, const int32_t * tokens,
                                    const int32_t * targets) {
-    const int lo = w->head_first, hi = w->head_first + w->head_count;
+    auto row = [&](int id) { return id < 0 || id >= m->n_vocab ? -1 : w->head ? w->head->row[id] : id; };
     for (int t = 0; t < w->n; t++) {
-        if (tokens[t] < 0 || tokens[t] >= m->n_vocab || (targets && (targets[t] < lo || targets[t] >= hi))) {
+        if (tokens[t] < 0 || tokens[t] >= m->n_vocab || (targets && row(targets[t]) < 0)) {
             fprintf(stderr, "[Flash-Train] token %d of the window is outside the vocabulary or the scored rows\n", t);
             return false;
         }
     }
     ggml_backend_tensor_set(w->tok, tokens, 0, ggml_nbytes(w->tok));
     if (targets && w->labels) {
-        std::vector<float> one((size_t) w->head_count * w->n, 0.0f);
+        const size_t       rows = (size_t) w->labels->ne[0];
+        std::vector<float> one(rows * w->n, 0.0f);
         for (int t = 0; t < w->n; t++) {
-            one[(size_t) t * w->head_count + targets[t] - lo] = 1.0f;
+            one[(size_t) t * rows + row(targets[t])] = 1.0f;
         }
         ggml_backend_tensor_set(w->labels, one.data(), 0, ggml_nbytes(w->labels));
     }
@@ -611,7 +654,7 @@ static bool flash_train_backward(FlashTrainExec * x, const FlashLM * m, FlashTra
     {
         FlashTrainCtx   c;
         FlashParamGuard pg(w->h[L]);
-        ggml_tensor *   l  = flash_lt_head_loss(m, c.ctx, w->h[L], w->labels, w->head_first);
+        ggml_tensor *   l  = flash_lt_head_loss(m, c.ctx, w->h[L], w->labels, w->head ? w->head->w : nullptr);
         ggml_cgraph *   gf = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, true);
         ggml_set_loss(l);
         ggml_set_output(l);

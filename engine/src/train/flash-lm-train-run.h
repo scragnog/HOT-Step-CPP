@@ -5,8 +5,10 @@
 // Each step takes one song and one window of --window music tokens at a random offset. The
 // song's context before the window (prompt, plan, score and earlier music) runs forward only,
 // in chunks of --chunk tokens, as the window's detached prefix (flash-lm-train-stack.h). The
-// window trains on mean cross-entropy over the music rows of the head, the rows the music
-// stage samples from. AdamW, linear warm-up, then a constant rate.
+// window trains on mean cross-entropy over the rows the music stage samples from: the
+// 32,768 music rows and the two stop tokens. A song that ended before its limit ends on
+// <|im_end|>, so the loss also sees when songs stop. AdamW, linear warm-up, then a constant
+// rate.
 //
 // The music prefix is rebuilt from the manifest as compose() in flash-pipeline.h lays it out:
 // chat prompt, plan, "\n<abc>\n", score, "</abc>\n\n". The corpus keeps the plan's fields, not
@@ -49,7 +51,8 @@ static bool flash_train_read_npy_i32(const std::string & path, std::vector<int32
         raw.insert(raw.end(), buf, buf + n);
     }
     fclose(f);
-    if (raw.size() < 10 || memcmp(raw.data(), "\x93NUMPY", 6)) {
+    if (raw.size() < 10 || memcmp(raw.data(), "\x93NUMPY", 6) || raw[6] < 1 || raw[6] > 3 ||
+        (raw[6] > 1 && raw.size() < 12)) {
         return false;
     }
     const bool   v1  = raw[6] == 1;
@@ -88,8 +91,14 @@ static std::string flash_train_music_prefix(yyjson_val * o) {
     field("language", flash_train_str(o, "plan_language"));
     field("timesignature", flash_train_str(o, "plan_timesig"));
     plan += "</think>";
-    return abc.empty() ? flash::chat_prompt(caption, lyrics, false) + plan + "\n\n" :
-                         flash::chat_prompt(caption, lyrics, true) + plan + "\n<abc>\n" + abc + "</abc>\n\n";
+    if (abc.empty()) {
+        return flash::chat_prompt(caption, lyrics, false) + plan + "\n\n";
+    }
+    // A score the model closed itself ends in a newline before </abc> (every corpus song so
+    // far); one recover_score() cut at a bar line does not, and compose() closed it with
+    // "\n</abc>".
+    return flash::chat_prompt(caption, lyrics, true) + plan + "\n<abc>\n" + abc +
+           (abc.back() == '\n' ? "</abc>\n\n" : "\n</abc>\n\n");
 }
 
 struct FlashTrainArgs {
@@ -147,7 +156,18 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         flash_train_usage();
         return 2;
     }
-    std::filesystem::create_directories(g.out);
+    {
+        std::error_code ec;
+        if (std::filesystem::exists(g.out, ec) && !std::filesystem::is_empty(g.out, ec)) {
+            fprintf(stderr, "flash-lm-train: %s is not empty; give each run its own --out\n", g.out.c_str());
+            return 1;
+        }
+        std::filesystem::create_directories(g.out, ec);
+        if (ec) {
+            fprintf(stderr, "flash-lm-train: cannot create %s\n", g.out.c_str());
+            return 1;
+        }
+    }
 
     // ── data ──
     FlashTokenizer tok;
@@ -161,6 +181,13 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         return 1;
     }
     const int music_first = first_it->second, music_count = last_it->second - first_it->second + 1;
+    const auto eos_it = tok.bpe.vocab.find("<|endoftext|>"), end_it = tok.bpe.vocab.find("<|im_end|>");
+    if (eos_it == tok.bpe.vocab.end() || end_it == tok.bpe.vocab.end()) {
+        fprintf(stderr, "flash-lm-train: the tokenizer has no stop tokens\n");
+        return 1;
+    }
+    const int im_end = end_it->second;
+    int       n_stopped = 0;
 
     std::vector<FlashTrainSong> songs;
     {
@@ -185,8 +212,14 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                 FlashTrainSong       s;
                 std::vector<int32_t> music;
                 s.id = flash_train_str(o, "id");
+                // A song shorter than its limit (compose: floor(seconds * 25), or the 600 s cap)
+                // ended on a stop token: <|im_end|>, which the model gives about -0.3 log-probability
+                // there and <|endoftext|> about -25.
+                const double secs    = yyjson_get_num(yyjson_obj_get(o, "seconds_requested"));
+                const int    limit   = secs > 0 ? (int) std::floor(secs * flash::token_rate) : flash::max_music_tokens;
+                bool         stopped = false;
                 if (!flash_train_read_npy_i32(g.corpus + "/" + flash_train_str(o, "tokens"), &music) ||
-                    (int) music.size() < g.window) {
+                    (int) music.size() + 1 < g.window) {
                     fprintf(stderr, "flash-lm-train: %s: tokens unreadable or shorter than the window, skipped\n",
                             s.id.c_str());
                 } else {
@@ -199,7 +232,12 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                         ok = ok && t >= 0 && t < music_count;
                         s.seq.push_back(music_first + t);
                     }
-                    if (ok) {
+                    stopped = (int) music.size() < limit;
+                    if (stopped) {
+                        s.seq.push_back(im_end);
+                    }
+                    if (ok && (int) s.seq.size() - s.n_prefix >= g.window) {
+                        n_stopped += stopped;
                         songs.push_back(std::move(s));
                     } else {
                         fprintf(stderr, "flash-lm-train: %s: a music token is outside the vocabulary, skipped\n",
@@ -236,8 +274,8 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         music_tokens += songs[i].seq.size() - songs[i].n_prefix;
         longest = std::max(longest, songs[i].seq.size());
     }
-    printf("flash-lm-train: %d training songs (%zu music tokens, longest sequence %zu), %d held out\n", n_train,
-           music_tokens, longest, g.holdout);
+    printf("flash-lm-train: %d training songs (%zu music tokens, longest sequence %zu), %d held out; %d of all %zu "
+           "matching songs end on <|im_end|>\n", n_train, music_tokens, longest, g.holdout, n_stopped, songs.size());
 
     // ── model, adapter, optimiser ──
     ggml_backend_load_all();
@@ -263,6 +301,19 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
     }
     printf("flash-lm-train: %s, depth %d, rank %d, alpha %g; every node of a step runs on the backend\n",
            ggml_backend_name(be), g.depth, g.rank, g.alpha);
+    // The music stage's softmax: the music rows and both stop tokens (sampler.h offers the
+    // recipe's stops beside its range), so the loss sees when a song ends.
+    FlashTrainHead   head;
+    std::vector<int> head_ids;
+    for (int i = 0; i < music_count; i++) {
+        head_ids.push_back(music_first + i);
+    }
+    head_ids.push_back(eos_it->second);
+    head_ids.push_back(im_end);
+    if (!flash_train_head_init(&head, &m, be, head_ids)) {
+        fprintf(stderr, "flash-lm-train: cannot build the head\n");
+        return 1;
+    }
 
     std::mt19937_64                     rng(g.seed);
     std::vector<ggml_tensor *>          params, grads;
@@ -316,7 +367,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         const int              P = s.n_prefix - 1 + o;  // the window's first input predicts music token o
 
         FlashTrainWindow win;
-        if (!flash_train_window_init(&win, &m, be, W, P, true, true, music_first, music_count) ||
+        if (!flash_train_window_init(&win, &m, be, W, P, true, true, &head) ||
             !flash_train_window_set(&win, &m, s.seq.data() + P, s.seq.data() + P + 1)) {
             return 1;
         }
@@ -398,6 +449,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
     ggml_backend_buffer_free(obuf);
     ggml_free(octx);
     flash_train_adapter_free(&a);
+    flash_train_head_free(&head);
     flash_train_unload(&m);
     ggml_backend_free(be);
     return 0;

@@ -274,13 +274,13 @@ static bool st_open(STFile * st, const char * path) {
     }
     uint64_t hdr_len;
     memcpy(&hdr_len, st->mapping, 8);
-    st->data_offset = 8 + (size_t) hdr_len;
-
-    if (st->data_offset > st->file_size) {
+    // check before adding: 8 + hdr_len can wrap and pass a later bound
+    if (hdr_len > (uint64_t) (st->file_size - 8)) {
         fprintf(stderr, "[Safetensors] Header overflows file %s\n", path);
         st_close(st);
         return false;
     }
+    st->data_offset = 8 + (size_t) hdr_len;
 
     // parse JSON header
     if (!st_parse(st, (const char *) st->mapping + 8, (size_t) hdr_len)) {

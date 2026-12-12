@@ -1348,6 +1348,28 @@ A run paused and resumed at any window matches the uninterrupted run step for st
 (losses, gradient norms, learning rates and the final adapter bytes) for LoRA and
 LoKr under AdamW, Muon and Prodigy.
 
+`ace-train flash-lm-train` trains an ACE Music Flash LM LoRA on songs rendered by
+`flash-corpus` (`manifest.jsonl` plus `tokens/<id>.npy`). CLI only, CUDA or any
+backend that passes its `supports_op` probe; there is no resume.
+
+| Flag | Default | Effect |
+|---|---|---|
+| `--lm <lm.gguf>` | required | Flash LM; also the tokenizer |
+| `--corpus <dir>` | required | `flash-corpus` output folder |
+| `--out <dir>` | required | Must be empty or new. Gets `songs.json` (train and held-out ids), `train_log.jsonl` and `adapter-stepNNNNNN.safetensors` |
+| `--match <text>` | all songs | Keep songs whose caption contains the text |
+| `--holdout <n>` | 3 | The last n matching songs by id stay out of training |
+| `--rank`, `--alpha` | 16, 16 | LoRA rank and alpha; the adapter's scale is alpha / rank |
+| `--lr`, `--wd`, `--warmup` | 1e-4, 0, 50 | AdamW rate, weight decay, linear warm-up steps |
+| `--steps`, `--save-every` | 2000, 250 | Optimizer steps (one window each) and the adapter save interval |
+| `--window`, `--chunk` | 512, 1024 | Trained tokens per step; prefix tokens per forward-only chunk |
+| `--depth` | 2 | Core loop visits, as the songs were rendered |
+| `--seed` | 1 | Song, offset and A-initialisation draws |
+
+An adapter file holds `blk.<block>.<tensor>.lora_a` (r, in) and `.lora_b` (out, r)
+in F32 plus `lora.scale`. `flash-corpus` prompt lines take optional `lora` (path)
+and `lora_scale` (multiplier, default 1) fields to render with it.
+
 ## Stable Audio 3 training CLI
 
 ```text

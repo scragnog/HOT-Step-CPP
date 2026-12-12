@@ -111,14 +111,18 @@ ace-train flash-lm-train --lm lm.gguf --corpus DIR --out DIR [--match <caption t
 Each step trains one window of `--window` music tokens at a random offset in one
 song. Everything before the window (prompt, plan, score and earlier music) runs
 forward only, in chunks of `--chunk` tokens, as its detached prefix. The loss is
-the mean cross-entropy over the 32,768 music rows of the head, the rows the music
-stage samples from. AdamW with a linear warm-up. The trainer rebuilds each song's
+the mean cross-entropy over the rows the music stage samples from: the 32,768
+music rows and both stop tokens. A song that ended before its requested length
+gets `<|im_end|>` as its last target (the base model gives it about -0.3
+log-probability there, `<|endoftext|>` about -25), so an adapter learns when songs
+end, not only what they play. AdamW with a linear warm-up. The trainer rebuilds each song's
 music prefix from `manifest.jsonl`. The corpus keeps the plan's fields but not its
 text, so the plan is written back in the model's field order; a long caption may
 wrap differently from what the model wrote. `--match` keeps the songs whose
 caption contains the text; the last `--holdout` of them by id stay out of
-training and are listed in `songs.json`. The output folder gets
-`adapter-stepNNNNNN.safetensors` files and `train_log.jsonl`. There is no resume.
+training and are listed in `songs.json`. `--out` must be empty or new; the
+trainer writes `adapter-stepNNNNNN.safetensors` files and `train_log.jsonl` there.
+There is no resume.
 
 `flash-corpus` takes an optional `lora` path and `lora_scale` per prompt line, so
 one prompt list renders the base model and every saved adapter with the same
@@ -2026,6 +2030,7 @@ for the tensor format, generation warning and CPU regression check.
 | `yue2-optim-check` | Optimizer self-check |
 | `yue2-batch-check` | CPU self-check of the AR sequence layouts the joint trainer builds, no model needed |
 | `heartmula-prepare` | Sample list (audio, tags, lyrics) to HeartCodec codes and prompt ids, one sample per track, none cut ([HeartMuLa training](#heartmula-training)) |
+| `flash-lm-train` | Train an ACE Music Flash LM LoRA on `flash-corpus` songs ([Flash LM LoRA training](#flash-lm-lora-training); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `heartmula-train` | Train a HeartMuLa backbone LoRA from a prepared cache; `--stop-after` and `--resume` drive checkpoint previews; `--eval` scores the base or adapters on held-out samples instead ([HeartMuLa training](#heartmula-training)) |
 | `roundtrip` | One track through a backend's training encode and straight back to audio, to hear what an adapter can learn from it ([Training roundtrip](#training-roundtrip)) |
 | `spike` | Phase-0 evidence runs |

@@ -200,13 +200,11 @@ static ggml_tensor * flash_lt_initial(const FlashLM * m, ggml_context * ctx, con
     return ggml_get_rows(ctx, m->loop_initial, ggml_view_1d(ctx, in.pos, in.n, 0));
 }
 
-// Mean cross-entropy of the tied head over vocabulary rows [first, first + count), count the
-// labels' rows. labels: F32 one-hot [count, n]. The gates score every row; the trainer scores
-// the music rows only, the softmax the music stage samples from.
+// Mean cross-entropy of the tied head. head: F32 [n_embd, rows], a set of the embedding's
+// rows, or null for every row. labels: F32 one-hot [rows, n]. The gates score every row; the
+// trainer scores the rows the music stage samples from (flash-lm-train-stack.h, FlashTrainHead).
 static ggml_tensor * flash_lt_head_loss(const FlashLM * m, ggml_context * ctx, ggml_tensor * h, ggml_tensor * labels,
-                                        int first = 0) {
-    ggml_tensor * head   = ggml_view_2d(ctx, m->tok_embd, m->n_embd, labels->ne[0], m->tok_embd->nb[1],
-                                        (size_t) first * m->tok_embd->nb[1]);
-    ggml_tensor * logits = ggml_mul_mat(ctx, head, flash_lm_rms(ctx, h, m->output_norm, m->eps));
+                                        ggml_tensor * head = nullptr) {
+    ggml_tensor * logits = ggml_mul_mat(ctx, head ? head : m->tok_embd, flash_lm_rms(ctx, h, m->output_norm, m->eps));
     return ggml_cross_entropy_loss(ctx, logits, labels);
 }
