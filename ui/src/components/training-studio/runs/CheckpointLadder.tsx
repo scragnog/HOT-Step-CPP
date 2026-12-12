@@ -8,6 +8,7 @@
 // score buttons and notes). An engine without scores leaves them empty.
 import React, { type ReactNode } from 'react';
 import { hashKey, useMutationState } from '@tanstack/react-query';
+import { LadderAbCompare } from './LadderAbCompare';
 import { errorMessage } from '@/utils/format/errorMessage';
 import { LADDER_IN_USE, TrainingLadderActions, TrainingPreviewLadderRows, TrainingPreviewRung, type PreviewTake } from '@/components/training-studio/panels/TrainingPreviewPanel';
 
@@ -71,6 +72,7 @@ export const CheckpointLadder: React.FC<{
 }> = ({ rungs, header, rendering, onRender, picking, locked = false, useLabel }) => rungs.length === 0 ? null : (
   <TrainingPreviewLadderRows>
     {header}
+    <LadderAbCompare rungs={rungs} />
     {rungs.map(r => <TrainingPreviewRung key={r.key} id={r.id} title={r.title} takes={r.takes}
       className={r.inUse ? LADDER_IN_USE : r.className} badges={r.badges}
       actions={<>{r.renderSettings}<TrainingLadderActions hasTakes={r.takes.length > 0} rendering={rendering === r.step}
