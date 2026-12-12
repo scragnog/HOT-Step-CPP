@@ -39,12 +39,14 @@ interface Props {
   onRetry: (seed?: number) => void;
   /** The user edited the ABC; Continue renders the edited text. */
   onAbcChange: (abc: string) => void;
+  lyrics: string;
+  onLyricsChange: (lyrics: string) => void;
   /** Hide the sheet but keep the plan (the Create panel shows a chip to reopen it). */
   onMinimize: () => void;
   onCancel: () => void;
 }
 
-export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onContinue, onRetry, onAbcChange, onMinimize, onCancel }) => {
+export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onContinue, onRetry, onAbcChange, lyrics, onLyricsChange, onMinimize, onCancel }) => {
   const { t } = useTranslation();
   const scoreRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLDivElement | null>(null);
@@ -159,11 +161,18 @@ export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onCo
                 <div ref={scoreRef} className="text-black p-2 [&_svg]:fill-current [&_.abcjs-highlight]:fill-amber-500 [&_.abcjs-highlight]:stroke-amber-500" />
               </div>
               <div ref={audioRef} className="text-xs" />
-              <label className="block text-[11px] text-zinc-500">
-                {t('createPanel.yue2ScoreEdit', 'ABC (editable — Continue renders what is here)')}
-                <textarea value={data.abc} onChange={e => onAbcChange(e.target.value)} spellCheck={false}
-                  className="mt-1 w-full h-48 resize-y rounded-lg border border-zinc-300 dark:border-white/10 bg-zinc-50 dark:bg-black/30 p-2 font-mono text-[10px] text-zinc-800 dark:text-zinc-300" />
-              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block text-[11px] text-zinc-500">
+                  {t('createPanel.yue2ScoreEdit', 'ABC (editable — Continue renders what is here)')}
+                  <textarea value={data.abc} onChange={e => onAbcChange(e.target.value)} spellCheck={false}
+                    className="mt-1 w-full h-48 resize-y rounded-lg border border-zinc-300 dark:border-white/10 bg-zinc-50 dark:bg-black/30 p-2 font-mono text-[10px] text-zinc-800 dark:text-zinc-300" />
+                </label>
+                <label className="block text-[11px] text-zinc-500">
+                  {t('createPanel.yue2ScoreLyrics', 'Lyrics (editable — Continue uses what is here)')}
+                  <textarea value={lyrics} onChange={e => onLyricsChange(e.target.value)}
+                    className="mt-1 w-full h-48 resize-y rounded-lg border border-zinc-300 dark:border-white/10 bg-zinc-50 dark:bg-black/30 p-2 text-xs text-zinc-800 dark:text-zinc-300" />
+                </label>
+              </div>
             </>
           )}
         </div>

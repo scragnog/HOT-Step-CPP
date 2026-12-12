@@ -575,9 +575,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     onGenerate(params, createIntent(params));
   };
 
-  const createIntent = (legacyParams: Partial<GenerationParams>): CreateIntent => ({
+  const createIntent = (legacyParams: Partial<GenerationParams>, intentLyrics = lyrics): CreateIntent => ({
     kind: 'create',
-    params: { ...legacyParams, caption: effectiveCaption, lyrics },
+    params: { ...legacyParams, caption: effectiveCaption, lyrics: intentLyrics },
     compose,
     ...(mm3SourcesActive ? { captionSource: {
       engine: 'minimax-m3' as const,
@@ -893,6 +893,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
         data={scorePreview.data}
         error={scorePreview.error}
         onAbcChange={abc => setScorePreview(prev => (prev.data ? { ...prev, data: { ...prev.data, abc } } : prev))}
+        lyrics={scorePreview.params?.lyrics ?? ''}
+        onLyricsChange={lyrics => setScorePreview(prev => (prev.params ? { ...prev, params: { ...prev.params, lyrics } } : prev))}
         onMinimize={() => setScoreMin(true)}
         onCancel={() => { setScoreMin(false); setScorePreview({ open: false, params: null, data: null, error: null }); }}
         onRetry={seed => { if (scorePreview.params) void planScore(scorePreview.params, true, seed); }}
@@ -902,7 +904,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
           setScorePreview({ open: false, params: null, data: null, error: null });
           if (!params || !data) return;
           const approved = { ...params, yue2Abc: data.abc, seed: data.seed, randomSeed: false } as Partial<GenerationParams>;
-          onGenerate(approved, createIntent(approved));
+          const approvedLyrics = params.lyrics ?? '';
+          setLyrics(approvedLyrics);
+          onGenerate(approved, createIntent(approved, approvedLyrics));
         }}
       />
     </div>
