@@ -51,7 +51,8 @@ layer starts from. Its `s0.f32` holds zeros and `meta.json` says
 `"zero_state": true`. From a zero state the first token's `dg` is exactly zero
 in every head (the decay multiplies nothing), so `dg` is 99.95% non-zero there.
 Its F32 floor is 3.6e-7. The other four cases are unchanged: regenerating
-reproduces their files byte for byte.
+reproduces their tensor files byte for byte. Their `meta.json` now also
+carries `"zero_state": false`.
 
 | File | Type | Torch shape | ggml ne |
 |---|---|---|---|
