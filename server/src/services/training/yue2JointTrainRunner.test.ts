@@ -6,10 +6,48 @@ import os from 'node:os';
 import path from 'node:path';
 import { applyFixedRecipe, relayJsonLine, buildYue2JointTrainArgs, planPlannerGateHoldout, resolvePlannerGateItems, yue2GateSongIds, yue2PlannerGatePreview, legacyYue2DoraError, parseYue2JointEvent, parseYue2JointStopMode, reconKeepDecision, updateYue2JointParams, yue2JointExpectedStep, yue2JointLivePace } from './yue2JointTrainRunner.js';
 import { createJob } from './labelingQueue.js';
-import { restoreYue2JointSchedule, nextYue2JointSegment, yue2JointSegment, isYue2JointContinuation, seedTrainClock, yue2JointRunIsLive, resolveYue2JointBase, yue2JointBases } from './yue2JointTrainRunner.js';
+import { restoreYue2JointSchedule, nextYue2JointSegment, yue2JointSegment, isYue2JointContinuation, yue2JointResumeHistory, yue2JointRunIsLive, resolveYue2JointBase, yue2JointBases, runYue2JointTrainJob } from './yue2JointTrainRunner.js';
 import { renderYue2JointPreview, YUE2_JOINT_PREVIEW_DEFAULTS } from './yue2JointPreview.js';
 import { config } from '../../config.js';
 import { runOnWorkerLane } from '../generation/gpuLane.js';
+
+test('resume compares the installed companion with the source run record', async () => {
+  const root = fs.mkdtempSync(path.join(process.cwd(), '.test-yue2-companion-'));
+  const previousModels = config.aceServer.models;
+  try {
+    config.aceServer.models = root;
+    const checkpoint = path.join(root, 'yue2-lm-bf16.gguf');
+    const companion = path.join(root, 'nar_lora_joint_v9.safetensors');
+    const dataset = path.join(root, 'dataset.json');
+    const source = path.join(root, 'original');
+    const resume = path.join(source, 'segments', 'segment-000002', 'checkpoint-step20', 'optimizer.resume');
+    fs.mkdirSync(path.dirname(resume), { recursive: true });
+    for (const file of [checkpoint, companion, resume]) fs.writeFileSync(file, '');
+    fs.writeFileSync(dataset, JSON.stringify({ schema_version: 1, recipe_version: 'aitk-yue2-2026-09-16',
+      cot: 'full', items: [], base_sha256: 'base', source_manifest_sha256: 'source' }));
+    const warnings = async (saved: string | null | undefined) => {
+      fs.writeFileSync(path.join(source, 'run.json'), JSON.stringify({
+        output: source, options: { checkpoint, dataset, companion: saved },
+      }));
+      const job = createJob('yue2-joint-train', '', [], { checkpoint, dataset, resume,
+        outDir: path.join(root, 'new'), steps: 40, saveEvery: 10, seed: 42, device: 'CPU',
+        // Exit after companion resolution, before ever starting a trainer.
+        narExtraSteps: 1, plannerGate: { every: 1, minEpochs: 0, patience: 1, epsilon: 0, evalSeed: 42, holdoutIds: ['missing'] },
+      });
+      await runYue2JointTrainJob(job);
+      assert.match(job.error ?? '', /Held-out songs are not in the prepared dataset/);
+      return job.events.filter(e => e.type === 'log' && e.level === 'warn')
+        .map(e => e.type === 'log' ? e.message : '');
+    };
+    assert.deepEqual(await warnings(companion), []);
+    assert.match((await warnings(path.join(root, 'old.safetensors'))).join('\n'), /differs from the run being resumed/);
+    assert.match((await warnings(null)).join('\n'), /was not installed/);
+    assert.deepEqual(await warnings(undefined), []);
+  } finally {
+    config.aceServer.models = previousModels;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('native YuE2 GGUFs are listed and resolve as joint training bases', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yue2-gguf-'));
@@ -123,7 +161,9 @@ test('same-folder resume adds a fresh segment and preserves earlier checkpoints,
     const resume = path.join(checkpoint, 'optimizer.resume');
     const log = path.join(oldSegment, 'train.jsonl');
     fs.writeFileSync(resume, 'original optimizer');
-    fs.writeFileSync(log, '{"stage":"joint","step":80,"step_ms":125}\n');
+    const oldMetrics = '{"stage":"joint","step":80,"step_ms":125,"nar_mse":0.5}\n{"stage":"joint","step":81,"step_ms":130}\n';
+    fs.writeFileSync(log, oldMetrics);
+    fs.writeFileSync(path.join(root, 'train.jsonl'), '{"stage":"joint","step":1,"step_ms":100}\n');
     fs.mkdirSync(path.join(root, 'previews'));
     const preview = path.join(root, 'previews', 'step-80.wav');
     fs.writeFileSync(preview, 'original preview');
@@ -136,16 +176,39 @@ test('same-folder resume adds a fresh segment and preserves earlier checkpoints,
     assert.equal(next.outDir, path.join(root, 'segments', 'segment-000009'));
     assert.equal(fs.existsSync(next.outDir), false);
     fs.mkdirSync(next.outDir);
-    fs.writeFileSync(path.join(next.outDir, 'train.jsonl'), '{"stage":"joint","step":81,"step_ms":130}\n');
-    assert.equal(seedTrainClock(resume, 80).byStep.get(80), 125);
+    fs.writeFileSync(path.join(next.outDir, 'train.jsonl'), '{"stage":"joint","step":80,"step_ms":999,"nar_mse":9}\n');
+    const history = yue2JointResumeHistory(resume, 600, 1);
+    assert.deepEqual(history.map(p => [p.step, p.trainMs, p.narMse]), [[1, 100, undefined], [80, 225, 0.5]]);
     assert.equal(fs.readFileSync(resume, 'utf8'), 'original optimizer');
     assert.equal(fs.readFileSync(preview, 'utf8'), 'original preview');
-    assert.equal(fs.readFileSync(log, 'utf8'), '{"stage":"joint","step":80,"step_ms":125}\n');
+    assert.equal(fs.readFileSync(log, 'utf8'), oldMetrics);
     const outside = path.join(root, 'optimizer.resume');
     fs.writeFileSync(outside, 'unrelated');
     assert.equal(isYue2JointContinuation({ ...opts, resume: outside }), false);
     fs.writeFileSync(path.join(root, '.params.json'), '{broken');
     assert.equal(isYue2JointContinuation(opts), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('checkpoint thinning removes the new duplicate step and preserves the old segment', () => {
+  const root = fs.mkdtempSync(path.join(process.cwd(), '.test-yue2-thinning-'));
+  try {
+    const old = path.join(root, 'segments', 'segment-000001');
+    const current = path.join(root, 'segments', 'segment-000002');
+    const checkpoint = (segment: string) => path.join(segment, 'checkpoint-step20');
+    for (const segment of [old, current]) {
+      fs.mkdirSync(checkpoint(segment), { recursive: true });
+      for (const half of ['ar', 'nar']) fs.writeFileSync(path.join(checkpoint(segment), `native-${half}.safetensors`), '');
+    }
+    const oldMtime = fs.statSync(old).mtimeMs;
+    const job = createJob('yue2-joint-train', '', [], { outDir: root, method: 'base-matched' });
+    const state = { fatalMessage: '', doneSeen: false, lastStep: 10, targetStopped: false, totalSteps: 40 };
+    const thinning = { keepDelta: 0.1, bestRecon: 0.5, pendingDrop: { step: 20, recon: 0.5 } };
+    relayJsonLine(job, '{"stage":"checkpoint","step":20}', state, undefined, thinning, current);
+    relayJsonLine(job, '{"stage":"meters","step":30,"nar_recon":0.4,"planner_frozen":true}', state, undefined, thinning, current);
+    assert.equal(fs.existsSync(checkpoint(current)), false);
+    assert.equal(fs.existsSync(checkpoint(old)), true);
+    assert.equal(fs.statSync(old).mtimeMs, oldMtime);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

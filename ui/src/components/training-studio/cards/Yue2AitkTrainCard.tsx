@@ -717,22 +717,29 @@ export const Yue2AitkTrainCard: React.FC<{ datasetId: string; legacyManifest?: s
   // one, else the newest. Its previews are fetched for that run.
   const pickedLadderRun = useTrainingStore(s => s.refineLadderRun);
   const setPickedLadderRun = useTrainingStore(s => s.setRefineLadderRun);
-  // A job training on a worker has no local run record until the mirror's
-  // first pass lands it. While that's true, an explicit pick still wins, but
-  // there's no history to fall back to: an older local run must not silently
-  // stand in for the live one underway.
   const ladderJob = jointPipelineId ? pipelineJobQuery.data : job;
   const activeJob = ladderJob && isJointJob(ladderJob, datasetId) && (ladderJob.status === 'queued' || ladderJob.status === 'running') ? ladderJob : undefined;
-  const ladderRunRec = pickLadderRun(aitkRuns, pickedLadderRun, activeJob?.id, !!jointPipelineId);
+  // A continuation has a new queue job but keeps its original ladder ID.
+  // Match on the correct machine before using the mirrored or local record.
+  const runForJob = (id: string | undefined) => id ? aitkRuns.find(run => trainingWorker
+    ? run.origin?.worker === trainingWorker && (run.origin.remoteJobId === id || run.options.latestJobId === id)
+    : !run.origin && (run.jobId === id || run.options.latestJobId === id)) : undefined;
+  const jobRunId = runForJob(job?.id)?.jobId;
+  const localActiveRun = activeJob && !trainingWorker && runsQuery.data?.activeJob?.id === activeJob.id
+    ? aitkRuns.find(run => !run.origin && run.live) : undefined;
+  const activeRunId = (runForJob(activeJob?.id) || localActiveRun)?.jobId;
+  // An unmatched active job is still waiting for its own run record.
+  const ladderRunRec = pickLadderRun(aitkRuns, pickedLadderRun, activeJob ? activeRunId ?? activeJob.id
+    : jointPipelineId ? undefined : jobRunId, !!jointPipelineId);
   const newestRun = [...aitkRuns].sort(byNumber(x => x.createdAt, 'desc'))[0];
   const viewingPreviousRun = !!ladderRunRec && !!pickedLadderRun && (jointPipelineId && !activeJob
-    || !!activeJob && ladderRunRec.jobId !== activeJob.id
-    || !!newestRun && ladderRunRec.jobId !== newestRun.jobId);
+    || ladderRunRec.jobId !== (activeRunId ?? jobRunId ?? newestRun?.jobId));
   const ladderRunId = ladderRunRec?.jobId;
   const gateHistory = useQuery({ ...runQueries.gateHistory(datasetId, ladderRunId ?? ''), enabled: !!ladderRunId,
     refetchInterval: pollWhile(() => !!ladderRunRec?.live, 5000) });
-  const activeGateHistory = useQuery({ ...runQueries.gateHistory(datasetId, job?.id ?? ''),
-    enabled: !!job?.id && aitkRuns.some(r => r.jobId === job.id),
+  const chartRunId = jobRunId ?? (job?.id === activeJob?.id ? activeRunId : undefined);
+  const activeGateHistory = useQuery({ ...runQueries.gateHistory(datasetId, chartRunId ?? ''),
+    enabled: !!chartRunId,
     refetchInterval: pollWhile(() => job?.status === 'running', 5000) });
   const awaitingMirror = !ladderRunRec && !!activeJob && !!trainingWorker;
   const awaitingLadder = !ladderRunRec && (!!jointPipelineId || !!activeJob);
@@ -1900,7 +1907,7 @@ export const Yue2AitkTrainCard: React.FC<{ datasetId: string; legacyManifest?: s
             options={[...aitkRuns].sort(byNumber(x => x.createdAt, 'desc')).map(r => ({ value: r.jobId,
               label: `${formatDateTime(r.createdAt)} · ${r.live ? t('trainingStudio.yue2.method.ladderLive', 'training') : r.status} · ${r.checkpoints.filter(c => c.arPath && c.narPath).length} ${t('trainingStudio.yue2.method.ladderRungs', 'rungs')}${r.origin ? ` · ${r.origin.worker}` : ''}` }))} />
         </div>}
-        {(ladderRunRec.jobId !== job?.id || !stepHistory.length) && !!gateHistory.data?.steps.length && <Yue2SplitChart points={gateHistory.data.steps} evals={gateHistory.data.readings} gateFrozenAt={gateHistory.data.frozenAt} options={ladderRunRec.options} />}
+        {(ladderRunRec.jobId !== chartRunId || !stepHistory.length) && !!gateHistory.data?.steps.length && <Yue2SplitChart points={gateHistory.data.steps} evals={gateHistory.data.readings} gateFrozenAt={gateHistory.data.frozenAt} options={ladderRunRec.options} />}
         {!ladderRunRec.checkpoints.some(c => c.arPath && c.narPath) && <p className="mt-2 text-xs text-zinc-500">{t('trainingStudio.yue2.method.emptyLadder', 'No complete checkpoints yet. Rungs appear here as they are saved.')}</p>}
         <p className="mt-1 text-[11px] text-zinc-500">{t('trainingStudio.yue2.method.ladderHint', 'Every saved checkpoint is a rung. Previews render while the run trains: by default one 300 s draft take of the dataset\'s first sung track per rung, on the same seed every rung, so the rungs sing roughly the same song and what changes between them is the training; compare rungs on it. Takes per checkpoint adds more, each on a new random seed: a song no other rung made, which shows how the checkpoint does on a fresh draw and catches failures the fixed seed happens to miss. A rung with no previews yet says so, and Render adds takes. Score likeness and corruption 1-5, then press Use this rung on your pick: it becomes the dataset\'s adapter and you can clean up the rest. Scores also feed the Review page and "Finish scored" for batches.')}</p>
         <Yue2LadderReview datasetId={datasetId} datasetName={datasets.find(d => d.id === datasetId)?.name} run={ladderRunRec} previews={jointPreviews}
