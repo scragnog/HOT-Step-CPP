@@ -238,7 +238,9 @@ What sets it apart:
   which makes it the slowest mode, not the fastest.
 - Preview the score first (off by default) plans the lead sheet only, shows it with
   playback, and lets you continue, re-plan with a new seed, or cancel before any audio
-  is rendered. You can also paste your own ABC lead sheet to render from.
+  is rendered. You can edit the ABC and the lyrics side by side in the sheet; Continue
+  renders both and copies the edited lyrics back to the Create panel. You can also paste
+  your own ABC lead sheet to render from.
 - Tempo source defaults to the UI or preset BPM for the caption; lyric timing uses the
   score's Q: lines and ignores inline changes. Choose Score Q: to use its opening tempo
   in the caption and inline changes for lyric timing. This moves the bar grid and lyric
