@@ -125,3 +125,30 @@ all 20 clips against the fixed E0 refinement, which averaged 17.51 dB.
 E1 improved mel SNR on 19 clips. Its mean gain of 0.81 dB guided the choice
 of E1 for L3. The listening test puts E1 alongside the original and the
 same E0-initialized refinement used in L2.
+
+
+## Album latents for DiT training
+
+`ace-train flash-dit-train` needs latents for real songs. `prepare_album.py` makes them in
+five steps; each writes into one folder, and `latents` resumes where it stopped.
+
+```powershell
+$album = 'path/to/album-folder'
+& $py "$scripts/prepare_album.py" select --dataset path/to/dataset.json --out "$album/album.jsonl"
+& $py "$scripts/prepare_album.py" stage --manifest "$album/album.jsonl" --out $album
+& "$bin/ace-train.exe" yue2-tokenize --manifest "$album/yue2_preprocess.json" --tok $mert --dump-mert
+& $py "$scripts/prepare_album.py" tokens --manifest "$album/album.jsonl" --dir $album --head $head
+tools\detach.ps1 engine\tools\flash-encoder\album-latents.cmd   # refinement, below
+& $py "$scripts/prepare_album.py" manifest --manifest "$album/album.jsonl" --dir $album
+```
+
+Tokens come from the token head, one per latent frame. Latents are the encoder's output as
+a warm start, then refined song by song through the frozen decoder, never used as training
+targets: an ear test on 10 clips scored the encoder round trip well below the original and
+the refined round trip, which matched it. Refinement runs window by window, left to right
+(`--core` frames at a time, `--context` frames either side held fixed), with the same objective
+as `refine.py`, so memory stays flat for any song length. `album-latents.cmd` sets the
+defaults (60 steps, learning rate 0.02, 384-frame cores) and logs to `latents.log`;
+`refine.json` records each song's refine time and its whole-song mel SNR before and after.
+The refine time is the cost per song of a later Prepare step: it grows with song length at
+about 0.004 s per frame per step on an RTX 5090.

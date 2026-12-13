@@ -1,0 +1,260 @@
+"""Turn one labelled album into Flash DiT training songs: audio, predicted tokens, refined latents.
+
+The DiT trainer (ace-train flash-dit-train) reads a manifest in flash-corpus's layout, so an
+album and the rendered corpus train the same way. Steps, in order:
+
+  select   dataset.json -> album.jsonl (id, audio path, caption, lyrics, plan fields)
+  stage    full songs -> audio/<id>.wav (48 kHz stereo) and yue2_preprocess.json for MERT
+           (then: ace-train yue2-tokenize --manifest <dir>/yue2_preprocess.json --tok <mert> --dump-mert)
+  tokens   MERT features -> tokens/<id>.npy through the Flash token head
+  latents  encoder latents, then per-song refinement through the frozen decoder ->
+           latents/<id>.npy (refined) and latents-encoder/<id>.npy (the warm start only)
+  manifest manifest.jsonl for the trainer
+
+Refinement runs window by window, left to right: each window's core frames are optimised with
+the frames around it held fixed (already refined on the left, still the encoder's on the right),
+so memory stays flat for any song length and the seams are optimised, not stitched.
+"""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+import wave
+
+import numpy as np
+import torch
+
+from codec import CHANNELS, RATE, SAMPLES_PER_FRAME, Decoder, Encoder, SpectralMetrics, encode_audio
+from data import read_manifest, write_json
+
+
+def select(args):
+    meta = json.loads(args.dataset.read_text(encoding="utf-8-sig"))
+    rows = []
+    for sample in meta["samples"]:
+        if sample.get("excluded") or not sample.get("caption") or not sample.get("audio_path"):
+            continue
+        path = Path(sample["audio_path"])
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        rows.append({"id": f"{args.prefix}{len(rows) + 1:02d}", "audio": str(path), "caption": sample["caption"],
+                     "lyrics": sample.get("lyrics") or "", "plan_caption": sample["caption"],
+                     "plan_language": "en" if (sample.get("language") or "english") in ("english", "en") else sample["language"],
+                     "plan_bpm": str(sample.get("bpm") or ""), "plan_key": sample.get("keyscale") or "",
+                     "plan_timesig": str(sample.get("timesignature") or ""),
+                     "plan_duration": float(sample.get("duration") or 0)})
+    if not rows:
+        raise ValueError("No usable samples")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    if args.out.exists():
+        raise FileExistsError(args.out)
+    args.out.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    print(f"{len(rows)} songs -> {args.out}")
+
+
+def album_rows(path):
+    rows = list(read_manifest(path))
+    for row in rows:
+        row["audio"] = Path(row["audio"])
+    return rows
+
+
+def decode_song(path):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0", "-vn", "-ac", "2",
+                          "-ar", str(RATE), "-f", "f32le", "pipe:1"], check=True, stdout=subprocess.PIPE,
+                         timeout=600).stdout
+    data = np.frombuffer(raw, dtype="<f4").reshape(-1, 2)
+    frames = len(data) // SAMPLES_PER_FRAME
+    if frames < 1:
+        raise ValueError(f"No audio in {path}")
+    return torch.from_numpy(data[:frames * SAMPLES_PER_FRAME].T.copy()), frames
+
+
+def stage(args):
+    folder = args.out.resolve()
+    (folder / "audio").mkdir(parents=True, exist_ok=True)
+    sources = []
+    for row in album_rows(args.manifest):
+        audio, frames = decode_song(row["audio"])
+        target = folder / "audio" / (row["id"] + ".wav")
+        pcm = (audio.T.clamp(-1, 32767 / 32768) * 32768).round().numpy().astype("<i2")
+        with wave.open(str(target), "wb") as wav:
+            wav.setnchannels(2)
+            wav.setsampwidth(2)
+            wav.setframerate(RATE)
+            wav.writeframes(pcm.tobytes())
+        sources.append({"name": row["id"], "source": str(target), "latents": f"latents/{row['id']}.npy",
+                        "frames": frames, "clips": 0, "loudness_gain_db": 0})
+        print(row["id"], frames, "frames", flush=True)
+    write_json(folder / "yue2_preprocess.json", {
+        "format": "yue2-preprocess-v1", "sample_rate": RATE, "downsampling_ratio": SAMPLES_PER_FRAME,
+        "latent_dim": CHANNELS, "clip_frames": 1, "sources": sources, "clips": []})
+
+
+def song_frames(folder, clip):
+    with wave.open(str(folder / "audio" / (clip + ".wav")), "rb") as wav:
+        return wav.getnframes() // SAMPLES_PER_FRAME
+
+
+def read_song(folder, clip):
+    with wave.open(str(folder / "audio" / (clip + ".wav")), "rb") as wav:
+        raw = wav.readframes(wav.getnframes())
+    data = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
+    return torch.from_numpy(data.reshape(-1, 2).T.copy())
+
+
+def tokens(args):
+    sys.path.insert(0, str(args.head_source))
+    from train_head import Tok, predict
+
+    device = torch.device(args.device)
+    model = Tok().to(device).eval()
+    model.load_state_dict(torch.load(args.head, map_location=device, weights_only=True)["model"])
+    (args.dir / "tokens").mkdir(exist_ok=True)
+    for row in album_rows(args.manifest):
+        clip = row["id"]
+        features = np.fromfile(args.dir / "codes" / (clip + ".npy.mert.f16"), dtype="<f2").reshape(-1, 1024)
+        frames = song_frames(args.dir, clip)
+        if not len(features) or abs(len(features) - frames) > 1:
+            raise ValueError(f"{clip}: {len(features)} MERT rows for {frames} latent frames")
+        predicted, _ = predict(model, features, device)
+        indices = (np.arange(frames) - args.shift).clip(0, len(predicted) - 1)
+        np.save(args.dir / "tokens" / (clip + ".npy"), predicted[indices].astype("<i4"))
+        print(clip, frames, "tokens", flush=True)
+
+
+def refine_windows(decoder, metrics, audio, initial, core, context, steps, lr):
+    """Refine `initial` [1, T, 128] window by window; returns the latent and the windows' timings."""
+    latent = initial.detach().clone()
+    total = latent.shape[1]
+    for start in range(0, total, core):
+        end = min(total, start + core)
+        lo, hi = max(0, start - context), min(total, end + context)
+        left, right = latent[:, lo:start].detach(), latent[:, end:hi].detach()
+        target = audio[..., start * SAMPLES_PER_FRAME:end * SAMPLES_PER_FRAME]
+        target_spec = metrics.spectra(target)
+        target_mel = metrics.mel(target_spec)
+        param = torch.nn.Parameter(latent[:, start:end].detach().clone())
+        optimizer = torch.optim.Adam([param], lr=lr)
+        best, best_snr = param.detach().clone(), float("-inf")
+        for step in range(steps + 1):
+            optimizer.zero_grad(set_to_none=True)
+            with torch.set_grad_enabled(step < steps):
+                full = torch.cat([left, param, right], dim=1)
+                prediction = decoder(full)[..., (start - lo) * SAMPLES_PER_FRAME:(end - lo) * SAMPLES_PER_FRAME]
+                spec = metrics.spectra(prediction)
+                snr = metrics.snr(metrics.mel(spec), target_mel)
+                score = snr.item()
+                if not np.isfinite(score):
+                    raise ValueError(f"Non-finite refinement in the window at frame {start}")
+                if score > best_snr:
+                    best, best_snr = param.detach().clone(), score
+                if step < steps:
+                    (-snr / 10 + metrics.distance(spec, target_spec)).backward()
+                    torch.nn.utils.clip_grad_norm_([param], 1, error_if_nonfinite=True)
+                    optimizer.step()
+        latent[:, start:end] = best
+    return latent
+
+
+@torch.no_grad()
+def song_snr(decoder, metrics, audio, latent):
+    """Mel SNR of the whole song through the decoder's own chunking, in 60 s pieces to bound memory."""
+    piece = 1500
+    values = []
+    for start in range(0, latent.shape[1], piece):
+        end = min(latent.shape[1], start + piece)
+        lo, hi = max(0, start - 32), min(latent.shape[1], end + 32)
+        out = decoder(latent[:, lo:hi])[..., (start - lo) * SAMPLES_PER_FRAME:(end - lo) * SAMPLES_PER_FRAME]
+        ref = audio[..., start * SAMPLES_PER_FRAME:end * SAMPLES_PER_FRAME]
+        values.append(metrics.snr(metrics.mel(metrics.spectra(out)), metrics.mel(metrics.spectra(ref))).item())
+    return float(np.mean(values))
+
+
+def latents(args):
+    torch.set_float32_matmul_precision("high")
+    device = torch.device(args.device)
+    encoder = Encoder().to(device, memory_format=torch.channels_last).eval()
+    encoder.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True)["model"])
+    decoder = Decoder(args.source, args.decoder, device)
+    metrics = SpectralMetrics().to(device)
+    for sub in ("latents", "latents-encoder"):
+        (args.dir / sub).mkdir(exist_ok=True)
+    report_path = args.dir / "refine.json"
+    report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
+    for row in album_rows(args.manifest):
+        clip = row["id"]
+        if clip in report and (args.dir / "latents" / (clip + ".npy")).exists():
+            continue
+        audio = read_song(args.dir, clip).unsqueeze(0).to(device)
+        frames = audio.shape[-1] // SAMPLES_PER_FRAME
+        warm = encode_audio(encoder, audio)
+        if warm.shape != (1, frames, CHANNELS) or not torch.isfinite(warm).all():
+            raise ValueError(f"Invalid encoder latent for {clip}")
+        np.save(args.dir / "latents-encoder" / (clip + ".npy"), warm[0].cpu().numpy().astype("<f4"))
+        started = time.time()
+        refined = refine_windows(decoder, metrics, audio, warm, args.core, args.context, args.steps, args.lr)
+        seconds = time.time() - started
+        np.save(args.dir / "latents" / (clip + ".npy"), refined[0].cpu().numpy().astype("<f4"))
+        report[clip] = {"frames": frames, "refine_seconds": seconds, "seconds_per_audio_minute": seconds / (frames / 1500),
+                        "encoder_mel_snr_db": song_snr(decoder, metrics, audio, warm),
+                        "refined_mel_snr_db": song_snr(decoder, metrics, audio, refined),
+                        "steps": args.steps, "lr": args.lr, "core": args.core, "context": args.context}
+        write_json(report_path, report)
+        print(clip, json.dumps(report[clip]), flush=True)
+
+
+def manifest(args):
+    out = []
+    for row in album_rows(args.manifest):
+        clip = row["id"]
+        frames = np.load(args.dir / "tokens" / (clip + ".npy"), mmap_mode="r").shape[0]
+        shape = np.load(args.dir / "latents" / (clip + ".npy"), mmap_mode="r").shape
+        if shape != (frames, CHANNELS):
+            raise ValueError(f"{clip}: latents {shape} for {frames} tokens")
+        line = {k: v for k, v in row.items() if k != "audio"}
+        line.update(audio=f"audio/{clip}.wav", tokens=f"tokens/{clip}.npy", latents=f"latents/{clip}.npy",
+                    n_tokens=int(frames), seed=int(args.seed) + len(out))
+        out.append(line)
+    (args.dir / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in out), encoding="utf-8")
+    print(f"{len(out)} songs -> {args.dir / 'manifest.jsonl'}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    cmds = p.add_subparsers(dest="mode", required=True)
+    s = cmds.add_parser("select")
+    s.add_argument("--dataset", type=Path, required=True)
+    s.add_argument("--out", type=Path, required=True)
+    s.add_argument("--prefix", default="a")
+    for name in ("stage", "tokens", "latents", "manifest"):
+        c = cmds.add_parser(name)
+        c.add_argument("--manifest", type=Path, required=True, help="album.jsonl from select")
+        if name == "stage":
+            c.add_argument("--out", type=Path, required=True)
+            continue
+        c.add_argument("--dir", type=Path, required=True, help="the folder stage wrote")
+        if name == "tokens":
+            c.add_argument("--head", type=Path, required=True)
+            c.add_argument("--head-source", type=Path, default=Path(__file__).resolve().parents[3] / "tools/flash-head")
+            c.add_argument("--shift", type=int, default=0)
+            c.add_argument("--device", default="cuda")
+        elif name == "latents":
+            c.add_argument("--weights", type=Path, required=True, help="encoder checkpoint (the warm start)")
+            c.add_argument("--source", type=Path, required=True)
+            c.add_argument("--decoder", type=Path, required=True)
+            c.add_argument("--device", default="cuda")
+            c.add_argument("--steps", type=int, default=80)
+            c.add_argument("--lr", type=float, default=0.015)
+            c.add_argument("--core", type=int, default=192)
+            c.add_argument("--context", type=int, default=32)
+        else:
+            c.add_argument("--seed", type=int, default=1528)
+    a = p.parse_args()
+    {"select": select, "stage": stage, "tokens": tokens, "latents": latents, "manifest": manifest}[a.mode](a)
+
+
+if __name__ == "__main__":
+    main()
