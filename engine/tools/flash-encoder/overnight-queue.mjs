@@ -71,7 +71,7 @@ const audioMinutes = (ds) => JSON.parse(fs.readFileSync(ds, 'utf8').replace(/^ï»
   .filter((s) => !s.excluded && s.caption).reduce((a, s) => a + Number(s.duration || 0), 0) / 60;
 const estimateSec = (min) => est.prepSec + min * 60 * est.refineSecPerAudioSec + steps * est.trainSecPerStep + 28 * est.renderSec;
 
-async function album(a) {
+async function album(a, bankOnly = false) {
   const dir = path.join(cfg.work, a.id);
   fs.mkdirSync(dir, { recursive: true });
   const stepsFile = path.join(dir, 'steps.json');
@@ -102,6 +102,7 @@ async function album(a) {
   st.songs = JSON.parse(fs.readFileSync(a.dataset, 'utf8').replace(/^ï»¿/, '')).samples.filter((s) => !s.excluded && s.caption).length;
   st.state = 'running'; st.started = stamp(); save();
   for (const [name, needsGpu, cmd, cleanup] of plan) {
+    if (bankOnly && name === 'train') break;
     if (done[name]) continue;
     if (name === 'train' && fs.existsSync(final)) { mark(name, { note: 'adapter already present' }); continue; }
     if (name === 'sheet' && fs.existsSync(sheet)) fs.rmSync(sheet, { recursive: true, force: true }), fs.rmSync(sheet + '-key', { recursive: true, force: true });
@@ -131,6 +132,7 @@ async function album(a) {
   if (done.latents?.sec && st.latentsSec) est.refineSecPerAudioSec = Math.max(est.refineSecPerAudioSec * 0.5, st.latentsSec / (min * 60));
   if (done.train?.sec) est.trainSecPerStep = done.train.sec / steps;
   if (done.ladder?.sec) est.renderSec = done.ladder.sec / 28;
+  if (bankOnly) { st.state = 'banked'; st.finished = stamp(); save(); log(`${a.id}: tokens and latents banked, training skipped (no time)`); return; }
   st.state = 'done'; st.sheet = sheet; st.finished = stamp(); delete st.error; save();
   log(`${a.id}: finished, sheet ${sheet}`);
 }
@@ -146,6 +148,10 @@ for (const a of cfg.albums) {
     const msg = `would end at ${new Date(Date.now() + left).toISOString().slice(11, 16)} UTC, past the deadline`;
     log(`${a.id}: skipped, estimate ${Math.round(left / 60000)} min for ${min.toFixed(0)} min of audio, ${msg}`);
     status[a.id] = { ...status[a.id], artist: a.artist, state: 'skipped', error: msg }; save();
+    // bank tokens and latents if that much still fits, so a later run only has to train
+    if (Date.now() + (est.prepSec + min * 60 * est.refineSecPerAudioSec) * 1000 > deadline) continue;
+    log(`${a.id}: banking tokens and latents only`);
+    try { await album(a, true); } catch (e) { log(`${a.id}: crashed: ${e?.stack ?? e}`); }
     continue;
   }
   try { await album(a); } catch (e) { log(`${a.id}: crashed: ${e?.stack ?? e}`); status[a.id] = { ...status[a.id], state: 'failed', error: String(e) }; save(); }
