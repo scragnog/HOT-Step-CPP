@@ -145,10 +145,16 @@ tools\detach.ps1 engine\tools\flash-encoder\album-latents.cmd   # refinement, be
 Tokens come from the token head, one per latent frame. Latents are the encoder's output as
 a warm start, then refined song by song through the frozen decoder, never used as training
 targets: an ear test on 10 clips scored the encoder round trip well below the original and
-the refined round trip, which matched it. Refinement runs window by window, left to right
-(`--core` frames at a time, `--context` frames either side held fixed), with the same objective
-as `refine.py`, so memory stays flat for any song length. `album-latents.cmd` sets the
-defaults (60 steps, learning rate 0.02, 384-frame cores) and logs to `latents.log`;
-`refine.json` records each song's refine time and its whole-song mel SNR before and after.
-The refine time is the cost per song of a later Prepare step: it grows with song length at
-about 0.004 s per frame per step on an RTX 5090.
+the refined round trip, which matched it. Refinement optimises the whole song at once on
+the decoder's own 128-frame chunk grid, with the same objective as `refine.py`. A chunk's audio
+depends only on its own latent frames, so each chunk is decoded and backpropagated on its own
+into one shared gradient: memory stays flat for any song length and there are no window seams.
+The decoder runs in bf16 without checkpointing, with a hand-written Snake backward, and skips
+the full-resolution work outside each chunk's owned frames. Adam uses betas (0.8, 0.99) at
+learning rate 0.02 for 38 steps (`--core` and `--context` are accepted and ignored).
+`album-latents.cmd` logs to `latents.log`; `refine.json` records each song's refine time,
+peak VRAM and whole-song mel SNR before and after.
+The refine time is the cost per song of a later Prepare step. On an RTX 5090, a 4.4-minute
+song takes 4.5 minutes at 6 GB peak and reaches 16.05 dB, against 32.6 minutes, about 21 GB
+and 16.49 dB for the earlier 60-step window refinement. It grows with song length at about
+0.001 s per frame per step.

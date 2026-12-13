@@ -11,11 +11,12 @@ album and the rendered corpus train the same way. Steps, in order:
            latents/<id>.npy (refined) and latents-encoder/<id>.npy (the warm start only)
   manifest manifest.jsonl for the trainer
 
-Refinement runs window by window, left to right: each window's core frames are optimised with
-the frames around it held fixed (already refined on the left, still the encoder's on the right),
-so memory stays flat for any song length and the seams are optimised, not stitched.
+Refinement optimises the whole song at once on the decoder's own chunk grid (refine_song), one
+chunk at a time into a shared gradient, so memory stays flat for any song length and there are
+no window seams.
 """
 import argparse
+import copy
 import json
 from pathlib import Path
 import subprocess
@@ -26,8 +27,11 @@ import wave
 import numpy as np
 import torch
 
-from codec import CHANNELS, RATE, SAMPLES_PER_FRAME, Decoder, Encoder, SpectralMetrics, encode_audio
+from codec import CHANNELS, FRAMES_PER_LATENT, HOP, RATE, SAMPLES_PER_FRAME, Decoder, Encoder, SpectralMetrics, encode_audio
 from data import read_manifest, write_json
+
+STEPS = 38  # refinement steps per song
+MARGIN = 24  # STFT frames decoded beyond a chunk's own frames during refinement (receptive field + iSTFT)
 
 
 def select(args):
@@ -125,38 +129,50 @@ def tokens(args):
         print(clip, frames, "tokens", flush=True)
 
 
-def refine_windows(decoder, metrics, audio, initial, core, context, steps, lr):
-    """Refine `initial` [1, T, 128] window by window; returns the latent and the windows' timings."""
-    latent = initial.detach().clone()
-    total = latent.shape[1]
-    for start in range(0, total, core):
-        end = min(total, start + core)
-        lo, hi = max(0, start - context), min(total, end + context)
-        left, right = latent[:, lo:start].detach(), latent[:, end:hi].detach()
-        target = audio[..., start * SAMPLES_PER_FRAME:end * SAMPLES_PER_FRAME]
-        target_spec = metrics.spectra(target)
-        target_mel = metrics.mel(target_spec)
-        param = torch.nn.Parameter(latent[:, start:end].detach().clone())
-        optimizer = torch.optim.Adam([param], lr=lr)
-        best, best_snr = param.detach().clone(), float("-inf")
-        for step in range(steps + 1):
-            optimizer.zero_grad(set_to_none=True)
-            with torch.set_grad_enabled(step < steps):
-                full = torch.cat([left, param, right], dim=1)
-                prediction = decoder(full)[..., (start - lo) * SAMPLES_PER_FRAME:(end - lo) * SAMPLES_PER_FRAME]
-                spec = metrics.spectra(prediction)
+def refine_song(decoder, metrics, audio, initial, steps, lr):
+    """Refine `initial` [1, T, 128] for the whole song at once on the decoder's own chunk grid.
+
+    Each chunk's audio depends only on its 128 latent frames, so the loss on the frames a chunk
+    owns is exact, and one chunk at a time is decoded and backpropagated into the shared latent's
+    gradient: memory stays flat for any song length, there are no seams to manage, and every
+    step updates the whole song. The decoder runs in bf16 without checkpointing, and past its last
+    time upsampling only on the owned frames plus MARGIN; the scores reported by song_snr use the
+    float32 decoder."""
+    fast = copy.deepcopy(decoder)
+    fast.model.to(torch.bfloat16, memory_format=torch.channels_last)
+    fast.checkpoint = False
+    chunks = decoder.chunks(initial.shape[1])
+    targets = []
+    for _, lo, hi in chunks:
+        spec = metrics.spectra(audio[..., lo * SAMPLES_PER_FRAME:hi * SAMPLES_PER_FRAME])
+        targets.append((spec, metrics.mel(spec)))
+    param = torch.nn.Parameter(initial.detach().clone())
+    # Measured on a 4.4 min song: higher rates and schedules lose; lower betas gain about 0.3 dB at 30 steps.
+    optimizer = torch.optim.Adam([param], lr=lr, betas=(0.8, 0.99))
+    best, best_snr = param.detach().clone(), float("-inf")
+    for step in range(steps + 1):
+        train = step < steps
+        optimizer.zero_grad(set_to_none=True)
+        scores = []
+        with torch.set_grad_enabled(train):
+            for (start, lo, hi), (target_spec, target_mel) in zip(chunks, targets):
+                latent = param[:, start:start + fast.chunk]
+                first, end = (lo - start) * FRAMES_PER_LATENT, (hi - start) * FRAMES_PER_LATENT
+                rows = max(0, first - MARGIN), min(latent.shape[1] * FRAMES_PER_LATENT, end + MARGIN)
+                wave = fast.decode_chunk(latent, rows)
+                spec = metrics.spectra(wave[..., (first - rows[0]) * HOP:(end - rows[0]) * HOP])
                 snr = metrics.snr(metrics.mel(spec), target_mel)
-                score = snr.item()
-                if not np.isfinite(score):
-                    raise ValueError(f"Non-finite refinement in the window at frame {start}")
-                if score > best_snr:
-                    best, best_snr = param.detach().clone(), score
-                if step < steps:
+                scores.append(snr.detach())
+                if train:
                     (-snr / 10 + metrics.distance(spec, target_spec)).backward()
-                    torch.nn.utils.clip_grad_norm_([param], 1, error_if_nonfinite=True)
-                    optimizer.step()
-        latent[:, start:end] = best
-    return latent
+        score = torch.stack(scores).mean().item()
+        if not np.isfinite(score):
+            raise ValueError(f"Non-finite refinement at step {step}")
+        if score > best_snr:
+            best, best_snr = param.detach().clone(), score
+        if train:
+            optimizer.step()
+    return best
 
 
 @torch.no_grad()
@@ -194,14 +210,17 @@ def latents(args):
         if warm.shape != (1, frames, CHANNELS) or not torch.isfinite(warm).all():
             raise ValueError(f"Invalid encoder latent for {clip}")
         np.save(args.dir / "latents-encoder" / (clip + ".npy"), warm[0].cpu().numpy().astype("<f4"))
+        if audio.is_cuda:
+            torch.cuda.reset_peak_memory_stats()
         started = time.time()
-        refined = refine_windows(decoder, metrics, audio, warm, args.core, args.context, args.steps, args.lr)
+        refined = refine_song(decoder, metrics, audio, warm, args.steps, args.lr)
         seconds = time.time() - started
         np.save(args.dir / "latents" / (clip + ".npy"), refined[0].cpu().numpy().astype("<f4"))
         report[clip] = {"frames": frames, "refine_seconds": seconds, "seconds_per_audio_minute": seconds / (frames / 1500),
                         "encoder_mel_snr_db": song_snr(decoder, metrics, audio, warm),
                         "refined_mel_snr_db": song_snr(decoder, metrics, audio, refined),
-                        "steps": args.steps, "lr": args.lr, "core": args.core, "context": args.context}
+                        "steps": args.steps, "lr": args.lr, "method": "chunk-grid",
+                        "peak_vram_gb": torch.cuda.max_memory_allocated() / 2**30 if audio.is_cuda else 0}
         write_json(report_path, report)
         print(clip, json.dumps(report[clip]), flush=True)
 
@@ -246,10 +265,11 @@ def main():
             c.add_argument("--source", type=Path, required=True)
             c.add_argument("--decoder", type=Path, required=True)
             c.add_argument("--device", default="cuda")
-            c.add_argument("--steps", type=int, default=80)
-            c.add_argument("--lr", type=float, default=0.015)
-            c.add_argument("--core", type=int, default=192)
-            c.add_argument("--context", type=int, default=32)
+            c.add_argument("--steps", type=int, default=STEPS)
+            c.add_argument("--lr", type=float, default=0.02)
+            # Window refinement is gone; older launchers still pass these.
+            c.add_argument("--core", type=int, help=argparse.SUPPRESS)
+            c.add_argument("--context", type=int, help=argparse.SUPPRESS)
         else:
             c.add_argument("--seed", type=int, default=1528)
     a = p.parse_args()

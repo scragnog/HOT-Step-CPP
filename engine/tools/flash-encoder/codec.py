@@ -12,6 +12,7 @@ RATE = 48_000
 FFT = 4096
 HOP = 480
 SAMPLES_PER_FRAME = 1920
+FRAMES_PER_LATENT = SAMPLES_PER_FRAME // HOP  # STFT frames per latent frame
 CHANNELS = 128
 
 
@@ -70,6 +71,20 @@ def encode_audio(model, audio):
     return torch.cat(parts, dim=1)
 
 
+class Snake(torch.autograd.Function):
+    """x + sin(alpha x)^2 / beta. The hand-written backward keeps only x and runs three full-size
+    kernels instead of autograd's eight, which cuts refinement memory by a third."""
+    @staticmethod
+    def forward(ctx, x, alpha, inverse_beta):
+        ctx.save_for_backward(x, alpha, inverse_beta)
+        return torch.addcmul(x, (x * alpha).sin_().square_(), inverse_beta)
+
+    @staticmethod
+    def backward(ctx, grad):
+        x, alpha, inverse_beta = ctx.saved_tensors
+        return torch.addcmul(grad, grad, (x * (2 * alpha)).sin_().mul_(alpha * inverse_beta)), None, None
+
+
 class FoldedSnake(nn.Module):
     def __init__(self, original, alpha, inverse_beta):
         super().__init__()
@@ -79,7 +94,7 @@ class FoldedSnake(nn.Module):
 
     def forward(self, x):
         # The upstream inference-only out= implementation blocks latent gradients.
-        return x + (x * self.alpha).sin().square() * self.inverse_beta
+        return Snake.apply(x, self.alpha, self.inverse_beta)
 
 
 class Decoder(nn.Module):
@@ -123,48 +138,65 @@ class Decoder(nn.Module):
             raise ValueError(f"Decoder weight mismatch: missing {missing}, unexpected {unexpected}")
         self.register_buffer("window", torch.hann_window(FFT))
         self.requires_grad_(False).eval().to(device=device, dtype=torch.float32)
+        self.checkpoint = True
 
-    def spectra(self, features):
-        if not torch.is_grad_enabled():
-            return self.model(features)
-        # Save only block boundaries, including on the two full-resolution stereo branches.
+    def spectra(self, features, rows=None):
+        """Left and right spectra. `rows` = (first, end) keeps only those STFT frames after the last
+        block that upsamples time; the later blocks see only ±13 frames, so frames well inside the
+        kept range are unchanged and the full-resolution blocks do less work."""
         model = self.model
+        grad = torch.is_grad_enabled() and self.checkpoint
+        if rows is None and not grad:
+            return model(features)
+
+        def run(module, x):
+            # Save only block boundaries, including on the two full-resolution stereo branches.
+            return checkpoint(module, x, use_reentrant=False) if grad else module(x)
+
+        last_time = max(i for i, block in enumerate(model.decoder_stream) if block.stride[0] != 1)
         b, _, t = features.shape
-        z = checkpoint(model.bottleneck_block, features, use_reentrant=False)
+        z = run(model.bottleneck_block, features)
         z = z.reshape(b, 8 * model.C0, 8, t).permute(0, 1, 3, 2)
-        z = checkpoint(model.pre_split_block, z, use_reentrant=False)
+        z = run(model.pre_split_block, z)
         sides = []
         for side in z.chunk(2, dim=1):
-            for block in model.decoder_stream:
-                side = checkpoint(block, side, use_reentrant=False)
-            sides.append(checkpoint(model.output_conv, side, use_reentrant=False))
+            for i, block in enumerate(model.decoder_stream):
+                side = run(block, side)
+                if rows and i == last_time:
+                    side = side[:, :, rows[0]:rows[1]]
+            sides.append(run(model.output_conv, side))
         return sides
 
-    def decode_chunk(self, latent):
-        frames = latent.shape[1]
+    def decode_chunk(self, latent, rows=None):
+        """Audio for `latent` [B, frames, 128]; with `rows`, only for those STFT frames (4 per latent
+        frame), and only the part more than about 20 frames from a cut edge matches the full decode."""
+        first, end = rows or (0, latent.shape[1] * FRAMES_PER_LATENT)
         waveforms = []
-        for channel in self.spectra(latent.transpose(1, 2).float()):
+        for channel in self.spectra(latent.transpose(1, 2).to(self.model.output_conv.weight.dtype), rows):
             channel = channel.float()
             spectrum = torch.complex(channel[:, 0], channel[:, 1]).transpose(1, 2)
             spectrum = F.pad(spectrum, (0, 0, 0, 1))
-            waveforms.append(self.istft(spectrum, FFT, HOP, FFT, self.window,
-                                       frames * SAMPLES_PER_FRAME))
+            waveforms.append(self.istft(spectrum, FFT, HOP, FFT, self.window, (end - first) * HOP))
         return torch.stack(waveforms, dim=1)
 
-    def forward(self, latent):
-        total = latent.shape[1]
+    def chunks(self, total):
+        """(start, first owned frame, end of owned frames) for each chunk decoded from `total` frames.
+        A chunk's audio depends only on latent[start:start + chunk]."""
         last = max(0, total - self.chunk)
-        starts = [*range(0, last, self.chunk - self.overlap), last]
-        position = 0
-        pieces = []
-        for start in starts:
+        out, position = [], 0
+        for start in [*range(0, last, self.chunk - self.overlap), last]:
             end = min(total, start + self.chunk)
             stable = end if start == last else end - self.overlap // 2
             if stable > position:
-                chunk = self.decode_chunk(latent[:, start:end])
-                pieces.append(chunk[..., (position - start) * SAMPLES_PER_FRAME:
-                                         (stable - start) * SAMPLES_PER_FRAME])
+                out.append((start, position, stable))
                 position = stable
+        return out
+
+    def forward(self, latent):
+        pieces = []
+        for start, lo, hi in self.chunks(latent.shape[1]):
+            chunk = self.decode_chunk(latent[:, start:start + self.chunk])
+            pieces.append(chunk[..., (lo - start) * SAMPLES_PER_FRAME:(hi - start) * SAMPLES_PER_FRAME])
         return torch.cat(pieces, dim=-1)
 
 
