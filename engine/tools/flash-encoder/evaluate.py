@@ -13,7 +13,8 @@ from codec import CHANNELS, SAMPLES_PER_FRAME, Decoder, Encoder, SpectralMetrics
 from data import corpus_rows, read_corpus_audio, read_manifest, real_rows, write_json, write_wav
 from refine import refine
 
-FLOW_LIMIT = 1.10
+L1_FLOW_LIMIT = 1.00
+L2_FLOW_LIMIT = 1.10
 MEL_SNR_GAP_LIMIT_DB = 1.0
 
 
@@ -48,6 +49,26 @@ def l2_inputs(args):
         yield row, tokens, audio, None, row["start"]
 
 
+def load_ceiling(args):
+    if args.refined_from is None:
+        return None, {}
+    baseline = json.loads((args.refined_from / "metrics.json").read_text(encoding="utf-8"))
+    if baseline["gate"] != "L2" or baseline["stage"] != "E0" or (baseline["pilot"] and args.limit is None):
+        raise ValueError("The refinement reference must be an E0 L2 run of the same scope")
+    return baseline, {row["id"]: row for row in baseline["clips"]}
+
+
+def fixed_reference(folder, clips, clip, tokens, start, device):
+    recorded = clips.get(clip)
+    if recorded is None or recorded["frames"] != len(tokens) or recorded["start"] != start:
+        raise ValueError(f"E0 refinement does not match the clip window for {clip}")
+    pairs = folder / "pairs"
+    if not np.array_equal(np.fromfile(pairs / (clip + ".tokens"), dtype="<i4"), tokens):
+        raise ValueError(f"E0 refinement used different tokens for {clip}")
+    latent = np.fromfile(pairs / (clip + ".reference"), dtype="<f4").reshape(len(tokens), CHANNELS)
+    return torch.from_numpy(latent).unsqueeze(0).to(device), recorded["refined_mel_snr_db"]
+
+
 def prepare(args):
     torch.set_num_threads(args.threads)
     torch.set_float32_matmul_precision("high")
@@ -58,6 +79,7 @@ def prepare(args):
     decoder = Decoder(args.source, args.decoder, device)
     metrics = SpectralMetrics().to(device)
     is_real = args.real is not None
+    ceiling, ceiling_clips = load_ceiling(args)
     inputs = l2_inputs(args) if is_real else l1_inputs(args, state["recipe"]["heldout"])
     args.out.mkdir(parents=True, exist_ok=True)
     # Create a fresh run directory so incomplete jobs cannot be mistaken for new results.
@@ -72,14 +94,24 @@ def prepare(args):
             raise ValueError(f"Invalid encoder latent for {clip}")
         stat = {"id": clip, "frames": len(tokens), "start": start}
         if is_real:
-            best, before, after = refine(decoder, metrics, audio, latent, args.refine_steps, args.refine_lr)
+            if ceiling is None:
+                best, before, after = refine(decoder, metrics, audio, latent, args.refine_steps, args.refine_lr)
+            else:
+                best, after = fixed_reference(args.refined_from, ceiling_clips, clip, tokens, start, device)
+                with torch.no_grad():
+                    target = metrics.mel(metrics.spectra(audio))
+                    before = metrics.snr(metrics.mel(metrics.spectra(decoder(latent))), target).item()
             stat.update(encoder_mel_snr_db=before, refined_mel_snr_db=after, mel_snr_gap_db=after - before)
             reference = best.squeeze(0).cpu().numpy()
             if len(stats) < 10:
                 with torch.no_grad():
                     write_wav(artifacts / (clip + "-original.wav"), audio)
                     write_wav(artifacts / (clip + "-encoded.wav"), decoder(latent))
-                    write_wav(artifacts / (clip + "-refined.wav"), decoder(best))
+                    if ceiling is None:
+                        write_wav(artifacts / (clip + "-refined.wav"), decoder(best))
+                    else:
+                        shutil.copyfile(args.refined_from / "pairs" / (clip + "-refined.wav"),
+                                        artifacts / (clip + "-refined.wav"))
         else:
             reference = stored
             target = torch.from_numpy(reference).unsqueeze(0).to(device)
@@ -101,9 +133,11 @@ def prepare(args):
         print(json.dumps(stat), flush=True)
     if not stats:
         raise ValueError("No eligible clips for evaluation")
+    refine_steps = ceiling["refine_steps"] if ceiling else args.refine_steps
     write_json(args.out / "metrics.json", {"gate": "L2" if is_real else "L1",
                                           "stage": state["recipe"]["stage"], "pilot": args.limit is not None,
-                                          "refine_steps": args.refine_steps if is_real else None, "clips": stats})
+                                          "refine_steps": refine_steps if is_real else None,
+                                          "refined_from": args.refined_from.name if ceiling else None, "clips": stats})
     (args.out / "flow-jobs.jsonl").write_text("".join(json.dumps(job) + "\n" for job in jobs), encoding="utf-8")
 
 
@@ -129,13 +163,16 @@ def flow(args):
     if report["gate"] == "L1":
         report["latent_nmse"] = avg("latent_nmse")
         report["mel_distance"] = avg("mel_distance")
-        report["pass"] = report["flow_ratio"] <= FLOW_LIMIT
+        report["flow_limit"] = L1_FLOW_LIMIT
+        report["pass"] = report["flow_ratio"] <= L1_FLOW_LIMIT
     else:
         report["encoder_mel_snr_db"] = avg("encoder_mel_snr_db")
         report["refined_mel_snr_db"] = avg("refined_mel_snr_db")
         report["max_clip_mel_snr_gap_db"] = max(row["mel_snr_gap_db"] for row in clips)
+        report["flow_limit"] = L2_FLOW_LIMIT
+        report["mel_snr_gap_limit_db"] = MEL_SNR_GAP_LIMIT_DB
         report["pass"] = (report["max_clip_mel_snr_gap_db"] <= MEL_SNR_GAP_LIMIT_DB
-                          and report["max_clip_flow_ratio"] <= FLOW_LIMIT)
+                          and report["max_clip_flow_ratio"] <= L2_FLOW_LIMIT)
     write_json(args.out / "report.json", report)
     print(json.dumps({key: value for key, value in report.items() if key != "clips"}), flush=True)
 
@@ -187,6 +224,7 @@ def main():
     prep.add_argument("--staged", type=Path)
     prep.add_argument("--frames", type=int, default=768)
     prep.add_argument("--limit", type=int, help="Pilot only")
+    prep.add_argument("--refined-from", type=Path, help="Reuse the fixed E0 L2 refinement reference")
     prep.add_argument("--refine-steps", type=int, default=80)
     prep.add_argument("--refine-lr", type=float, default=0.015)
     prep.add_argument("--threads", type=int, default=2)
@@ -200,6 +238,8 @@ def main():
     blind.add_argument("--out", required=True, type=Path)
     args = p.parse_args()
     if args.mode == "prepare":
+        if args.refined_from and not args.real:
+            p.error("--refined-from requires --real")
         if args.real and not args.staged:
             p.error("--real requires --staged with audio and predicted Flash tokens")
         if not 1 <= args.frames <= 768 or (args.limit is not None and args.limit < 1):

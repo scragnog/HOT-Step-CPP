@@ -51,7 +51,10 @@ pilot. The inference script pads the last latent frame with silence.
 Each song contributes one center crop of up to 768 frames. The report
 records latent NMSE and mean absolute log-mel distance from the source audio.
 The flow gate divides mean encoded-latent loss by mean stored-latent loss
-and compares the resulting ratio with 1.10. A `--limit` produces a pilot report.
+and compares the resulting ratio with 1.00. The first full E0 evaluation
+used 1.10. Its mean ratio was 0.864, and the worst song was 0.962, so the
+calibrated gate requires the encoder to match the stored-latent mean loss
+or improve it. A `--limit` produces a pilot report.
 
 ## L2 on real clips
 
@@ -79,10 +82,12 @@ on the square roots of the mel-band energies. Each clip must be within
 
 Use `refine.py --help` to refine a single existing latent. If E0 misses L2,
 select a separate real training manifest and fine-tune E1 once. Run both
-gates again with the same eval inputs and separate output directories.
+gates again with the same eval inputs and separate output directories. For
+E1 L2 preparation, add `--refined-from "$exp/e0-l2"` to score against the
+fixed E0 refinement and reuse its listening arm.
 
 ```powershell
-& $py "$scripts/prepare_real.py" select --library-db $libraryDb --exclude "$exp/real.jsonl" --out "$exp/real-train.jsonl"
+& $py "$scripts/prepare_real.py" select --library-db $libraryDb --exclude "$exp/real.jsonl" --out "$exp/real-train.jsonl" --frames 64 --count 96
 & $py "$scripts/train.py" --corpus $corpus --require-songs 5000 --init "$exp/e0.pt" --out "$exp/e1.pt" --epochs 1 --lr 0.0001 --real-train "$exp/real-train.jsonl" --real-eval "$exp/real.jsonl" --source $source --decoder $decoder
 ```
 
@@ -97,3 +102,26 @@ Use the selected encoder's full L2 directory, shown here for E0.
 The sheet has ten clips, each with original, encoder round trip and refined
 round trip in shuffled order. The results directory holds `blind-key.json`
 so the sheet can be scored before the arms are revealed.
+
+## D0 results
+
+E0 trained for 12 epochs on 4,800 songs. E1 fine-tuned for one epoch using
+the same corpus split and 96 real excerpts from distinct datasets outside
+the real-audio eval. Both measured the same 200 L1 songs and 20 L2 clips.
+L2 used the flat token head's best checkpoint with shift 0.
+
+| Metric | E0 | E1 |
+| --- | ---: | ---: |
+| L1 flow loss ratio | 0.864 | 0.831 |
+| L1 latent NMSE | 0.0530 | 0.0599 |
+| L1 log-mel distance | 0.259 | 0.263 |
+| L2 mean flow loss ratio | 0.734 | 0.634 |
+| L2 worst clip flow loss ratio | 0.829 | 0.737 |
+| L2 mean encoder mel SNR | 8.90 dB | 9.71 dB |
+| L2 worst mel SNR gap | 12.94 dB | 14.51 dB |
+
+Both runs met the flow bounds. Both missed the 1 dB reconstruction gate on
+all 20 clips against the fixed E0 refinement, which averaged 17.51 dB.
+E1 improved mel SNR on 19 clips. Its mean gain of 0.81 dB guided the choice
+of E1 for L3. The listening test puts E1 alongside the original and the
+same E0-initialized refinement used in L2.
