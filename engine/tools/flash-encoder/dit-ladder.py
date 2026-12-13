@@ -65,16 +65,20 @@ def render(args):
                     raise FileNotFoundError(adapter)
                 row.update(dit_lora=str(adapter), dit_lora_scale=args.scale)
             lines.append(json.dumps(row))
-    prompts = out / "prompts.jsonl"
-    text = "\n".join(lines) + "\n"
-    # flash-corpus skips ids it already finished, so a changed adapter, scale or duration would
-    # silently reuse the old audio: a rerun must have exactly the same render inputs
-    if prompts.exists() and prompts.read_text(encoding="utf-8") != text:
-        raise SystemExit(f"{prompts} differs from this run's prompts (adapters, scale, seconds or rungs changed); use a new --out")
-    prompts.write_text(text, encoding="utf-8")
     flash = args.flash.resolve()
-    subprocess.run([str(args.bin / "flash-corpus.exe"), "--lm", str(flash / "gguf/lm.gguf"),
-                    "--dit", str(flash / "gguf/dit.gguf"), "--decoder", str(flash / "gguf/decoder.gguf"),
+    models = {name: str(flash / "gguf" / f"{name}.gguf") for name in ("lm", "dit", "decoder")}
+    text = "\n".join(lines) + "\n"
+    # flash-corpus skips ids it already finished, so a changed adapter, scale, duration or model
+    # would silently reuse the old audio: a rerun must have exactly the same render inputs
+    inputs = json.dumps({"prompts": text, "models": models}, indent=1)
+    record = out / "render-inputs.json"
+    if record.exists() and record.read_text(encoding="utf-8") != inputs:
+        raise SystemExit(f"{record} differs from this run (prompts, adapters, scale, seconds, rungs or model files changed); use a new --out")
+    record.write_text(inputs, encoding="utf-8")
+    prompts = out / "prompts.jsonl"
+    prompts.write_text(text, encoding="utf-8")
+    subprocess.run([str(args.bin / "flash-corpus.exe"), "--lm", models["lm"],
+                    "--dit", models["dit"], "--decoder", models["decoder"],
                     "--prompts", str(prompts), "--out", str(out)], check=True)
 
 
