@@ -146,40 +146,43 @@ static bool gate2_layer(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backe
     ggml_backend_tensor_set(w.h[0], x.data(), 0, sz * sizeof(float));
     ggml_backend_tensor_set(w.grad[0], dY.data(), 0, sz * sizeof(float));
 
-    FlashTrainExec  ex;
+    bool           ok = false;
+    FlashTrainExec ex;
     ex.backend = be;
-    Timer           t;
-    FlashTrainCtx   c;
-    FlashParamGuard px(w.h[0]);
-    ggml_tensor *   out = flash_dt_layer(m, a, c.ctx, layer, w.h[0], &w);
-    ggml_tensor *   l   = ggml_sum(c.ctx, ggml_mul(c.ctx, out, w.grad[0]));
-    ggml_cgraph *   gf  = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, true);
-    ggml_set_loss(l);
-    ggml_build_forward_expand(gf, l);
-    ggml_build_backward_expand(c.ctx, gf, nullptr);
-    ggml_build_forward_expand(gf, ggml_cpy(c.ctx, out, w.h[1]));
-    ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, w.h[0]), w.grad[1]));
-    for (int s = 0; s < FLASH_DIT_LORA_SLOTS; s++) {
-        const FlashLoraPair & p = a->w[layer][s];
-        if (p.a) {
-            ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, p.a), a->grad[layer][s].a));
-            ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, p.b), a->grad[layer][s].b));
+    {  // the guard and graph end before the window is freed
+        Timer           t;
+        FlashTrainCtx   c;
+        FlashParamGuard px(w.h[0]);
+        ggml_tensor *   out = flash_dt_layer(m, a, c.ctx, layer, w.h[0], &w);
+        ggml_tensor *   l   = ggml_sum(c.ctx, ggml_mul(c.ctx, out, w.grad[0]));
+        ggml_cgraph *   gf  = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, true);
+        ggml_set_loss(l);
+        ggml_build_forward_expand(gf, l);
+        ggml_build_backward_expand(c.ctx, gf, nullptr);
+        ggml_build_forward_expand(gf, ggml_cpy(c.ctx, out, w.h[1]));
+        ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, w.h[0]), w.grad[1]));
+        for (int s = 0; s < FLASH_DIT_LORA_SLOTS; s++) {
+            const FlashLoraPair & p = a->w[layer][s];
+            if (p.a) {
+                ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, p.a), a->grad[layer][s].a));
+                ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, p.b), a->grad[layer][s].b));
+            }
         }
-    }
-    bool ok = flash_train_compute(&ex, gf, true, "gate 2 layer");
-    if (!ok) {
-        fprintf(stderr, "%s\n", ex.error.c_str());
-    } else {
-        float loss = 0;
-        ggml_backend_tensor_get(l, &loss, 0, sizeof(float));
-        printf("layer %d on %s: forward + backward %.0f ms, loss %.6f\n", layer, ggml_backend_name(be), t.ms(), loss);
-        std::vector<float> y_ours = get(w.h[1]), dx_ours = get(w.grad[1]);
-        Cmp                cy = compare(y_ours.data(), y.data(), sz), cdx = compare(dx_ours.data(), dx.data(), sz);
-        const bool         ok_y = cy.cos >= 0.9999 && cy.rel <= 1e-3, ok_dx = cdx.cos >= 0.9999 && cdx.rel <= 1e-3;
-        printf("y:  cosine %.9f rel L2 %.3e -> %s\n", cy.cos, cy.rel, ok_y ? "pass" : "FAIL");
-        printf("dx: cosine %.9f rel L2 %.3e -> %s\n", cdx.cos, cdx.rel, ok_dx ? "pass" : "FAIL");
-        const bool ok_g = compare_grads(a, dir + "/grads.safetensors", layer, 0.9999, 1e-3);
-        ok              = ok_y && ok_dx && ok_g;
+        ok = flash_dt_compute(&ex, gf, true, "gate 2 layer");
+        if (!ok) {
+            fprintf(stderr, "%s\n", ex.error.c_str());
+        } else {
+            float loss = 0;
+            ggml_backend_tensor_get(l, &loss, 0, sizeof(float));
+            printf("layer %d on %s: forward + backward %.0f ms, loss %.6f\n", layer, ggml_backend_name(be), t.ms(), loss);
+            std::vector<float> y_ours = get(w.h[1]), dx_ours = get(w.grad[1]);
+            Cmp                cy = compare(y_ours.data(), y.data(), sz), cdx = compare(dx_ours.data(), dx.data(), sz);
+            const bool         ok_y = cy.cos >= 0.9999 && cy.rel <= 1e-3, ok_dx = cdx.cos >= 0.9999 && cdx.rel <= 1e-3;
+            printf("y:  cosine %.9f rel L2 %.3e -> %s\n", cy.cos, cy.rel, ok_y ? "pass" : "FAIL");
+            printf("dx: cosine %.9f rel L2 %.3e -> %s\n", cdx.cos, cdx.rel, ok_dx ? "pass" : "FAIL");
+            const bool ok_g = compare_grads(a, dir + "/grads.safetensors", layer, 0.9999, 1e-3);
+            ok              = ok_y && ok_dx && ok_g;
+        }
     }
     flash_train_exec_free(&ex);
     flash_dit_window_free(&w);
@@ -187,6 +190,11 @@ static bool gate2_layer(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backe
 }
 
 static bool gate2(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backend_t be, const std::string & dir) {
+    std::string err;  // also sets GGML_BACKWARD_MM before the first backward build
+    if (!flash_dit_train_probe(m, a, be, &err)) {
+        fprintf(stderr, "supports_op probe: %s\n", err.c_str());
+        return false;
+    }
     bool ok = true;
     for (int layer : { 16, 17, 21, 23 }) {
         char sub[32];

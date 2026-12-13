@@ -152,7 +152,15 @@ static bool flash_dit_train_load(FlashDitTrain * m, const char * path, ggml_back
             l.decay    = load(p + "gdn.decay", true);
             l.gdn_norm = load(p + "gdn.norm", true);
         }
-        if (gguf_find_tensor(g.gguf, (p + "refiner_key").c_str()) >= 0) {
+        // As dit_load_tower: layers 18-23 carry the whole refiner, no other layer any of it.
+        const bool has_refiner = i >= 18 && i < 24;
+        for (const char * field : { "refiner_key", "refiner_value", "refiner_scale" }) {
+            if ((gguf_find_tensor(g.gguf, (p + field).c_str()) >= 0) != has_refiner) {
+                fprintf(stderr, "[Flash-DiT-Train] incomplete or unexpected refiner at %s%s\n", p.c_str(), field);
+                missing++;
+            }
+        }
+        if (has_refiner) {
             l.refiner_key   = load(p + "refiner_key", true);
             l.refiner_value = load(p + "refiner_value", true);
             l.refiner_scale = load(p + "refiner_scale", true);
