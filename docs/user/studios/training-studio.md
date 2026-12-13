@@ -75,7 +75,7 @@ MiniMax-Music3 records each dataset's chosen checkpoint even without an album pr
 YuE2 Joint Training keeps its loss graph and step count visible with **Blind rungs** enabled. The **Review** tab lists unscored checkpoint ladders even when previews are disabled or have not finished rendering. Open a run to render previews and score its rungs.
 
 In YuE2 ladder cleanup, choose AR and NAR from different rungs. The disk estimate updates as you change the picks.
-The ladder shows the dataset name from the Review list as a static heading above its rungs.
+The ladder shows the dataset name from the Review list as a static heading above its rungs. When at least two takes are playable, open **A/B compare takes** above the rungs. Assign a take to each slot and press **A/B** to switch at the same playhead. Replacing the audible slot plays the replacement from that position. **Live** plots both slots while you listen to one.
 
 ## Controls
 

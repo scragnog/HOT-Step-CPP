@@ -16,6 +16,7 @@ import { DiffTrace } from './DiffTrace';
 import { CompareSpectrum } from './CompareSpectrum';
 import { LoopOverlay, Playhead } from './Waveform';
 import { Toggle } from '@/components/shared/controls/Toggle';
+import { usePersistedState } from '@/hooks/usePersistedState';
 import { formatClock } from '@/utils/format/format';
 import { QueryError } from '@/components/shared/feedback/QueryError';
 import { initialPair, normalizePair, setSlot, tapTake, toggleTarget, type AbPair } from './abPair';
@@ -59,7 +60,8 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
   const { t } = useTranslation();
   const takes = session.takes;
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [showSpectrum, setShowSpectrum] = useState(false);
+  const [showSpectrum, setShowSpectrum] = usePersistedState('hs-compare-show-spectrum', false);
+  const [levelMatch, setLevelMatch] = usePersistedState('hs-compare-level-match', false);
   const archive = useArchiveCompareSession();
   const remove = useDeleteCompareSession();
 
@@ -101,7 +103,7 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
   const sourceIds = useMemo(() => sources.map(source => source.id), [sources]);
   const [rawPair, setPair] = useState<AbPair>(() => initialPair(sourceIds, baselineId));
   const pair = useMemo(() => normalizePair(rawPair, sourceIds, baselineId), [rawPair, sourceIds, baselineId]);
-  const engine = useAbEngine(sources, pair);
+  const engine = useAbEngine(sources, pair, levelMatch);
   const activeId = engine.activeId;
   const activeRawId = sources.find(source => source.id === activeId && source.variant === 'raw')?.songId;
   const duration = engine.duration || Math.max(0, ...takes.map(tk => analysis[tk.songId]?.durationSec ?? tk.duration ?? 0));
@@ -232,15 +234,17 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
               size="sm"
               accent="pink"
               checked={engine.levelMatch}
-              onChange={engine.setLevelMatch}
+              onChange={setLevelMatch}
+              aria-label={t('compare.levelMatch', 'Level match')}
               label={t('compare.levelMatch', 'Level match')}
               info={t('compare.rawLevelMatchInfo', 'Matches Raw sources to the quietest measured take. PP sources play at their saved level.')}
             />
           </div>
           {pair.a && pair.b && (
             <Toggle size="sm" accent="pink" checked={showSpectrum} onChange={setShowSpectrum}
+              aria-label={t('compare.spectrum', 'Spectrum')}
               label={t('compare.spectrum', 'Spectrum')}
-              info={t('compare.spectrumInfo', 'Overlay the average spectra of slot A and slot B at their saved levels.')}
+              info={t('compare.spectrumInfo', 'Show the average or live spectra of slot A and slot B at their saved levels.')}
             />
           )}
         </div>
@@ -250,7 +254,7 @@ export const SessionView: React.FC<Props> = ({ session, onBack }) => {
       <div className="flex-1 overflow-y-auto px-3 sm:px-4 py-3 flex flex-col gap-3">
         {showSpectrum && pair.a && pair.b && (
           <CompareSpectrum a={spectrumSource(pair.a)} b={spectrumSource(pair.b)} loadBuffer={engine.loadBuffer}
-            getAnalyser={engine.getAnalyser} isPlaying={engine.isPlaying} activeId={engine.activeId} />
+            getAnalyser={engine.getAnalyser} isPlaying={engine.isPlaying} modeStorageKey="hs-compare-spectrum-mode" />
         )}
         {library.isError && !library.data && (
           <QueryError error={library.error} onRetry={() => void library.refetch()} />

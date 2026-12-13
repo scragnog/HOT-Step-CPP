@@ -3,7 +3,7 @@
 // feeds Compare Studio's spectrum (Average/Live), which analyses only the two
 // slots. Rung titles and badges come from the rungs, so blind mode hides what
 // the ladder already hides.
-import { Pause, Play } from 'lucide-react';
+import { ChevronDown, Pause, Play } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { initialPair, normalizePair, setSlot, toggleTarget, type AbPair } from '@/components/compare-studio/abPair';
@@ -25,7 +25,15 @@ const Panel: React.FC<{ entries: Entry[] }> = ({ entries }) => {
   const time = engine.useCurrentTime();
   const byId = (id: string | null) => entries.find(e => e.id === id);
   const nameOf = (id: string) => byId(id)?.name ?? id;
-  const put = (slot: 'a' | 'b', id: string) => setRaw(p => setSlot(normalizePair(p, ids, null), slot, id));
+  const put = (slot: 'a' | 'b', id: string) => {
+    const next = setSlot(pair, slot, id);
+    setRaw(next);
+    // Follow the replaced slot if it was audible. A swap keeps that take audible.
+    if (engine.activeId !== next.a && engine.activeId !== next.b) {
+      const target = engine.activeId === pair.b ? next.b : next.a;
+      if (target) engine.setActive(target);
+    }
+  };
   const abSwitch = () => {
     const target = toggleTarget(pair, engine.activeId);
     if (target) { void engine.unlock(); engine.setActive(target); }
@@ -53,26 +61,31 @@ const Panel: React.FC<{ entries: Entry[] }> = ({ entries }) => {
         <span className="font-semibold text-zinc-800 dark:text-zinc-100">{e.rung.title}</span>
         <span className="text-zinc-500">{e.name}</span>
         {e.rung.badges}
+        {engine.loading.includes(e.id) && <span className="text-zinc-500">{t('compare.spectrumLoading', 'Analysing…')}</span>}
         {engine.errors[e.id] && <span className="text-rose-600 dark:text-rose-400">{engine.errors[e.id]}</span>}
       </div>)}
     </div>
     <CompareSpectrum a={{ id: pair.a, label: nameOf(pair.a) }} b={{ id: pair.b, label: nameOf(pair.b) }}
-      loadBuffer={engine.loadBuffer} getAnalyser={engine.getAnalyser} isPlaying={engine.isPlaying} activeId={engine.activeId} />
+      loadBuffer={engine.loadBuffer} getAnalyser={engine.getAnalyser} isPlaying={engine.isPlaying} modeStorageKey="hs-training-ladder-spectrum-mode" />
   </div>;
 };
 
 export const LadderAbCompare: React.FC<{ rungs: CheckpointLadderRung[] }> = ({ rungs }) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const entries = useMemo<Entry[]>(() => rungs.flatMap(rung => rung.takes.filter(take => take.src).map(take => ({
-    id: take.id, url: take.src as string, rung,
-    name: `${typeof rung.title === 'string' ? rung.title : ''} · ${take.label}`,
-  }))), [rungs]);
+  const entries = useMemo<Entry[]>(() => rungs.flatMap(rung => rung.takes.flatMap(take => take.src ? [{
+    id: JSON.stringify([rung.key, take.id, take.src]),
+    url: take.src,
+    rung,
+    name: typeof rung.title === 'string' ? `${rung.title} · ${take.label}` : take.label,
+  }] : [])), [rungs]);
   if (entries.length < 2) return null;
-  return <div className="rounded-lg border border-pink-500/40 bg-pink-500/5 p-3 text-xs">
-    <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} className="font-semibold text-zinc-800 dark:text-zinc-100">
+  return <div className="rounded-lg border border-pink-500/40 bg-pink-500/5">
+    <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open}
+      className="flex w-full items-center justify-between gap-3 rounded-lg bg-pink-500/10 px-4 py-3 text-left text-sm font-semibold text-pink-800 hover:bg-pink-500/20 dark:text-pink-200">
       {open ? t('trainingStudio.refine.abHide', 'Hide A/B compare') : t('trainingStudio.refine.abShow', 'A/B compare takes')}
+      <ChevronDown size={18} aria-hidden className={open ? 'rotate-180' : undefined} />
     </button>
-    {open && <div className="mt-3"><Panel entries={entries} /></div>}
+    {open && <div className="p-3"><Panel entries={entries} /></div>}
   </div>;
 };

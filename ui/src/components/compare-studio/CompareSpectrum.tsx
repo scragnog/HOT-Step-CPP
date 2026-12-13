@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Toggle } from '@/components/shared/controls/Toggle';
+import { usePersistedState } from '@/hooks/usePersistedState';
 import { averageSpectrum, FULL_SCALE_POWER, type AverageSpectrum } from './averageSpectrum';
 import type { AbEngine } from './useAbEngine';
 
 const MIN_HZ = 20;
 const MAX_HZ = 20_000;
 const MIN_DB = -100;
+const HALF_BAND = 2 ** (1 / 24); // Half-width of a 1/12-octave band
 const HEIGHT = 236;
 const LEFT = 47;
 const TOP = 25;
@@ -26,6 +28,27 @@ function plot(values: Float32Array, binHz: number, xAt: (hz: number) => number):
   return points.join(' ');
 }
 
+/** Average linear power in each fractional-octave band before plotting in dB. */
+function octaveSmoother(length: number) {
+  const cumulative = new Float64Array(length + 1);
+  const smoothed = new Float32Array(length);
+  const bands = Array.from({ length }, (_, bin) => ({
+    first: Math.ceil(bin / HALF_BAND),
+    last: Math.min(length - 1, Math.floor(bin * HALF_BAND)),
+  }));
+  return (db: Float32Array) => {
+    for (let bin = 0; bin < length; bin++) {
+      cumulative[bin + 1] = cumulative[bin] + 10 ** (db[bin] / 10);
+    }
+    for (let bin = 0; bin < length; bin++) {
+      const { first, last } = bands[bin];
+      const power = (cumulative[last + 1] - cumulative[first]) / (last - first + 1);
+      smoothed[bin] = 10 * Math.log10(power);
+    }
+    return smoothed;
+  };
+}
+
 type Result = {
   id: string;
   spectrum: AverageSpectrum | null;
@@ -39,7 +62,12 @@ function useSpectrum(id: string, loadBuffer: AbEngine['loadBuffer']) {
     async function analyse() {
       try {
         const buffer = await loadBuffer(id);
-        const spectrum = buffer ? await averageSpectrum(buffer, signal) : null;
+        const measured = buffer ? await averageSpectrum(buffer, signal) : null;
+        const spectrum = measured && {
+          binHz: measured.binHz,
+          averageDb: octaveSmoother(measured.averageDb.length)(measured.averageDb),
+          peakDb: octaveSmoother(measured.peakDb.length)(measured.peakDb),
+        };
         if (!signal.aborted) setResult({ id, spectrum });
       } catch {
         if (!signal.aborted) setResult({ id, spectrum: null });
@@ -59,18 +87,57 @@ interface Props {
   loadBuffer: AbEngine['loadBuffer'];
   getAnalyser: AbEngine['getAnalyser'];
   isPlaying: boolean;
-  activeId: string | null;
+  modeStorageKey: string;
 }
 
-export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, activeId }: Props) {
+function LiveTrace({ id, getAnalyser, xAt, color, peakHold }: {
+  id: string;
+  getAnalyser: Props['getAnalyser'];
+  xAt: (hz: number) => number;
+  color: string;
+  peakHold: boolean;
+}) {
+  const line = useRef<SVGPolylineElement>(null);
+  const peakLine = useRef<SVGPolylineElement>(null);
+  const [bins, smooth, peaks] = useMemo(() => {
+    const size = 4096; // One-sided spectrum of the 8192-point FFT.
+    return [new Float32Array(size), octaveSmoother(size), new Float32Array(size).fill(-Infinity)] as const;
+  }, []);
+  useEffect(() => {
+    let frame = 0;
+    const draw = () => {
+      const analyser = getAnalyser(id);
+      if (analyser) {
+        const binHz = analyser.context.sampleRate / analyser.fftSize;
+        analyser.getFloatFrequencyData(bins);
+        for (let i = 0; i < bins.length; i++) bins[i] -= FULL_SCALE_DB;
+        const values = smooth(bins);
+        for (let i = 0; i < values.length; i++) peaks[i] = Math.max(peaks[i], values[i]);
+        line.current?.setAttribute('points', plot(values, binHz, xAt));
+        peakLine.current?.setAttribute('points', plot(peaks, binHz, xAt));
+      } else {
+        line.current?.removeAttribute('points');
+        peakLine.current?.removeAttribute('points');
+      }
+      frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [id, getAnalyser, xAt, bins, smooth, peaks]);
+
+  return (
+    <g className={color} fill="none" stroke="currentColor">
+      <polyline ref={line} strokeWidth={2} />
+      {peakHold && <polyline ref={peakLine} strokeWidth={1.5} strokeDasharray="4 3" opacity={0.7} />}
+    </g>
+  );
+}
+
+export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, modeStorageKey }: Props) {
   const { t } = useTranslation();
   const [peakHold, setPeakHold] = useState(false);
-  const [mode, setMode] = useState<'average' | 'live'>('average');
+  const [mode, setMode] = usePersistedState<'average' | 'live'>(modeStorageKey, 'average');
   const live = mode === 'live';
-  const liveRef = useRef<SVGPolylineElement>(null);
-  const livePeakRef = useRef<SVGPolylineElement>(null);
-  const analyserRef = useRef(getAnalyser);
-  analyserRef.current = getAnalyser;
   const graphRef = useRef<SVGSVGElement>(null);
   const [width, setWidth] = useState(640);
   const resultA = useSpectrum(a.id, loadBuffer);
@@ -87,35 +154,11 @@ export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, acti
     (hz: number) => LEFT + (right - LEFT) * Math.log(hz / MIN_HZ) / Math.log(MAX_HZ / MIN_HZ),
     [right],
   );
-  // Live RTA: write polyline points straight to the DOM each frame (no React
-  // re-render); the loop only runs while Live is shown and audio is playing.
-  useEffect(() => {
-    const analyser = analyserRef.current();
-    if (!live || !isPlaying || !analyser) return;
-    const bins = new Float32Array(analyser.frequencyBinCount);
-    const peaks = new Float32Array(bins.length).fill(-Infinity);
-    const binHz = analyser.context.sampleRate / analyser.fftSize;
-    let frame = 0;
-    const draw = () => {
-      analyser.getFloatFrequencyData(bins);
-      for (let i = 0; i < bins.length; i++) {
-        bins[i] -= FULL_SCALE_DB; // same dBFS reference as the average
-        if (bins[i] > peaks[i]) peaks[i] = bins[i];
-      }
-      liveRef.current?.setAttribute('points', plot(bins, binHz, xAt));
-      livePeakRef.current?.setAttribute('points', plot(peaks, binHz, xAt));
-      frame = requestAnimationFrame(draw);
-    };
-    frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
-  }, [live, isPlaying, xAt]);
   const labels = width < 440 ? [20, 100, 1_000, 5_000, 20_000] : FREQUENCIES;
   const traces = [
-    { slot: 'A', label: a.label, result: resultA, color: 'text-pink-600 dark:text-pink-400' },
-    { slot: 'B', label: b.label, result: resultB, color: 'text-sky-700 dark:text-sky-400' },
+    { slot: 'A', id: a.id, label: a.label, result: resultA, color: 'text-pink-600 dark:text-pink-400' },
+    { slot: 'B', id: b.id, label: b.label, result: resultB, color: 'text-sky-700 dark:text-sky-400' },
   ];
-
-  const liveColor = traces.find(tr => (tr.slot === 'A' ? a.id : b.id) === activeId)?.color ?? 'text-zinc-700 dark:text-zinc-300';
 
   return (
     <section className="shrink-0 rounded-xl border border-zinc-200 bg-white/60 p-3 dark:border-white/5 dark:bg-zinc-900/40">
@@ -148,8 +191,8 @@ export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, acti
           </span>
         ))}
       </div>
-      <svg ref={graphRef} viewBox={`0 0 ${width} ${HEIGHT}`} className="mx-auto mt-1 block h-[236px] w-full max-w-4xl" role="img"
-        aria-label={t('compare.spectrumGraph', 'Average spectrum of A and B in dBFS, 20 Hz to 20 kHz')}
+      <svg ref={graphRef} viewBox={`0 0 ${width} ${HEIGHT}`} className="mx-auto mt-1 block h-[236px] w-full" role="img"
+        aria-label={t('compare.spectrumGraph', 'Spectrum of A and B in dBFS, 20 Hz to 20 kHz')}
       >
         <g className="stroke-zinc-200 dark:stroke-zinc-700">
           {FREQUENCIES.map(hz => <line key={hz} x1={xAt(hz)} x2={xAt(hz)} y1={TOP} y2={BOTTOM} />)}
@@ -165,13 +208,12 @@ export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, acti
           ))}
           <text x={LEFT - 20} y={HEIGHT - 8} textAnchor="end">Hz</text>
         </g>
-        {traces.map(({ slot, color, result }) => {
+        {live && isPlaying ? traces.map(({ slot, id, color }) => (
+          <LiveTrace key={JSON.stringify([slot, id])} id={id} getAnalyser={getAnalyser}
+            xAt={xAt} color={color} peakHold={peakHold} />
+        )) : traces.map(({ slot, color, result }) => {
           const spectrum = result?.spectrum;
           if (!spectrum) return null;
-          // Live: the audible take is drawn live, so its average steps back
-          // and the silent side's average stays faint for reference.
-          const playing = live && (slot === 'A' ? a.id : b.id) === activeId;
-          if (playing && isPlaying) return null;
           return (
             <g key={slot} className={color} fill="none" stroke="currentColor" opacity={live ? 0.3 : 1}>
               <polyline points={plot(spectrum.averageDb, spectrum.binHz, xAt)} strokeWidth={2} />
@@ -181,12 +223,6 @@ export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, acti
             </g>
           );
         })}
-        {live && (
-          <g className={liveColor} fill="none" stroke="currentColor">
-            <polyline ref={liveRef} strokeWidth={2} />
-            {peakHold && <polyline ref={livePeakRef} strokeWidth={1.5} strokeDasharray="4 3" opacity={0.7} />}
-          </g>
-        )}
       </svg>
       {live && !isPlaying && (
         <p className="text-xs text-zinc-500">{t('compare.liveIdle', 'Press play to see the live spectrum.')}</p>

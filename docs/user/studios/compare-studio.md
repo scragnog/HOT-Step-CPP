@@ -30,9 +30,9 @@ The "Compare" entry in the sidebar (`/compare`). From the Library you can also s
 | Seek bar | Shared playhead for all takes, with the loop region shaded. |
 | A/B button | Switches between slot A and slot B at the same playhead. The button shows the take number and, for songs with two versions, Raw or PP. At the start A is the Raw baseline and B is the next Raw take, or PP in a one-song comparison. |
 | Set A / Set B | Assigns that source to a slot. Choosing a source that is already in the other slot swaps the two. Selecting a source outside the pair assigns it to the other slot when you are already hearing A or B. |
-| Level match | Off at the start. Turns Raw sources down to the quietest measured integrated loudness and shows the gain applied. PP plays at its saved level. |
-| Spectrum | Overlays the average spectra of A and B on a logarithmic 20 Hz to 20 kHz axis with a dBFS grid. The plot samples across both files at their saved levels and works while playback is paused. Switch to **Live** for a real-time spectrum of what you hear while playing; the silent side's average stays faint behind it. |
-| Peak hold | Adds dashed lines for the highest level at each frequency across the sampled windows. |
+| Level match | Off by default. Turns Raw sources down to the quietest measured integrated loudness and shows the gain applied. PP plays at its saved level. Compare remembers the setting. |
+| Spectrum | Overlays A and B across the session width on a logarithmic 20 Hz to 20 kHz axis. **Average** samples both files and works while paused. **Live** plots both takes at the shared playhead while only the selected slot is audible. Both modes show file levels before level matching and smooth the curves in 1/12-octave bands. Compare remembers whether Spectrum is open and which mode you picked. |
+| Peak hold | Adds dashed lines for the peaks from the sampled windows in Average, or since playback started in Live. |
 | Take details | Under each title: baseline marker, backend, seed, and for a seed blend its second seed and blend amount. |
 | Remove take (bin icon) | Asks first, then takes that song and its scores out of the session. |
 | Metric chips | Integrated LUFS, short-term max, true peak (red above 0 dBTP), RMS, crest, spectral centroid, flatness, stereo correlation. |

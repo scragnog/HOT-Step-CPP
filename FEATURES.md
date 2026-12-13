@@ -296,7 +296,7 @@ Split a track into stems, or have the DiT regenerate parts. Details: [Stem Separ
 
 ## Compare
 
-A/B listening sessions for Library songs and their Raw and PP versions, with a shared playhead, loop regions, an overlaid spectrum, Raw level match and metrics, a difference trace and 1 to 5 scoring. Details: [Compare](docs/user/studios/compare-studio.md)
+A/B listening sessions for Library songs and their Raw and PP versions, with a shared playhead, loop regions, dual live spectrum traces, remembered spectrum and level-match controls, Raw metrics, a difference trace and 1 to 5 scoring. Details: [Compare](docs/user/studios/compare-studio.md)
 
 | Feature | What it does |
 |---|---|
@@ -388,7 +388,7 @@ Build datasets from your own audio, export them as ZIP files, and train adapters
 | Local captioning | MOSS-Music-8B-Instruct and NVIDIA Music Flamingo in native GGML (`ace-caption`), in ACE-Step or MM3 caption formats, plus section-tagged lyric transcription. |
 | Review grid | Spreadsheet editing of every track with bulk actions and scoped re-labels. |
 | Dataset build | Writes a Side-Step-compatible `dataset.json` with trigger placement and genre ratio. |
-| Checkpoint previews | MiniMax-Music3 and YuE2 keep **Rendering...** visible when you switch tabs. [Details](docs/user/studios/training-studio.md#tips-and-limits) |
+| Checkpoint previews | MiniMax-Music3 and YuE2 keep **Rendering...** visible when you switch tabs. Compare any two playable ladder takes with **A/B compare takes**. [Details](docs/user/studios/training-studio.md#tips-and-limits) |
 | Training backend | The active global backend drives the phase tabs, dataset chips, Train page and checkpoint previews; a running job keeps its target. [Details](docs/user/studios/training-studio.md) |
 | Preprocess and codes | Encodes audio for ACE-Step, or RVQ codes for MiniMax-Music3 with an optional cover-laundering pass. |
 | ACE-Step adapters | Planner LM adapters (0.6B, 1.7B, 4B) and DiT adapters, as LoRA or LoKr. The DiT card renders checkpoint previews: the base, every N steps and the saved adapter, pausing training and resuming it exactly. [Details](docs/user/training/ace-step.md#checkpoint-previews) |
