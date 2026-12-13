@@ -69,6 +69,7 @@
 #include "train/heartmula-prepare.h"  // HeartMuLa: audio + text -> codes + prompt ids
 #include "train/heartmula-train-run.h"  // HeartMuLa backbone LoRA trainer
 #include "train/flash-lm-train-run.h"   // ACE Music Flash LM LoRA trainer
+#include "train/flash-dit-train-run.h"  // ACE Music Flash DiT LoRA trainer
 
 #include <chrono>
 #include <cstdarg>
@@ -431,6 +432,10 @@ static void print_usage(void) {
             "                --lm <lm.gguf> --corpus <dir> --out <dir> [--match <caption text>] [--holdout 3]\n"
             "                [--rank 16] [--alpha 16] [--lr 1e-4] [--steps 2000] [--save-every 250]\n"
             "                [--window 512] [--chunk 1024] [--depth 2]. Notes: train/flash-lm-train-run.h.\n"
+            "  flash-dit-train  ACE Music Flash DiT LoRA on songs with exact tokens and latents (flash-corpus or an album).\n"
+            "                --dit <dit.gguf> --lm <lm.gguf, for the tokenizer> --corpus <dir> --out <dir>\n"
+            "                [--match <caption text>] [--rank 16] [--alpha 16] [--lr 1e-4] [--steps 2000]\n"
+            "                [--save-every 250] [--window 768] [--accum 1] [--seed 1] [--backend CPU|CUDA0]. Notes: train/flash-dit-train-run.h.\n"
             "  heartmula-train  HeartMuLa backbone LoRA (global q/k/v/o[, mlp]) on a heartmula-prepare\n"
             "                cache. Contract: engine/docs/HEARTMULA_TRAINING_CONTRACT.md.\n"
             "                --data <dir>      the heartmula-prepare --out directory\n"
@@ -7043,6 +7048,9 @@ static int ace_train_main(int argc, char ** argv) {
     }
     if (!strcmp(argv[1], "flash-lm-train")) {
         return cmd_flash_lm_train(argc - 1, argv + 1);
+    }
+    if (!strcmp(argv[1], "flash-dit-train")) {
+        return cmd_flash_dit_train(argc - 1, argv + 1);
     }
     if (!strcmp(argv[1], "heartmula-train")) {
         return cmd_heartmula_train(argc - 1, argv + 1);

@@ -19,6 +19,7 @@
 #include "../gguf-weights.h"
 #include "../graph-arena.h"
 #include "../safetensors.h"
+#include "flash-safetensors.h"
 #include "../static-graph.h"
 #include "gguf.h"
 
@@ -339,30 +340,6 @@ static bool flash_lm_load(FlashLM * m, const char * path, int max_ctx, int visit
         return false;
     }
     return true;
-}
-
-// An F32 entry of exactly this shape (torch order, slowest first) whose bytes lie inside
-// the mapped file, or null. safetensors.h does not bound an entry's offsets by the file
-// size, so a truncated file would otherwise read past the mapping.
-static const float * flash_st_f32(const STFile & st, const char * name, std::initializer_list<int64_t> shape) {
-    const STEntry * e = st_find(st, name);
-    if (!e || e->dtype != "F32" || e->n_dims != (int) shape.size()) {
-        return nullptr;
-    }
-    const size_t room = st.file_size - st.data_offset;  // st_open checked data_offset <= file_size
-    size_t       n    = 1;
-    int          d    = 0;
-    for (int64_t s : shape) {
-        // bound each factor before multiplying, so n * sizeof(float) cannot wrap
-        if (s <= 0 || e->shape[d++] != s || (uint64_t) s > room / sizeof(float) / n) {
-            return nullptr;
-        }
-        n *= (size_t) s;
-    }
-    if (e->data_end < e->data_start || e->data_end > room || e->data_end - e->data_start != n * sizeof(float)) {
-        return nullptr;
-    }
-    return (const float *) st_data(st, *e);
 }
 
 static ggml_tensor * flash_lm_lora_base(const FlashLMLayer & L, int slot) {

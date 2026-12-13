@@ -4,8 +4,9 @@
 //   flash-corpus --lm lm.gguf --dit dit.gguf --decoder decoder.gguf --prompts prompts.jsonl --out DIR
 //                [--limit N] [--first N]
 //
-// prompts.jsonl: one object per line: id, caption, lyrics, seconds, seed, depth, lora and
-// lora_scale (the last three optional; lora is an ace-train flash-lm-train adapter).
+// prompts.jsonl: one object per line: id, caption, lyrics, seconds, seed, depth, lora, lora_scale,
+// dit_lora and dit_lora_scale (the last five optional; lora is an ace-train flash-lm-train
+// adapter, dit_lora an ace-train flash-dit-train one).
 // Writes under DIR: audio/<id>.wav (48 kHz stereo s16), tokens/<id>.npy (int32 [n], 0-based music
 // vocabulary, 25 per second), latents/<id>.npy (float32 [n,128], the DiT output the decoder reads),
 // and one line per finished song in manifest.jsonl. The manifest line is written last, so it is the
@@ -143,6 +144,8 @@ int main(int argc, char ** argv) {
         request.depth    = yyjson_obj_get(p, "depth") ? (int) yyjson_get_int(yyjson_obj_get(p, "depth")) : 2;
         request.lora     = str(p, "lora");
         if (yyjson_obj_get(p, "lora_scale")) request.lora_scale = (float) yyjson_get_num(yyjson_obj_get(p, "lora_scale"));
+        request.dit_lora = str(p, "dit_lora");
+        if (yyjson_obj_get(p, "dit_lora_scale")) request.dit_lora_scale = (float) yyjson_get_num(yyjson_obj_get(p, "dit_lora_scale"));
 
         flash::SongPipeline pipeline(tokenizer, cancel, [](flash::Stage, int, int) {});
         using clock = std::chrono::steady_clock;
@@ -198,6 +201,10 @@ int main(int argc, char ** argv) {
             if (!request.lora.empty()) {
                 s("lora", request.lora);
                 d("lora_scale", request.lora_scale);
+            }
+            if (!request.dit_lora.empty()) {
+                s("dit_lora", request.dit_lora);
+                d("dit_lora_scale", request.dit_lora_scale);
             }
             s("audio", "audio/" + id + ".wav");
             s("tokens", "tokens/" + id + ".npy");

@@ -35,33 +35,7 @@
 
 #define FLASH_DIT_MAX_LAYERS 32
 
-enum {
-    FLASH_DIT_LORA_QKV,
-    FLASH_DIT_LORA_Z,
-    FLASH_DIT_LORA_A,
-    FLASH_DIT_LORA_B,
-    FLASH_DIT_LORA_OUT,
-    FLASH_DIT_LORA_Q,
-    FLASH_DIT_LORA_K,
-    FLASH_DIT_LORA_V,
-    FLASH_DIT_LORA_O,
-    FLASH_DIT_LORA_GATE,
-    FLASH_DIT_LORA_UP,
-    FLASH_DIT_LORA_DOWN,
-    FLASH_DIT_LORA_SLOTS
-};
-
-// GGUF tensor names; the adapter keys are backbone.layer.<i>.<name>.lora_a / .lora_b.
-static const char * const flash_dit_lora_names[FLASH_DIT_LORA_SLOTS] = {
-    "gdn.qkv", "gdn.z", "gdn.a", "gdn.b", "gdn.out", "attn.q", "attn.k", "attn.v", "attn.o",
-    "mlp.gate", "mlp.up", "mlp.down"
-};
-
-static ggml_tensor * flash_dit_lora_weight(const flash::DitLayer & l, int slot) {
-    ggml_tensor * const w[FLASH_DIT_LORA_SLOTS] = { l.qkv, l.z, l.a, l.b, l.out, l.q, l.k, l.v, l.o,
-                                                    l.gate, l.up, l.down };
-    return w[slot];
-}
+// The LoRA slots, their names and flash::dit_lora_weight are in dit.h, shared with inference.
 
 // ---------------------------------------------------------------------------------------
 // The frozen model on one backend: the backbone and what packs its input and reads its
@@ -249,7 +223,7 @@ static bool flash_dit_adapter_init(FlashDitAdapter * a, const FlashDitTrain * m,
     a->ctx              = ggml_init(ip);
     for (size_t i = 0; i < m->t.layers.size(); i++) {
         for (int s = 0; s < FLASH_DIT_LORA_SLOTS; s++) {
-            ggml_tensor * W = flash_dit_lora_weight(m->t.layers[i], s);
+            ggml_tensor * W = flash::dit_lora_weight(m->t.layers[i], s);
             if (!W) {
                 continue;
             }
@@ -432,7 +406,7 @@ static float flash_dit_sample_time(std::mt19937 & rng, FlashDitTimeLaw law) {
     return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng);
 }
 
-// One step's conditions, as inference builds them (dit-generate.h, flash-dit-base-loss): the
+// One step's conditions, as inference builds them (flash::dit_frame_condition in dit.h): the
 // silence table as source, mask 1, a time mark every fifth frame. x0, noise: [audio, 128];
 // codes: [audio]; text: [n, text hidden] row-major, from dit_encode_text. Music tokens must
 // be rows of the token table: the embedding lookup indexes with them unchecked.
@@ -446,30 +420,20 @@ static bool flash_dit_window_set(FlashDitWindow * w, const FlashDitTrain * m, co
             return false;
         }
     }
-    std::vector<float>   value((size_t) A * 128), target(value.size()), source(value.size());
-    std::vector<int32_t> mask(A, 1), marks(A);
+    std::vector<float> value((size_t) A * 128), target(value.size());
     for (size_t i = 0; i < value.size(); i++) {
         value[i]  = (1.0f - time) * x0[i] + time * noise[i];
         target[i] = noise[i] - x0[i];
     }
-    for (int i = 0; i < A; i++) {
-        std::copy_n(m->silence.data() + (size_t) (i % m->silence_rows) * 128, 128, source.data() + (size_t) i * 128);
-        marks[i] = i % 5 == 0 ? std::min(i / 5 + 1, m->time_marks - 1) : 0;
-    }
-    // the sinusoid of dit_velocity: cosines, then sines, of time * frequency
-    const int          half = (int) w->time->ne[0] / 2;
-    std::vector<float> wave(2 * half);
-    for (int i = 0; i < half; i++) {
-        const float frequency = expf(-logf(10000.0f) * (float) i / (float) half);
-        wave[i]               = cosf(time * frequency);
-        wave[half + i]        = sinf(time * frequency);
-    }
+    flash::DitCondition c;  // source, mask, time marks and tokens: the code inference runs
+    flash::dit_frame_condition(&c, m->silence.data(), m->silence_rows, m->time_marks, codes, A, A);
+    const std::vector<float> wave = flash::dit_time_wave((int) w->time->ne[0], time);
     ggml_backend_tensor_set(w->value, value.data(), 0, ggml_nbytes(w->value));
     ggml_backend_tensor_set(w->target, target.data(), 0, ggml_nbytes(w->target));
-    ggml_backend_tensor_set(w->source, source.data(), 0, ggml_nbytes(w->source));
-    ggml_backend_tensor_set(w->mask, mask.data(), 0, ggml_nbytes(w->mask));
-    ggml_backend_tensor_set(w->marks, marks.data(), 0, ggml_nbytes(w->marks));
-    ggml_backend_tensor_set(w->codes, codes, 0, ggml_nbytes(w->codes));
+    ggml_backend_tensor_set(w->source, c.source.data(), 0, ggml_nbytes(w->source));
+    ggml_backend_tensor_set(w->mask, c.mask.data(), 0, ggml_nbytes(w->mask));
+    ggml_backend_tensor_set(w->marks, c.marks.data(), 0, ggml_nbytes(w->marks));
+    ggml_backend_tensor_set(w->codes, c.codes.data(), 0, ggml_nbytes(w->codes));
     ggml_backend_tensor_set(w->prompt_h, prompt_h, 0, ggml_nbytes(w->prompt_h));
     ggml_backend_tensor_set(w->lyric_h, lyric_h, 0, ggml_nbytes(w->lyric_h));
     ggml_backend_tensor_set(w->time, wave.data(), 0, ggml_nbytes(w->time));

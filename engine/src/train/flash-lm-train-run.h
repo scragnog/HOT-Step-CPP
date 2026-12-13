@@ -39,8 +39,9 @@ struct FlashTrainSong {
     int                  n_prefix = 0;  // music starts here
 };
 
-// int32 1-D .npy as flash-corpus writes it.
-static bool flash_train_read_npy_i32(const std::string & path, std::vector<int32_t> * out) {
+// The data bytes of a .npy file whose dtype is `descr` ("'<i4'" or "'<f4'"), as flash-corpus
+// writes them. The shape is the caller's to check against the byte count.
+static bool flash_train_read_npy(const std::string & path, const char * descr, std::vector<char> * data) {
     FILE * f = fopen(path.c_str(), "rb");
     if (!f) {
         return false;
@@ -60,12 +61,21 @@ static bool flash_train_read_npy_i32(const std::string & path, std::vector<int32
                             (uint8_t) raw[8] | (size_t) (uint8_t) raw[9] << 8 | (size_t) (uint8_t) raw[10] << 16 |
                                 (size_t) (uint8_t) raw[11] << 24;
     const size_t off = (v1 ? 10 : 12) + len;
-    if (off > raw.size() || std::string(raw.data(), off).find("'<i4'") == std::string::npos ||
-        (raw.size() - off) % 4) {
+    if (off > raw.size() || std::string(raw.data(), off).find(descr) == std::string::npos) {
         return false;
     }
-    out->resize((raw.size() - off) / 4);
-    memcpy(out->data(), raw.data() + off, out->size() * 4);
+    data->assign(raw.begin() + off, raw.end());
+    return true;
+}
+
+// int32 1-D .npy as flash-corpus writes it.
+static bool flash_train_read_npy_i32(const std::string & path, std::vector<int32_t> * out) {
+    std::vector<char> raw;
+    if (!flash_train_read_npy(path, "'<i4'", &raw) || raw.size() % 4) {
+        return false;
+    }
+    out->resize(raw.size() / 4);
+    memcpy(out->data(), raw.data(), raw.size());
     return true;
 }
 

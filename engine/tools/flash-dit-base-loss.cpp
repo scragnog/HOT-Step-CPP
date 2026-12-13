@@ -39,27 +39,14 @@ static flash::DitCondition condition(flash::Dit * dit, const FlashTokenizer & to
     plan.duration = yyjson_get_num(yyjson_obj_get(row, "plan_duration"));
     if (plan.duration <= 0) plan.duration = frames / 25.0;
     const auto lyrics = field(row, "lyrics");
-    const auto prompt_ids = flash_tokenizer_encode(&tok, flash::caption_condition(plan));
-    const auto lyric_ids = flash_tokenizer_encode(&tok, "# Languages\n" + flash::dit_language(plan, lyrics) +
-                                                          "\n\n# Lyric\n" + lyrics + "<|endoftext|>\n");
 
     flash::DitCondition c;
-    c.frames = frames;
-    c.codes = read_array<int32_t>(row, "tokens", frames);
-    for (int token : c.codes) {
+    const auto codes = read_array<int32_t>(row, "tokens", frames);
+    for (int token : codes) {
         if (token < 0 || token >= dit->music_embed->ne[1]) throw std::runtime_error("Music token outside the vocabulary");
     }
-    c.prompt = flash::dit_encode_text(dit, dit->prompt, dit->prompt_embed, prompt_ids.data(),
-                                      (int) std::min<size_t>(prompt_ids.size(), 512));
-    c.lyric = flash::dit_encode_text(dit, dit->lyric, dit->lyric_embed, lyric_ids.data(),
-                                     (int) std::min<size_t>(lyric_ids.size(), 2048));
-    c.source.resize((size_t) frames * 128);
-    c.mask.assign(frames, 1);
-    c.marks.resize(frames);
-    for (int i = 0; i < frames; ++i) {
-        std::copy_n(dit->silence + (size_t) (i % dit->silence_rows) * 128, 128, c.source.data() + (size_t) i * 128);
-        c.marks[i] = i % 5 == 0 ? std::min(i / 5 + 1, dit->time_marks - 1) : 0;
-    }
+    flash::dit_encode_condition(dit, tok, plan, lyrics, &c.prompt, &c.lyric);
+    flash::dit_frame_condition(&c, dit, codes.data(), frames, frames);
     return c;
 }
 

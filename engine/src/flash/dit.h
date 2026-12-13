@@ -21,7 +21,9 @@
 #include "ggml-backend.h"
 #include "ggml.h"
 #include "../gguf-weights.h"
+#include "../safetensors.h"
 #include "../weight-ctx.h"
+#include "flash-safetensors.h"
 #include "gguf.h"
 
 #include <algorithm>
@@ -29,8 +31,33 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
+
+// LoRA on the backbone (ace-train flash-dit-train): y = W x + scale * B (A x) on every backbone
+// matrix. The adapter keys are backbone.layer.<i>.<name>.lora_a (r, in) and .lora_b (out, r).
+enum {
+    FLASH_DIT_LORA_QKV,
+    FLASH_DIT_LORA_Z,
+    FLASH_DIT_LORA_A,
+    FLASH_DIT_LORA_B,
+    FLASH_DIT_LORA_OUT,
+    FLASH_DIT_LORA_Q,
+    FLASH_DIT_LORA_K,
+    FLASH_DIT_LORA_V,
+    FLASH_DIT_LORA_O,
+    FLASH_DIT_LORA_GATE,
+    FLASH_DIT_LORA_UP,
+    FLASH_DIT_LORA_DOWN,
+    FLASH_DIT_LORA_SLOTS
+};
+
+// GGUF tensor names, as the adapter keys use them.
+static const char * const flash_dit_lora_names[FLASH_DIT_LORA_SLOTS] = {
+    "gdn.qkv", "gdn.z", "gdn.a", "gdn.b", "gdn.out", "attn.q", "attn.k", "attn.v", "attn.o",
+    "mlp.gate", "mlp.up", "mlp.down"
+};
 
 namespace flash {
 
@@ -41,7 +68,16 @@ struct DitLayer {
     struct ggml_tensor *q, *k, *v, *o, *q_norm, *k_norm;
     // Gated delta network.
     struct ggml_tensor *qkv, *z, *a, *b, *out, *conv, *dt_bias, *decay, *gdn_norm;
+    // Inference adapter pair per FLASH_DIT_LORA_* slot: A [in, r], B [r, out]; null without an adapter.
+    struct ggml_tensor *lora_a[FLASH_DIT_LORA_SLOTS], *lora_b[FLASH_DIT_LORA_SLOTS];
 };
+
+// The weight a LoRA slot adapts, or null where the layer has none.
+static ggml_tensor * dit_lora_weight(const DitLayer & l, int slot) {
+    ggml_tensor * const w[FLASH_DIT_LORA_SLOTS] = { l.qkv, l.z, l.a, l.b, l.out, l.q, l.k, l.v, l.o,
+                                                    l.gate, l.up, l.down };
+    return w[slot];
+}
 
 struct DitTower {
     int                   hidden, heads, kv_heads, head_dim, rope_dims;
@@ -68,6 +104,11 @@ struct Dit {
     BackendPair          backends;
     ggml_backend_sched_t sched;
     WeightCtx            weights;
+
+    // Backbone adapter from ace-train flash-dit-train, run beside the weights (see dit_load_lora).
+    float                 lora_scale;
+    ggml_context *        lora_ctx;
+    ggml_backend_buffer_t lora_buf;
 
     // The backbone graph of one (caption, lyrics, audio) length triple.
     struct ggml_context * graph_ctx;
@@ -254,6 +295,91 @@ static void dit_load(Dit * m, const char * path, const char * expected_refiner =
     m->evaluations      = 0;
 }
 
+// Load a backbone adapter written by ace-train flash-dit-train and run it beside the weights,
+// scaled by its lora.scale (alpha / rank) times `multiplier`. Pairs the file lacks stay off. It
+// runs in the graph rather than merging: W in F16 or a quantized type would round away most of
+// a LoRA delta. Call once after dit_load, before the first dit_velocity.
+static bool dit_load_lora(Dit * m, const char * path, float multiplier) {
+    if (m->lora_buf) {
+        fprintf(stderr, "[DiT] an adapter is already loaded\n");
+        return false;
+    }
+    STFile st = {};
+    if (!st_open(&st, path)) {
+        fprintf(stderr, "[DiT] cannot open adapter %s\n", path);
+        return false;
+    }
+    const float * scale = flash_st_f32(st, "lora.scale", { 1 });
+    struct Want {
+        int           il, slot;
+        const float * a, *b;
+        int64_t       r;
+    };
+    std::vector<Want> want;
+    int               bad = 0;
+    for (int il = 0; il < (int) m->backbone.layers.size() && scale && std::isfinite(*scale); il++) {
+        for (int s = 0; s < FLASH_DIT_LORA_SLOTS; s++) {
+            const ggml_tensor * w = dit_lora_weight(m->backbone.layers[il], s);
+            if (!w) {
+                continue;
+            }
+            const std::string base = "backbone.layer." + std::to_string(il) + "." + flash_dit_lora_names[s];
+            const STEntry *   ea   = st_find(st, (base + ".lora_a").c_str());
+            if (!ea) {
+                continue;
+            }
+            // r comes from the file; flash_st_f32 rejects r <= 0 and any shape whose bytes do not
+            // fit the file before multiplying, so a huge r cannot wrap the size checks
+            const int64_t r = ea->n_dims == 2 ? ea->shape[0] : 0;
+            const float * a = flash_st_f32(st, (base + ".lora_a").c_str(), { r, w->ne[0] });
+            const float * b = flash_st_f32(st, (base + ".lora_b").c_str(), { w->ne[1], r });
+            if (!a || !b) {
+                fprintf(stderr, "[DiT] adapter %s: %s does not fit the model\n", path, base.c_str());
+                bad++;
+                continue;
+            }
+            want.push_back({ il, s, a, b, r });
+        }
+    }
+    if (!scale || !std::isfinite(*scale) || bad || want.empty()) {
+        fprintf(stderr, "[DiT] adapter %s: %s\n", path,
+                !scale || !std::isfinite(*scale) ? "no usable lora.scale" : bad ? "rejected" : "no pairs");
+        st_close(&st);
+        return false;
+    }
+    ggml_init_params ip = { (2 * want.size() + 1) * ggml_tensor_overhead(), nullptr, true };
+    m->lora_ctx         = ggml_init(ip);
+    for (const Want & w : want) {
+        DitLayer &          l    = m->backbone.layers[w.il];
+        const ggml_tensor * base = dit_lora_weight(l, w.slot);
+        l.lora_a[w.slot]         = ggml_new_tensor_2d(m->lora_ctx, GGML_TYPE_F32, base->ne[0], w.r);
+        l.lora_b[w.slot]         = ggml_new_tensor_2d(m->lora_ctx, GGML_TYPE_F32, w.r, base->ne[1]);
+    }
+    m->lora_buf = ggml_backend_alloc_ctx_tensors(m->lora_ctx, m->backends.backend);
+    if (!m->lora_buf) {
+        fprintf(stderr, "[DiT] cannot allocate adapter %s\n", path);
+        for (DitLayer & l : m->backbone.layers) {
+            std::fill(std::begin(l.lora_a), std::end(l.lora_a), nullptr);
+            std::fill(std::begin(l.lora_b), std::end(l.lora_b), nullptr);
+        }
+        ggml_free(m->lora_ctx);
+        m->lora_ctx = nullptr;
+        st_close(&st);
+        return false;
+    }
+    for (const Want & w : want) {
+        const DitLayer & l = m->backbone.layers[w.il];
+        ggml_backend_tensor_set(l.lora_a[w.slot], w.a, 0, ggml_nbytes(l.lora_a[w.slot]));
+        ggml_backend_tensor_set(l.lora_b[w.slot], w.b, 0, ggml_nbytes(l.lora_b[w.slot]));
+    }
+    m->lora_scale = *scale * multiplier;  // before st_close unmaps it
+    st_close(&st);
+    m->graph_audio = -1;                  // the next evaluation rebuilds the graph with the pairs
+    fprintf(stderr, "[DiT] adapter %s: %zu pairs, rank %lld, scale %g\n", path, want.size(), (long long) want[0].r,
+            m->lora_scale);
+    return true;
+}
+
 // Qwen3.5's zero-centred RMS norm; `weight` holds 1 + the stored weight.
 static struct ggml_tensor * dit_norm(struct ggml_context * ctx,
                                      struct ggml_tensor *  x,
@@ -267,6 +393,18 @@ static struct ggml_tensor * dit_linear(struct ggml_context * ctx,
                                        struct ggml_tensor *  bias,
                                        struct ggml_tensor *  x) {
     return ggml_add(ctx, ggml_mul_mat(ctx, weight, x), bias);
+}
+
+// W x, plus the adapter's pair for this slot when one is loaded.
+static ggml_tensor * dit_mm(ggml_context * ctx, const Dit * m, const DitLayer & l, int slot, ggml_tensor * w,
+                            ggml_tensor * x) {
+    ggml_tensor * y = ggml_mul_mat(ctx, w, x);
+    if (l.lora_a[slot]) {
+        y = ggml_add(ctx, y,
+                     ggml_scale(ctx, ggml_mul_mat(ctx, l.lora_b[slot], ggml_mul_mat(ctx, l.lora_a[slot], x)),
+                                m->lora_scale));
+    }
+    return y;
 }
 
 // Both the native mixer and the audio refiner dispatch through ggml's backend-selected attention kernel.
@@ -287,12 +425,12 @@ static struct ggml_tensor * dit_attention(struct ggml_context * ctx,
                                           ggml_tensor ** query) {
     const int64_t        S = x->ne[1], D = t.head_dim;
     // The query projection also yields the output gate: per head, D query values then D gate values.
-    struct ggml_tensor * both = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, l.q, x), 2 * D, t.heads, S);
+    struct ggml_tensor * both = ggml_reshape_3d(ctx, dit_mm(ctx, m, l, FLASH_DIT_LORA_Q, l.q, x), 2 * D, t.heads, S);
     struct ggml_tensor * q    = ggml_cont(ctx, ggml_view_3d(ctx, both, D, t.heads, S, both->nb[1], both->nb[2], 0));
     struct ggml_tensor * gate =
         ggml_cont(ctx, ggml_view_3d(ctx, both, D, t.heads, S, both->nb[1], both->nb[2], (size_t) D * both->nb[0]));
-    struct ggml_tensor * k = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, l.k, x), D, t.kv_heads, S);
-    struct ggml_tensor * v = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, l.v, x), D, t.kv_heads, S);
+    struct ggml_tensor * k = ggml_reshape_3d(ctx, dit_mm(ctx, m, l, FLASH_DIT_LORA_K, l.k, x), D, t.kv_heads, S);
+    struct ggml_tensor * v = ggml_reshape_3d(ctx, dit_mm(ctx, m, l, FLASH_DIT_LORA_V, l.v, x), D, t.kv_heads, S);
     q                      = dit_norm(ctx, q, l.q_norm, t.eps);
     k                      = dit_norm(ctx, k, l.k_norm, t.eps);
 
@@ -316,7 +454,7 @@ static struct ggml_tensor * dit_attention(struct ggml_context * ctx,
     auto * attn = dit_sdpa(ctx, q, k, v, mask);
     attn = ggml_reshape_2d(ctx, attn, D * t.heads, S);
     attn = ggml_mul(ctx, attn, ggml_sigmoid(ctx, ggml_reshape_2d(ctx, gate, D * t.heads, S)));
-    return ggml_mul_mat(ctx, l.o, attn);
+    return dit_mm(ctx, m, l, FLASH_DIT_LORA_O, l.o, attn);
 }
 
 // Gated delta network: x [hidden, S] -> [hidden, S], causal in the order of x.
@@ -331,7 +469,7 @@ static struct ggml_tensor * dit_gdn(struct ggml_context * ctx,
     // Query, key and value channels pass a causal depthwise convolution and SiLU. The
     // convolution is a sum over its taps of the sequence, shifted in time, times that tap's
     // weight per channel; this needs no transposed copy of the sequence.
-    struct ggml_tensor * qkv      = ggml_mul_mat(ctx, l.qkv, x);  // [2 * key + value, S]
+    struct ggml_tensor * qkv      = dit_mm(ctx, m, l, FLASH_DIT_LORA_QKV, l.qkv, x);  // [2 * key + value, S]
     const int64_t        channels = qkv->ne[0];
     struct ggml_tensor * padded   = ggml_pad_ext(ctx, qkv, 0, 0, t.taps - 1, 0, 0, 0, 0, 0);
     struct ggml_tensor * mixed    = NULL;
@@ -362,9 +500,9 @@ static struct ggml_tensor * dit_gdn(struct ggml_context * ctx,
     }
 
     // Per head and token: the log of the state's decay and the write strength.
-    struct ggml_tensor * decay = ggml_softplus(ctx, ggml_add(ctx, ggml_mul_mat(ctx, l.a, x), l.dt_bias));
+    struct ggml_tensor * decay = ggml_softplus(ctx, ggml_add(ctx, dit_mm(ctx, m, l, FLASH_DIT_LORA_A, l.a, x), l.dt_bias));
     decay                      = ggml_reshape_4d(ctx, ggml_mul(ctx, decay, l.decay), 1, H, S, 1);
-    struct ggml_tensor * beta  = ggml_reshape_4d(ctx, ggml_sigmoid(ctx, ggml_mul_mat(ctx, l.b, x)), 1, H, S, 1);
+    struct ggml_tensor * beta  = ggml_reshape_4d(ctx, ggml_sigmoid(ctx, dit_mm(ctx, m, l, FLASH_DIT_LORA_B, l.b, x)), 1, H, S, 1);
 
     // The result holds the S output rows followed by the final state; the op divides the
     // query by sqrt(D) itself.
@@ -373,9 +511,9 @@ static struct ggml_tensor * dit_gdn(struct ggml_context * ctx,
 
     // RMS norm per head, then the SiLU gate of a separate projection.
     out                       = ggml_mul(ctx, ggml_rms_norm(ctx, out, t.eps), l.gdn_norm);
-    struct ggml_tensor * gate = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, l.z, x), D, H, S);
+    struct ggml_tensor * gate = ggml_reshape_3d(ctx, dit_mm(ctx, m, l, FLASH_DIT_LORA_Z, l.z, x), D, H, S);
     out                       = ggml_mul(ctx, out, ggml_silu(ctx, gate));
-    return ggml_mul_mat(ctx, l.out, ggml_reshape_2d(ctx, out, D * H, S));
+    return dit_mm(ctx, m, l, FLASH_DIT_LORA_OUT, l.out, ggml_reshape_2d(ctx, out, D * H, S));
 }
 
 // Read the 16 fixed values for each audio row. The text and voice prefix bypasses this read.
@@ -425,16 +563,17 @@ static struct ggml_tensor * dit_tower(struct ggml_context * ctx,
         x      = ggml_add(ctx, x, update);
         normed = dit_norm(ctx, x, l.norm2, t.eps);
         struct ggml_tensor * inner =
-            ggml_swiglu_split(ctx, ggml_mul_mat(ctx, l.gate, normed), ggml_mul_mat(ctx, l.up, normed));
+            ggml_swiglu_split(ctx, dit_mm(ctx, m, l, FLASH_DIT_LORA_GATE, l.gate, normed),
+                              dit_mm(ctx, m, l, FLASH_DIT_LORA_UP, l.up, normed));
         ggml_tensor * projected;
         if (scale_final_projection && i + 1 == t.layers.size()) {
             // Reduce the magnitude of the FP16 product by a power of two.
             // Restore its scale after the result is back in the graph's F32 tensor.
             constexpr float scale = 32.0f;
             inner                 = ggml_scale(ctx, inner, 1.0f / scale);
-            projected             = ggml_scale(ctx, ggml_mul_mat(ctx, l.down, inner), scale);
+            projected             = ggml_scale(ctx, dit_mm(ctx, m, l, FLASH_DIT_LORA_DOWN, l.down, inner), scale);
         } else {
-            projected = ggml_mul_mat(ctx, l.down, inner);
+            projected = dit_mm(ctx, m, l, FLASH_DIT_LORA_DOWN, l.down, inner);
         }
         x = ggml_add(ctx, x, projected);
     }
@@ -603,6 +742,43 @@ struct DitCondition {
     int                  frames;
 };
 
+// The sinusoid of dit_model.TimestepEmbedding for the ODE time: cosines, then sines, of
+// time * frequency, `width` values.
+static std::vector<float> dit_time_wave(int width, float time) {
+    const int          half = width / 2;
+    std::vector<float> wave(2 * half);
+    for (int i = 0; i < half; i++) {
+        const float frequency = expf(-logf(10000.0f) * (float) i / (float) half);
+        wave[i]               = cosf(time * frequency);
+        wave[half + i]        = sinf(time * frequency);
+    }
+    return wave;
+}
+
+// The frame conditions of one generation, as inference builds them and training must: the
+// silence table as the source latents, mask 1 on the first `real` frames (a padded frame is 0),
+// a time mark on every fifth frame, and the music token of each frame (a padded frame repeats
+// the last one). `frames` is the padded length.
+static void dit_frame_condition(DitCondition * c, const float * silence, int silence_rows, int time_marks,
+                                const int32_t * tokens, int real, int frames) {
+    GGML_ASSERT(real > 0 && frames >= real && silence_rows > 0 && time_marks > 0);
+    c->frames = frames;
+    c->source.resize((size_t) frames * 128);
+    c->mask.resize(frames);
+    c->marks.resize(frames);
+    c->codes.resize(frames);
+    for (int i = 0; i < frames; i++) {
+        std::copy_n(silence + (size_t) (i % silence_rows) * 128, 128, c->source.begin() + (size_t) i * 128);
+        c->mask[i]  = i < real;
+        c->marks[i] = i % 5 == 0 ? std::min(i / 5 + 1, time_marks - 1) : 0;
+        c->codes[i] = tokens[std::min(i, real - 1)];
+    }
+}
+
+static void dit_frame_condition(DitCondition * c, const Dit * m, const int32_t * tokens, int real, int frames) {
+    dit_frame_condition(c, m->silence, m->silence_rows, m->time_marks, tokens, real, frames);
+}
+
 // One backbone evaluation: `value` [frames, 128] at ODE time `time` -> velocity [frames, 128].
 static void dit_velocity(Dit * m, const DitCondition & c, const float * value, float time, float * velocity) {
     const int prompt = (int) (c.prompt.size() / m->prompt.hidden), lyric = (int) (c.lyric.size() / m->lyric.hidden);
@@ -611,14 +787,7 @@ static void dit_velocity(Dit * m, const DitCondition & c, const float * value, f
     }
     auto started = std::chrono::steady_clock::now();
 
-    // The sinusoid of dit_model.TimestepEmbedding: cosines, then sines, of time * frequency.
-    const int          half = (int) m->in_time->ne[0] / 2;
-    std::vector<float> wave(2 * half);
-    for (int i = 0; i < half; i++) {
-        const float frequency = expf(-logf(10000.0f) * (float) i / (float) half);
-        wave[i]               = cosf(time * frequency);
-        wave[half + i]        = sinf(time * frequency);
-    }
+    const std::vector<float> wave = dit_time_wave((int) m->in_time->ne[0], time);
     const int            total = prompt + lyric + 2 + c.frames;
     std::vector<int32_t> positions(total), reverse(total);
     for (int i = 0; i < total; i++) {
@@ -653,6 +822,12 @@ static void dit_free(Dit * m) {
         ggml_free(m->graph_ctx);
     }
     ggml_backend_sched_free(m->sched);
+    if (m->lora_buf) {
+        ggml_backend_buffer_free(m->lora_buf);
+    }
+    if (m->lora_ctx) {
+        ggml_free(m->lora_ctx);
+    }
     wctx_free(&m->weights);
     gf_close(&m->file);
     backend_release(m->backends.backend, m->backends.cpu_backend);

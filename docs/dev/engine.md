@@ -58,14 +58,15 @@ at `dd00bae` (Apache-2.0); each header names its reference file.
 | `lm.h` | The looped Qwen3.5 LM. A prelude of `loop_start` layers, a core of `loop_length` layers visited 1 to 3 times, then a coda; three of every four layers are gated delta nets. Each executed layer keeps its own cache slot (KV, or conv and delta state), so later visits of the core do not share state. One sequence per model. The head scores only the rows of the current stage's token range. `flash_lm_load_lora` adds an adapter from `ace-train flash-lm-train` beside the weights rather than merging it, because bf16 weights would round away most of a LoRA delta; with no adapter the graph is unchanged |
 | `sampler.h` | `distribution()` and `pick()` from upstream's `acemusic-lm.cpp`, reading a logits window that starts at the stage's first token. The uniform draw comes from `mt19937_64` bits, so one seed gives one song on every standard library |
 | `flash-contract.h` | The stage protocol: plan, optional ABC score, then music tokens, with the conditioning text and the token ranges of each stage |
-| `dit.h`, `dit-generate.h` | The 2B DiT (a Qwen3.5-style tower plus a text tower) and its flow solver: 15 AB3 steps plus one midpoint, 16 evaluations per window, conditional only (no APG) |
+| `dit.h`, `dit-generate.h` | The 2B DiT (a Qwen3.5-style tower plus a text tower) and its flow solver: 15 AB3 steps plus one midpoint, 16 evaluations per window, conditional only (no APG). `dit_load_lora` runs a backbone adapter from `ace-train flash-dit-train` beside the weights (a merge would round away most of the delta in F16 or quantized weights). `dit_frame_condition` and `dit_encode_condition` build the source, mask, time marks and text encodings that inference, the trainer and `flash-dit-base-loss` all use |
 | `audio-decoder.h`, `istft.h` | The convolutional decoder, which predicts a spectrum, and the inverse STFT (FFT 4096, hop 480) to 48 kHz stereo. 1920 samples per latent frame |
-| `flash-pipeline.h` | Plan, score, music, DiT, decode as one job with progress and cancel checks between steps. `Request::lora` (and `lora_scale`) loads an LM adapter for the job |
+| `flash-pipeline.h` | Plan, score, music, DiT, decode as one job with progress and cancel checks between steps. `Request::lora` (and `lora_scale`) loads an LM adapter for the job, `dit_lora` (and `dit_lora_scale`) a DiT adapter |
 | `flash-stream.h` | The streaming render, below |
 | `flash-server.h` | `/flash/props`, `/flash/synth` and `/flash/stream` |
 | `flash-lm-train-graph.h` | LoRA training graph for one LM layer, the loop boundary and the head, built only from ops with a backward pass: the causal conv as shifted views, exact attention with the KV heads expanded, `GATED_DELTA_NET_BACK` for the delta rule |
 | `flash-lm-train-stack.h` | The stack walker: per-layer recompute, LoRA gradients summed over both core visits, the prelude's gradient through the loop write only, a detached prefix that leaves conv and delta state and K/V for the window, and a `supports_op` probe that fails before a step if any node cannot run on the backend |
 | `flash-dit-train-graph.h` | DiT LoRA training: the 24 backbone layers from ops with a backward pass (the conv's padding and the refiner's concat become ACC, exact unmasked attention, reversed delta layers as GET_ROWS around the causal scan), the refiner read with its gradient into the query, the flow loss, the per-layer walker and its `supports_op` probe. Text towers and the backbone input stay frozen. Matmuls run strict F32: F16 compute underflows the flow loss's gradients |
+| `train/flash-dit-train-run.h` | `ace-train flash-dit-train`: one song window, flow time and noise per accumulated step, AdamW, adapters saved every `--save-every` steps ([Flash DiT LoRA training](#flash-dit-lora-training)) |
 
 Streaming (`stream: true` on `/flash/synth`, the "Play While Rendering" toggle in
 the UI, on by default) runs DiT windows while the LM is still writing music
@@ -97,11 +98,14 @@ Probes, each of which exits 1 when a gate misses or a graph node runs on the CPU
   Gate 4 loads the fixture adapter into the inference LM (`lm.h`) and checks its
   next-token logits against the training graph's: cosine at least 0.999 and a gap
   at most a tenth of the adapter's own effect, so a misplaced pair fails.
-- `flash-dit-train-gate <dit.gguf> <dit-oracle dir> --gate 2|3 [--backend NAME] [--native] [--tf32]`:
+- `flash-dit-train-gate <dit.gguf> <dit-oracle dir> --gate 2|3|4 [--backend NAME] [--native] [--tf32]`:
   DiT LoRA gradient parity against the same oracle. Gate 2 is backbone layers 16,
   17, 21 and 23 (forward delta, reversed delta, both refiner kinds) alone on the
   CPU; gate 3 is the whole backbone on one corpus window, on `CUDA0`. `--tf32`
-  drops strict F32 matmuls, for comparison.
+  drops strict F32 matmuls, for comparison. Gate 4 loads the fixture adapter into the
+  inference DiT (`dit.h`) after the trainer has written and re-read it, and checks the
+  velocity against the training graph's: a gap of at most a tenth of the adapter's own
+  effect, so a rendered adapter does what the trainer trained.
 
 ### Flash LM LoRA training
 
@@ -137,6 +141,31 @@ There is no resume.
 `flash-corpus` takes an optional `lora` path and `lora_scale` per prompt line, so
 one prompt list renders the base model and every saved adapter with the same
 seeds. A base render is bit-identical across runs.
+A DiT adapter renders the same way through `dit_lora` and `dit_lora_scale`; with the LM adapter
+left off, the LM writes the same tokens, so the base and every DiT rung differ only in the DiT.
+
+### Flash DiT LoRA training
+
+`ace-train flash-dit-train` trains a LoRA on the Flash DiT backbone from songs
+that carry exact music tokens and DiT latents: `flash-corpus` renders, or a real
+album prepared by `engine/tools/flash-encoder/prepare_album.py` (same
+`manifest.jsonl` layout; latents come from the encoder, then per-song refinement
+through the frozen decoder, see the [encoder runbook](../../engine/tools/flash-encoder/README.md)).
+
+```
+ace-train flash-dit-train --dit dit.gguf --lm lm.gguf --corpus DIR --out DIR [--match <caption text>]
+    [--rank 16] [--alpha 16] [--lr 1e-4] [--steps 2000] [--save-every 250]
+    [--window 768] [--accum 1] [--seed 1]
+```
+
+Each step takes `--accum` windows of `--window` frames at random offsets in random
+songs. A window gets a flow time drawn uniformly and the seeded noise inference
+uses, and trains the flow loss of `flash-dit-train-graph.h`: x_t = (1 - t) x0 + t eps,
+target eps - x0, one conditional evaluation. The conditions (silence source, mask,
+time marks, caption and lyric text) come from the code inference runs. The text
+towers run once per song before training. `--out` must not exist yet; the trainer
+writes `songs.json`, `train_log.jsonl` and `adapter-stepNNNNNN.safetensors`. There is
+no resume. Matmuls run strict F32 (see the graph header).
 
 `flash-tokenizer-test` takes the converted LM, oracle tokenizer JSON, the
 24-layer intermediate, DiT and decoder GGUF paths, in that order. It checks
@@ -2049,6 +2078,7 @@ for the tensor format, generation warning and CPU regression check.
 | `yue2-batch-check` | CPU self-check of the AR sequence layouts the joint trainer builds, no model needed |
 | `heartmula-prepare` | Sample list (audio, tags, lyrics) to HeartCodec codes and prompt ids, one sample per track, none cut ([HeartMuLa training](#heartmula-training)) |
 | `flash-lm-train` | Train an ACE Music Flash LM LoRA on `flash-corpus` songs ([Flash LM LoRA training](#flash-lm-lora-training); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
+| `flash-dit-train` | Train an ACE Music Flash DiT LoRA on songs with exact tokens and latents ([Flash DiT LoRA training](#flash-dit-lora-training); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `heartmula-train` | Train a HeartMuLa backbone LoRA from a prepared cache; `--stop-after` and `--resume` drive checkpoint previews; `--eval` scores the base or adapters on held-out samples instead ([HeartMuLa training](#heartmula-training)) |
 | `roundtrip` | One track through a backend's training encode and straight back to audio, to hear what an adapter can learn from it ([Training roundtrip](#training-roundtrip)) |
 | `spike` | Phase-0 evidence runs |

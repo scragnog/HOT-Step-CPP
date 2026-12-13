@@ -1370,6 +1370,29 @@ An adapter file holds `blk.<block>.<tensor>.lora_a` (r, in) and `.lora_b` (out, 
 in F32 plus `lora.scale`. `flash-corpus` writes `music_end` (stop token, `length` or `context`) per manifest line, and its prompt lines take optional `lora` (path)
 and `lora_scale` (multiplier, default 1) fields to render with it.
 
+`ace-train flash-dit-train` trains an ACE Music Flash DiT LoRA on songs with exact
+music tokens and latents: `flash-corpus` renders, or an album prepared by
+`engine/tools/flash-encoder/prepare_album.py`. CLI only, CUDA or any backend that
+passes its `supports_op` probe; there is no resume.
+
+| Flag | Default | Effect |
+|---|---|---|
+| `--dit <dit.gguf>` | required | Flash DiT |
+| `--lm <lm.gguf>` | required | Only for its tokenizer |
+| `--corpus <dir>` | required | Folder with `manifest.jsonl`, `tokens/` and `latents/` |
+| `--out <dir>` | required | Must not exist yet (claimed with one directory create). Gets `songs.json`, `train_log.jsonl` and `adapter-stepNNNNNN.safetensors` |
+| `--match <text>` | all songs | Keep songs whose caption contains the text |
+| `--rank`, `--alpha` | 16, 16 | LoRA rank and alpha; the adapter's scale is alpha / rank |
+| `--lr`, `--wd`, `--warmup` | 1e-4, 0, 50 | AdamW rate, weight decay, linear warm-up steps |
+| `--steps`, `--save-every` | 2000, 250 | Optimizer steps and the adapter save interval |
+| `--window`, `--accum` | 768, 1 | Frames per window; windows whose gradients add into one step |
+| `--seed` | 1 | Song, offset, flow time, noise and A-initialisation draws |
+| `--backend <name>` | best | `CPU`, `CUDA0` and so on |
+
+An adapter file holds `backbone.layer.<i>.<tensor>.lora_a` (r, in) and `.lora_b`
+(out, r) in F32 plus `lora.scale`. `flash-corpus` prompt lines take optional
+`dit_lora` (path) and `dit_lora_scale` (multiplier, default 1) fields to render with it.
+
 ## Flash DiT base loss
 
 `flash-dit-base-loss LM.gguf DIT.gguf jobs.jsonl losses.jsonl` loads the

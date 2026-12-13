@@ -1,23 +1,30 @@
 // flash-dit-train-gate: parity gates 2 and 3 of Flash DiT LoRA training against the PyTorch
 // oracle's fixtures (engine/tools/flash-train-oracle, README "DiT" for the layouts).
 //
-//   flash-dit-train-gate <dit.gguf> <dit-oracle dir> --gate 2|3 [--backend NAME] [--native] [--tf32]
+//   flash-dit-train-gate <dit.gguf> <dit-oracle dir> --gate 2|3|4 [--backend NAME] [--native] [--tf32]
 //
 // Gate 2: backbone layers 16 (forward delta), 17 (reversed delta), 21 (reversed delta and the
 //   refiner) and 23 (attention and the refiner), each alone on 256 rows (32 text, 224 audio),
 //   loss sum(y * dY). Pass: y, dx and every factor gradient at cosine >= 0.9999, rel L2 <= 1e-3.
 // Gate 3: the whole backbone on one corpus song's 768-frame window at t = 0.65, flow loss.
 //   Pass: |loss - ref| / ref <= 1e-3 and every factor gradient at cosine >= 0.999.
+// Gate 4: the inference DiT (dit.h, adapter through flash::dit_load_lora) against the training
+//   graph, on gate 3's window and the fixture adapter written out by flash_dit_adapter_save and
+//   read back. Pass: |v_inference - v_training| <= a tenth of |v_training - v_base|, the effect
+//   of the adapter, so a rendered adapter does what the trainer trained. The inference model
+//   runs on the GGML_BACKEND device (the best one by default).
 // Weights load as F32 unless --native (the GGUF's own types, as training runs). Matmuls run
 // strict F32, as training does, unless --tf32 (CUDA's default precision, for comparison).
 // Gate 1 (the op at T = 2048) runs on the fork's test-gated-delta-net-back.
 
+#include "../src/flash/dit-generate.h"
 #include "../src/flash/flash-dit-train-graph.h"
 #include "../src/timer.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -279,9 +286,83 @@ static bool gate3(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backend_t b
     return ok_loss && ok_g;
 }
 
+static double rel_gap(const std::vector<float> & a, const std::vector<float> & ref) {
+    double d = 0, r = 0;
+    for (size_t i = 0; i < a.size(); i++) {
+        d += (double) (a[i] - ref[i]) * (a[i] - ref[i]);
+        r += (double) ref[i] * ref[i];
+    }
+    return sqrt(d / r);
+}
+
+static bool gate4(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backend_t be, const std::string & path,
+                  const std::string & dir) {
+    const std::string    g  = dir + "/gate3/";
+    std::vector<float>   x0 = read_vec<float>(g + "x0.f32"), noise = read_vec<float>(g + "noise.f32");
+    std::vector<float>   ph = read_vec<float>(g + "prompt_hidden.f32"), lh = read_vec<float>(g + "lyric_hidden.f32");
+    std::vector<int32_t> codes = read_vec<int32_t>(g + "codes.i32");
+    const int            A = 768, P = (int) (ph.size() / m->text_hidden), Ly = (int) (lh.size() / m->text_hidden);
+    const float          time = 0.65f;
+    if (x0.size() != (size_t) A * 128 || noise.size() != x0.size() || codes.size() != (size_t) A || !P || !Ly) {
+        fprintf(stderr, "gate 4 needs gate 3's fixtures in %s\n", g.c_str());
+        return false;
+    }
+    std::string err;
+    if (!flash_dit_train_probe(m, a, be, &err)) {
+        fprintf(stderr, "supports_op probe: %s\n", err.c_str());
+        return false;
+    }
+    // the training graph's velocity with the adapter
+    FlashDitWindow w;
+    FlashTrainExec ex;
+    ex.backend = be;
+    float loss = 0;
+    if (!flash_dit_window_init(&w, m, be, P, Ly, A) ||
+        !flash_dit_window_set(&w, m, ph.data(), lh.data(), codes.data(), x0.data(), noise.data(), time)) {
+        return false;
+    }
+    flash_dit_adapter_zero_grad(a);
+    const bool               ok      = flash_dit_forward(&ex, m, a, &w) && flash_dit_backward(&ex, m, a, &w, &loss);
+    const std::vector<float> trained = ok ? get(w.velocity) : std::vector<float>();
+    flash_train_exec_free(&ex);
+    flash_dit_window_free(&w);
+    const std::string adapter = dir + "/gate4-roundtrip.safetensors";
+    if (!ok || !flash_dit_adapter_save(a, adapter.c_str())) {
+        fprintf(stderr, "gate 4: the training graph or the adapter write failed: %s\n", ex.error.c_str());
+        return false;
+    }
+
+    // the inference model, base and then with the adapter loaded from that file
+    flash::Dit dit{};
+    flash::dit_load(&dit, path.c_str());
+    flash::DitCondition c;
+    c.prompt = ph;
+    c.lyric  = lh;
+    flash::dit_frame_condition(&c, &dit, codes.data(), A, A);
+    std::vector<float> value(x0.size()), base(x0.size()), adapted(x0.size());
+    for (size_t i = 0; i < value.size(); i++) {
+        value[i] = (1.0f - time) * x0[i] + time * noise[i];
+    }
+    flash::dit_velocity(&dit, c, value.data(), time, base.data());
+    const bool loaded = flash::dit_load_lora(&dit, adapter.c_str(), 1.0f);
+    if (loaded) {
+        flash::dit_velocity(&dit, c, value.data(), time, adapted.data());
+    }
+    flash::dit_free(&dit);
+    std::filesystem::remove(adapter);
+    if (!loaded) {
+        return false;
+    }
+    const double gap = rel_gap(adapted, trained), effect = rel_gap(base, trained);
+    const bool   pass = effect > 0 && gap <= 0.1 * effect;
+    printf("inference with adapter vs training graph: rel L2 %.3e; adapter effect (base vs training) %.3e; "
+           "bound %.3e -> %s\n", gap, effect, 0.1 * effect, pass ? "pass" : "FAIL");
+    return pass;
+}
+
 int main(int argc, char ** argv) {
     if (argc < 5) {
-        fprintf(stderr, "usage: %s <dit.gguf> <dit-oracle dir> --gate 2|3 [--backend NAME] [--native] [--tf32]\n",
+        fprintf(stderr, "usage: %s <dit.gguf> <dit-oracle dir> --gate 2|3|4 [--backend NAME] [--native] [--tf32]\n",
                 argv[0]);
         return 2;
     }
@@ -300,8 +381,8 @@ int main(int argc, char ** argv) {
             tf32 = true;
         }
     }
-    if (gate != 2 && gate != 3) {
-        fprintf(stderr, "--gate 2 or 3\n");
+    if (gate != 2 && gate != 3 && gate != 4) {
+        fprintf(stderr, "--gate 2, 3 or 4\n");
         return 2;
     }
     if (backend.empty()) {
@@ -322,7 +403,9 @@ int main(int argc, char ** argv) {
     }
     printf("loaded %s on %s (%s weights, %s matmuls) in %.0f ms\n", path.c_str(), ggml_backend_name(be),
            native ? "native" : "F32", tf32 ? "TF32" : "strict F32", t.ms());
-    const bool ok = gate == 2 ? gate2(&m, &a, be, dir) : gate3(&m, &a, be, dir);
+    const bool ok = gate == 2 ? gate2(&m, &a, be, dir) :
+                                                         gate == 3 ? gate3(&m, &a, be, dir) :
+                                                                     gate4(&m, &a, be, path, dir);
     printf("GATE %d: %s\n", gate, ok ? "PASS" : "FAIL");
     flash_dit_adapter_free(&a);
     flash_dit_train_unload(&m);

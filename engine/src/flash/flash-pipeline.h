@@ -27,6 +27,8 @@ struct Request {
     std::string lm, dit, decoder;  // model file names; empty takes the largest installed
     std::string lora;  // LM adapter from ace-train flash-lm-train; empty runs the base LM untouched
     float lora_scale = 1.0f;  // times the adapter's own alpha / rank
+    std::string dit_lora;  // DiT adapter from ace-train flash-dit-train; empty runs the base DiT untouched
+    float dit_lora_scale = 1.0f;
 };
 
 struct Result {
@@ -249,12 +251,15 @@ private:
     using DitPtr = std::unique_ptr<Dit, void (*)(Dit *)>;
     using DecoderPtr = std::unique_ptr<AudioDecoder, void (*)(AudioDecoder *)>;
 
-    static DitPtr load_dit(const char * path) {
+    static DitPtr load_dit(const char * path, const std::string & lora = {}, float lora_scale = 1.0f) {
         DitPtr dit(new Dit{}, [](Dit * model) {
             dit_free(model);
             delete model;
         });
         dit_load(dit.get(), path);
+        if (!lora.empty() && !dit_load_lora(dit.get(), lora.c_str(), lora_scale)) {
+            throw std::runtime_error("Could not load the Flash DiT adapter");
+        }
         return dit;
     }
 
@@ -270,14 +275,8 @@ private:
     // The DiT's caption and lyric encodings for a plan.
     void encode_condition(Dit * dit, const Request & req, const Plan & plan, std::vector<float> & prompt,
                           std::vector<float> & lyric) {
-        const auto caption = flash_tokenizer_encode(&tokenizer, caption_condition(plan));
-        const auto lyrics = flash_tokenizer_encode(&tokenizer, "# Languages\n" + dit_language(plan, req.lyrics) +
-            "\n\n# Lyric\n" + req.lyrics + "<|endoftext|>\n");
-        prompt = dit_encode_text(dit, dit->prompt, dit->prompt_embed, caption.data(),
-                                 (int) std::min<size_t>(caption.size(), 512));
+        dit_encode_condition(dit, tokenizer, plan, req.lyrics, &prompt, &lyric);
         check_cancel();
-        lyric = dit_encode_text(dit, dit->lyric, dit->lyric_embed, lyrics.data(),
-                                (int) std::min<size_t>(lyrics.size(), 2048));
     }
 
     // All three models stay loaded: DiT windows render between music tokens.
@@ -290,7 +289,7 @@ private:
         std::vector<float> pcm;
         auto open = [&] {
             check_cancel();
-            dit = load_dit(dit_path);
+            dit = load_dit(dit_path, req.dit_lora, req.dit_lora_scale);
             check_cancel();
             decoder = load_decoder(decoder_path);
             check_cancel();
@@ -323,7 +322,7 @@ private:
     }
 
     std::vector<float> denoise(const Request & req, const Plan & plan, const std::vector<int32_t> & music, const char * path) {
-        auto dit = load_dit(path);
+        auto dit = load_dit(path, req.dit_lora, req.dit_lora_scale);
         check_cancel();
         DitCondition condition;
         encode_condition(dit.get(), req, plan, condition.prompt, condition.lyric);
@@ -333,18 +332,7 @@ private:
         constexpr int channels = 128;
         constexpr int evaluations = 16;
         const int frames = (int) music.size();
-        condition.frames = frames + frames % 2;
-        condition.codes = music;
-        condition.codes.resize(condition.frames, music.back());
-        condition.mask.resize(condition.frames);
-        condition.marks.resize(condition.frames);
-        condition.source.resize((size_t) condition.frames * channels);
-        for (int i = 0; i < condition.frames; ++i) {
-            condition.mask[i] = i < frames;
-            condition.marks[i] = i % 5 == 0 ? std::min(i / 5 + 1, dit->time_marks - 1) : 0;
-            std::copy_n(dit->silence + (size_t) (i % dit->silence_rows) * channels, channels,
-                        condition.source.begin() + (size_t) i * channels);
-        }
+        dit_frame_condition(&condition, dit.get(), music.data(), frames, frames + frames % 2);
         const size_t real = (size_t) frames * channels;
         auto initial = dit_seeded_noise(frames, req.seed);
         initial.insert(initial.end(), condition.source.begin() + real, condition.source.end());

@@ -9,6 +9,7 @@
 // whose model input is (1 - t) * x0 + t * eps, in float32, with times in double.
 
 #include "dit.h"
+#include "flash-contract.h"
 
 #include <algorithm>
 #include <cmath>
@@ -110,6 +111,17 @@ static std::vector<double> flow_ab_weights(const std::vector<double> & nodes, do
     return weights;
 }
 
+// The caption and lyric encodings of one song, as inference builds them: the plan's caption
+// condition and the language and lyric text, through the DiT's two causal text towers.
+static void dit_encode_condition(Dit * m, const FlashTokenizer & tokenizer, const Plan & plan,
+                                 const std::string & lyrics, std::vector<float> * prompt, std::vector<float> * lyric) {
+    const auto caption = flash_tokenizer_encode(&tokenizer, caption_condition(plan));
+    const auto text    = flash_tokenizer_encode(&tokenizer, "# Languages\n" + dit_language(plan, lyrics) +
+                                                                "\n\n# Lyric\n" + lyrics + "<|endoftext|>\n");
+    *prompt = dit_encode_text(m, m->prompt, m->prompt_embed, caption.data(), (int) std::min<size_t>(caption.size(), 512));
+    *lyric  = dit_encode_text(m, m->lyric, m->lyric_embed, text.data(), (int) std::min<size_t>(text.size(), 2048));
+}
+
 typedef std::vector<float>                                                                 FlowState;
 typedef std::function<FlowState(const FlowState & x0, const FlowState & eps, double time)> FlowPredict;
 
@@ -190,18 +202,7 @@ static std::vector<float> dit_generate(Dit * m, const DitRequest & r) {
     DitCondition c;
     c.prompt = r.prompt;
     c.lyric  = r.lyric;
-    c.frames = padded;
-    c.source.resize((size_t) padded * 128);
-    c.mask.resize(padded);
-    c.marks.resize(padded);
-    c.codes.resize(padded);
-    for (int i = 0; i < padded; i++) {
-        std::copy_n(m->silence + (size_t) (i % m->silence_rows) * 128, 128, c.source.begin() + (size_t) i * 128);
-        c.mask[i]  = i < frames;
-        // Time ids mark every fifth frame.
-        c.marks[i] = i % 5 == 0 ? std::min(i / 5 + 1, m->time_marks - 1) : 0;
-        c.codes[i] = r.music_tokens[std::min(i, frames - 1)];
-    }
+    dit_frame_condition(&c, m, r.music_tokens.data(), frames, padded);
 
     std::vector<float> noise = r.noise;
     if (noise.empty()) {
