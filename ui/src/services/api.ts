@@ -199,10 +199,13 @@ export const generateApi = {
     generateApi.preview(withIntentTimeout(intent)),
   submit: (params: GenerationParams) => post<{ jobId: string; status: string }>('/generate', withTimeout(params)),
   /** YuE2 score preview: plan the lead sheet only and return it, no audio.
-   *  `seed` is the one the plan used, so the follow-up render can pin it. */
+   *  `seed` is the one the plan used, so the follow-up render can pin it.
+   *  Slow-route timeout (#430): a model load plus a plan that runs to the token
+   *  cap passes 60 s on a 12 GB card, and the default timeout then dropped the
+   *  connection, which cancels the plan and reads as an unreachable server. */
   yue2Plan: (params: Partial<GenerationParams>) =>
     post<{ abc: string; seed: number; end_reason: string; health: { verdict: string; reason: string; bars: number; estSeconds?: number; sections: string[] } }>(
-      '/generate/yue2/plan', params),
+      '/generate/yue2/plan', params, { timeout: SLOW_ROUTE_TIMEOUT_MS }),
   status: (jobId: string, opts?: ReadOptions) => get<GenerationJob>(`/generate/status/${jobId}`, opts),
   cancel: (jobId: string) => post<{ success: boolean }>(`/generate/cancel/${jobId}`),
   cancelAll: () => post<{ success: boolean; cancelled: number }>('/generate/cancel-all'),

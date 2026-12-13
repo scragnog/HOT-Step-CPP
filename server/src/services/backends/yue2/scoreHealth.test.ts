@@ -250,3 +250,35 @@ test('hasSoundingScore lets an instrumental cover use Ins while vocal stays stri
   assert.equal(hasSoundingScore('X:1\nV: Ins\nK:C\nGABc|'), true); // Ins-only
   assert.equal(hasSoundingScore('X:1\nV: Vocal\nZ4|\nV: Ins\nzzzz|'), false);
 });
+
+// #430: an instrumental plan writes rests on Vocal and the tune on Ins.
+function instrumentalPlan(bars: number, insPlays: (bar: number) => boolean): string {
+  const ins = Array.from({ length: bars }, (_, i) => (insPlays(i) ? `"Em"${['E4G4B4e4', 'B4G4E4G4', 'e4d4B4G4', 'G4A4B4d4'][i % 4]}` : 'z16'));
+  return `${HEADER}% intro\nV: Vocal\nZ${bars}|\nV: Ins\n${ins.join('|')}|\n`;
+}
+
+test('an instrumental with an empty Vocal staff is judged on what plays, not on the missing singer', () => {
+  const abc = instrumentalPlan(200, () => true);
+  assert.equal(classifyYue2Score(abc, 'eos', '[Lyrics] text').verdict, 'runaway', 'a vocal song with no singing is still a runaway');
+  for (const lyrics of ['', '[Intro]\n[Verse]\n[Outro]']) {
+    const h = classifyYue2Score(abc, 'eos', lyrics);
+    assert.equal(h.verdict, 'healthy', h.reason);
+    assert.equal(h.bars, 200);
+    assert.equal(h.vocalBars, 0);
+    assert.equal(h.longestSilentRun, 0);
+  }
+  const silent = classifyYue2Score(instrumentalPlan(200, i => i < 40), 'eos', '');
+  assert.equal(silent.verdict, 'runaway');
+  assert.match(silent.reason, /160 consecutive bars with nothing playing/);
+  // Ins-only scores (no Vocal voice) are measured too, instead of passing as unknown.
+  assert.equal(classifyYue2Score(`${HEADER}V: Ins\n${'z16|'.repeat(100)}\n`, 'eos', '').verdict, 'runaway');
+});
+
+test('an instrumental plan longer than the render cap is flagged; a vocal one is not', () => {
+  const abc = instrumentalPlan(200, () => true); // 200 bars of 4/4 at 120 = 400 s
+  const flag = (lyrics: string, maxSeconds?: number) => classifyYue2Score(abc, 'eos', lyrics, null, { maxSeconds }).legibility.flags.filter(f => /render can hold/.test(f));
+  assert.equal(flag('', 360).length, 1);
+  assert.equal(flag('', 420).length, 0);
+  assert.equal(flag('', undefined).length, 0);
+  assert.equal(flag('[Verse]\nla la', 360).length, 0);
+});

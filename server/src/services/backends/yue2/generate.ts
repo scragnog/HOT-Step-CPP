@@ -984,6 +984,10 @@ function activeStyleNorms(pick: Yue2PersistedSelection): Yue2StyleNorms | null {
   return readYue2StyleNorms(jointRunForAdapter(adapter)?.output);
 }
 
+/** Seconds the composer can render: Max Song Length, else the checkpoint's frame cap (25 frames/s). */
+const yue2RenderCapSec = (req: Pick<Yue2SynthRequest, 'semantic_max_tokens'>): number =>
+  (req.semantic_max_tokens ?? yue2PropsCached()?.sampling?.semantic?.max_tokens ?? 9000) / 25;
+
 /** Whether a job plans its score before rendering. 'replan': auto-replan,
  *  redrawing bad plans. 'once': re-planning is off, but an instrumental still
  *  needs its score in hand so the melody can move off Vocal (instrumentalScore.ts);
@@ -1095,7 +1099,7 @@ export async function planYue2Jobs(members: Yue2PreparedJob[], _leadSignal?: Abo
       const { p } = d;
       const abc = repairYue2ScoreHeader(plans[i].abc, { M: '2/4' });
       if (abc !== plans[i].abc) p.m.log('INFO', '[YuE2] Filled missing score header M:2/4');
-      const health = classifyYue2Score(abc, plans[i].end_reason, p.m.req.lyrics ?? '', norms);
+      const health = classifyYue2Score(abc, plans[i].end_reason, p.m.req.lyrics ?? '', norms, { maxSeconds: yue2RenderCapSec(p.m.req) });
       const flags = health.legibility?.flags ?? [];
       const attempts = p.m.autoReplan!.attempts;
       attempts.push({ seed: d.seed, verdict: health.verdict, reason: health.reason, ...(flags.length ? { flags } : {}) });
@@ -1950,7 +1954,7 @@ export async function runYue2PlanPreview(params: any, signal?: AbortSignal): Pro
     if (!body.ok) throw new Error(`YuE2 semantic result fetch failed (${body.status})`);
     semantic_ids = await body.json() as number[];
   }
-  return { abc, seed: detail.tracks?.[0]?.seed ?? planReq.seed ?? -1, end_reason, stage_end_reasons: detail.stage_end_reasons, health: classifyYue2Score(abc, end_reason, planReq.lyrics ?? '', activeStyleNorms(pick)), notes, ...(semantic_ids ? { semantic_ids } : {}) };
+  return { abc, seed: detail.tracks?.[0]?.seed ?? planReq.seed ?? -1, end_reason, stage_end_reasons: detail.stage_end_reasons, health: classifyYue2Score(abc, end_reason, planReq.lyrics ?? '', activeStyleNorms(pick), { maxSeconds: yue2RenderCapSec(req) }), notes, ...(semantic_ids ? { semantic_ids } : {}) };
 }
 
 /** The planner could not be confirmed stopped after a cancel or timeout. The
