@@ -1,5 +1,14 @@
 {
   "translation": {
+    "createPanel.scoreTranspose": "Transpose (semitones)",
+    "createPanel.scoreTransposeInfo": "Shift the score by -12 to +12 semitones.",
+    "createPanel.scoreApplyTranspose": "Transpose",
+    "createPanel.scoreToRequestedKey": "To requested key",
+    "createPanel.scoreAlign": "Align lyrics (estimate)",
+    "createPanel.scoreRemaining_one": "{{count}} syllable did not fit.",
+    "createPanel.scoreRemaining_other": "{{count}} syllables did not fit.",
+    "createPanel.scoreAligned": "Estimated alignment added; edit the w: lines as needed.",
+
     "metadata.measure": "BPM 및 키 측정",
     "metadata.measureHint": "원본 오디오를 측정하고 추정값을 확인한 뒤 저장된 메타데이터를 교체하세요.",
     "metadata.measureBpmFrom": "BPM 측정 도구",

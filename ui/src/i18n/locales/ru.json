@@ -1,5 +1,14 @@
 {
   "translation": {
+    "createPanel.scoreTranspose": "Transpose (semitones)",
+    "createPanel.scoreTransposeInfo": "Shift the score by -12 to +12 semitones.",
+    "createPanel.scoreApplyTranspose": "Transpose",
+    "createPanel.scoreToRequestedKey": "To requested key",
+    "createPanel.scoreAlign": "Align lyrics (estimate)",
+    "createPanel.scoreRemaining_one": "{{count}} syllable did not fit.",
+    "createPanel.scoreRemaining_other": "{{count}} syllables did not fit.",
+    "createPanel.scoreAligned": "Estimated alignment added; edit the w: lines as needed.",
+
     "metadata.measure": "Измерить BPM и тональность",
     "metadata.measureHint": "Измерьте параметры исходной записи и проверьте оценки перед заменой сохранённых метаданных.",
     "metadata.measureBpmFrom": "Определение BPM",

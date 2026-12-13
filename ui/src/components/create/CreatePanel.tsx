@@ -14,6 +14,7 @@ import { useGlobalParamsStore } from '@/context/GlobalParamsContext';
 import { useAuth } from '@/context/AuthContext';
 import { generateApi } from '@/services/api';
 import { Yue2ScorePreviewModal, type Yue2ScorePreviewData } from './Yue2ScorePreviewModal';
+import { requestedScoreKey } from './scoreTransforms';
 import { ContentSection } from './ContentSection';
 import { Yue2Continuation } from './Yue2Continuation';
 import type { Yue2Continuation as ContinuationSection } from '../../../../server/src/contracts/yue2Continuation';
@@ -892,6 +893,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
         open={scorePreview.open && !scoreMin}
         data={scorePreview.data}
         error={scorePreview.error}
+        requestedKey={requestedScoreKey(scorePreview.params?.keyScale, scorePreview.params?.caption)}
         onAbcChange={abc => setScorePreview(prev => (prev.data ? { ...prev, data: { ...prev.data, abc } } : prev))}
         lyrics={scorePreview.params?.lyrics ?? ''}
         onLyricsChange={lyrics => setScorePreview(prev => (prev.params ? { ...prev, params: { ...prev.params, lyrics } } : prev))}

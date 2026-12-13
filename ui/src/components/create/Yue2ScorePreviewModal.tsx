@@ -21,6 +21,8 @@ import 'abcjs/abcjs-audio.css';
 import { followNoteInBox } from '@/utils/abc/abcFollow';
 import { saveText } from '@/utils/storage/saveFile';
 import { formatClock } from '@/utils/format/format';
+import { ParamLabel } from '@/components/shared/controls/ParamLabel';
+import { alignLyrics, shiftToRequestedKey, transposeAbc } from './scoreTransforms';
 
 export interface Yue2ScorePreviewData {
   abc: string;
@@ -41,16 +43,24 @@ interface Props {
   onAbcChange: (abc: string) => void;
   lyrics: string;
   onLyricsChange: (lyrics: string) => void;
+  requestedKey?: string;
   /** Hide the sheet but keep the plan (the Create panel shows a chip to reopen it). */
   onMinimize: () => void;
   onCancel: () => void;
 }
 
-export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onContinue, onRetry, onAbcChange, lyrics, onLyricsChange, onMinimize, onCancel }) => {
+export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onContinue, onRetry, onAbcChange, lyrics, onLyricsChange, requestedKey, onMinimize, onCancel }) => {
   const { t } = useTranslation();
   const scoreRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLDivElement | null>(null);
   const [seedText, setSeedText] = useState('');
+  const [shift, setShift] = useState(0);
+  const [transformMessage, setTransformMessage] = useState('');
+  const key = requestedKey?.trim();
+  const transform = (fn: () => { abc: string; message?: string }) => {
+    try { const result = fn(); onAbcChange(result.abc); setTransformMessage(result.message ?? ''); }
+    catch (e) { setTransformMessage(e instanceof Error ? e.message : String(e)); }
+  };
   const seedNum = seedText.trim() === '' ? undefined : Number(seedText);
   const seedBad = seedNum !== undefined && !Number.isInteger(seedNum);
 
@@ -161,6 +171,16 @@ export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onCo
                 <div ref={scoreRef} className="text-black p-2 [&_svg]:fill-current [&_.abcjs-highlight]:fill-amber-500 [&_.abcjs-highlight]:stroke-amber-500" />
               </div>
               <div ref={audioRef} className="text-xs" />
+              <div className="flex flex-wrap items-end gap-2 text-xs">
+                <div>
+                  <ParamLabel label={t('createPanel.scoreTranspose', 'Transpose (semitones)')} info={t('createPanel.scoreTransposeInfo', 'Shift the score by -12 to +12 semitones.')} />
+                  <input aria-label={t('createPanel.scoreTranspose', 'Transpose (semitones)')} type="number" min={-12} max={12} value={shift} onChange={e => setShift(Number(e.target.value))} className="w-16 rounded border border-zinc-300 dark:border-white/10 bg-transparent px-2 py-1" />
+                </div>
+                <button className="px-3 py-1 rounded border border-zinc-300 dark:border-white/10" disabled={!Number.isInteger(shift) || shift < -12 || shift > 12} onClick={() => transform(() => ({ abc: transposeAbc(data.abc, shift) }))}>{t('createPanel.scoreApplyTranspose', 'Transpose')}</button>
+                {key && <button className="px-3 py-1 rounded border border-zinc-300 dark:border-white/10" onClick={() => transform(() => ({ abc: transposeAbc(data.abc, shiftToRequestedKey(data.abc, key)) }))}>{t('createPanel.scoreToRequestedKey', 'To requested key')}: {key}</button>}
+                <button className="px-3 py-1 rounded border border-zinc-300 dark:border-white/10" onClick={() => transform(() => { const result = alignLyrics(data.abc, lyrics); return { abc: result.abc, message: result.remaining ? t('createPanel.scoreRemaining', '{{count}} syllables did not fit.', { count: result.remaining }) : t('createPanel.scoreAligned', 'Estimated alignment added; edit the w: lines as needed.') }; })}>{t('createPanel.scoreAlign', 'Align lyrics (estimate)')}</button>
+              </div>
+              {transformMessage && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{transformMessage}</p>}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block text-[11px] text-zinc-500">
                   {t('createPanel.yue2ScoreEdit', 'ABC (editable — Continue renders what is here)')}

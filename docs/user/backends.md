@@ -240,7 +240,11 @@ What sets it apart:
   playback, and lets you continue, re-plan with a new seed, or cancel before any audio
   is rendered. You can edit the ABC and the lyrics side by side in the sheet; Continue
   renders both and copies the edited lyrics back to the Create panel. You can also paste
-  your own ABC lead sheet to render from.
+  your own ABC lead sheet to render from. Transpose shifts notes and chords by up
+  to an octave, or moves to the requested key when the modes match. Align lyrics
+  (estimate) adds editable `w:` lines to Vocal notes using the section lyrics;
+  check the syllables and placement before continuing. Remove existing `w:` lines
+  first; syllables that do not fit are reported.
 - Tempo source defaults to the UI or preset BPM for the caption; lyric timing uses the
   score's Q: lines and ignores inline changes. Choose Score Q: to use its opening tempo
   in the caption and inline changes for lyric timing. This moves the bar grid and lyric
