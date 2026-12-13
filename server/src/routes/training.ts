@@ -4841,7 +4841,9 @@ router.get('/yue2-rung-scores/export', (req: Request, res: Response) => {
 
 /** POST /datasets/:id/yue2-joint-previews/render — render previews for one
  * checkpoint of a run on demand (the refine ladder). Body: { run, step,
- * seconds?, seed?, randomSeed?, previewSampleId?, takes? }. Needs the engine up; runs on the GPU lane. */
+ * arStep?, seconds?, seed?, randomSeed?, previewSampleId?, takes? }. `step` is
+ * the decoder (NAR) rung the takes belong to; `arStep` takes the planner (AR)
+ * from another checkpoint of the same run. Needs the engine up; runs on the GPU lane. */
 router.post('/datasets/:id/yue2-joint-previews/render', async (req: Request, res: Response) => {
   try {
     const ds = repo.getDataset(req.params.id as string);
@@ -4852,6 +4854,9 @@ router.post('/datasets/:id/yue2-joint-previews/render', async (req: Request, res
     const run = listYue2AitkRuns(ds.id, ds.slug).find(r => r.jobId === b.run || path.resolve(r.output) === path.resolve(String(b.run ?? '')));
     const ckpt = run?.checkpoints.find(c => c.step === step);
     if (!run || !ckpt?.arPath || !ckpt.narPath) { res.status(400).json({ error: 'No complete checkpoint at that step in that run' }); return; }
+    const arStep = b.arStep === undefined || b.arStep === null ? step : Number(b.arStep);
+    const arCkpt = run.checkpoints.find(c => c.step === arStep);
+    if (!Number.isInteger(arStep) || !arCkpt?.arPath) { res.status(400).json({ error: 'No planner (AR) checkpoint at that step in that run' }); return; }
     const seconds = Math.max(8, Math.min(360, Math.round(Number(b.seconds) || 180)));
     const takes = b.randomSeed === false ? 1 : Math.max(1, Math.min(4, Math.round(Number(b.takes) || 1)));
     if (b.randomSeed === false && (typeof b.seed !== 'number' || !Number.isInteger(b.seed) || b.seed < 0 || b.seed > 0xffffffff)) {
@@ -4865,7 +4870,7 @@ router.post('/datasets/:id/yue2-joint-previews/render', async (req: Request, res
     const prior = previews.find(p => p.kind === 'artist' && !p.alternateTrack
       && (runPreview?.previewSampleId ? p.caption !== undefined : !!p.lyrics));
     const seed = Number.isInteger(Number(b.seed)) ? Number(b.seed) : runPreview?.seed ?? 424242;
-    const hasFixed = previews.some(p => p.step === step && p.kind === 'artist' && !p.alternateTrack && p.seed === seed && p.status === 'done' && !!p.file);
+    const hasFixed = previews.some(p => p.step === step && (p.arStep ?? step) === arStep && p.kind === 'artist' && !p.alternateTrack && p.seed === seed && p.status === 'done' && !!p.file);
     const fixedTakes = b.randomSeed === true || (b.randomSeed !== false && hasFixed) ? 0 : 1;
     const dataset = typeof run.options.dataset === 'string' ? run.options.dataset : undefined;
     const alternate = typeof b.previewSampleId === 'string' ? b.previewSampleId : undefined;
@@ -4892,7 +4897,7 @@ router.post('/datasets/:id/yue2-joint-previews/render', async (req: Request, res
     const last = await runOnGpuLane(async () => {
       await evictOtherFamilies('yue2');
       const checkpoint = typeof run.options.checkpoint === 'string' ? run.options.checkpoint : undefined;
-      return renderYue2JointPreview({ output: run.output, step, options, arAdapter: ckpt.arPath!, narAdapter: ckpt.narPath!, checkpoint, dataset });
+      return renderYue2JointPreview({ output: run.output, step, options, arAdapter: arCkpt.arPath!, narAdapter: ckpt.narPath!, arStep, checkpoint, dataset });
     }, { label: 'yue2 refine preview', family: 'yue2' });
     res.json({ run: run.jobId, step, previews: [last] });
   } catch (err: any) {

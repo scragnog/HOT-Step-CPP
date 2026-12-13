@@ -29,6 +29,11 @@ export function smoothBest(points: Array<{ ep: number; loss: number }>, window: 
   return best === undefined ? undefined : points[best - Math.floor(window / 2)].ep;
 }
 
+/** The planner's best step: its lowest held-out gate reading (planner CE). */
+export function yue2ArBestStep(readings: ReadonlyArray<{ ep: number; loss: number }>): number | undefined {
+  return readings.reduce<{ ep: number; loss: number } | undefined>((best, r) => !best || r.loss < best.loss ? r : best, undefined)?.ep;
+}
+
 export function yue2NarBestStep(history: readonly Yue2Point[], frozen?: number): number | undefined {
   const firstFrozen = history.findIndex(p => p.frozen);
   const minStep = frozen ?? (firstFrozen < 0 ? undefined : history[Math.max(0, firstFrozen - 1)].step);

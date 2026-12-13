@@ -12,7 +12,7 @@
 // yue2BestRung.ts, so change both together.
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
-import { yue2NarBestStep } from '@/components/training-studio/lib/yue2ChartData';
+import { yue2ArBestStep, yue2NarBestStep } from '@/components/training-studio/lib/yue2ChartData';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { Yue2PreviewTrackPicker } from './Yue2PreviewTrackPicker';
 import { yue2SamplerSnapshot } from '@/stores/globalParamsStore';
@@ -77,20 +77,28 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
   const runId = run?.jobId ?? '';
   const runSeed = (run?.options.preview as Yue2JointPreviewOptions | undefined)?.seed ?? 424242;
   const renderScope = JSON.stringify([datasetId, runId]);
-  const [selection, setSelection] = useState<{ scope: string; sampleId?: string; random?: boolean; seed?: string }>();
+  // arStep: the rung whose planner (AR) renders on every rung's decoder; absent = each rung's own.
+  const [selection, setSelection] = useState<{ scope: string; sampleId?: string; random?: boolean; seed?: string; arStep?: number }>();
   const preferences = selection?.scope === renderScope ? selection : undefined;
   const updatePreferences = (patch: Omit<NonNullable<typeof selection>, 'scope'>) =>
     setSelection({ ...preferences, ...patch, scope: renderScope });
   const seedText = preferences?.seed ?? String(runSeed);
   const seed = Number(seedText);
   const validSeed = /^[0-9]+$/.test(seedText) && Number.isInteger(seed) && seed <= 0xffffffff;
+  const arFor = (step: number) => preferences?.arStep ?? step;
   const shouldRandomize = (step: number) => preferences?.random ?? previews.some(p =>
-    p.step === step && p.kind === 'artist' && !p.alternateTrack && p.seed === runSeed && p.status === 'done' && !!p.file);
+    p.step === step && (p.arStep ?? step) === arFor(step) && p.kind === 'artist' && !p.alternateTrack && p.seed === runSeed && p.status === 'done' && !!p.file);
   const client = useQueryClient();
   const reviewQuery = useQuery({ ...runQueries.ladder(datasetId, runId), enabled: !!datasetId && !!runId });
   const review = reviewQuery.data ?? null;
   const blindRungs = useBlindRungs();
   const { jointLadder, labelsPending, blind, labelFor, ladder, visibleLadder } = ladderVisibility(run, blindRungs);
+  // The planner's best rung (lowest held-out gate reading, nearest checkpoint): a step
+  // number, so it stays hidden on a blind ladder.
+  const gateQuery = useQuery({ ...runQueries.gateHistory(datasetId, runId), enabled: !!datasetId && !!runId && jointLadder && !blind });
+  const arBestAt = gateQuery.data ? yue2ArBestStep(gateQuery.data.readings) : undefined;
+  const arBestStep = blind || arBestAt === undefined || !ladder.length ? undefined
+    : ladder.reduce((best, c) => Math.abs(c.step - arBestAt) < Math.abs(best - arBestAt) ? c.step : best, ladder[0].step);
   const rungName = (step: number) => blind
     ? t('trainingStudio.refine.blindRung', 'Rung {{label}}', { label: labelFor(step) || '?' })
     : t('trainingStudio.refine.rungStep', 'Step {{step}}', { step });
@@ -102,7 +110,7 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
     return {
       id: p.id, src: `${p.audioUrl}&format=mp3`, downloadSrc: p.audioUrl,
       downloadName: `${datasetName || 'preview'}_${blind ? `rung${labelFor(step)}` : `step${step}`}_take${i + 1}_seed${p.seed}.wav`,
-      label: `${take}${p.sheet === 'own' ? ` · ${t('trainingStudio.refine.sheetOwn', "this rung's plan")}` : p.sheet === 'shared' ? ` · ${blind ? t('trainingStudio.refine.blindSharedSheet', 'shared sheet from Rung {{label}}', { label: labelFor(p.sheetStep ?? 0) || '?' }) : t('trainingStudio.refine.sheetShared', 'shared sheet from step {{s}}', { s: p.sheetStep })}` : ''}${p.seedKind === 'fixed' ? ` · ${t('trainingStudio.refine.fixedSeedTake', 'fixed seed')}` : p.seedKind === 'random' ? ` · ${t('trainingStudio.refine.randomSeedTake', 'random seed')}` : ''}`,
+      label: `${take}${p.sheet === 'own' ? ` · ${t('trainingStudio.refine.sheetOwn', "this rung's plan")}` : p.sheet === 'shared' ? ` · ${blind ? t('trainingStudio.refine.blindSharedSheet', 'shared sheet from Rung {{label}}', { label: labelFor(p.sheetStep ?? 0) || '?' }) : t('trainingStudio.refine.sheetShared', 'shared sheet from step {{s}}', { s: p.sheetStep })}` : ''}${p.seedKind === 'fixed' ? ` · ${t('trainingStudio.refine.fixedSeedTake', 'fixed seed')}` : p.seedKind === 'random' ? ` · ${t('trainingStudio.refine.randomSeedTake', 'random seed')}` : ''}${p.arStep !== undefined ? ` · ${blind ? t('trainingStudio.refine.blindPlannerFrom', 'planner from Rung {{label}}', { label: labelFor(p.arStep) || '?' }) : t('trainingStudio.refine.plannerFrom', 'planner from step {{s}}', { s: p.arStep })}` : ''}`,
       sublabel: `${p.alternateTrack ? `${p.alternateTrack} · ` : ''}${p.seconds} s · seed ${p.seed}${p.endReason && p.endReason !== 'completed' ? ` · ${p.endReason}` : ''}${p.score?.verdict ? ` · plan ${p.score.verdict}` : ''}${p.score?.flags?.length ? ` · ⚠ ${p.score.flags.join('; ')}` : ''}${p.plan ? ` · planner replans ${p.plan.attempts.length - 1}` : ''}${typeof p.composerReplans === 'number' ? ` · composer replans ${p.composerReplans}` : ''}`,
     };
   });
@@ -166,7 +174,8 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
     mutationKey: renderKey,
     mutationFn: (step: number) => {
       const randomSeed = shouldRandomize(step);
-      return renderYue2JointPreviews(datasetId, { run: runId, step, seconds: renderOpts.seconds, takes: renderOpts.takes,
+      const arStep = arFor(step);
+      return renderYue2JointPreviews(datasetId, { run: runId, step, ...(arStep !== step ? { arStep } : {}), seconds: renderOpts.seconds, takes: renderOpts.takes,
         arScale: renderOpts.arScale, sampler: yue2SamplerSnapshot(), ...draftOpts,
         previewSampleId: preferences?.sampleId || undefined,
         // Leave first-render defaults to the server so any configured extra takes still use random seeds.
@@ -198,8 +207,7 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
       if (!blind) delete pick.blindLabel;
       const result = await selectReviewRung(pick);
       const history = blind ? undefined : await client.query(runQueries.gateHistory(datasetId, pickRun)).catch(() => undefined);
-      const arBest = history?.readings.reduce<{ ep: number; loss: number } | undefined>(
-        (best, reading) => !best || reading.loss < best.loss ? reading : best, undefined)?.ep;
+      const arBest = history && yue2ArBestStep(history.readings);
       const narBest = history && yue2NarBestStep(history.steps, history.frozenAt);
       const nearest = (at: number | undefined) => at === undefined ? step : fresh.facts.reduce(
         (best, fact) => Math.abs(fact.step - at) < Math.abs(best - at) ? fact.step : best, step);
@@ -272,22 +280,25 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
     // Fixed-seed take first, then random-seed takes in render order.
     const mine = previews.filter(p => p.step === step).sort((a, b) => Number(a.seedKind === 'random') - Number(b.seedKind === 'random') || a.createdAt - b.createdAt || a.seed - b.seed);
     const doneTakes = mine.filter(p => p.status === 'done');
-    const plannerReplans = doneTakes.reduce((sum, p) => sum + (p.plan ? p.plan.attempts.length - 1 : 0), 0);
-    const composerReplans = doneTakes.reduce((sum, p) => sum + (typeof p.composerReplans === 'number' ? p.composerReplans : 0), 0);
-    const hasReplanData = doneTakes.some(p => p.plan || typeof p.composerReplans === 'number');
+    // A take planned by another rung's AR says nothing about this rung's planner
+    // (yue2BestRung.ts leaves it out of the overall too).
+    const ownPlanner = doneTakes.filter(p => p.arStep === undefined);
+    const plannerReplans = ownPlanner.reduce((sum, p) => sum + (p.plan ? p.plan.attempts.length - 1 : 0), 0);
+    const composerReplans = ownPlanner.reduce((sum, p) => sum + (typeof p.composerReplans === 'number' ? p.composerReplans : 0), 0);
+    const hasReplanData = ownPlanner.some(p => p.plan || typeof p.composerReplans === 'number');
     // Legibility flags on the rendered plans: a plan the verdict passed that
     // still loops a riff, sings on two pitches or skips lyric sections. A
     // count and its reasons, not part of the score, until ear scores have
     // been checked against them.
-    const flaggedTakes = doneTakes.filter(p => p.sheet !== 'shared' && p.score?.flags?.length);
+    const flaggedTakes = ownPlanner.filter(p => p.sheet !== 'shared' && p.score?.flags?.length);
     const flagReasons = flaggedTakes.flatMap(p => (p.score?.flags ?? []).map(f => `take ${mine.indexOf(p) + 1}: ${f}`)).join('\n');
     // A shared-sheet take's plan is not this rung's, so its flags do not count.
     const fact = review?.facts.find(f => f.step === step);
     const overall = fact?.overall === null || fact?.overall === undefined ? null : { overall: fact.overall, replansPerTake: fact.replansPerTake };
     // Takes whose re-plan loop ran out without a clean plan (plan flags or a
     // broken verdict on every attempt): the checkpoint itself is suspect.
-    const unclean = doneTakes.filter(p => p.plan && p.plan.clean === false);
-    return { mine, doneTakes, plannerReplans, composerReplans, hasReplanData, flaggedTakes, flagReasons, overall, unclean };
+    const unclean = ownPlanner.filter(p => p.plan && p.plan.clean === false);
+    return { mine, doneTakes, ownPlanner, plannerReplans, composerReplans, hasReplanData, flaggedTakes, flagReasons, overall, unclean };
   };
   const bestStep = review?.best?.step;
   const scoreboardRows = ladder.map(c => {
@@ -355,6 +366,17 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
                 defaultLabel={t('trainingStudio.refine.runPreviewTrack', 'Run preview prompt')}
                 disabled={rendering !== null} className="w-48 max-w-full"
                 onChange={sampleId => updatePreferences({ sampleId })} />
+              <div className="flex w-40 flex-col gap-1">
+                <ParamLabel label={t('trainingStudio.refine.renderPlanner', 'Planner (AR)')}
+                  info={t('trainingStudio.refine.renderPlannerInfo', "Which checkpoint's planner writes the lead sheet. The decoder (NAR) is always this rung's. Pick one rung here and render on others to hear, say, the frozen planner against the best one under the same decoder.")} />
+                <StyledSelect<number> value={preferences?.arStep ?? -1} accent="amber" disabled={rendering !== null}
+                  aria-label={t('trainingStudio.refine.renderPlanner', 'Planner (AR)')}
+                  options={[{ value: -1, label: t('trainingStudio.refine.plannerThisRung', 'This rung') },
+                    ...visibleLadder.map(r => ({ value: r.step, label: rungName(r.step),
+                      hint: blind ? undefined : [r.step === arBestStep ? t('trainingStudio.refine.arBestBadge', 'best AR') : '',
+                        r.frozen || r.decoderOnly ? t('trainingStudio.refine.frozenBadge', 'planner frozen') : ''].filter(Boolean).join(' · ') || undefined }))]}
+                  onChange={arStep => updatePreferences({ arStep: arStep < 0 ? undefined : arStep })} />
+              </div>
               <label className="flex w-32 flex-col gap-1">
                 <ParamLabel label={t('trainingStudio.refine.renderSeed', 'Seed')}
                   info={t('trainingStudio.refine.renderSeedInfo', 'A fixed seed renders one take. Reuse it to compare tracks or checkpoints.')}/>
@@ -374,11 +396,12 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
               {!blind && c.rung && c.kl !== undefined && <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">{t('trainingStudio.refine.rungBadge', 'rung')}</span>}
               {!blind && !c.rung && <span className="text-[10px] text-zinc-500">{t('trainingStudio.refine.routineSave', 'routine save')}</span>}
               {c.step === bestStep && <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-semibold">{t('trainingStudio.refine.bestBadge', 'best by score')}</span>}
+              {c.step === arBestStep && <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[10px] font-semibold" title={t('trainingStudio.refine.arBestInfo', "The held-out planner gate's lowest reading falls nearest this checkpoint.")}>{t('trainingStudio.refine.arBestBadge', 'best AR')}</span>}
               {!blind && c.kl !== undefined && <span className="font-mono text-zinc-600 dark:text-zinc-300">KL {formatDecimal(c.kl, 2)}</span>}
               {!blind && (c.frozen || c.decoderOnly) && <span className="text-[10px] text-zinc-500" title={t('trainingStudio.refine.frozenInfo', 'The planner (AR) was frozen at or before this checkpoint, so every frozen rung holds the same AR, and the loss after the freeze is the decoder loss alone.')}>{t('trainingStudio.refine.frozenBadge', 'planner frozen')}</span>}
               {!blind && c.recon !== undefined && <span className="font-mono text-zinc-600 dark:text-zinc-300">recon {c.recon.toFixed(3)}</span>}
               {hasReplanData && <span className="font-mono text-zinc-500" title={blind ? undefined : t('trainingStudio.refine.replansInfo', 'planner / composer re-plans across this rung\'s takes; rising counts are a sign of over-training')}>{t('trainingStudio.refine.replans', 'replans {{p}}/{{c}}', { p: plannerReplans, c: composerReplans })}</span>}
-              {flaggedTakes.length > 0 && <span className="font-mono text-red-600 dark:text-red-400" title={flagReasons}>{t('trainingStudio.refine.planFlags', 'plan flags {{n}}/{{takes}}', { n: flaggedTakes.length, takes: stats.doneTakes.length })}</span>}
+              {flaggedTakes.length > 0 && <span className="font-mono text-red-600 dark:text-red-400" title={flagReasons}>{t('trainingStudio.refine.planFlags', 'plan flags {{n}}/{{takes}}', { n: flaggedTakes.length, takes: stats.ownPlanner.length })}</span>}
               {overall && <span className="font-mono text-sky-700 dark:text-sky-300" title={t('trainingStudio.refine.overallInfo', 'overall = (likeness + (6 − corruption)) / 2, minus a soft penalty for replan load')}>{t('trainingStudio.refine.overall', 'overall {{n}}', { n: overall.overall.toFixed(2) })}</span>}
             </>,
             children: <>

@@ -27,10 +27,14 @@ test('review facts preserve null scores, penalties, blind labels and earlier-ste
       composerReplans: 1, plan: { attempts: [{}, {}] } },
     { id: 'p20', step: 20, status: 'done', sheet: 'shared', score: { flags: ['ignored'] },
       composerReplans: 2 },
+    // Planned by step 10's AR: none of its load lands on step 20.
+    { id: 'p20x', step: 20, arStep: 10, status: 'done', sheet: 'own', score: { flags: ['other planner'] },
+      composerReplans: 3, plan: { attempts: [{}, {}, {}] } },
   ] as unknown as Yue2JointPreviewRecord[];
   const facts = reviewRungFacts(run, scores, previews);
   assert.equal(facts[0].overall, 3.4); // 4 minus 0.5 replans and 0.1 own-plan flag.
-  assert.equal(facts[1].overall, 3.5); // Shared-sheet flags do not count.
+  assert.equal(facts[1].overall, 3.5); // Shared-sheet flags and other planners' takes do not count.
+  assert.equal(facts[1].previewCount, 1);
   assert.equal(facts[2].overall, null); // One human axis is missing.
   assert.equal(bestReviewFact(facts)?.step, 20);
   assert.equal(facts[1].blindLabel, 'A');

@@ -984,6 +984,8 @@ export interface Yue2JointPreviewRecord {
   sheetStep?: number;
   /** 'fixed': the ladder's seed, the same on every rung; 'random': a fresh seed. */
   seedKind?: 'fixed' | 'random';
+  /** The rung whose planner (AR) wrote this take, when not `step` (the decoder's rung). */
+  arStep?: number;
   id: string;
   step: number;
   kind: 'artist' | 'baseline' | 'control';
@@ -2993,7 +2995,7 @@ export const mm3RungScoresExportUrl = (format: 'csv' | 'json') => `${LOCAL_BASE}
 
 /** POST /datasets/:id/yue2-joint-previews/render — previews for one checkpoint, on demand. */
 export async function renderYue2JointPreviews(
-  id: string, body: { run: string; step: number; seconds?: number; seed?: number; randomSeed?: boolean; previewSampleId?: string;
+  id: string, body: { run: string; step: number; arStep?: number; seconds?: number; seed?: number; randomSeed?: boolean; previewSampleId?: string;
     takes?: number; arScale?: number; caption?: string; lyrics?: string; odeSteps?: number; narCacheRatio?: number; sampler?: Record<string, number | string> },
 ): Promise<{ run: string; step: number; previews: Yue2JointPreviewRecord[] }> {
   // silent: Yue2LadderReview's render error line is the sole notifier.

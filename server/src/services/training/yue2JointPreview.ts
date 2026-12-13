@@ -66,6 +66,9 @@ export interface Yue2JointPreviewRecord {
    *  seed, a song no other rung rendered. Absent on older records. */
   seedKind?: 'fixed' | 'random';
   sheetStep?: number;
+  /** The rung whose planner (AR adapter) wrote this take, when it is not
+   *  `step` (whose decoder rendered it). Absent = this rung's own planner. */
+  arStep?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -286,7 +289,7 @@ export function renderYue2JointPreview(
 
 async function renderYue2JointPreviewOnLane(input: {
   output: string; step: number; options: Yue2JointPreviewOptions;
-  arAdapter: string; narAdapter: string; checkpoint?: string; dataset?: string; signal?: AbortSignal;
+  arAdapter: string; narAdapter: string; arStep?: number; checkpoint?: string; dataset?: string; signal?: AbortSignal;
   deps?: { select: typeof yue2SelectModel; warm: typeof yue2Warm; synth: typeof yue2Synth;
     poll: typeof aceClient.pollJob; result: typeof aceClient.getJobResult; cancel: typeof aceClient.cancelJob; unload: typeof yue2Unload;
     detail?: typeof yue2FinalDetail; persisted?: () => Yue2PersistedSelection };
@@ -360,6 +363,7 @@ async function renderYue2JointPreviewOnLane(input: {
       const records: Yue2JointPreviewRecord[] = seeds.map(seed => ({ id: randomUUID(), step: input.step, kind, status: 'rendering',
         seconds: input.options.seconds, seed, previewMaxFrames: input.options.previewMaxFrames,
         ...(seedKind ? { seedKind } : {}), caption, lyrics,
+        ...(input.arStep !== undefined && input.arStep !== input.step ? { arStep: input.arStep } : {}),
         ...(input.options.alternateTrack ? { alternateTrack: input.options.alternateTrack } : {}),
         createdAt: started, updatedAt: Date.now() }));
       for (const r of records) recordYue2JointPreview(input.output, r);
@@ -462,7 +466,7 @@ async function renderYue2JointPreviewOnLane(input: {
         // pairs them by name). Re-planned takes carry their plan seed; a stem
         // already on disk (a re-render) gets -2, -3, so nothing is replaced.
         const stems = records.map(record => {
-          const base = `step-${input.step}-${kind}-s${record.seed}${record.plan ? `-p${record.plan.seed}` : ''}${record.sheet === 'shared' ? '-shared' : ''}`;
+          const base = `step-${input.step}-${kind}-s${record.seed}${record.plan ? `-p${record.plan.seed}` : ''}${record.sheet === 'shared' ? '-shared' : ''}${record.arStep !== undefined ? `-ar${record.arStep}` : ''}`;
           let stem = base;
           for (let n = 2; fs.existsSync(path.join(input.output, 'previews', `${stem}.wav`)); n++) stem = `${base}-${n}`;
           return stem;

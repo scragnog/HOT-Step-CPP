@@ -34,7 +34,8 @@ export function reviewRungFacts(run: Yue2AitkRunRecord, scores: readonly Yue2Run
   const byStep = new Map(scores.map(score => [score.step, score]));
   const done = previews.filter(preview => preview.status === 'done');
   return run.checkpoints.filter(checkpoint => checkpoint.arPath && checkpoint.narPath).sort((a, b) => a.step - b.step).map(checkpoint => {
-    const takes = done.filter(preview => preview.step === checkpoint.step);
+    // A take planned by another rung's AR says nothing about this rung's planner.
+    const takes = done.filter(preview => preview.step === checkpoint.step && preview.arStep === undefined);
     const replans = takes.reduce((sum, preview) => sum + (preview.plan ? preview.plan.attempts.length - 1 : 0)
       + (typeof preview.composerReplans === 'number' ? preview.composerReplans : 0), 0);
     const own = takes.filter(preview => preview.sheet !== 'shared');

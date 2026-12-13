@@ -93,6 +93,27 @@ test('renderer uses selected style/lyrics, writes audio, and restores selection'
   assert.ok(fs.readdirSync(path.join(f.output, 'previews')).some(n => n.startsWith(`step-4-artist-s${YUE2_JOINT_PREVIEW_DEFAULTS.seed}`) && n.endsWith('.wav')));
 });
 
+test('a take planned by another rung records arStep and gets its own file', async () => {
+  const f = previewFixture();
+  const { deps, calls } = mockDeps();
+  try {
+    const mixed = await renderYue2JointPreview({ output: f.output, dataset: f.dataset, step: 250,
+      options: { ...YUE2_JOINT_PREVIEW_DEFAULTS, enabled: true, previewSongId: 'chosen' },
+      arAdapter: 'ar-80.safetensors', narAdapter: 'nar-250.safetensors', arStep: 80, deps });
+    assert.equal(mixed.arStep, 80);
+    assert.match(mixed.file!, /^step-250-artist-s\d+.*-ar80\.wav$/);
+    const adapters = (calls.find(c => c.name === 'select')?.value as { lm_adapter: Array<{ path: string }> }).lm_adapter.map(a => a.path);
+    assert.deepEqual(adapters, ['ar-80.safetensors', 'nar-250.safetensors']);
+    const own = await renderYue2JointPreview({ output: f.output, dataset: f.dataset, step: 250,
+      options: { ...YUE2_JOINT_PREVIEW_DEFAULTS, enabled: true, previewSongId: 'chosen' },
+      arAdapter: 'ar-250.safetensors', narAdapter: 'nar-250.safetensors', arStep: 250, deps });
+    assert.equal(own.arStep, undefined);
+    assert.doesNotMatch(own.file!, /-ar\d+/);
+  } finally {
+    fs.rmSync(f.output, { recursive: true, force: true });
+  }
+});
+
 test('preview selects the run checkpoint for every take and restores the Create LM', async () => {
   const f = previewFixture();
   const { deps, calls } = mockDeps();
