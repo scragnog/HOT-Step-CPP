@@ -50,7 +50,8 @@ import { getDataset, updateCounters, updateDataset } from './datasetsRepo.js';
 import type { AceRequest } from '../aceClient.js';
 import {
   arbitrateSidecarGenre, clearMossBatch, dropLocalLyrics, genreHint, isLocalCaptioner,
-  prepareLocalLyrics, prepareMossBatch, takeLocalLyrics, type MossProgress,
+  LYRICS_NOT_READY, prepareLocalLyrics, prepareMossBatch, takeLocalLyrics,
+  takeSettledLocalLyrics, whenLocalLyricsSettled, type MossProgress,
 } from './mossCaption.js';
 import { captionSampleForYue2, writeYue2Sidecar } from './yue2CaptionJob.js';
 import { hasSectionTags, normaliseLyricTags, transferTags } from './lyricTags.js';
@@ -805,6 +806,60 @@ async function mergeIntoSidecar(
   await writeSidecar(sample.sidecarPath, merged);
 }
 
+/**
+ * Fill a committed track's local lyrics once the lyrics batch settles them (#438).
+ *
+ * The label lane no longer waits for the lyrics batch: with a local captioner
+ * the Flamingo batch queues behind the whole caption batch on the one
+ * serialised GPU queue, and the single Pass-B worker blocking on it meant
+ * nothing committed (done stayed 0) while the encoder churned. The caption is
+ * committed first; when the batch reaches this track the lyrics are merged
+ * into the sidecar that was just written.
+ *
+ * Edit-safe: the lyrics field must still hold exactly what it held when the
+ * lane deferred (`atCommit`, read before the commit write). Between commit
+ * and fill the user may have written their own lyrics or corrected the file;
+ * those stand — a late transcription never overwrites an edit.
+ */
+function deferLocalLyricsFill(
+  job: TrainingJob,
+  ds: TrainingDatasetRow,
+  sample: TrainingSample,
+  policy: MergePolicy,
+  sources: Record<string, FieldSource>,
+  atCommit: string,
+): void {
+  void whenLocalLyricsSettled(sample.audioPath).then(async (lyrics) => {
+    if (isCancelled(job)) return;
+    if (!lyrics) {
+      emitLog(job, 'warn', `${sample.filename}: local lyrics: Music Flamingo returned nothing`);
+      return;
+    }
+    const now = (loadSidecarMetadata(sample.audioPath).lyrics ?? '');
+    if (now !== atCommit) {
+      emitLog(job, 'info', `${sample.filename}: sidecar lyrics changed since commit — keeping them`);
+      return;
+    }
+    try {
+      await mergeIntoSidecar(sample, { lyrics }, policy, true);
+      patchLabel(ds.slug, sample.sampleId, {
+        relPath: sample.relPath,
+        sources: { ...sources, lyrics: 'flamingo' },
+        lyricsError: null,
+      });
+      emitLog(job, 'info', `${sample.filename}: lyrics transcribed locally (Music Flamingo)`);
+    } catch (err: any) {
+      if (!isCancelled(job)) {
+        emitLog(job, 'warn', `${sample.filename}: local lyrics failed — ${err?.message || err}`);
+      }
+    }
+  }).catch((err: any) => {
+    if (!isCancelled(job)) {
+      emitLog(job, 'warn', `${sample.filename}: local lyrics failed — ${err?.message || err}`);
+    }
+  });
+}
+
 function refreshCounters(ds: TrainingDatasetRow, samples: TrainingSample[], status?: string): void {
   const labeled = samples.filter(s => !!s.caption.trim()).length;
   const excluded = samples.filter(s => s.excluded).length;
@@ -1157,6 +1212,17 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
     //   → Genius lyrics → LLM caption+genre (audio-grounded on gemini).
     // All results accumulate into ONE sidecar write per sample.
     const cloudLane = hasCloudLane(opts);
+    // Whether the caption step consumes the lyrics at all (#438): the cloud
+    // prompt quotes them, and so does the YuE2 chat rewrite when the caller
+    // named a chat provider for it. The local captioner never sees them — its
+    // facts are bpm/key/genre — so with a local captioner the commit must not
+    // wait for the lyrics batch.
+    const captionProvider = opts.caption?.provider || config.lireek.defaultProvider;
+    const yue2Provider = opts.caption?.yue2Provider;
+    const yue2ViaChat = opts.caption?.wantYue2 !== false
+      && !!yue2Provider && !isLocalCaptioner(yue2Provider);
+    const captionNeedsLyrics = opts.useCaption === true
+      && !(isLocalCaptioner(captionProvider) && !yue2ViaChat);
     // Genius needs only the file tags, so every lookup starts now (paced by its
     // limiter) instead of queueing behind each file's analysis and caption.
     const geniusHits = new Map<string, ReturnType<typeof enhanceGenius>>();
@@ -1215,6 +1281,10 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
         const failures: string[] = [];
         // Persisted onto the label record below — see SampleLabelRecord.lyricsError.
         let lyricsError: string | null = null;
+        // #438: set when the lyrics batch has not settled this track yet — the
+        // caption commits without lyrics and a late fill lands them afterwards.
+        let deferLocalLyrics = false;
+        let deferredLyricsAtCommit = '';
 
         // Local results first — the analysis pass wins bpm/key (§4.8), tags win genre.
         if (a?.bpm != null) { incoming.bpm = String(a.bpm); sources.bpm = a.bpmSource; }
@@ -1308,6 +1378,15 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
           // sidecar (an earlier run, the user) and instrumental tracks are left
           // alone. Before the caption step on purpose: the cloud caption prompt
           // quotes the lyrics.
+          //
+          // With a local captioner that ordering is what stalls the job (#438):
+          // the Flamingo lyrics batch queues BEHIND the whole caption batch on
+          // the one serialised GPU queue, and the Pass-B pool is a single
+          // worker — awaiting the batch here blocks the worker on track 1 and
+          // NOTHING commits (done stays 0) while the encoder churns. When the
+          // caption never sees the lyrics, take them only if the batch has
+          // already settled this track; otherwise commit the caption now and
+          // fill the lyrics in once the batch reaches it.
           if (opts.localLyrics === true) {
             const meta = loadSidecarMetadata(sample.audioPath);
             // An overwrite policy re-transcribes lyrics already in the sidecar
@@ -1318,25 +1397,48 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
             if (has) {
               dropLocalLyrics(sample.audioPath);
             } else {
-              job.phase = 'lyrics';
-              emitProgress(job);
-              try {
-                const lyrics = await takeLocalLyrics(sample.audioPath, {
-                  signal: job.controller.signal,
-                  log: (level, message) => emitLog(job, level, `${sample.filename}: ${message}`),
-                });
-                if (lyrics) {
-                  incoming.lyrics = lyrics;
+              // The ordered single-track run — what a caption that quotes the
+              // lyrics must use, and the fallback when no batch covers the track.
+              const takeOrdered = async (): Promise<void> => {
+                job.phase = 'lyrics';
+                emitProgress(job);
+                try {
+                  const lyrics = await takeLocalLyrics(sample.audioPath, {
+                    signal: job.controller.signal,
+                    log: (level, message) => emitLog(job, level, `${sample.filename}: ${message}`),
+                  });
+                  if (lyrics) {
+                    incoming.lyrics = lyrics;
+                    sources.lyrics = 'flamingo';
+                    lyricsError = null;
+                    emitLog(job, 'info', `${sample.filename}: lyrics transcribed locally (Music Flamingo)`);
+                  } else {
+                    failures.push('local lyrics: Music Flamingo returned nothing');
+                  }
+                } catch (err: any) {
+                  if (err instanceof AbortError || isCancelled(job)) return;
+                  failures.push(`local lyrics: ${err?.message || 'failed'}`);
+                  emitLog(job, 'warn', `${sample.filename}: local lyrics failed — ${err?.message || err}`);
+                }
+              };
+              if (captionNeedsLyrics) {
+                await takeOrdered();
+              } else {
+                const settled = takeSettledLocalLyrics(sample.audioPath);
+                if (settled === LYRICS_NOT_READY) {
+                  // Baseline for the edit-safety check: the lyrics field as it
+                  // stands NOW, before the commit write — anything that differs
+                  // at fill time was changed by the user, not by this job.
+                  deferLocalLyrics = true;
+                  deferredLyricsAtCommit = meta.lyrics ?? '';
+                } else if (settled !== undefined) {
+                  incoming.lyrics = settled;
                   sources.lyrics = 'flamingo';
                   lyricsError = null;
                   emitLog(job, 'info', `${sample.filename}: lyrics transcribed locally (Music Flamingo)`);
                 } else {
-                  failures.push('local lyrics: Music Flamingo returned nothing');
+                  await takeOrdered();
                 }
-              } catch (err: any) {
-                if (err instanceof AbortError || isCancelled(job)) return;
-                failures.push(`local lyrics: ${err?.message || 'failed'}`);
-                emitLog(job, 'warn', `${sample.filename}: local lyrics failed — ${err?.message || err}`);
               }
             }
           }
@@ -1418,6 +1520,11 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
           } else {
             markLabeled(job, ds, sample, sources, incoming.lyrics ? null : lyricsError);
             job.done++;
+            // #438: registered AFTER the commit write so the late lyrics merge
+            // can never race this sample's sidecar write.
+            if (deferLocalLyrics) {
+              deferLocalLyricsFill(job, ds, sample, policy, sources, deferredLyricsAtCommit);
+            }
           }
         } catch (err: any) {
           if (err instanceof AbortError || isCancelled(job)) return;
