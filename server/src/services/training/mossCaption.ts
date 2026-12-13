@@ -885,6 +885,7 @@ const batchPending = new Map<string, Promise<Partial<Record<MossMode, string>> |
 export function clearMossBatch(): void {
   batchPending.clear();
   lyricsPending.clear();
+  lyricsSettled.clear();
 }
 
 /**
@@ -927,7 +928,7 @@ export async function prepareMossBatch(
   if (opts.wantLyrics) {
     for (const p of audioPaths) {
       const entry = batchPending.get(p);
-      if (entry) lyricsPending.set(p, entry.then(r => r?.lyrics?.trim() || undefined));
+      if (entry) lyricsPending.set(p, trackLyrics(p, entry.then(r => r?.lyrics?.trim() || undefined)));
     }
   }
 }
@@ -937,6 +938,31 @@ export async function prepareMossBatch(
 /** audio path -> lyrics promise, from prepareMossBatch(wantLyrics) or
  *  prepareLocalLyrics. Consumed once by takeLocalLyrics. */
 const lyricsPending = new Map<string, Promise<string | undefined>>();
+
+/** Tracks the lyrics batch has ALREADY settled, with their result — lets a
+ *  consumer tell "settled" from "still queued behind the caption batch"
+ *  without awaiting (#438). The lyrics batch runs on the same serialised GPU
+ *  queue, so with a local captioner its entries stay unsettled for the whole
+ *  caption batch. Same key lifetime as lyricsPending. */
+const lyricsSettled = new Map<string, string | undefined>();
+
+/** Marker for takeSettledLocalLyrics: the batch has not reached this track. */
+export const LYRICS_NOT_READY: unique symbol = Symbol('lyrics-not-ready');
+
+/** Records the settle (normalised, like takeLocalLyrics returns) so
+ *  takeSettledLocalLyrics/whenLocalLyricsSettled can answer without blocking.
+ *  The wrapper still rejects like the entry it wraps; the extra catch only
+ *  keeps an unobserved rejection from crashing the process when no one awaits
+ *  it — the settle record then falls back to "nothing". */
+function trackLyrics(audioPath: string, p: Promise<string | undefined>): Promise<string | undefined> {
+  const tracked = p.then(v => {
+    const lyrics = v ? normaliseLyricTags(v) : undefined;
+    lyricsSettled.set(audioPath, lyrics);
+    return lyrics;
+  });
+  tracked.catch(() => { lyricsSettled.set(audioPath, undefined); });
+  return tracked;
+}
 
 /**
  * Start Music Flamingo lyric transcription for every path that is not already
@@ -956,7 +982,7 @@ export function prepareLocalLyrics(
     maxSeconds: opts.maxSeconds, signal: opts.signal, log: opts.log,
   }, pending);
   for (const p of todo) {
-    lyricsPending.set(p, pending.get(p)!.then(r => r?.lyrics?.trim() || undefined));
+    lyricsPending.set(p, trackLyrics(p, pending.get(p)!.then(r => r?.lyrics?.trim() || undefined)));
   }
 }
 
@@ -980,6 +1006,47 @@ export async function takeLocalLyrics(
  *  still produces them; this just stops the entry being kept. */
 export function dropLocalLyrics(audioPath: string): void {
   lyricsPending.delete(audioPath);
+  lyricsSettled.delete(audioPath);
+}
+
+/**
+ * This track's local lyrics WITHOUT waiting for the batch (#438):
+ *  - the settled result — possibly `undefined` for "the model returned
+ *    nothing" — consumed once, when the batch has already written this track;
+ *  - LYRICS_NOT_READY when the batch has not reached it yet. The entry stays
+ *    in the map for whenLocalLyrics, so a consumer can commit the caption now
+ *    and fill the lyrics in afterwards instead of blocking the lane;
+ *  - `undefined` when no batch covers the path (the caller falls back to a
+ *    single-track run).
+ */
+export function takeSettledLocalLyrics(
+  audioPath: string,
+): string | undefined | typeof LYRICS_NOT_READY {
+  if (lyricsSettled.has(audioPath)) {
+    const settled = lyricsSettled.get(audioPath);
+    lyricsSettled.delete(audioPath);
+    lyricsPending.delete(audioPath);
+    return settled;
+  }
+  if (lyricsPending.has(audioPath)) return LYRICS_NOT_READY;
+  return undefined;
+}
+
+/**
+ * This track's local lyrics as soon as the batch settles them — resolves
+ * immediately when already settled, when no batch covers the path (with
+ * undefined), or when the batch reaches the track. Never blocks the caller's
+ * lane; a consumer registers it while the job runs and writes the lyrics into
+ * the committed sidecar when they land.
+ */
+export function whenLocalLyricsSettled(audioPath: string): Promise<string | undefined> {
+  if (lyricsSettled.has(audioPath)) {
+    const settled = lyricsSettled.get(audioPath);
+    lyricsSettled.delete(audioPath);
+    lyricsPending.delete(audioPath);
+    return Promise.resolve(settled);
+  }
+  return lyricsPending.get(audioPath) ?? Promise.resolve(undefined);
 }
 
 /**
