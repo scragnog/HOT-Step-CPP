@@ -1,7 +1,7 @@
 @echo off
 REM Train a Flash DiT adapter on a prepared album (ace-train flash-dit-train); the log is <run>\train.log.
-REM Usage: toolsdetach.ps1 engine	oolslash-encoderdit-train.cmd <run folder, must not exist> <rank> <lr> <steps> [album folder]
-REM The album defaults to ALBUM, then F:hot-step-flash-album-a. Override FLASH in the environment.
+REM Usage: tools\detach.ps1 engine\tools\flash-encoder\dit-train.cmd <run folder, must not exist> <rank> <lr> <steps> [album folder]
+REM The album defaults to the ALBUM variable, then F:\hot-step-flash-album-a. Override FLASH in the environment.
 if not defined ALBUM set "ALBUM=F:\hot-step-flash-album-a"
 if not defined FLASH set "FLASH=D:\Ace-Step-Latest\hotstep-1500-flash"
 set "RUN=%~1"
