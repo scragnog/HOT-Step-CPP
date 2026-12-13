@@ -119,6 +119,7 @@ def main():
     t0 = time.time()
     budget = a.minutes * 60
     step = 0
+    best = 0.0
     log = open(os.path.join(a.out, "train.log"), "a")
     while time.time() - t0 < budget:
         scan(a.corpus, cache)
@@ -168,7 +169,12 @@ def main():
         print(msg, flush=True)
         log.write(msg + "\n")
         log.flush()
-        torch.save({"model": model.state_dict(), "step": step, "top1": float(a1), "top5": float(a5)}, ck)
+        # keep the held-out winner (head.pt); head_last.pt is the latest
+        state = {"model": model.state_dict(), "step": step, "top1": float(a1), "top5": float(a5)}
+        torch.save(state, os.path.join(a.out, "head_last.pt"))
+        if a1 >= best:
+            best = a1
+            torch.save(state, ck)
 
 
 if __name__ == "__main__":
