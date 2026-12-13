@@ -552,7 +552,7 @@ function preparedManifest(pathname: string): string | null {
   if (!fs.existsSync(pathname) || !fs.statSync(pathname).isFile()) {
     return 'prepared schema1 dataset manifest is missing';
   }
-  if (fs.statSync(pathname).size > 16 * 1024 * 1024) return 'prepared schema1 dataset manifest exceeds 16 MiB';
+  if (fs.statSync(pathname).size > 1024 * 1024 * 1024) return 'prepared schema1 dataset manifest exceeds 1 GiB';  // aligned with the engine's 1 GiB limit (#444)
   try {
     const value = JSON.parse(fs.readFileSync(pathname, 'utf8')) as Record<string, unknown>;
     if (value.schema_version !== 1 || value.recipe_version !== 'aitk-yue2-2026-09-16'

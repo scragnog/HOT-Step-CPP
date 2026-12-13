@@ -41,7 +41,7 @@ export function jointCaptionTracks(
   const preparation = run.options.preparation;
   const legacyFile = preparation && typeof preparation === 'object'
     ? (preparation as Record<string, unknown>).legacyManifest : undefined;
-  const legacy = readJson(legacyFile, 16 * 1024 * 1024);
+  const legacy = readJson(legacyFile, 1024 * 1024 * 1024);  // aligned with the engine's 1 GiB limit (#444)
   const sourceByName = new Map<string, Record<string, unknown>>();
   if (Array.isArray(legacy?.sources)) {
     for (const source of legacy.sources) {

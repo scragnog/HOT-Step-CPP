@@ -273,8 +273,12 @@ inline bool prepare_dataset(const PrepareRequest & request, std::string * error 
         if (item.frames > std::numeric_limits<size_t>::max() / (kLatentChannels * sizeof(float)))
             return prep_fail(error, "latent size overflow");
         const size_t latent_bytes = item.frames * kLatentChannels * sizeof(float);
-        if (aggregate_payload > 512u * 1024u * 1024u - latent_bytes)
-            return prep_fail(error, "prepared latent payload exceeds 512 MiB");
+        // The aggregate bound is a sanity ceiling, not a dataset-size policy:
+        // the per-item guards above (context fit, latent/semantic size, finite
+        // check) already reject what the trainer cannot use. 16 GiB matches the
+        // resume-file ceiling (yue2-aitk-resume.h) and holds ~260k clips. (#444)
+        if (aggregate_payload > 16ull * 1024u * 1024u * 1024u - latent_bytes)
+            return prep_fail(error, "prepared latent payload exceeds 16 GiB");
         aggregate_payload += latent_bytes;
         std::vector<uint8_t> latent;
         if (!read_file(item.latent_file, &latent, error) || latent.size() != latent_bytes)

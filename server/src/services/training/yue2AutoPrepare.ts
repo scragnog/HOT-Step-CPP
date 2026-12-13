@@ -14,7 +14,10 @@ function stamp(file: string): unknown {
 
 /** Hash the small manifest; use filesystem identity for large immutable weights/caches. */
 export function preparationFingerprint(o: ResolvedYue2AitkPrepareOptions): string {
-  if (fs.statSync(o.legacyManifest).size > 16 * 1024 * 1024) throw new Error('Legacy manifest exceeds 16 MiB');
+  // Aligned with the engine's own legacy-manifest ceiling (1 GiB,
+  // yue2-aitk-native-import.h): the server guard must not be stricter than the
+  // engine it feeds, or large datasets fail before the engine ever sees them.
+  if (fs.statSync(o.legacyManifest).size > 1024 * 1024 * 1024) throw new Error('Legacy manifest exceeds 1 GiB');
   const text = fs.readFileSync(o.legacyManifest, 'utf8');
   const legacy = JSON.parse(text);
   const files = [o.checkpoint, ...Object.values(o.models)];
@@ -33,7 +36,8 @@ export function preparationFingerprint(o: ResolvedYue2AitkPrepareOptions): strin
 }
 
 function outputFingerprint(manifest: string, captionGrammar?: 'fixed-recipe'): string {
-  if (fs.statSync(manifest).size > 16 * 1024 * 1024) throw new Error('Prepared manifest exceeds 16 MiB');
+  // Same alignment as the input manifest (#444).
+  if (fs.statSync(manifest).size > 1024 * 1024 * 1024) throw new Error('Prepared manifest exceeds 1 GiB');
   const text = fs.readFileSync(manifest, 'utf8');
   const data = JSON.parse(text);
   if (data.schema_version !== 1 || data.recipe_version !== 'aitk-yue2-2026-09-16' || !Array.isArray(data.items) || !data.items.length) {

@@ -73,8 +73,10 @@ export function parseYue2AitkModels(value: unknown, repeatable: unknown): Record
 }
 
 const MODEL_NAMES: readonly AitkPrepareModelName[] = ['vae', 'semantic', 'sheetsage'];
-const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
-const MAX_OUTPUT_MANIFEST_BYTES = 16 * 1024 * 1024;
+// The engine accepts legacy manifests up to 1 GiB (yue2-aitk-native-import.h);
+// the server guard must not be stricter than the engine it feeds (#444).
+const MAX_MANIFEST_BYTES = 1024 * 1024 * 1024;
+const MAX_OUTPUT_MANIFEST_BYTES = 1024 * 1024 * 1024;
 
 function regularFile(file: string, label: string, maxBytes?: number): string | null {
   if (!file) return `${label} is required`;

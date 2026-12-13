@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ensureYue2PreparedDataset, preparationFingerprint } from './yue2AutoPrepare.js';
 import type { TrainingJob } from './labelingQueue.js';
-import type { ResolvedYue2AitkPrepareOptions } from './yue2AitkPrepareRunner.js';
+import { validateYue2AitkPrepareOptions, type ResolvedYue2AitkPrepareOptions } from './yue2AitkPrepareRunner.js';
 import { FIXED_RECIPE_CAPTION_GRAMMAR } from './fixedRecipeCaption.js';
 
 function fixture() {
@@ -54,6 +54,18 @@ test('Fixed-recipe preparation uses a separate cache key and leaves the old fing
   const old = preparationFingerprint(f.o);
   assert.equal(preparationFingerprint({ ...f.o, captionGrammar: undefined }), old);
   assert.notEqual(preparationFingerprint({ ...f.o, captionGrammar: 'fixed-recipe' }), old);
+});
+
+test('a legacy manifest larger than 16 MiB passes validation and fingerprinting (#444)', () => {
+  const f = fixture();
+  // A ~17 MiB manifest: the server guard used to refuse it before the engine
+  // ever saw it, so a dataset's size alone could block joint training even
+  // though the engine accepts legacy manifests up to 1 GiB.
+  const bigManifest = path.join(f.dir, 'big-legacy.json');
+  fs.writeFileSync(bigManifest, JSON.stringify({ sources: [{ name: 'long-song', caption: 'x'.repeat(17 * 1024 * 1024) }] }));
+  const o = { ...f.o, legacyManifest: bigManifest };
+  assert.equal(validateYue2AitkPrepareOptions(o), null);
+  assert.match(preparationFingerprint(o), /^[0-9a-f]{64}$/);
 });
 
 test('missing prepared payload is regenerated instead of reused', async () => {
