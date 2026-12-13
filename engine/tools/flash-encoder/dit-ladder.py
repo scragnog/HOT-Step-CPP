@@ -72,6 +72,9 @@ def render(args):
     # would silently reuse the old audio: a rerun must have exactly the same render inputs
     inputs = json.dumps({"prompts": text, "models": models}, indent=1)
     record = out / "render-inputs.json"
+    if not record.exists() and (out / "manifest.jsonl").exists():
+        # renders from before the record existed: their inputs are unknown, so they cannot be resumed
+        raise SystemExit(f"{out} has renders but no render-inputs.json, so their models and prompts are unknown; use a new --out")
     if record.exists() and record.read_text(encoding="utf-8") != inputs:
         raise SystemExit(f"{record} differs from this run (prompts, adapters, scale, seconds, rungs or model files changed); use a new --out")
     record.write_text(inputs, encoding="utf-8")
