@@ -66,7 +66,12 @@ def render(args):
                 row.update(dit_lora=str(adapter), dit_lora_scale=args.scale)
             lines.append(json.dumps(row))
     prompts = out / "prompts.jsonl"
-    prompts.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    text = "\n".join(lines) + "\n"
+    # flash-corpus skips ids it already finished, so a changed adapter, scale or duration would
+    # silently reuse the old audio: a rerun must have exactly the same render inputs
+    if prompts.exists() and prompts.read_text(encoding="utf-8") != text:
+        raise SystemExit(f"{prompts} differs from this run's prompts (adapters, scale, seconds or rungs changed); use a new --out")
+    prompts.write_text(text, encoding="utf-8")
     flash = args.flash.resolve()
     subprocess.run([str(args.bin / "flash-corpus.exe"), "--lm", str(flash / "gguf/lm.gguf"),
                     "--dit", str(flash / "gguf/dit.gguf"), "--decoder", str(flash / "gguf/decoder.gguf"),

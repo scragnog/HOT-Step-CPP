@@ -52,10 +52,17 @@ static void flash_dit_usage() {
             "  --lm gives the tokenizer. --match keeps the songs whose caption contains the text.\n");
 }
 
-// Float32 [frames, 128] .npy.
+// Float32 [frames, 128] .npy in C order: a transposed or Fortran-order file of the same size
+// would read as scrambled frames, so the header's shape and order are checked too.
 static bool flash_dit_read_latents(const std::string & path, size_t frames, std::vector<float> * out) {
     std::vector<char> raw;
-    if (!flash_train_read_npy(path, "'<f4'", &raw) || raw.size() != frames * 128 * sizeof(float)) {
+    std::string       header;
+    if (!flash_train_read_npy(path, "'<f4'", &raw, &header) || raw.size() != frames * 128 * sizeof(float)) {
+        return false;
+    }
+    header.erase(std::remove(header.begin(), header.end(), ' '), header.end());
+    if (header.find("'fortran_order':False") == std::string::npos ||
+        header.find("'shape':(" + std::to_string(frames) + ",128)") == std::string::npos) {
         return false;
     }
     out->resize(frames * 128);
@@ -189,6 +196,14 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
     {
         // The text towers run once per song, then the model that held them goes: the trainer's
         // own copy of the backbone follows on this GPU.
+        // dit_load picks its device from GGML_BACKEND: follow --backend, so --backend CPU keeps the GPU out of it
+        if (!g.backend.empty()) {
+#ifdef _WIN32
+            _putenv_s("GGML_BACKEND", g.backend.c_str());
+#else
+            setenv("GGML_BACKEND", g.backend.c_str(), 1);
+#endif
+        }
         flash::Dit dit{};
         flash::dit_load(&dit, g.dit.c_str());
         const int vocab = (int) dit.music_embed->ne[1];

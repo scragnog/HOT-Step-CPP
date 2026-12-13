@@ -40,8 +40,10 @@ struct FlashTrainSong {
 };
 
 // The data bytes of a .npy file whose dtype is `descr` ("'<i4'" or "'<f4'"), as flash-corpus
-// writes them. The shape is the caller's to check against the byte count.
-static bool flash_train_read_npy(const std::string & path, const char * descr, std::vector<char> * data) {
+// writes them. The shape is the caller's to check against the byte count, or against `header`
+// (the dictionary text) when given.
+static bool flash_train_read_npy(const std::string & path, const char * descr, std::vector<char> * data,
+                                 std::string * header = nullptr) {
     FILE * f = fopen(path.c_str(), "rb");
     if (!f) {
         return false;
@@ -65,6 +67,9 @@ static bool flash_train_read_npy(const std::string & path, const char * descr, s
         return false;
     }
     data->assign(raw.begin() + off, raw.end());
+    if (header) {
+        header->assign(raw.data(), off);
+    }
     return true;
 }
 
