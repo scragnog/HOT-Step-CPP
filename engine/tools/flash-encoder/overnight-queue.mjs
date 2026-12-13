@@ -30,7 +30,10 @@ const rungs = [0, steps / 4, steps / 2, steps]; // 0, 500, 1000, 2000 at the 200
 const bin = path.join(repo, 'engine', 'build', 'Release');
 const aceTrain = cfg.aceTrain ?? path.join(bin, 'ace-train.exe');
 const env = { ...process.env, PYTHONIOENCODING: 'utf8' };
-if (cfg.ffmpegDir) env.PATH = cfg.ffmpegDir + path.delimiter + env.PATH;
+if (cfg.ffmpegDir) { // the spread copy has a plain, case-sensitive key: keep Windows' own spelling of PATH
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  env[key] = cfg.ffmpegDir + path.delimiter + (env[key] ?? '');
+}
 const enc = path.join(here);
 const py = (script, ...a) => [cfg.python, [path.join(enc, script), ...a]];
 
