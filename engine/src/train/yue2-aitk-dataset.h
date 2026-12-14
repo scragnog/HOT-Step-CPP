@@ -37,10 +37,11 @@ struct Dataset {
 };
 
 namespace dataset_detail {
-constexpr size_t kMaxManifestBytes = 16u * 1024u * 1024u;
+constexpr size_t kMaxManifestBytes = size_t(1024) * 1024 * 1024;
 constexpr size_t kMaxItems = 10000;
 constexpr size_t kMaxFrames = 24576;
-constexpr size_t kMaxPayloadBytes = 512u * 1024u * 1024u;
+constexpr size_t kMaxPayloadBytes = size_t(16) * 1024 * 1024 * 1024;
+static_assert(kMaxPayloadBytes > size_t(512) * 1024 * 1024, "prepared payloads above the former limit must be accepted");
 constexpr const char * kRecipe = "aitk-yue2-2026-09-16";
 
 inline bool bad(std::string * e, const char * msg) { if (e) *e = msg; return false; }
@@ -347,7 +348,7 @@ inline bool read_dataset(const std::string & manifest_path, Dataset * out, std::
         if (!relative_payload(dir, latent_file_s, &payload, error)) return false;
         if (n > std::numeric_limits<size_t>::max() / (kLatentChannels * sizeof(float))) return bad(error, "latent payload size overflow");
         const size_t payload_bytes = n * kLatentChannels * sizeof(float);
-        if (aggregate_payload > kMaxPayloadBytes - payload_bytes) return bad(error, "aggregate latent payload exceeds 512 MiB");
+        if (aggregate_payload > kMaxPayloadBytes - payload_bytes) return bad(error, "aggregate latent payload exceeds 16 GiB");
         aggregate_payload += payload_bytes;
         std::vector<uint8_t> bytes;
         if (!read_bytes(payload, payload_bytes, &bytes, error) || bytes.size() != payload_bytes)
@@ -357,6 +358,7 @@ inline bool read_dataset(const std::string & manifest_path, Dataset * out, std::
             if (error) *error = result.id + ": " + std::to_string(need) + " tokens exceed the YuE2 context of " + std::to_string(kMaxFrames);
             return false;
         }
+        // ponytail: all latents stay in RAM; stream per item if datasets outgrow memory.
         result.song.latents.resize(n * kLatentChannels);
         for (size_t p = 0; p < result.song.latents.size(); ++p) {
             float value; std::memcpy(&value, bytes.data() + p * sizeof(float), sizeof(value));

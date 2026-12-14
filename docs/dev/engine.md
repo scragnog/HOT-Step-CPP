@@ -2092,6 +2092,8 @@ selects them during training. HOT-Approved uses this preparation flag with the
 trigger, falling back to the dataset slug. Older prepared datasets need
 re-preparing; the server invalidates the old Fixed recipe preparation cache.
 
+The prepared dataset reader accepts manifests up to 1 GiB and 16 GiB of latent payload; it holds all latents in RAM.
+
 Every prepared track must fit the 24,576-token context in full, because the
 planner trains on the whole song: the longer prompt prefix, plus the ABC sheet,
 plus the frame count and three markers (or twice the 1500-frame decoder window
