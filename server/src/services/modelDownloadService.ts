@@ -136,9 +136,24 @@ const CUDA_ONLY_PACKS = ['cuda-runtime', 'cuda12-runtime', 'supersep-runtime', '
 
 interface InternalJob extends DownloadJob {
   abortController?: AbortController;
-  speedSamples: { time: number; bytes: number }[];
+  /** Speed is measured over ~1 s windows: the byte count and time at the
+   *  start of the current window. Two numbers, not a per-chunk sample list. */
+  speedMark?: { time: number; bytes: number };
+  /** When the job reached completed/cancelled/failed; finished jobs are
+   *  pruned after a grace period so the job list cannot grow all session. */
+  finishedAt?: number;
   hfToken?: string;   // Optional Hugging Face token for gated repos
 }
+
+/** Progress events to the SSE route are coalesced to at most this many per
+ *  second across all jobs. State changes (start, complete, fail, cancel) are
+ *  still emitted immediately. */
+const PROGRESS_INTERVAL_MS = 250;
+const SPEED_WINDOW_MS = 1000;
+/** Finished jobs stay visible for this long, then leave the job list. */
+const FINISHED_JOB_TTL_MS = 60_000;
+/** Hard cap on finished jobs kept, regardless of age. */
+const FINISHED_JOB_CAP = 50;
 
 // RegistryFile (the catalogue entry, before installed-status enrichment) and
 // RegistryCompanion are imported from contracts/modelManager.ts — that file
@@ -151,6 +166,50 @@ interface Staged { tmp: string; dest: string }
 
 class ModelDownloadService extends EventEmitter {
   private jobs = new Map<string, InternalJob>();
+  private _progressTimer: NodeJS.Timeout | null = null;
+
+  /** Emit 'progress' now (a state change) or, for byte-count updates, at most
+   *  once per PROGRESS_INTERVAL_MS. Before this every network chunk emitted,
+   *  i.e. thousands of events a second on a fast link, each of which made the
+   *  SSE route serialise and write the whole job list to every open stream. */
+  private _progress(immediate = false): void {
+    if (immediate) {
+      if (this._progressTimer) { clearTimeout(this._progressTimer); this._progressTimer = null; }
+      this.emit('progress');
+      return;
+    }
+    if (this._progressTimer) return;
+    this._progressTimer = setTimeout(() => {
+      this._progressTimer = null;
+      this.emit('progress');
+    }, PROGRESS_INTERVAL_MS);
+    this._progressTimer.unref();
+  }
+
+  /** Mark a job finished and emit immediately. */
+  private _finish(job: InternalJob, status: 'completed' | 'cancelled' | 'failed'): void {
+    job.status = status;
+    job.finishedAt = Date.now();
+    this._progress(true);
+  }
+
+  /** Drop finished jobs past their grace period, and the oldest beyond the
+   *  cap. Paused and failed jobs stay: the user can resume them. The UI
+   *  learns about a completion from the immediate emit (and re-reads the
+   *  installed list when its stream reconnects), so nothing is lost. */
+  private _pruneJobs(now = Date.now()): void {
+    const finished: InternalJob[] = [];
+    for (const job of this.jobs.values()) {
+      if (job.status !== 'completed' && job.status !== 'cancelled') continue;
+      if (!job.finishedAt) job.finishedAt = now;
+      finished.push(job);
+    }
+    finished.sort((a, b) => a.finishedAt! - b.finishedAt!);
+    const excess = Math.max(0, finished.length - FINISHED_JOB_CAP);
+    finished.forEach((job, i) => {
+      if (i < excess || now - job.finishedAt! > FINISHED_JOB_TTL_MS) this.jobs.delete(job.jobId);
+    });
+  }
 
   /** Get the models directory path */
   get modelsDir(): string {
@@ -382,6 +441,7 @@ class ModelDownloadService extends EventEmitter {
 
   /** Get all active/recent download jobs */
   getJobs(): DownloadJob[] {
+    this._pruneJobs();
     return Array.from(this.jobs.values()).map(j => ({
       jobId: j.jobId,
       fileId: j.fileId,
@@ -417,7 +477,6 @@ class ModelDownloadService extends EventEmitter {
       bytesDownloaded: 0,
       totalBytes: file.sizeBytes,
       speed: 0,
-      speedSamples: [],
       // MIDI Studio keeps its own token; use it when the request carries none.
       hfToken: hfToken?.trim() || (file.muscriptorModel ? getHfToken() ?? undefined : undefined),
     };
@@ -471,6 +530,7 @@ class ModelDownloadService extends EventEmitter {
     if (job.status !== 'downloading' && job.status !== 'queued') return false;
 
     job.status = 'cancelled';
+    job.finishedAt = Date.now();
     job.abortController?.abort();
 
     // Clean up .part file — resolve correct directory
@@ -482,7 +542,7 @@ class ModelDownloadService extends EventEmitter {
       if (c.required) try { fs.unlinkSync(path.join(targetDir, `${c.filename}.part`)); } catch {}
     }
 
-    this.emit('progress');
+    this._progress(true);
     return true;
   }
 
@@ -508,7 +568,8 @@ class ModelDownloadService extends EventEmitter {
 
     job.status = 'queued';
     job.error = undefined;
-    job.speedSamples = [];
+    job.speedMark = undefined;
+    job.finishedAt = undefined;
     this._executeDownload(job, file);
     return jobId;
   }
@@ -620,9 +681,8 @@ class ModelDownloadService extends EventEmitter {
     if (file.muscriptorModel) {
       const found = resolveModelDir(this._muscriptorRoots(), file.muscriptorModel);
       if (found.complete && found.source === 'legacy' && await this._matchesRegistry(path.join(found.dir, file.filename), file)) {
-        job.status = 'completed';
         job.bytesDownloaded = job.totalBytes;
-        this.emit('progress');
+        this._finish(job, 'completed');
         return;
       }
     }
@@ -652,9 +712,8 @@ class ModelDownloadService extends EventEmitter {
           if ((job.status as DownloadStatus) !== 'cancelled') this._failJob(job, file, err);
           return;
         }
-        job.status = 'completed';
         job.bytesDownloaded = job.totalBytes;
-        this.emit('progress');
+        this._finish(job, 'completed');
         // Installs that predate a companion (or got the weights placed by
         // hand) would otherwise never receive it.
         this._fetchCompanions(file, targetDir).catch(() => {});
@@ -690,7 +749,7 @@ class ModelDownloadService extends EventEmitter {
       job.status = 'downloading';
       job.abortController = new AbortController();
       job.error = undefined;
-      this.emit('progress');
+      this._progress(true);
 
       const repoPath = file.repoPath || file.filename;
       // A catalogue entry with no repo builds the URL
@@ -734,9 +793,8 @@ class ModelDownloadService extends EventEmitter {
         fs.renameSync(partPath, finalPath);
         if (file.sha256) this._writeSidecar(finalPath, file.sha256);
         this._publishStaged(staged);
-        job.status = 'completed';
         job.speed = 0;
-        this.emit('progress');
+        this._finish(job, 'completed');
         console.log(`[ModelManager] Download complete: ${file.filename}`);
 
         // Best-effort: fetch any companion files (e.g. a LICENSE that must
@@ -752,14 +810,13 @@ class ModelDownloadService extends EventEmitter {
         const isLastAttempt = attempt === ModelDownloadService.RETRY_DELAYS.length - 1;
         const why = this._describeFailure(err, file);
         if (isLastAttempt) {
-          job.status = 'failed';
           job.error = why;
           job.speed = 0;
-          this.emit('progress');
+          this._finish(job, 'failed');
           console.error(`[ModelManager] Download failed after ${attempt + 1} attempts: ${file.filename} — ${why}`);
         } else {
           console.warn(`[ModelManager] Download attempt ${attempt + 1} failed for ${file.filename}: ${why}`);
-          job.speedSamples = [];
+          job.speedMark = undefined;
         }
       }
     }
@@ -812,7 +869,7 @@ class ModelDownloadService extends EventEmitter {
         catch { /* A missing or unreadable file can be retried on a later read. */ }
         finally {
           this._hashing.delete(filePath);
-          this.emit('progress');
+          this._progress(true);
         }
       }
     } finally {
@@ -829,10 +886,9 @@ class ModelDownloadService extends EventEmitter {
   }
 
   private _failJob(job: InternalJob, file: RegistryFile, err: any): void {
-    job.status = 'failed';
     job.error = this._describeFailure(err, file);
     job.speed = 0;
-    this.emit('progress');
+    this._finish(job, 'failed');
     console.error(`[ModelManager] ${file.filename} failed — ${job.error}`);
   }
 
@@ -1111,20 +1167,16 @@ class ModelDownloadService extends EventEmitter {
         res.on('data', (chunk: Buffer) => {
           job.bytesDownloaded += chunk.length;
 
-          // Speed tracking
+          // Speed over the last ~1 s window: O(1) per chunk.
           const now = Date.now();
-          job.speedSamples.push({ time: now, bytes: chunk.length });
-          // Keep only last 3 seconds of samples
-          const cutoff = now - 3000;
-          job.speedSamples = job.speedSamples.filter(s => s.time > cutoff);
-          // Calculate speed
-          if (job.speedSamples.length > 1) {
-            const totalSampleBytes = job.speedSamples.reduce((a, s) => a + s.bytes, 0);
-            const elapsed = (now - job.speedSamples[0].time) / 1000;
-            job.speed = elapsed > 0 ? totalSampleBytes / elapsed : 0;
+          if (!job.speedMark) {
+            job.speedMark = { time: now, bytes: job.bytesDownloaded };
+          } else if (now - job.speedMark.time >= SPEED_WINDOW_MS) {
+            job.speed = (job.bytesDownloaded - job.speedMark.bytes) * 1000 / (now - job.speedMark.time);
+            job.speedMark = { time: now, bytes: job.bytesDownloaded };
           }
 
-          this.emit('progress');
+          this._progress();
         });
 
         res.on('end', () => {
