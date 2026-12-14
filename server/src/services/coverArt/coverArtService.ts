@@ -36,7 +36,6 @@ const GEN_WIDTH = 1024;
 const GEN_HEIGHT = 1024;
 const GEN_STEPS = 4;
 const GEN_CFG_SCALE = 1.0;
-const GEN_TIMEOUT_MS = 180_000; // 3 minutes
 
 // ── Path resolution ─────────────────────────────────────────────────────
 
@@ -150,7 +149,7 @@ export async function generateCoverImage(opts: GenerateCoverImageOpts): Promise<
 
   try {
     const { stdout, stderr } = await execFileAsync(sdCli, args, {
-      timeout: GEN_TIMEOUT_MS,
+      timeout: config.coverArt.timeoutMs,
       maxBuffer: 10 * 1024 * 1024, // 10MB buffer for verbose output
     });
 
@@ -177,7 +176,7 @@ export async function generateCoverImage(opts: GenerateCoverImageOpts): Promise<
       .split('\n').map((l: string) => l.trim()).filter(Boolean).slice(-15);
     for (const line of tail) console.error(`[CoverArt] sd-cli: ${line}`);
     const why = err.killed && err.signal
-      ? `killed by ${err.signal} after ${Math.round(GEN_TIMEOUT_MS / 1000)}s`
+      ? `killed by ${err.signal} after ${Math.round(config.coverArt.timeoutMs / 1000)}s (raise COVER_ART_TIMEOUT_MS)`
       : typeof err.code === 'number' ? `exit ${err.code}`
       : err.code ? String(err.code) : 'no exit code';
     throw new Error(`sd-cli failed (${why})${tail.length ? `: ${tail[tail.length - 1]}` : ''}`);

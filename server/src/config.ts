@@ -443,6 +443,12 @@ export const config = {
     acceptToken: process.env.WORKER_TOKEN || '',
   },
 
+  // Cover art (sd-cli, FLUX.2-klein). A 1024x1024 render on Metal while the
+  // engine is busy with audio can take well over the old fixed 180 s (#449).
+  coverArt: {
+    timeoutMs: Number(process.env.COVER_ART_TIMEOUT_MS) > 0 ? Number(process.env.COVER_ART_TIMEOUT_MS) : 600_000,
+  },
+
   // Whisper speech-to-text (lyrics transcription)
   whisper: {
     exe: resolveDataPath(process.env.WHISPER_EXE || '') || path.join(RUNTIME.whisperDir ?? path.join(PROJECT_ROOT, 'tools', 'whisper'), `whisper-cli${BIN_EXT}`),
