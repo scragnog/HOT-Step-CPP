@@ -635,7 +635,8 @@ The public adapter names and `/sa3/props` are unaffected. Details:
 A JSON body. It queues a job and returns `{"job_id", "streaming"}`; the shared `/job`
 endpoints report progress and return the WAV, and `GET /flash/stream?id=` serves the live
 audio of a streaming job. Every field but `caption` is optional, and a request with only
-the first nine renders exactly as it did before the rest existed. Bad values are a 400.
+the first nine renders exactly as it did before the rest existed, using the same model
+files (the default LM is now the installed Q8_0 one). Bad values are a 400.
 
 | Field | Default | Meaning |
 |---|---|---|
