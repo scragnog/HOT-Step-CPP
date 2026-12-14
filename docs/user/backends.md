@@ -597,15 +597,19 @@ subject are not used by Flash.
 
 Captions can be prose or comma-separated tags; upstream trained on descriptive prose.
 In the lyrics, section tags such as `[Chorus]` can carry a short arrangement note
-after a dash, the way the training lyrics were tagged:
-`[Chorus - Full Band, Stacked Harmonies]`. Lyrics with only tags in them count as
-instrumental.
+after a dash, as in `[Chorus - Full Band, Stacked Harmonies]`. In listening tests,
+Flash usually followed arrangement and energy cues such as full band and stacked
+harmonies. It rarely switched to piano only or whispered vocals. When a section
+note asks for different instruments, Flash tends to follow the caption. Lyrics
+with only tags count as instrumental.
 
 The **Generation** dropdown:
 
-- **Solver** (default AB3) is how the DiT steps from noise to audio. AB3 at 15 steps
-  is 16 DiT passes per window. Midpoint, upstream's current default, at 16 steps is
-  32 passes, about twice the DiT time. Euler is the plain first-order solver.
+- **Solver** defaults to Midpoint at 16 steps, which runs 32 DiT passes per
+  window. Choose AB3 at 15 steps for a faster render with 16 passes per window.
+  In a 40-second test on an RTX 5090, Midpoint added about 0.6 seconds to the
+  median render without streaming and 0.4 seconds with streaming. Playback kept
+  up in all three Midpoint streaming runs. Euler is the first-order solver.
 - **DiT steps** (default 0) uses the solver's own count at 0: 15 for AB3, 16 for
   midpoint and Euler. Up to 100.
 - **Play While Rendering** (on by default) starts playback while the language model

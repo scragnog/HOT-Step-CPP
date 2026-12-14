@@ -35,8 +35,8 @@ struct Request {
     StageSampling abc_sampling{0.7, 0.9, 1.005, 30, 100};
     StageSampling music_sampling{1.0, 0.95, 1.2, 100, 50};
     bool abc = true;  // write an ABC score between the plan and the music
-    std::string sampler = "ab3";  // DiT solver: ab3, midpoint or euler
-    int steps = 15;  // solver intervals; flow_evaluations() gives the DiT passes
+    std::string sampler = "midpoint";  // DiT solver: ab3, midpoint or euler
+    int steps = flow_default_steps(sampler);  // flow_evaluations() gives the DiT passes
     int redo = 16;  // streaming: frames of the previous window denoised again (12, 16 or 32)
     std::string lora;  // LM adapter from ace-train flash-lm-train; empty runs the base LM untouched
     float lora_scale = 1.0f;  // times the adapter's own alpha / rank

@@ -85,19 +85,20 @@ const FIELDS: readonly (readonly [Field, string, string, number, number, number,
 ];
 const samplingKey = (stage: string, field: string) => `flash${stage}${field}`;
 const SAMPLERS = ['ab3', 'midpoint', 'euler'] as const;
+const DEFAULT_SAMPLER = 'midpoint';
 const REDO = ['12', '16', '32'];
 
 export const flashExtensions: BackendExtensionParam[] = [
   {
-    key: 'flashSampler', label: 'Solver', type: 'select', default: 'ab3',
+    key: 'flashSampler', label: 'Solver', type: 'select', default: DEFAULT_SAMPLER,
     options: [
       { value: 'ab3', label: 'AB3' },
       { value: 'midpoint', label: 'Midpoint' },
       { value: 'euler', label: 'Euler' },
     ],
-    hint: 'How the DiT steps from noise to audio. AB3 at 15 steps is 16 DiT passes per window and has been '
-      + 'HOT-Step\'s default. Upstream now defaults to midpoint at 16 steps, which is 32 passes: about twice '
-      + 'the DiT time. Euler is the plain first-order solver.',
+    hint: 'Midpoint defaults to 16 steps and runs 32 DiT passes per window. '
+      + 'For faster renders, AB3 defaults to 15 steps and runs 16 passes per window. '
+      + 'Euler is the first-order solver.',
   },
   {
     key: 'flashSteps', label: 'DiT steps', type: 'slider', default: 0, min: 0, max: 100, step: 1,
@@ -194,7 +195,7 @@ export function flashOptions(input: Readonly<Record<string, unknown>>): Record<s
   if (depth !== 1 && depth !== 2 && depth !== 3) throw new Error('Flash depth must be 1, 2 or 3');
   const stream = input.flashStream ?? true;
   if (typeof stream !== 'boolean') throw new Error('Flash streaming must be on or off');
-  const sampler = input.flashSampler ?? 'ab3';
+  const sampler = input.flashSampler ?? DEFAULT_SAMPLER;
   if (!SAMPLERS.includes(sampler as typeof SAMPLERS[number])) throw new Error('Flash solver must be ab3, midpoint or euler');
   const redo = String(input.flashRedo ?? '16');
   if (!REDO.includes(redo)) throw new Error('Flash seam redo must be 12, 16 or 32 frames');

@@ -44,15 +44,14 @@ front of the LM list when one is installed
 (faster and smaller than full precision, measured below). The server keeps the
 Model picker's choice in the `flash_models` setting.
 
-Optional fields set what upstream's API exposes, with upstream's ranges. Each
-missing field keeps today's value, so a request without them renders exactly as
-before:
+Optional fields set what upstream's API exposes, with upstream's ranges. Missing
+fields use these defaults:
 
 | Field | Default | Accepted |
 |---|---|---|
 | `sampling.plan`, `sampling.abc`, `sampling.music` | plan 1.0 / 30 / 0.9 / 1.0 / 0, abc 0.7 / 30 / 0.9 / 1.005 / 100, music 1.0 / 100 / 0.95 / 1.2 / 50 | per stage, any of `temperature` 0.05-2, `top_k` 1-1000, `top_p` 0.01-1, `penalty` 1-2, `window` 0-100 (window 0 turns the penalty off) |
 | `abc` | `true` | `false` skips the score and tells the LM `use_abc: false` throughout, as upstream does |
-| `sampler` | `ab3` | `ab3`, `midpoint` (upstream's current default), `euler` |
+| `sampler` | `midpoint` | `ab3`, `midpoint`, `euler` |
 | `steps` | 15 for AB3, 16 otherwise | 1-100 solver intervals. DiT passes: AB3 steps + 1, midpoint 2 x steps, Euler steps |
 | `redo` | 16 | 12, 16 or 32 overlap frames denoised again per streaming window |
 
@@ -76,7 +75,7 @@ at `dd00bae` (Apache-2.0); each header names its reference file.
 | `lm.h` | The looped Qwen3.5 LM. A prelude of `loop_start` layers, a core of `loop_length` layers visited 1 to 3 times, then a coda; three of every four layers are gated delta nets. Each executed layer keeps its own cache slot (KV, or conv and delta state), so later visits of the core do not share state. One sequence per model. The head scores only the rows of the current stage's token range. `flash_lm_load_lora` adds an adapter from `ace-train flash-lm-train` beside the weights rather than merging it, because bf16 weights would round away most of a LoRA delta; with no adapter the graph is unchanged |
 | `sampler.h` | `distribution()` and `pick()` from upstream's `acemusic-lm.cpp`, reading a logits window that starts at the stage's first token. The uniform draw comes from `mt19937_64` bits, so one seed gives one song on every standard library |
 | `flash-contract.h` | The stage protocol: plan, optional ABC score, then music tokens, with the conditioning text and the token ranges of each stage |
-| `dit.h`, `dit-generate.h` | The 2B DiT (a Qwen3.5-style tower plus a text tower) and its flow solver: by default 15 AB3 steps plus one midpoint, 16 evaluations per window; `midpoint` and `euler` on request. Conditional only (no APG or CFG). `dit_load_lora` runs a backbone adapter from `ace-train flash-dit-train` beside the weights (a merge would round away most of the delta in F16 or quantized weights). `dit_frame_condition` and `dit_encode_condition` build the source, mask, time marks and text encodings that inference, the trainer and `flash-dit-base-loss` all use |
+| `dit.h`, `dit-generate.h` | The 2B DiT (a Qwen3.5-style tower plus a text tower) and its flow solver: 16 midpoint steps by default, 32 evaluations per window. AB3 and Euler are also available. Conditional only (no APG or CFG). `dit_load_lora` runs a backbone adapter from `ace-train flash-dit-train` beside the weights (a merge would round away most of the delta in F16 or quantized weights). `dit_frame_condition` and `dit_encode_condition` build the source, mask, time marks and text encodings that inference, the trainer and `flash-dit-base-loss` all use |
 | `audio-decoder.h`, `istft.h` | The convolutional decoder, which predicts a spectrum, and the inverse STFT (FFT 4096, hop 480) to 48 kHz stereo. 1920 samples per latent frame |
 | `flash-pipeline.h` | Plan, score, music, DiT, decode as one job with progress and cancel checks between steps. `Request::lora` (and `lora_scale`) loads an LM adapter for the job, `dit_lora` (and `dit_lora_scale`) a DiT adapter |
 | `flash-stream.h` | The streaming render, below |
