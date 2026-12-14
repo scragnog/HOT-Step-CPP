@@ -13,6 +13,7 @@ import { emitProgress, finishJob, isCancelled, pushEvent, trainerLine, type Trai
 import { log } from './yue2TrainRunner.js';
 import { FIXED_RECIPE_CAPTION_GRAMMAR, prepareFixedRecipeCaption } from './fixedRecipeCaption.js';
 import { randomUUID } from 'crypto';
+import { YUE2_MANIFEST_MAX_BYTES, YUE2_MANIFEST_LIMIT_ERROR, assertYue2ManifestSize, serializeYue2Manifest } from './yue2ManifestLimit.js';
 import { refreshYue2StagedSidecars } from './yue2AudioStaging.js';
 
 export type AitkPrepareModelName = 'vae' | 'semantic' | 'sheetsage';
@@ -39,7 +40,7 @@ export function fixedRecipeLegacyManifest(text: string, trigger = ''): string {
     source.lyrics = cleaned.lyrics;
   }
   manifest.caption_format = 'ace-sidecar';
-  return JSON.stringify(manifest);
+  return serializeYue2Manifest(manifest);
 }
 
 /** Parse the CLI-shaped repeatable `--model name=path` request field. */
@@ -73,18 +74,13 @@ export function parseYue2AitkModels(value: unknown, repeatable: unknown): Record
 }
 
 const MODEL_NAMES: readonly AitkPrepareModelName[] = ['vae', 'semantic', 'sheetsage'];
-// The engine accepts legacy manifests up to 1 GiB (yue2-aitk-native-import.h);
-// the server guard must not be stricter than the engine it feeds (#444).
-const MAX_MANIFEST_BYTES = 1024 * 1024 * 1024;
-const MAX_OUTPUT_MANIFEST_BYTES = 1024 * 1024 * 1024;
-
 function regularFile(file: string, label: string, maxBytes?: number): string | null {
   if (!file) return `${label} is required`;
   try {
     const st = fs.statSync(file);
     if (!st.isFile()) return `${label} is not a regular file: ${file}`;
     if (st.size <= 0) return `${label} is empty: ${file}`;
-    if (maxBytes !== undefined && st.size > maxBytes) return `${label} exceeds ${maxBytes} bytes: ${file}`;
+    if (maxBytes !== undefined && st.size > maxBytes) return YUE2_MANIFEST_LIMIT_ERROR;
   } catch { return `${label} is missing: ${file}`; }
   return null;
 }
@@ -112,7 +108,7 @@ export function buildYue2AitkPrepareArgs(o: ResolvedYue2AitkPrepareOptions): str
 
 export function validateYue2AitkPrepareOptions(o: ResolvedYue2AitkPrepareOptions): string | null {
   if (o.trigger !== undefined && (!o.trigger.trim() || o.trigger.length > 128 || /[\r\n\0]/.test(o.trigger))) return 'trigger must be a nonempty single-line phrase of at most 128 characters';
-  const manifestError = regularFile(o.legacyManifest, 'legacy manifest', MAX_MANIFEST_BYTES);
+  const manifestError = regularFile(o.legacyManifest, 'legacy manifest', YUE2_MANIFEST_MAX_BYTES);
   if (manifestError) return manifestError;
   if (o.captionGrammar === 'fixed-recipe' && o.lyricTiming !== false) return 'Fixed recipe preparation needs lyric timing off.';
   const checkpointError = regularFile(o.checkpoint, 'raw ConvRot checkpoint');
@@ -150,6 +146,7 @@ function parseProgress(job: TrainingJob, line: string): void {
  *  Preparation imports captions from this manifest verbatim, so a stale cut
  *  trains on ACE captions while the sidecars sit unread beside the audio. */
 export function yue2CaptionsStale(manifestPath: string): boolean {
+  assertYue2ManifestSize(fs.statSync(manifestPath).size);
   refreshYue2StagedSidecars(manifestPath);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { caption_mode?: unknown; sources?: Array<{ source?: unknown; caption?: unknown }> };
   const norm = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -230,7 +227,7 @@ export async function runYue2AitkPrepareJob(job: TrainingJob, inlineOptions?: Re
     if (isCancelled(job)) return;
     if (code !== 0) throw new Error(`yue2-prepare-aitk exited with code ${code === null ? 'null (killed)' : code}${tail.length ? `: ${tail.slice(-3).join(' | ')}` : ''}`);
     const manifest = path.join(o.output, 'dataset.json');
-    const error = regularFile(manifest, 'prepared dataset manifest', MAX_OUTPUT_MANIFEST_BYTES);
+    const error = regularFile(manifest, 'prepared dataset manifest', YUE2_MANIFEST_MAX_BYTES);
     if (error) throw new Error(`Preparation finished without a valid output: ${error}`);
     const value = JSON.parse(fs.readFileSync(manifest, 'utf8')) as Record<string, unknown>;
     if (value.schema_version !== 1 || !Array.isArray(value.items)) throw new Error('Preparation wrote an invalid schema-1 dataset manifest');
@@ -240,7 +237,7 @@ export async function runYue2AitkPrepareJob(job: TrainingJob, inlineOptions?: Re
       // so the engine stamps it into each export with the bare template.
       const trigger = o.trigger?.trim().normalize('NFC');
       if (trigger) { value.trigger = trigger; value.style_template = 'bare'; }
-      fs.writeFileSync(manifest, JSON.stringify(value));
+      fs.writeFileSync(manifest, serializeYue2Manifest(value));
     }
     job.done = 1; emitProgress(job);
     if (!inlineOptions) { job.phase = 'done'; finishJob(job, 'done'); }

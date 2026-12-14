@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { YUE2_MANIFEST_MAX_BYTES, YUE2_MANIFEST_LIMIT_ERROR } from './yue2ManifestLimit.js';
 import type { Yue2AitkRunRecord } from './yue2AitkRuns.js';
 
 interface CaptionTrack {
@@ -14,11 +15,15 @@ function readJson(file: unknown, maxBytes: number): Record<string, unknown> | un
   if (typeof file !== 'string' || !file) return undefined;
   try {
     const stat = fs.statSync(file);
-    if (!stat.isFile() || stat.size > maxBytes) return undefined;
+    if (!stat.isFile()) return undefined;
+    if (stat.size > maxBytes) throw new Error(YUE2_MANIFEST_LIMIT_ERROR);
     const value: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
     return value && typeof value === 'object' && !Array.isArray(value)
       ? value as Record<string, unknown> : undefined;
-  } catch { return undefined; }
+  } catch (error) {
+    if (error instanceof Error && error.message === YUE2_MANIFEST_LIMIT_ERROR) throw error;
+    return undefined;
+  }
 }
 
 /** The native manifest holds the exact style string encoded for each training
@@ -34,14 +39,14 @@ export function jointCaptionTracks(
   run: Yue2AitkRunRecord,
   captionFor?: (audioPath: string, baked: string) => string,
 ): CaptionTrack[] {
-  const prepared = readJson(run.options.dataset, 64 * 1024 * 1024);
+  const prepared = readJson(run.options.dataset, YUE2_MANIFEST_MAX_BYTES);
   const items = prepared?.items;
   if (!Array.isArray(items) || items.length > 10000) return [];
 
   const preparation = run.options.preparation;
   const legacyFile = preparation && typeof preparation === 'object'
     ? (preparation as Record<string, unknown>).legacyManifest : undefined;
-  const legacy = readJson(legacyFile, 1024 * 1024 * 1024);  // aligned with the engine's 1 GiB limit (#444)
+  const legacy = readJson(legacyFile, YUE2_MANIFEST_MAX_BYTES);
   const sourceByName = new Map<string, Record<string, unknown>>();
   if (Array.isArray(legacy?.sources)) {
     for (const source of legacy.sources) {

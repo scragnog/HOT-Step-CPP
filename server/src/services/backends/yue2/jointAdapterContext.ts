@@ -3,6 +3,7 @@ import path from 'path';
 import { getSetting, setSetting } from '../../../db/lireekDb.js';
 import { getDataset } from '../../training/datasetsRepo.js';
 import { jointRunForAdapter, type Yue2AitkRunRecord } from '../../training/yue2AitkRuns.js';
+import { YUE2_MANIFEST_MAX_BYTES } from '../../training/yue2ManifestLimit.js';
 import { readSafetensorsMeta } from '../../training/yue2Runs.js';
 
 const fixedRecipeTriggers = new Map<string, { mtimeMs: number; trigger: string }>();
@@ -20,7 +21,7 @@ function fixedRecipeTrigger(run: Yue2AitkRunRecord): string {
     const { mtimeMs, size } = fs.statSync(file);
     const hit = fixedRecipeTriggers.get(file);
     if (hit?.mtimeMs === mtimeMs) return hit.trigger;
-    if (size > 1024 * 1024 * 1024) return '';  // aligned with the engine's 1 GiB limit (#444)
+    if (size > YUE2_MANIFEST_MAX_BYTES) return '';
     const items = (JSON.parse(fs.readFileSync(file, 'utf8')) as { items?: unknown }).items;
     const trained = Array.isArray(items) && items.length > 0 && items.every(item => {
       const style = (item as { style?: unknown } | null)?.style;

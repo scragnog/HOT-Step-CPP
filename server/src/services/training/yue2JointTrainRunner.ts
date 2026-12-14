@@ -17,6 +17,7 @@ import { yue2Unload } from '../backends/yue2/client.js';
 import { yue2StyleNormsForRun } from '../backends/yue2/scoreHealth.js';
 import { ensureYue2PreparedDataset } from './yue2AutoPrepare.js';
 import { selectYue2Audio, yue2StagedNames } from './yue2AudioStaging.js';
+import { YUE2_MANIFEST_MAX_BYTES, YUE2_MANIFEST_LIMIT_ERROR } from './yue2ManifestLimit.js';
 import { FIXED_RECIPE_CAPTION_GRAMMAR } from './fixedRecipeCaption.js';
 import { YUE2_JOINT_FIXED_RECIPE_DROPOUTS } from '../../contracts/trainingRecipes.js';
 import { getDataset } from './datasetsRepo.js';
@@ -552,7 +553,7 @@ function preparedManifest(pathname: string): string | null {
   if (!fs.existsSync(pathname) || !fs.statSync(pathname).isFile()) {
     return 'prepared schema1 dataset manifest is missing';
   }
-  if (fs.statSync(pathname).size > 1024 * 1024 * 1024) return 'prepared schema1 dataset manifest exceeds 1 GiB';  // aligned with the engine's 1 GiB limit (#444)
+  if (fs.statSync(pathname).size > YUE2_MANIFEST_MAX_BYTES) return YUE2_MANIFEST_LIMIT_ERROR;
   try {
     const value = JSON.parse(fs.readFileSync(pathname, 'utf8')) as Record<string, unknown>;
     if (value.schema_version !== 1 || value.recipe_version !== 'aitk-yue2-2026-09-16'
@@ -569,7 +570,7 @@ function preparedManifest(pathname: string): string | null {
 function validateOptions(o: ResolvedYue2JointTrainOptions): string | null {
   if (!o.checkpoint || !fs.existsSync(o.checkpoint) || !fs.statSync(o.checkpoint).isFile()) return `base checkpoint is missing or is not a file: ${o.checkpoint || '(empty)'}`;
   const manifestError = preparedManifest(o.dataset);
-  if (manifestError) return `${manifestError}: ${o.dataset || '(empty)'}`;
+  if (manifestError) return manifestError === YUE2_MANIFEST_LIMIT_ERROR ? manifestError : `${manifestError}: ${o.dataset || '(empty)'}`;
   if (o.method === 'fixed-recipe') {
     const prepared = JSON.parse(fs.readFileSync(o.dataset, 'utf8')) as Record<string, unknown>;
     if (prepared.caption_grammar !== FIXED_RECIPE_CAPTION_GRAMMAR)
