@@ -18,13 +18,26 @@
 
 namespace flash {
 
+// One LM stage's sampling. The Request defaults are upstream's evaluated recipe (acemusic/options.py).
+struct StageSampling {
+    double temperature, top_p, penalty;  // penalty applies over the last `window` tokens; window 0 turns it off
+    int top_k, window;
+};
+
 struct Request {
     std::string caption, lyrics;
     double duration = 0;
     int depth = 2;
     uint64_t seed = 0;
     bool stream = false;  // render 768-frame windows while the LM writes the music
-    std::string lm, dit, decoder;  // model file names; empty takes the largest installed
+    std::string lm, dit, decoder;  // model file names; empty takes the installed default (flash-server.h)
+    StageSampling plan_sampling{1.0, 0.9, 1.0, 30, 0};
+    StageSampling abc_sampling{0.7, 0.9, 1.005, 30, 100};
+    StageSampling music_sampling{1.0, 0.95, 1.2, 100, 50};
+    bool abc = true;  // write an ABC score between the plan and the music
+    std::string sampler = "ab3";  // DiT solver: ab3, midpoint or euler
+    int steps = 15;  // solver intervals; flow_evaluations() gives the DiT passes
+    int redo = 16;  // streaming: frames of the previous window denoised again (12, 16 or 32)
     std::string lora;  // LM adapter from ace-train flash-lm-train; empty runs the base LM untouched
     float lora_scale = 1.0f;  // times the adapter's own alpha / rank
     std::string dit_lora;  // DiT adapter from ace-train flash-dit-train; empty runs the base DiT untouched
@@ -68,7 +81,7 @@ public:
         }
         const auto music = compose(req, lm_path, result);
         check_cancel();
-        progress(Stage::Dit, 0, 16);
+        progress(Stage::Dit, 0, flow_evaluations(req.sampler, req.steps));
         auto latent = denoise(req, result.plan, music, dit_path);
         check_cancel();
         progress(Stage::Decode, 0, (int) music.size());
@@ -186,11 +199,17 @@ private:
         }
         const int first = token_id("<|00000|>"), last = token_id("<|32767|>");
         const int eos = token_id("<|endoftext|>"), im_end = token_id("<|im_end|>");
-        const FlashRecipe planner{30, 0, 1.0, 0.9, 1.0, -1, -1, first, last, {eos, im_end, token_id("</think>")}};
-        const FlashRecipe scorer{30, 100, 0.7, 0.9, 1.005, -1, -1, eos, last, {eos, im_end}};
-        const FlashRecipe musician{100, 50, 1.0, 0.95, 1.2, first, last, -1, -1, {eos, im_end}};
+        const auto recipe = [](const StageSampling & s, int allow_first, int allow_last, int block_first,
+                               int block_last, std::vector<int> stops) {
+            return FlashRecipe{s.top_k, s.window, s.temperature, s.top_p, s.penalty,
+                               allow_first, allow_last, block_first, block_last, std::move(stops)};
+        };
+        const FlashRecipe planner = recipe(req.plan_sampling, -1, -1, first, last, {eos, im_end, token_id("</think>")});
+        const FlashRecipe scorer = recipe(req.abc_sampling, -1, -1, eos, last, {eos, im_end});
+        const FlashRecipe musician = recipe(req.music_sampling, first, last, -1, -1, {eos, im_end});
 
-        const std::string chat = chat_prompt(req.caption, req.lyrics, true);
+        // Without a score the whole conversation says use_abc: false, as upstream's does.
+        const std::string chat = chat_prompt(req.caption, req.lyrics, req.abc);
         const std::string desired = req.duration ? duration_text(req.duration) : std::string{};
         std::string plan;
         bool planned = false;
@@ -227,11 +246,14 @@ private:
         }
         if (!planned) throw std::runtime_error("Flash could not write a complete plan in five attempts");
 
-        progress(Stage::Score, 0, 0);
         std::string score;
-        sample(*lm, chat + plan + "\n<abc>\n", scorer, Stage::Score, &score, "</abc>", score_limit, req.seed);
-        const auto end = score.find("</abc>");
-        result.score = text_has_invalid_utf8(score) ? "" : end == std::string::npos ? recover_score(score) : score.substr(0, end);
+        size_t end = std::string::npos;
+        if (req.abc) {
+            progress(Stage::Score, 0, 0);
+            sample(*lm, chat + plan + "\n<abc>\n", scorer, Stage::Score, &score, "</abc>", score_limit, req.seed);
+            end = score.find("</abc>");
+            result.score = text_has_invalid_utf8(score) ? "" : end == std::string::npos ? recover_score(score) : score.substr(0, end);
+        }
         const std::string music_prefix = result.score.empty()
             ? chat_prompt(req.caption, req.lyrics, false) + plan + "\n\n"
             : chat + plan + "\n<abc>\n" + (end == std::string::npos ? result.score + "\n</abc>" : score) + "\n\n";
@@ -293,11 +315,11 @@ private:
             check_cancel();
             decoder = load_decoder(decoder_path);
             check_cancel();
-            audio.reset(new StreamAudio{dit.get(), decoder.get(), {}, Timeline(16), nullptr, nullptr, nullptr});
+            audio.reset(new StreamAudio{dit.get(), decoder.get(), {}, Timeline(req.redo), nullptr, nullptr, nullptr});
             encode_condition(dit.get(), req, result.plan, audio->base.prompt, audio->base.lyric);
             audio->base.seed = req.seed;
-            audio->base.sampler = "ab3";
-            audio->base.steps = 15;
+            audio->base.sampler = req.sampler;
+            audio->base.steps = req.steps;
             audio->emit = [&](const std::vector<float> & samples) {
                 pcm.insert(pcm.end(), samples.begin(), samples.end());
                 if (chunk) chunk(samples);
@@ -330,7 +352,7 @@ private:
         // Same full-context recipe as dit_generate. Drive its solver here so each
         // velocity evaluation can observe cancellation and report its own progress.
         constexpr int channels = 128;
-        constexpr int evaluations = 16;
+        const int evaluations = flow_evaluations(req.sampler, req.steps);
         const int frames = (int) music.size();
         dit_frame_condition(&condition, dit.get(), music.data(), frames, frames + frames % 2);
         const size_t real = (size_t) frames * channels;
@@ -338,7 +360,7 @@ private:
         initial.insert(initial.end(), condition.source.begin() + real, condition.source.end());
         FlowState value(initial.size());
         int completed = 0;
-        auto latent = flow_sample("ab3", [&](const FlowState & state, const FlowState & noise, double time) {
+        auto latent = flow_sample(req.sampler, [&](const FlowState & state, const FlowState & noise, double time) {
             check_cancel();
             const float keep = (float) (1 - time), mix = (float) time;
             for (size_t i = 0; i < real; ++i) value[i] = keep * state[i] + mix * noise[i];

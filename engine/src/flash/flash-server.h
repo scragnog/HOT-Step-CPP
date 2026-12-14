@@ -4,6 +4,7 @@
 #include "flash-pipeline.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 
 namespace flash {
@@ -60,20 +61,28 @@ static ModelPaths discover(const std::vector<ModelEntry> & entries) {
         }
         gguf_free(ctx);
     }
-    // Largest first: the full-precision file is the default, then the quant ladder downwards.
+    // Largest first, down the quant ladder. The front entry is the default.
     for (auto * list : { &paths.lm, &paths.dit, &paths.decoder }) {
         std::stable_sort(list->begin(), list->end(), [](const ModelEntry & a, const ModelEntry & b) {
             std::error_code ea, eb;
             return std::filesystem::file_size(a.path, ea) > std::filesystem::file_size(b.path, eb);
         });
     }
+    // The Q8_0 LM is the default LM when installed: faster and 1.3 GB smaller than full precision
+    // with 98% top-1 agreement (docs/dev/engine.md), and the full file has failed to load beside
+    // other GPU work.
+    std::stable_partition(paths.lm.begin(), paths.lm.end(), [](const ModelEntry & model) {
+        std::string name = model.name;
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+        return name.find("q8_0") != std::string::npos;
+    });
     return paths;
 }
 
-static const std::string & pick_model(const std::vector<ModelEntry> & models, const std::string & name, const char * role) {
-    if (name.empty()) return models.front().path;
+static const ModelEntry & pick_model(const std::vector<ModelEntry> & models, const std::string & name, const char * role) {
+    if (name.empty()) return models.front();
     for (const auto & model : models) {
-        if (model.name == name) return model.path;
+        if (model.name == name) return model;
     }
     throw std::runtime_error(std::string("The Flash ") + role + " " + name + " is not installed");
 }
@@ -108,6 +117,38 @@ static std::string request_text(yyjson_val * root, const char * key, size_t max)
     return text;
 }
 
+// An optional number in [low, high]; `whole` also requires an unsigned integer.
+static bool request_number(yyjson_val * object, const char * key, double low, double high, bool whole, double & out) {
+    yyjson_val * value = yyjson_obj_get(object, key);
+    if (!value) return false;
+    const double number = yyjson_get_num(value);
+    if (!(whole ? yyjson_is_uint(value) : yyjson_is_num(value)) || !(number >= low && number <= high)) {
+        char range[96];
+        snprintf(range, sizeof range, " must be %s from %g to %g", whole ? "a whole number" : "a number", low, high);
+        throw std::runtime_error(std::string("Flash ") + key + range);
+    }
+    out = number;
+    return true;
+}
+
+// {"plan": {...}, "abc": {...}, "music": {...}}, each stage and field optional; upstream's ranges.
+static void parse_sampling(yyjson_val * sampling, Request & request) {
+    if (!yyjson_is_obj(sampling)) throw std::runtime_error("Flash sampling must be an object");
+    const std::pair<const char *, StageSampling *> stages[] = {
+        {"plan", &request.plan_sampling}, {"abc", &request.abc_sampling}, {"music", &request.music_sampling}};
+    for (const auto & [name, stage] : stages) {
+        yyjson_val * fields = yyjson_obj_get(sampling, name);
+        if (!fields) continue;
+        if (!yyjson_is_obj(fields)) throw std::runtime_error(std::string("Flash sampling.") + name + " must be an object");
+        double value;
+        if (request_number(fields, "temperature", 0.05, 2, false, value)) stage->temperature = value;
+        if (request_number(fields, "top_k", 1, 1000, true, value)) stage->top_k = (int) value;
+        if (request_number(fields, "top_p", 0.01, 1, false, value)) stage->top_p = value;
+        if (request_number(fields, "penalty", 1, 2, false, value)) stage->penalty = value;
+        if (request_number(fields, "window", 0, 100, true, value)) stage->window = (int) value;
+    }
+}
+
 static Request parse_request(const std::string & body) {
     auto doc = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>(
         yyjson_read(body.data(), body.size(), 0), yyjson_doc_free);
@@ -136,6 +177,24 @@ static Request parse_request(const std::string & body) {
     request.lm = request_text(root, "lm", 512);
     request.dit = request_text(root, "dit", 512);
     request.decoder = request_text(root, "decoder", 512);
+    if (auto * sampling = yyjson_obj_get(root, "sampling")) parse_sampling(sampling, request);
+    if (auto * abc = yyjson_obj_get(root, "abc")) {
+        if (!yyjson_is_bool(abc)) throw std::runtime_error("Flash abc must be true or false");
+        request.abc = yyjson_get_bool(abc);
+    }
+    if (yyjson_obj_get(root, "sampler")) {
+        request.sampler = request_text(root, "sampler", 16);
+        if (request.sampler != "ab3" && request.sampler != "midpoint" && request.sampler != "euler") {
+            throw std::runtime_error("Flash sampler must be ab3, midpoint or euler");
+        }
+        request.steps = flow_default_steps(request.sampler);
+    }
+    double number;
+    if (request_number(root, "steps", 1, 100, true, number)) request.steps = (int) number;
+    if (request_number(root, "redo", 12, 32, true, number)) {
+        if (number != 12 && number != 16 && number != 32) throw std::runtime_error("Flash redo must be 12, 16 or 32");
+        request.redo = (int) number;
+    }
     if (auto * seed = yyjson_obj_get(root, "seed")) {
         if (!yyjson_is_uint(seed)) throw std::runtime_error("Flash seed must be an unsigned integer");
         request.seed = yyjson_get_uint(seed);
@@ -150,9 +209,12 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
     std::string stream_error = "failed";
     try {
         if (job->cancel) throw Cancelled{};
-        const auto & lm = pick_model(paths.lm, request.lm, "LM");
-        const auto & dit = pick_model(paths.dit, request.dit, "DiT");
-        const auto & decoder = pick_model(paths.decoder, request.decoder, "decoder");
+        const auto & lm_model = pick_model(paths.lm, request.lm, "LM");
+        const auto & dit_model = pick_model(paths.dit, request.dit, "DiT");
+        const auto & decoder_model = pick_model(paths.decoder, request.decoder, "decoder");
+        const auto & lm = lm_model.path;
+        const auto & dit = dit_model.path;
+        const auto & decoder = decoder_model.path;
         for (const auto * path : { &lm, &dit, &decoder }) {
             if (!registry_is_file(path->c_str())) throw std::runtime_error("A Flash model file is missing");
         }
@@ -189,6 +251,11 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
         yyjson_mut_obj_add_strcpy(doc.get(), plan, "keyscale", result.plan.key.c_str());
         yyjson_mut_obj_add_strcpy(doc.get(), plan, "timesignature", result.plan.metre.c_str());
         yyjson_mut_obj_add_real(doc.get(), plan, "duration", result.plan.duration);
+        // The files that rendered it, defaults resolved, so a song records them.
+        auto * models = yyjson_mut_obj_add_obj(doc.get(), plan, "models");
+        yyjson_mut_obj_add_strcpy(doc.get(), models, "lm", lm_model.name.c_str());
+        yyjson_mut_obj_add_strcpy(doc.get(), models, "dit", dit_model.name.c_str());
+        yyjson_mut_obj_add_strcpy(doc.get(), models, "decoder", decoder_model.name.c_str());
         char * json = yyjson_mut_write(doc.get(), 0, nullptr);
         if (!json) throw std::runtime_error("Could not serialize the Flash plan");
         job->result_flash_plan = json;
