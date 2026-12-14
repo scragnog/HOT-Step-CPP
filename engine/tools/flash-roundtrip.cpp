@@ -3,7 +3,7 @@
 // the original (HOTSTEP-1512).
 //
 //   flash-roundtrip --lm lm.gguf --dit dit.gguf --decoder decoder.gguf --corpus DIR --id fc00019
-//                   --tokens tokens.i32 --wav out.wav
+//                   --tokens tokens.i32 --wav out.wav [--dit-lora adapter.safetensors] [--dit-lora-scale 1.0]
 //
 // tokens.i32: raw little-endian int32, one per frame (0-based music vocabulary, 25 per second).
 // Everything but the tokens (caption, lyrics, seed, plan) comes from DIR/manifest.jsonl.
@@ -78,6 +78,10 @@ int main(int argc, char ** argv) {
 
     std::atomic<bool> cancel{ false };
     try {
+        if (opt.count("dit-lora")) {
+            request.dit_lora = opt["dit-lora"];
+            if (opt.count("dit-lora-scale")) request.dit_lora_scale = std::stof(opt["dit-lora-scale"]);
+        }
         flash::SongPipeline pipeline(tokenizer, cancel, [](flash::Stage, int, int) {});
         const auto latent = pipeline.denoise(request, plan, music, opt["dit"].c_str());
         const std::string wav = pipeline.decode(latent, (int) music.size(), opt["decoder"].c_str());

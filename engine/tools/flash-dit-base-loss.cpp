@@ -65,7 +65,7 @@ static double mse(flash::Dit * dit, const flash::DitCondition & c, const std::ve
 }
 
 int main(int argc, char ** argv) {
-    if (argc != 5) {
+    if (argc != 5 && argc != 7) {
         fprintf(stderr, "Usage: flash-dit-base-loss LM.gguf DIT.gguf jobs.jsonl losses.jsonl\n");
         return 2;
     }
@@ -79,6 +79,7 @@ int main(int argc, char ** argv) {
         if (!flash_tokenizer_load(&tok, argv[1])) throw std::runtime_error("Cannot load Flash tokenizer");
         flash::Dit dit{};
         flash::dit_load(&dit, argv[2]);
+        if (argc == 7 && !flash::dit_load_lora(&dit, argv[5], std::stof(argv[6]))) throw std::runtime_error("Cannot load the DiT adapter");
         const auto close_dit = std::unique_ptr<flash::Dit, decltype(&flash::dit_free)>(&dit, flash::dit_free);
 
         size_t index = 0;
