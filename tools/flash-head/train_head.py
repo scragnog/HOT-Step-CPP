@@ -17,6 +17,7 @@ Multi-layer (HOTSTEP-1553): --blocks 8,12,16,20 reads <mert-dir>/codes/<id>.npy.
 one weight per block and sums them; --mix concat feeds all blocks to a wider input layer.
 """
 import argparse, json, math, os, random, time
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import torch, torch.nn as nn, torch.nn.functional as F
 
@@ -167,6 +168,46 @@ def augment(x, time_mask, feat_mask):
     return x
 
 
+def sample_crops(train, weights, batch_size, shift):
+    crops = []
+    for index in np.random.choice(len(train), batch_size, p=weights):
+        feat, tok = train[index]
+        start = random.randint(0, max(len(tok) - abs(shift) - MAXLEN, 0))
+        fs, ts = (start, start + shift) if shift >= 0 else (start - shift, start)
+        crops.append((feat, tok, fs, ts))
+    return crops
+
+
+def read_crop(crop):
+    feat, tok, fs, ts = crop
+    f = rows(feat, fs, fs + MAXLEN)
+    t = tok[ts : ts + MAXLEN]
+    m = min(len(f), len(t), MAXLEN)
+    x = np.zeros((MAXLEN, len(feat), 1024), np.float16)
+    y = np.full(MAXLEN, -100, np.int64)
+    x[:m] = f[:m]
+    y[:m] = t[:m]
+    return x, y
+
+
+def training_batches(train, weights, batch_size, shift, count, pool):
+    if pool is None:
+        for _ in range(count):
+            yield list(map(read_crop, sample_crops(train, weights, batch_size, shift)))
+        return
+    # Sample on the main thread and preserve crop order. Read one batch ahead
+    # while the trainer processes the current batch.
+    pending = None
+    for _ in range(count):
+        crops = sample_crops(train, weights, batch_size, shift)
+        next_batch = pool.map(read_crop, crops)
+        if pending is not None:
+            yield list(pending)
+        pending = next_batch
+    if pending is not None:
+        yield list(pending)
+
+
 def load_head(model, path, blocks, mix, dev):
     """Load a checkpoint, refusing one trained on other blocks or another mix (that would load and change the
     logits silently). Checkpoints from before --blocks carry neither key and mean block 20 alone."""
@@ -203,7 +244,10 @@ def main():
     ap.add_argument("--blocks", default="20", help="MERT blocks to read, e.g. 8,12,16,20 (20 = the plain .mert.f16)")
     ap.add_argument("--mix", choices=["softmax", "concat"], default="softmax", help="how several --blocks combine")
     ap.add_argument("--mert-dir", help="feature folder (default <corpus>/_mert)")
+    ap.add_argument("--feature-readers", type=int, default=1, help="parallel crop readers with one batch of prefetch")
     a = ap.parse_args()
+    if a.feature_readers < 1:
+        ap.error("--feature-readers must be at least 1")
     blocks = [int(b) for b in a.blocks.split(",")]
     mert_dir = a.mert_dir or os.path.join(a.corpus, "_mert")
     os.makedirs(a.out, exist_ok=True)
@@ -235,6 +279,7 @@ def main():
     step = 0
     best = 0.0
     log = open(os.path.join(a.out, "train.log"), "a")
+    pool = ThreadPoolExecutor(max_workers=a.feature_readers) if a.feature_readers > 1 else None
     while (step < a.steps) if a.steps else (time.time() - t0 < budget):
         scan(a.corpus, cache, mert_dir, blocks)
         train = [v for k, v in cache.items() if not is_heldout(k)]
@@ -243,27 +288,13 @@ def main():
         w = np.array([len(t) for _, t in train], np.float64)
         w /= w.sum()
         model.train()
-        for _ in range(a.epoch_steps):
+        batch_count = min(a.epoch_steps, a.steps - step) if a.steps else a.epoch_steps
+        for batch in training_batches(train, w, a.batch, a.shift, batch_count, pool):
             frac = min(step / a.steps if a.steps else (time.time() - t0) / budget, 1.0)
             lr = a.lr * (min(step / 200, 1.0)) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * frac)))
             for g in opt.param_groups:
                 g["lr"] = lr
-            xs, ys = [], []
-            for si in np.random.choice(len(train), a.batch, p=w):
-                feat, tok = train[si]
-                sh = a.shift
-                n = len(tok) - abs(sh)
-                st = random.randint(0, max(n - MAXLEN, 0))
-                fs, ts = (st, st + sh) if sh >= 0 else (st - sh, st)
-                f = rows(feat, fs, fs + MAXLEN)
-                t = tok[ts : ts + MAXLEN]
-                m = min(len(f), len(t), MAXLEN)
-                x = np.zeros((MAXLEN, len(blocks), 1024), np.float16)
-                y = np.full(MAXLEN, -100, np.int64)
-                x[:m] = f[:m]
-                y[:m] = t[:m]
-                xs.append(x)
-                ys.append(y)
+            xs, ys = zip(*batch)
             x = torch.from_numpy(np.stack(xs)).to(dev).float()
             y = torch.from_numpy(np.stack(ys)).to(dev)
             x = augment(x, a.time_mask, a.feat_mask)
@@ -299,6 +330,8 @@ def main():
         if a1 >= best:
             best = a1
             torch.save(state, ck)
+    if pool is not None:
+        pool.shutdown()
 
 
 if __name__ == "__main__":
