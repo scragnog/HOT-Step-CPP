@@ -10,6 +10,8 @@ import { isEngineSuspended } from '../../aceEngineProcess.js';
 import { wavDurationSec } from '../../audioCrop.js';
 import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
+import { scoreRawTracks } from '../../generation/postProcessing.js';
+import { logGeneration } from '../../logger.js';
 import type {
   BackendCapabilities, BackendModelSelection, EngineBackend, GenerationContext, GenerationOutcome, ResolvedRequest,
 } from '../types.js';
@@ -222,16 +224,20 @@ async function finishJob(
   try {
     duration = wavDurationSec(filepath);
     if (!(duration > 0)) throw new Error('Flash returned an invalid WAV');
+    // Flash has no post-processing chain, so score the raw render like the
+    // other backends do when post-processing is off (#448).
+    const quality = scoreRawTracks([audioUrl], (level, text) => logGeneration(job.id, level, text))[0];
     const stored = {
       backend: 'flash', caption: wire.caption, lyrics: wire.lyrics, seed: wire.seed, randomSeed: false,
       duration: wire.duration, flashDepth: wire.depth, flashStream: wire.stream, flashPlan: plan, flashScore: abc ?? '',
       flashLm: wire.lm || undefined, flashDit: wire.dit || undefined,
     };
     getDb().prepare(
-      'INSERT INTO songs (id, user_id, title, lyrics, style, caption, audio_url, duration, bpm, key_scale, time_signature, generation_params, backend)'
-        + ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO songs (id, user_id, title, lyrics, style, caption, audio_url, duration, bpm, key_scale, time_signature, generation_params, quality_scores, backend)'
+        + ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(id, ctx.envelope.userId, title, wire.lyrics, wire.caption, wire.caption, audioUrl,
-      duration, bpm, plan.keyscale, plan.timesignature, JSON.stringify(stored), 'flash');
+      duration, bpm, plan.keyscale, plan.timesignature, JSON.stringify(stored),
+      quality?.unmastered ? JSON.stringify(quality) : null, 'flash');
   } catch (error) {
     fs.rmSync(filepath, { force: true });
     throw error;
