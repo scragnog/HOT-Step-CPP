@@ -1915,6 +1915,10 @@ struct Yue2MertEncodeOptions {
     // production — every tap is a live tensor the allocator cannot reuse plus
     // an extra device-to-host copy per chunk.
     std::vector<int> tap_blocks;
+    // Give each tap the head-input treatment too (interpolate to T25, fp16
+    // store, instance norm), so taps[i] is [T25, 1024] like `feat`. Off: taps
+    // stay raw [T_raw, 1024]. For multi-layer head training (--dump-mert-blocks).
+    bool taps_head_input = false;
 
     bool want_hidden_raw = false;  // keep the pre-interpolation [T_raw, 1024]
     bool want_feat25     = false;  // keep the post-interpolation, pre-norm [T25, 1024]
@@ -1929,7 +1933,7 @@ struct Yue2MertEncodeResult {
     int64_t                         T_raw = 0;
     std::vector<float>              feat25;     // [T25, 1024]   if want_feat25
     std::vector<float>              subsample;  // [T_raw, 1024] if want_subsample
-    std::vector<std::vector<float>> taps;       // parallel to Yue2MertEncodeOptions::tap_blocks
+    std::vector<std::vector<float>> taps;       // parallel to tap_blocks; [T25, 1024] if taps_head_input
 
     std::vector<Yue2MertChunk> chunks;
     double                     mel_ms   = 0.0;
@@ -2069,6 +2073,63 @@ static double fit_level_band(std::vector<float> * x, int rate, float lo, float h
     return gain;
 }
 
+// Raw block output [T_raw, C] -> the head's input [T25, C]: interpolate along
+// time to T25 (or keep the raw frames when interpolation is off), optional fp16
+// round trip, then the per-channel instance norm over the whole track. feat25
+// keeps the pre-norm frames.
+static void head_input(const Yue2MertConfig & c, const std::vector<float> & raw, int64_t T_raw, int64_t T25, bool fp16,
+                       std::vector<float> * feat25_out, std::vector<float> * feat) {
+    const int64_t        C      = (int64_t) c.embedding_length;
+    std::vector<float> & feat25 = *feat25_out;
+    if (c.interpolate) {
+        interp_linear_time(raw.data(), T_raw, C, T25, &feat25);
+    } else {
+        feat25 = raw;
+    }
+
+    if (fp16) {
+        for (float & v : feat25) {
+            v = ggml_fp16_to_fp32(ggml_fp32_to_fp16(v));
+        }
+    }
+
+    // Per-channel instance norm over the whole track. Two passes, in double:
+    // the reference is float32 numpy (pairwise-summed), so this is strictly
+    // more accurate, not differently accurate. Note `std + 1e-5`, NOT
+    // clamp_min — the mel frontend uses clamp_min and this one does not, and
+    // they are one keystroke apart.
+    feat->assign((size_t) (T25 * C), 0.0f);
+    std::vector<double> mean((size_t) C, 0.0), var((size_t) C, 0.0);
+    for (int64_t t = 0; t < T25; t++) {
+        const float * row = feat25.data() + t * C;
+        for (int64_t k = 0; k < C; k++) {
+            mean[(size_t) k] += (double) row[k];
+        }
+    }
+    for (int64_t k = 0; k < C; k++) {
+        mean[(size_t) k] = c.instance_norm ? mean[(size_t) k] / (double) T25 : 0.0;  // off: an exact identity
+    }
+    for (int64_t t = 0; t < T25; t++) {
+        const float * row = feat25.data() + t * C;
+        for (int64_t k = 0; k < C; k++) {
+            const double d = (double) row[k] - mean[(size_t) k];
+            var[(size_t) k] += d * d;
+        }
+    }
+    std::vector<double> inv((size_t) C);
+    for (int64_t k = 0; k < C; k++) {
+        const double sd = std::sqrt(var[(size_t) k] / (double) T25);  // population std, ddof=0
+        inv[(size_t) k] = c.instance_norm ? 1.0 / (sd + 1e-5) : 1.0;
+    }
+    for (int64_t t = 0; t < T25; t++) {
+        const float * row = feat25.data() + t * C;
+        float *       dst = feat->data() + t * C;
+        for (int64_t k = 0; k < C; k++) {
+            dst[k] = (float) (((double) row[k] - mean[(size_t) k]) * inv[(size_t) k]);
+        }
+    }
+}
+
 }  // namespace yue2_mert_detail
 
 // The full audio -> head-input chain (pin §3.7 plus ar_prep.py's instance
@@ -2109,7 +2170,6 @@ static bool yue2_mert_encode(const Yue2MertModel & m, Yue2MertEncGraph * g, cons
         return false;
     }
     const Yue2MertConfig & c = m.cfg;
-    const int64_t          C = (int64_t) c.embedding_length;
 
     *out        = Yue2MertEncodeResult{};
     std::vector<float> leveled;
@@ -2183,54 +2243,18 @@ static bool yue2_mert_encode(const Yue2MertModel & m, Yue2MertEncGraph * g, cons
 
     // A file with interpolation off (WannabeTokenizer) feeds the head the raw
     // subsampled frames; T25 then means "the head's frame count".
-    std::vector<float> feat25;
-    if (c.interpolate) {
-        interp_linear_time(hidden.data(), T_raw, C, T25, &feat25);
-    } else {
-        feat25   = hidden;
+    if (!c.interpolate) {
         T25      = T_raw;
         out->T25 = T_raw;
     }
-
-    if (opt.fp16_feature_store || c.fp16_store) {
-        for (float & v : feat25) {
-            v = ggml_fp16_to_fp32(ggml_fp32_to_fp16(v));
-        }
-    }
-
-    // Per-channel instance norm over the whole track. Two passes, in double:
-    // the reference is float32 numpy (pairwise-summed), so this is strictly
-    // more accurate, not differently accurate. Note `std + 1e-5`, NOT
-    // clamp_min — the mel frontend uses clamp_min and this one does not, and
-    // they are one keystroke apart.
-    out->feat.assign((size_t) (T25 * C), 0.0f);
-    std::vector<double> mean((size_t) C, 0.0), var((size_t) C, 0.0);
-    for (int64_t t = 0; t < T25; t++) {
-        const float * row = feat25.data() + t * C;
-        for (int64_t k = 0; k < C; k++) {
-            mean[(size_t) k] += (double) row[k];
-        }
-    }
-    for (int64_t k = 0; k < C; k++) {
-        mean[(size_t) k] = c.instance_norm ? mean[(size_t) k] / (double) T25 : 0.0;  // off: an exact identity
-    }
-    for (int64_t t = 0; t < T25; t++) {
-        const float * row = feat25.data() + t * C;
-        for (int64_t k = 0; k < C; k++) {
-            const double d = (double) row[k] - mean[(size_t) k];
-            var[(size_t) k] += d * d;
-        }
-    }
-    std::vector<double> inv((size_t) C);
-    for (int64_t k = 0; k < C; k++) {
-        const double sd = std::sqrt(var[(size_t) k] / (double) T25);  // population std, ddof=0
-        inv[(size_t) k] = c.instance_norm ? 1.0 / (sd + 1e-5) : 1.0;
-    }
-    for (int64_t t = 0; t < T25; t++) {
-        const float * row = feat25.data() + t * C;
-        float *       dst = out->feat.data() + t * C;
-        for (int64_t k = 0; k < C; k++) {
-            dst[k] = (float) (((double) row[k] - mean[(size_t) k]) * inv[(size_t) k]);
+    const bool         fp16 = opt.fp16_feature_store || c.fp16_store;
+    std::vector<float> feat25;
+    head_input(c, hidden, T_raw, T25, fp16, &feat25, &out->feat);
+    if (opt.taps_head_input) {
+        for (std::vector<float> & t : out->taps) {
+            std::vector<float> t25, tf;
+            head_input(c, t, T_raw, T25, fp16, &t25, &tf);
+            t = std::move(tf);
         }
     }
 

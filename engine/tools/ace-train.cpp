@@ -522,6 +522,8 @@ static void print_usage(void) {
             "                [--force]  re-encode sources whose codes are already cached\n"
             "                [--dump-mert]  also write codes/<stem>.mert.f16, the head's instance-normed\n"
             "                [T25, 1024] input (fp16), for tokenizer-head training\n"
+            "                [--dump-mert-blocks 4,8,12]  also write codes/<stem>.mert.bNN.f16 per\n"
+            "                Conformer block NN (0..20), same treatment (implies --dump-mert)\n"
             "                Codes are RAW, in [0, 32768). The + codec_offset (151853) is\n"
             "                added once, at conditioning time, by the trainer.\n"
             "                TF32 is forced off, same rule as yue2-preprocess.\n"
@@ -5134,6 +5136,15 @@ static int cmd_yue2_tokenize(int argc, char ** argv) {
         else if (!strcmp(argv[i], "--limit"))    a.limit      = atoi(next("--limit"));
         else if (!strcmp(argv[i], "--force"))    a.force      = true;
         else if (!strcmp(argv[i], "--dump-mert")) a.dump_mert = true;
+        else if (!strcmp(argv[i], "--dump-mert-blocks")) {
+            a.dump_mert = true;
+            for (const char * p = next("--dump-mert-blocks"); *p; p += *p == ',') {
+                char * e;
+                a.dump_mert_blocks.push_back((int) strtol(p, &e, 10));
+                if (e == p || (*e && *e != ',')) { fprintf(stderr, "ace-train: --dump-mert-blocks wants e.g. 4,8,12\n"); return 2; }
+                p = e;
+            }
+        }
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { print_usage(); return 0; }
         else { fprintf(stderr, "ace-train: unknown option %s\n", argv[i]); return 2; }
     }

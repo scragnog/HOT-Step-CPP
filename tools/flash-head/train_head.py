@@ -11,6 +11,10 @@ Target: the Flash LM token of the same frame (25 fps, 0..32767).
 Hold-out: songs whose numeric id % 20 == 19 (fixed by id, so it holds as the corpus grows).
 The manifest is re-read at the start of every epoch, so new songs join the training set.
 Run tools/flash-head/extract.cmd first (and again any time) to extract features for new songs.
+
+Multi-layer (HOTSTEP-1553): --blocks 8,12,16,20 reads <mert-dir>/codes/<id>.npy.mert.bNN.f16 per block
+(block 20, the last, is the plain .mert.f16), written by extract.cmd with BLOCKS set. --mix softmax learns
+one weight per block and sums them; --mix concat feeds all blocks to a wider input layer.
 """
 import argparse, json, math, os, random, time
 import numpy as np
@@ -20,9 +24,12 @@ MAXLEN = 512  # positional table length, same as the YuE2 head
 
 
 class Tok(nn.Module):
-    def __init__(s, d=512, layers=8, vocab=32768, dropout=0.1):
+    def __init__(s, d=512, layers=8, vocab=32768, dropout=0.1, n_in=1, mix="softmax"):
         super().__init__()
-        s.inp = nn.Linear(1024, d)
+        s.n_in, s.mixmode = n_in, mix
+        if n_in > 1 and mix == "softmax":
+            s.mix = nn.Parameter(torch.zeros(n_in))
+        s.inp = nn.Linear(1024 * (n_in if mix == "concat" else 1), d)
         s.pos = nn.Parameter(torch.zeros(1, MAXLEN, d))
         layer = nn.TransformerEncoderLayer(d, 8, 2048, dropout=dropout, batch_first=True, norm_first=True, activation="gelu")
         s.enc = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
@@ -31,6 +38,13 @@ class Tok(nn.Module):
         nn.init.normal_(s.pos, std=0.02)
 
     def forward(s, x):
+        if x.dim() == 4:  # [B, T, n_in, 1024]
+            if s.n_in == 1:
+                x = x[:, :, 0]
+            elif s.mixmode == "concat":
+                x = x.flatten(2)
+            else:
+                x = (x * torch.softmax(s.mix, 0)[:, None]).sum(2)
         return s.head(s.norm(s.enc(s.inp(x) + s.pos[:, : x.shape[1]])))
 
 
@@ -38,8 +52,14 @@ def is_heldout(sid):
     return int(sid.lstrip("fc")) % 20 == 19
 
 
-def scan(corpus, cache):
-    """Re-read manifest.jsonl; load features+tokens of every finished song once."""
+def rows(feat, a, b):
+    """Frames a:b of every block, stacked: [b-a, n_blocks, 1024] f16."""
+    return np.stack([f[a:b] for f in feat], 1)
+
+
+def scan(corpus, cache, mert_dir, blocks):
+    """Re-read manifest.jsonl; load features+tokens of every finished song once.
+    One block is read into RAM as before; several are memory-mapped (they do not all fit in RAM)."""
     for line in open(os.path.join(corpus, "manifest.jsonl"), encoding="utf8"):
         try:
             sid = json.loads(line)["id"]
@@ -47,21 +67,24 @@ def scan(corpus, cache):
             continue
         if sid in cache:
             continue
-        f = os.path.join(corpus, "_mert", "codes", sid + ".npy.mert.f16")
+        fs = [os.path.join(mert_dir, "codes", sid + (".npy.mert.f16" if b == 20 else f".npy.mert.b{b:02d}.f16")) for b in blocks]
         t = os.path.join(corpus, "tokens", sid + ".npy")
-        if not (os.path.exists(f) and os.path.exists(t)):
+        if not all(os.path.exists(f) for f in fs + [t]):
             continue
-        feat = np.fromfile(f, dtype=np.float16).reshape(-1, 1024)
+        if len(fs) == 1:
+            feat = [np.fromfile(fs[0], dtype=np.float16).reshape(-1, 1024)]
+        else:
+            feat = [np.memmap(f, dtype=np.float16, mode="r").reshape(-1, 1024) for f in fs]
         tok = np.load(t).astype(np.int64)
-        n = min(len(feat), len(tok))
-        cache[sid] = (feat[:n], tok[:n])
+        n = min(min(len(f) for f in feat), len(tok))
+        cache[sid] = ([f[:n] for f in feat], tok[:n])
 
 
 @torch.no_grad()
 def predict(model, feat, dev, stride=384):
     """Sliding windows of MAXLEN, keep each window's middle; returns logits argmax [T] and top5 [T,5]."""
-    T = len(feat)
-    x = torch.from_numpy(feat.astype(np.float32)).to(dev)
+    T = len(feat[0])
+    x = torch.from_numpy(rows(feat, 0, T).astype(np.float32)).to(dev)
     top1 = np.zeros(T, np.int64)
     top5 = np.zeros((T, 5), np.int64)
     margin = (MAXLEN - stride) // 2
@@ -89,6 +112,8 @@ def evaluate(model, held, dev, shift=0):
     n = c1 = c5 = 0
     dist, rep = [], []
     for sid, (feat, tok) in held.items():
+        if len(tok) <= abs(shift):  # no overlap at this shift: nothing to score
+            continue
         p1, p5 = predict(model, feat, dev)
         dist.append(len(set(p1.tolist())) / len(p1))
         rep.append(float((p1[1:] == p1[:-1]).mean()))
@@ -122,9 +147,10 @@ def load_neighbours(gguf_path, k, tau, dev):
 
 def augment(x, time_mask, feat_mask):
     """Zero (= the instance-normed mean) random 4-16 frame spans and random channels, per sample."""
-    B, T, C = x.shape
+    B, T, C = x.shape[0], x.shape[1], x.shape[-1]
+    ones = (1,) * (x.dim() - 2)  # x is [B, T, C] or [B, T, n_blocks, C]
     if feat_mask > 0:
-        x = x * (torch.rand(B, 1, C, device=x.device) >= feat_mask)
+        x = x * (torch.rand(B, *ones, C, device=x.device) >= feat_mask)
     if time_mask > 0:
         keep = torch.ones(B, T, device=x.device)
         for b in range(B):
@@ -134,7 +160,7 @@ def augment(x, time_mask, feat_mask):
                 st = random.randint(0, max(T - ln, 0))
                 keep[b, st : st + ln] = 0
                 masked += ln
-        x = x * keep[:, :, None]
+        x = x * keep.view(B, T, *ones)
     return x
 
 
@@ -160,13 +186,18 @@ def main():
     ap.add_argument("--embed-gguf", help="Flash dit.gguf (for --soft)")
     ap.add_argument("--eval-only", help="evaluate this checkpoint at --eval-shifts and exit")
     ap.add_argument("--eval-shifts", default="-2,-1,0,1,2")
+    ap.add_argument("--blocks", default="20", help="MERT blocks to read, e.g. 8,12,16,20 (20 = the plain .mert.f16)")
+    ap.add_argument("--mix", choices=["softmax", "concat"], default="softmax", help="how several --blocks combine")
+    ap.add_argument("--mert-dir", help="feature folder (default <corpus>/_mert)")
     a = ap.parse_args()
+    blocks = [int(b) for b in a.blocks.split(",")]
+    mert_dir = a.mert_dir or os.path.join(a.corpus, "_mert")
     os.makedirs(a.out, exist_ok=True)
     dev = "cuda"
     torch.manual_seed(a.seed)
     random.seed(a.seed)
     np.random.seed(a.seed)
-    model = Tok(dropout=a.dropout).to(dev)
+    model = Tok(dropout=a.dropout, n_in=len(blocks), mix=a.mix).to(dev)
     ck = os.path.join(a.out, "head.pt")
     if a.resume and os.path.exists(ck):
         model.load_state_dict(torch.load(ck, map_location=dev)["model"])
@@ -175,7 +206,7 @@ def main():
     cache = {}
     if a.eval_only:
         model.load_state_dict(torch.load(a.eval_only, map_location=dev)["model"])
-        scan(a.corpus, cache)
+        scan(a.corpus, cache, mert_dir, blocks)
         held = {k: v for k, v in cache.items() if is_heldout(k)}
         for sh in [int(v) for v in a.eval_shifts.split(",")]:
             a1, a5, n, dd, rr = evaluate(model, held, dev, sh)
@@ -184,14 +215,14 @@ def main():
     nb = nbw = None
     if a.soft > 0:
         nb, nbw = load_neighbours(a.embed_gguf, a.soft_k, a.soft_tau, dev)
-    scan(a.corpus, cache)  # load everything once, outside the training clock
+    scan(a.corpus, cache, mert_dir, blocks)  # load everything once, outside the training clock
     t0 = time.time()
     budget = a.minutes * 60
     step = 0
     best = 0.0
     log = open(os.path.join(a.out, "train.log"), "a")
     while (step < a.steps) if a.steps else (time.time() - t0 < budget):
-        scan(a.corpus, cache)
+        scan(a.corpus, cache, mert_dir, blocks)
         train = [v for k, v in cache.items() if not is_heldout(k)]
         held = {k: v for k, v in cache.items() if is_heldout(k)}
         # frames-weighted song sampling, random 512-frame crops
@@ -210,10 +241,10 @@ def main():
                 n = len(tok) - abs(sh)
                 st = random.randint(0, max(n - MAXLEN, 0))
                 fs, ts = (st, st + sh) if sh >= 0 else (st - sh, st)
-                f = feat[fs : fs + MAXLEN]
+                f = rows(feat, fs, fs + MAXLEN)
                 t = tok[ts : ts + MAXLEN]
                 m = min(len(f), len(t), MAXLEN)
-                x = np.zeros((MAXLEN, 1024), np.float16)
+                x = np.zeros((MAXLEN, len(blocks), 1024), np.float16)
                 y = np.full(MAXLEN, -100, np.int64)
                 x[:m] = f[:m]
                 y[:m] = t[:m]
@@ -242,12 +273,14 @@ def main():
             if (step >= a.steps) if a.steps else (time.time() - t0 >= budget):
                 break
         a1, a5, n, dd, rr = evaluate(model, held, dev, a.shift)
+        if hasattr(model, "mix"):
+            print("mix " + " ".join(f"b{b}:{w:.3f}" for b, w in zip(blocks, torch.softmax(model.mix, 0).tolist())), flush=True)
         msg = f"EVAL step {step} songs train {len(train)} held {len(held)} frames {n} top1 {a1:.4f} top5 {a5:.4f} distinct {dd:.3f} repeat {rr:.3f} shift {a.shift} peakVRAM {torch.cuda.max_memory_allocated()/2**30:.1f}GiB"
         print(msg, flush=True)
         log.write(msg + "\n")
         log.flush()
         # keep the held-out winner (head.pt); head_last.pt is the latest
-        state = {"model": model.state_dict(), "step": step, "top1": float(a1), "top5": float(a5), "distinct": dd, "repeat": rr}
+        state = {"model": model.state_dict(), "blocks": blocks, "mix": a.mix, "step": step, "top1": float(a1), "top5": float(a5), "distinct": dd, "repeat": rr}
         torch.save(state, os.path.join(a.out, "head_last.pt"))
         if a1 >= best:
             best = a1

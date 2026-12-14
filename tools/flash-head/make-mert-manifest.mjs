@@ -1,13 +1,13 @@
 // Build a yue2_preprocess.json so `ace-train yue2-tokenize --dump-mert` can extract MERT head-input
 // features (25 fps x 1024, f16) for every finished song in the Flash corpus (HOTSTEP-1512).
-//   node tools/flash-head/make-mert-manifest.mjs F:\hot-step-flash-corpus [N]
-// Output: <corpus>/_mert/yue2_preprocess.json; features land in <corpus>/_mert/codes/<id>.mert.f16.
+//   node tools/flash-head/make-mert-manifest.mjs F:\hot-step-flash-corpus [N] [out-dir]
+// Output: <out-dir, default corpus/_mert>/yue2_preprocess.json; features land in <out-dir>/codes/<id>.mert.f16.
 // "frames" is the Flash token count, so yue2-tokenize checks MERT frames against the Flash tokens (+-1).
 import fs from 'node:fs';
 import path from 'node:path';
 const dir = process.argv[2];
 const cap = Number(process.argv[3] || 1e9);
-const out = path.join(dir, '_mert');
+const out = process.argv[4] || path.join(dir, '_mert');
 fs.mkdirSync(out, { recursive: true });
 const sources = [];
 for (const line of fs.readFileSync(path.join(dir, 'manifest.jsonl'), 'utf8').split('\n')) {
