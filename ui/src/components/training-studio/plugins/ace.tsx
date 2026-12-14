@@ -17,6 +17,7 @@ import { assertRecipeWorker, resolveTrainingRecipe } from '@/services/trainingRe
 import { copyTextThen } from '@/utils/storage/clipboard';
 import { formatBytes, formatDecimal } from '@/utils/format/format';
 import { useTrainingStore } from '@/stores/trainingStore';
+import { useBackendStore } from '@/stores/backendStore';
 import { formatDurationMs, totalEpochMs } from '@/utils/training/trainingEta';
 import { Yue2StageCard } from '@/components/training-studio/cards/Yue2StageCard';
 import { JobProgress } from '@/components/training-studio/panels/JobProgress';
@@ -37,6 +38,12 @@ const STATUS_RELOAD_DEBOUNCE_MS = 400;
 
 export const AceTrainingPage: React.FC = () => {
   const { t } = useTranslation();
+  // A backend with no training target of its own (Flash) falls back to this
+  // page, but it cannot load what it trains: say so instead of "ready" (#446).
+  const otherBackend = useBackendStore(s => {
+    const active = s.backends.find(b => b.id === s.activeBackendId);
+    return active && active.id !== 'ace' ? active.displayName : null;
+  });
   const capabilities = useTrainingStore(s => s.capabilities);
   const datasets = useTrainingStore(s => s.datasets);
   const detail = useTrainingStore(s => s.detail);
@@ -805,7 +812,13 @@ export const AceTrainingPage: React.FC = () => {
             </div>
           )}
 
-          <p className="text-xs text-emerald-600 dark:text-emerald-400">{t('trainingStudio.train.dit.visibleNow')}</p>
+          {otherBackend ? (
+            <p className="text-xs text-amber-600 dark:text-amber-400">
+              {t('trainingStudio.train.dit.otherBackend', { backend: otherBackend })}
+            </p>
+          ) : (
+            <p className="text-xs text-emerald-600 dark:text-emerald-400">{t('trainingStudio.train.dit.visibleNow')}</p>
+          )}
         </div>
       )}
       </section>
