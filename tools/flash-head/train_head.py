@@ -20,11 +20,11 @@ MAXLEN = 512  # positional table length, same as the YuE2 head
 
 
 class Tok(nn.Module):
-    def __init__(s, d=512, layers=8, vocab=32768):
+    def __init__(s, d=512, layers=8, vocab=32768, dropout=0.1):
         super().__init__()
         s.inp = nn.Linear(1024, d)
         s.pos = nn.Parameter(torch.zeros(1, MAXLEN, d))
-        layer = nn.TransformerEncoderLayer(d, 8, 2048, dropout=0.1, batch_first=True, norm_first=True, activation="gelu")
+        layer = nn.TransformerEncoderLayer(d, 8, 2048, dropout=dropout, batch_first=True, norm_first=True, activation="gelu")
         s.enc = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
         s.norm = nn.LayerNorm(d)
         s.head = nn.Linear(d, vocab)
@@ -82,16 +82,60 @@ def predict(model, feat, dev, stride=384):
     return top1, top5
 
 
-def evaluate(model, held, dev):
+def evaluate(model, held, dev, shift=0):
+    """Exact top-1/top-5 on the hold-out, plus the bake-off's per-song distinct share and neighbour-repeat share.
+    shift s compares the prediction from feature frame i with token i+s (same convention as --shift in training)."""
     model.eval()
     n = c1 = c5 = 0
+    dist, rep = [], []
     for sid, (feat, tok) in held.items():
         p1, p5 = predict(model, feat, dev)
+        dist.append(len(set(p1.tolist())) / len(p1))
+        rep.append(float((p1[1:] == p1[:-1]).mean()))
+        if shift >= 0:
+            p1, p5, tok = p1[: len(tok) - shift], p5[: len(tok) - shift], tok[shift:]
+        else:
+            p1, p5, tok = p1[-shift:], p5[-shift:], tok[: len(tok) + shift]
         n += len(tok)
         c1 += (p1 == tok).sum()
         c5 += (p5 == tok[:, None]).any(1).sum()
     model.train()
-    return c1 / max(n, 1), c5 / max(n, 1), n
+    return c1 / max(n, 1), c5 / max(n, 1), n, float(np.mean(dist)), float(np.mean(rep))
+
+
+def load_neighbours(gguf_path, k, tau, dev):
+    """Nearest neighbours of every Flash token in ace_music_token_embed (cosine): [V,k] ids and softmax(sim/tau) weights."""
+    import gguf
+    r = gguf.GGUFReader(gguf_path)
+    t = next(t for t in r.tensors if t.name.endswith("ace_music_token_embed.weight") or t.name == "ace_music_token_embed")
+    e = torch.from_numpy(np.array(t.data, dtype=np.float32)).to(dev)
+    e = F.normalize(e.reshape(-1, e.shape[-1]), dim=-1)
+    ids, sims = [], []
+    for a in range(0, len(e), 4096):
+        v, i = (e[a : a + 4096] @ e.T).topk(k + 1, dim=-1)  # first hit is the token itself
+        ids.append(i[:, 1:])
+        sims.append(v[:, 1:])
+    ids, sims = torch.cat(ids), torch.cat(sims)
+    print(f"neighbours: k {k} tau {tau} mean cos of 1st {sims[:, 0].mean():.3f} of last {sims[:, -1].mean():.3f}", flush=True)
+    return ids, torch.softmax(sims / tau, dim=-1)
+
+
+def augment(x, time_mask, feat_mask):
+    """Zero (= the instance-normed mean) random 4-16 frame spans and random channels, per sample."""
+    B, T, C = x.shape
+    if feat_mask > 0:
+        x = x * (torch.rand(B, 1, C, device=x.device) >= feat_mask)
+    if time_mask > 0:
+        keep = torch.ones(B, T, device=x.device)
+        for b in range(B):
+            masked = 0
+            while masked < time_mask * T:
+                ln = random.randint(4, 16)
+                st = random.randint(0, max(T - ln, 0))
+                keep[b, st : st + ln] = 0
+                masked += ln
+        x = x * keep[:, :, None]
+    return x
 
 
 def main():
@@ -104,24 +148,49 @@ def main():
     ap.add_argument("--epoch-steps", type=int, default=500)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--shift", type=int, default=0, help="token index = feature index + shift (alignment probe)")
+    ap.add_argument("--steps", type=int, default=0, help="run this many steps and schedule the lr on steps, not minutes")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--dropout", type=float, default=0.1)
+    ap.add_argument("--wd", type=float, default=0.01)
+    ap.add_argument("--time-mask", type=float, default=0.0, help="fraction of frames zeroed in 4-16 frame spans")
+    ap.add_argument("--feat-mask", type=float, default=0.0, help="fraction of the 1024 channels zeroed per sample")
+    ap.add_argument("--soft", type=float, default=0.0, help="weight of the neighbour-smoothed loss term (0 = plain CE)")
+    ap.add_argument("--soft-k", type=int, default=8)
+    ap.add_argument("--soft-tau", type=float, default=0.05)
+    ap.add_argument("--embed-gguf", help="Flash dit.gguf (for --soft)")
+    ap.add_argument("--eval-only", help="evaluate this checkpoint at --eval-shifts and exit")
+    ap.add_argument("--eval-shifts", default="-2,-1,0,1,2")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     dev = "cuda"
-    torch.manual_seed(0)
-    random.seed(0)
-    model = Tok().to(dev)
+    torch.manual_seed(a.seed)
+    random.seed(a.seed)
+    np.random.seed(a.seed)
+    model = Tok(dropout=a.dropout).to(dev)
     ck = os.path.join(a.out, "head.pt")
     if a.resume and os.path.exists(ck):
         model.load_state_dict(torch.load(ck, map_location=dev)["model"])
-    opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.01, betas=(0.9, 0.95))
+    opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.wd, betas=(0.9, 0.95))
     print(f"params {sum(p.numel() for p in model.parameters())/1e6:.1f}M", flush=True)
     cache = {}
+    if a.eval_only:
+        model.load_state_dict(torch.load(a.eval_only, map_location=dev)["model"])
+        scan(a.corpus, cache)
+        held = {k: v for k, v in cache.items() if is_heldout(k)}
+        for sh in [int(v) for v in a.eval_shifts.split(",")]:
+            a1, a5, n, dd, rr = evaluate(model, held, dev, sh)
+            print(f"SHIFT {sh:+d} held {len(held)} frames {n} top1 {a1:.4f} top5 {a5:.4f} distinct {dd:.3f} repeat {rr:.3f}", flush=True)
+        return
+    nb = nbw = None
+    if a.soft > 0:
+        nb, nbw = load_neighbours(a.embed_gguf, a.soft_k, a.soft_tau, dev)
+    scan(a.corpus, cache)  # load everything once, outside the training clock
     t0 = time.time()
     budget = a.minutes * 60
     step = 0
     best = 0.0
     log = open(os.path.join(a.out, "train.log"), "a")
-    while time.time() - t0 < budget:
+    while (step < a.steps) if a.steps else (time.time() - t0 < budget):
         scan(a.corpus, cache)
         train = [v for k, v in cache.items() if not is_heldout(k)]
         held = {k: v for k, v in cache.items() if is_heldout(k)}
@@ -130,7 +199,7 @@ def main():
         w /= w.sum()
         model.train()
         for _ in range(a.epoch_steps):
-            frac = min((time.time() - t0) / budget, 1.0)
+            frac = min(step / a.steps if a.steps else (time.time() - t0) / budget, 1.0)
             lr = a.lr * (min(step / 200, 1.0)) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * frac)))
             for g in opt.param_groups:
                 g["lr"] = lr
@@ -152,9 +221,17 @@ def main():
                 ys.append(y)
             x = torch.from_numpy(np.stack(xs)).to(dev).float()
             y = torch.from_numpy(np.stack(ys)).to(dev)
+            x = augment(x, a.time_mask, a.feat_mask)
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 lg = model(x)
-            loss = F.cross_entropy(lg.float().view(-1, lg.shape[-1]), y.view(-1), ignore_index=-100)
+            lg, yv = lg.float().view(-1, lg.shape[-1]), y.view(-1)
+            loss = F.cross_entropy(lg, yv, ignore_index=-100)
+            if nb is not None:
+                ok = yv >= 0
+                logp = F.log_softmax(lg[ok], dim=-1)
+                yo = yv[ok]
+                soft = -(logp.gather(1, nb[yo]) * nbw[yo]).sum(1).mean()
+                loss = (1 - a.soft) * loss + a.soft * soft
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -162,15 +239,15 @@ def main():
             step += 1
             if step % 50 == 0:
                 print(f"step {step} loss {loss.item():.3f} lr {lr:.2e} songs {len(train)}+{len(held)}", flush=True)
-            if time.time() - t0 >= budget:
+            if (step >= a.steps) if a.steps else (time.time() - t0 >= budget):
                 break
-        a1, a5, n = evaluate(model, held, dev)
-        msg = f"EVAL step {step} songs train {len(train)} held {len(held)} frames {n} top1 {a1:.4f} top5 {a5:.4f} shift {a.shift} peakVRAM {torch.cuda.max_memory_allocated()/2**30:.1f}GiB"
+        a1, a5, n, dd, rr = evaluate(model, held, dev, a.shift)
+        msg = f"EVAL step {step} songs train {len(train)} held {len(held)} frames {n} top1 {a1:.4f} top5 {a5:.4f} distinct {dd:.3f} repeat {rr:.3f} shift {a.shift} peakVRAM {torch.cuda.max_memory_allocated()/2**30:.1f}GiB"
         print(msg, flush=True)
         log.write(msg + "\n")
         log.flush()
         # keep the held-out winner (head.pt); head_last.pt is the latest
-        state = {"model": model.state_dict(), "step": step, "top1": float(a1), "top5": float(a5)}
+        state = {"model": model.state_dict(), "step": step, "top1": float(a1), "top5": float(a5), "distinct": dd, "repeat": rr}
         torch.save(state, os.path.join(a.out, "head_last.pt"))
         if a1 >= best:
             best = a1
