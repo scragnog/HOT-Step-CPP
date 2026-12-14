@@ -157,7 +157,8 @@ There is no resume.
 
 `flash-corpus` takes an optional `lora` path and `lora_scale` per prompt line, so
 one prompt list renders the base model and every saved adapter with the same
-seeds. A base render is bit-identical across runs.
+seeds. A base render is bit-identical across runs. The corpus tool uses AB3 at 15 steps
+and records the solver and step count in the manifest recipe.
 A DiT adapter renders the same way through `dit_lora` and `dit_lora_scale`; with the LM adapter
 left off, the LM writes the same tokens, so the base and every DiT rung differ only in the DiT.
 
