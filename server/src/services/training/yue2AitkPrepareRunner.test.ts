@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { TrainingJob } from './labelingQueue.js';
+import { YUE2_MANIFEST_MAX_BYTES, YUE2_MANIFEST_LIMIT_ERROR } from './yue2ManifestLimit.js';
 import { fixedRecipeTrigger } from './fixedRecipeCaption.js';
 import {
-  buildYue2AitkPrepareArgs, parseYue2AitkModels,
+  buildYue2AitkPrepareArgs, parseYue2AitkModels, refreshYue2ManifestCaptions,
   type ResolvedYue2AitkPrepareOptions,
 } from './yue2AitkPrepareRunner.js';
 
@@ -52,4 +57,24 @@ test('request parser rejects missing, duplicate, malformed, and foreign model na
   assert.equal(parseYue2AitkModels(undefined, ['vae=v', 'vae=again', 'semantic=s', 'sheetsage=h']), null);
   assert.equal(parseYue2AitkModels(undefined, ['vae=v', 'semantic=s', 'sheetsage']), null);
   assert.equal(parseYue2AitkModels({ vae: 'v', semantic: 's', sheetsage: 'h', extra: 'x' }, undefined), null);
+});
+
+
+test('caption refresh rejects a manifest that grows past the limit', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yue2-refresh-limit-'));
+  try {
+    const manifest = path.join(dir, 'yue2_preprocess.json');
+    const audio = path.join(dir, 'song.wav');
+    fs.writeFileSync(path.join(dir, 'song.yue2.txt'), 'new caption');
+    fs.writeFileSync(manifest, JSON.stringify({ sources: [{ source: audio, caption: 'old caption' }] }));
+    let ran = false;
+    await refreshYue2ManifestCaptions({} as TrainingJob, manifest, async () => { ran = true; });
+    assert.equal(ran, true);
+    ran = false;
+    await assert.rejects(refreshYue2ManifestCaptions({} as TrainingJob, manifest, async () => {
+      ran = true;
+      fs.truncateSync(manifest, YUE2_MANIFEST_MAX_BYTES + 1);
+    }), { message: YUE2_MANIFEST_LIMIT_ERROR });
+    assert.equal(ran, true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -164,13 +164,17 @@ export function yue2CaptionsStale(manifestPath: string): boolean {
 
 /** Re-read the sidecars into a stale manifest. Captions only: no audio is
  *  decoded and latents, codes, lead sheets and timings are carried through. */
-export async function refreshYue2ManifestCaptions(job: TrainingJob, manifestPath: string): Promise<void> {
+export async function refreshYue2ManifestCaptions(job: TrainingJob, manifestPath: string,
+  runRefresh = async () => {
+    const exe = aceTrainExe();
+    if (!exe) throw new Error('ace-train is not in this build — rebuild the engine');
+    log(job, 'info', 'The latent cache holds out-of-date captions; re-reading the .yue2.txt sidecars (no audio is re-encoded).');
+    await promisify(execFile)(exe, ['yue2-preprocess', '--captions-only', '--caption-mode', 'yue2', '--out', path.dirname(manifestPath)],
+      { windowsHide: true, env: { ...process.env, CUDA_VISIBLE_DEVICES: '' } });
+  }): Promise<void> {
   if (!yue2CaptionsStale(manifestPath)) return;
-  const exe = aceTrainExe();
-  if (!exe) throw new Error('ace-train is not in this build — rebuild the engine');
-  log(job, 'info', 'The latent cache holds out-of-date captions; re-reading the .yue2.txt sidecars (no audio is re-encoded).');
-  await promisify(execFile)(exe, ['yue2-preprocess', '--captions-only', '--caption-mode', 'yue2', '--out', path.dirname(manifestPath)],
-    { windowsHide: true, env: { ...process.env, CUDA_VISIBLE_DEVICES: '' } });
+  await runRefresh();
+  assertYue2ManifestSize(fs.statSync(manifestPath).size);
 }
 
 export async function runYue2AitkPrepareJob(job: TrainingJob, inlineOptions?: ResolvedYue2AitkPrepareOptions): Promise<void> {
