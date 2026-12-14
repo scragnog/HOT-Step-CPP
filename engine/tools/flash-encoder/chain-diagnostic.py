@@ -106,6 +106,28 @@ def render(args):
                     "--prompts", str(prompts), "--out", str(out / "lm")], check=True)
 
 
+def hoppou(args):
+    """Extra arm: the community Flash tokenizer's tokens for the same excerpt -> base DiT. Weights and package stay outside the repo."""
+    sys.path.insert(0, str(args.wannabe))
+    from wannabe_tokenizer import WannabeTokenizer
+    from wannabe_tokenizer.audio import load_audio
+    tok = WannabeTokenizer(args.hoppou, device="cuda")
+    m = models(args.flash)
+    for album, _ in albums(args):
+        for row in picks(rows(work := args.work, album)):
+            sid, tag = row["id"], f"{album}-{row['id']}"
+            wav = args.out / f"{tag}-hoppou-base.wav"
+            if wav.exists():
+                continue
+            frames = len(np.load(work / album / "tokens" / (sid + ".npy")))
+            start, _ = excerpt(np.zeros(frames))  # the same spot the other arms use
+            ids = np.asarray(tok.tokenize(load_audio(work / album / "audio" / (sid + ".wav"))), dtype="<i4")
+            i32 = args.out / f"{tag}-hoppou.i32"
+            ids[start:start + FRAMES].tofile(i32)
+            subprocess.run([str(args.bin / "flash-roundtrip.exe"), "--lm", m["lm"], "--dit", m["dit"], "--decoder", m["decoder"],
+                            "--corpus", str(work / album), "--id", sid, "--tokens", str(i32), "--wav", str(wav)], check=True)
+
+
 def match_loudness(paths):
     import importlib.util  # dit-ladder.py has a dash in its name, so load it by path
     spec = importlib.util.spec_from_file_location("dit_ladder", Path(__file__).parent / "dit-ladder.py")
@@ -124,6 +146,8 @@ def sheet(args):
     rng = random.Random(1541)
     tracks, key = [], {}
     arms = {"original": "original", "head-base": "head-base", "head-lora": "head-lora", "lm-lora": "lm-lora"}
+    if list(out.glob("*-hoppou-base.wav")):
+        arms["hoppou-base"] = "hoppou-base"
     for album, artist in albums(args):
         for row in picks(rows(work, album)):
             tag = f"{album}-{row['id']}"
@@ -132,7 +156,7 @@ def sheet(args):
             names = list(arms)
             rng.shuffle(names)
             files = []
-            for order, (letter, arm) in enumerate(zip("ABCD", names), 1):
+            for order, (letter, arm) in enumerate(zip("ABCDE", names), 1):
                 src = out / (f"{tag}-{arm}.wav" if arm != "lm-lora" else f"lm/audio/{tag}.wav")
                 clip = f"{tab}-{letter}"
                 shutil.copyfile(src, folder / "clips" / (clip + ".wav"))
@@ -141,13 +165,13 @@ def sheet(args):
                                "x": order, "file": f"clips/{clip}.wav"})
                 key[clip] = {"arm": arm, "song": sub}
             gains = match_loudness(files)
-            for letter in "ABCD":
+            for letter in "ABCDE"[:len(arms)]:
                 key[f"{tab}-{letter}"].update(gains[f"{tab}-{letter}.wav"])
     (keydir / "key.json").write_text(json.dumps(key, indent=1), encoding="utf-8")
     study = {
         "id": folder.name, "title": "Flash chain diagnostic: where the artist gets lost (blind)",
-        "intro": "Each tab is one real song, named in the tab, and four 30 s clips of it in random order: the original excerpt "
-                 "and three Flash renders of it. Score one thing: how close is each clip to the original song and artist, "
+        "intro": "Each tab is one real song, named in the tab, and several 30 s clips of it in random order: the original excerpt "
+                 "and the Flash renders of it. Score one thing: how close is each clip to the original song and artist, "
                  "1 (not at all) to 5 (it is the song). Nothing says which clip is which. Loudness is matched within a tab.",
         "criteria": [{"key": "close", "name": "Closeness", "desc": "how close to the original song and artist, 1 to 5", "series": "close"}],
         "series": {"close": {"name": "Closeness", "color": "var(--accent)"}},
@@ -245,7 +269,7 @@ def probs(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("mode", choices=["render", "sheet", "loss", "probs"])
+    p.add_argument("mode", choices=["render", "hoppou", "sheet", "loss", "probs"])
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--albums", required=True, help="album=Artist,album=Artist")
@@ -253,10 +277,12 @@ def main():
     p.add_argument("--bin", type=Path, default=Path(__file__).resolve().parents[2] / "build/Release")
     p.add_argument("--sheet", type=Path, help="sheet: a new folder under _experiments/_LISTENING")
     p.add_argument("--head", type=Path)
+    p.add_argument("--hoppou", type=Path, help="hoppou: the community Flash tokenizer checkpoint")
+    p.add_argument("--wannabe", type=Path, help="hoppou: folder that contains the wannabe_tokenizer package")
     p.add_argument("--head-source", type=Path, default=Path(__file__).resolve().parents[3] / "tools/flash-head")
     p.add_argument("--heldout", type=Path, help="probs: folder of corpus held-out <id>.npy.mert.f16 and <id>.npy")
     a = p.parse_args()
-    {"render": render, "sheet": sheet, "loss": loss, "probs": probs}[a.mode](a)
+    {"render": render, "hoppou": hoppou, "sheet": sheet, "loss": loss, "probs": probs}[a.mode](a)
 
 
 if __name__ == "__main__":
