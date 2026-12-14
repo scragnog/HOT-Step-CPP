@@ -90,7 +90,7 @@ export function resolveYue2JointBase(asked: string): { checkpoint: string } | { 
 
 /** The ggml device this build trains on when the request names none. */
 export function defaultYue2JointDevice(backend: EngineGpuBackend = engineGpuBackend()): string {
-  return backend === 'vulkan' ? 'Vulkan0' : backend === 'metal' ? 'MTL0' : backend === 'cpu' ? 'CPU' : 'CUDA0';
+  return backend === 'vulkan' ? 'Vulkan0' : backend === 'metal' ? 'MTL0' : backend === 'cpu' || backend === 'hip' ? 'CPU' : 'CUDA0';
 }
 import { refreshYue2PresetsForJointCheckpoint } from './lyricStudioExport.js';
 
@@ -1029,6 +1029,7 @@ export async function runYue2JointTrainJob(job: TrainingJob): Promise<void> {
   }
   let nativeAttempted = false;
   try {
+    if (engineGpuBackend() === 'hip') log(job, 'info', 'ROCm cannot GPU-train YuE2 joint runs; use a Vulkan or CUDA build for GPU training.');
     log(job, 'info', `Starting YuE2 joint training (${o.device})`);
     nativeAttempted = true;
     let resume = o.resume || '';

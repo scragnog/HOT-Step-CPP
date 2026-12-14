@@ -22,6 +22,13 @@ test('joint command captures current form and preparation before the chain start
   assert.equal((captured.preview as { previewMaxFrames: number }).previewMaxFrames, 300);
 });
 
+test('CPU default leaves the joint device selection unpinned', () => {
+  const form = { ...YUE2_JOINT_FORM_DEFAULTS, device: '' } as Yue2JointTrainRequest;
+  const prepare = {} as Yue2AitkPrepareRequest;
+  assert.equal(captureJointOverrides(form, prepare, false, 'CPU', '').device, '');
+  assert.equal(captureJointOverrides({ ...form, device: 'CPU' }, prepare, false, 'CPU', '').device, 'CPU');
+});
+
 test('joint resume retains its selected run and skips automatic preparation', () => {
   const form = { ...YUE2_JOINT_FORM_DEFAULTS } as Yue2JointTrainRequest;
   const captured = captureJointOverrides(form, {} as Yue2AitkPrepareRequest, false, '', 'run-7|42');

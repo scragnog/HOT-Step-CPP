@@ -4,12 +4,16 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { applyFixedRecipe, relayJsonLine, buildYue2JointTrainArgs, planPlannerGateHoldout, resolvePlannerGateItems, yue2GateSongIds, yue2PlannerGatePreview, legacyYue2DoraError, parseYue2JointEvent, parseYue2JointStopMode, reconKeepDecision, updateYue2JointParams, yue2JointExpectedStep, yue2JointLivePace } from './yue2JointTrainRunner.js';
+import { defaultYue2JointDevice, applyFixedRecipe, relayJsonLine, buildYue2JointTrainArgs, planPlannerGateHoldout, resolvePlannerGateItems, yue2GateSongIds, yue2PlannerGatePreview, legacyYue2DoraError, parseYue2JointEvent, parseYue2JointStopMode, reconKeepDecision, updateYue2JointParams, yue2JointExpectedStep, yue2JointLivePace } from './yue2JointTrainRunner.js';
 import { createJob } from './labelingQueue.js';
 import { restoreYue2JointSchedule, nextYue2JointSegment, yue2JointSegment, isYue2JointContinuation, yue2JointResumeHistory, yue2JointRunIsLive, resolveYue2JointBase, yue2JointBases, runYue2JointTrainJob } from './yue2JointTrainRunner.js';
 import { renderYue2JointPreview, YUE2_JOINT_PREVIEW_DEFAULTS } from './yue2JointPreview.js';
 import { config } from '../../config.js';
 import { runOnWorkerLane } from '../generation/gpuLane.js';
+
+test('HIP joint training defaults to CPU', () => {
+  assert.equal(defaultYue2JointDevice('hip'), 'CPU');
+});
 
 test('resume compares the installed companion with the source run record', async () => {
   const root = fs.mkdtempSync(path.join(process.cwd(), '.test-yue2-companion-'));
