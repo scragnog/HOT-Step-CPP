@@ -12,6 +12,8 @@ tokens/ (token head), latents/ (refined), latents-encoder/, run/adapter-stepNNNN
   loss    DiT flow loss on the album's own refined latents and head tokens, base vs each adapter step
   probs   head mean top-1 softmax probability on an album's MERT features vs corpus held-out songs
 
+  hoppou  community tokenizer tokens -> base DiT and -> the 2000-step adapter (hoppou-base, hoppou-lora)
+
   python chain-diagnostic.py render --work W --out O --flash F --bin B --albums blink_onemoretime=Artist,...
 """
 import argparse
@@ -107,25 +109,33 @@ def render(args):
 
 
 def hoppou(args):
-    """Extra arm: the community Flash tokenizer's tokens for the same excerpt -> base DiT. Weights and package stay outside the repo."""
-    sys.path.insert(0, str(args.wannabe))
-    from wannabe_tokenizer import WannabeTokenizer
-    from wannabe_tokenizer.audio import load_audio
-    tok = WannabeTokenizer(args.hoppou, device="cuda")
+    """Extra arms: the community Flash tokenizer's tokens for the same excerpt -> base DiT (hoppou-base) and -> the
+    2000-step adapter (hoppou-lora). Weights and package stay outside the repo."""
     m = models(args.flash)
+    tok = None
     for album, _ in albums(args):
         for row in picks(rows(work := args.work, album)):
             sid, tag = row["id"], f"{album}-{row['id']}"
-            wav = args.out / f"{tag}-hoppou-base.wav"
-            if wav.exists():
-                continue
-            frames = len(np.load(work / album / "tokens" / (sid + ".npy")))
-            start, _ = excerpt(np.zeros(frames))  # the same spot the other arms use
-            ids = np.asarray(tok.tokenize(load_audio(work / album / "audio" / (sid + ".wav"))), dtype="<i4")
             i32 = args.out / f"{tag}-hoppou.i32"
-            ids[start:start + FRAMES].tofile(i32)
-            subprocess.run([str(args.bin / "flash-roundtrip.exe"), "--lm", m["lm"], "--dit", m["dit"], "--decoder", m["decoder"],
-                            "--corpus", str(work / album), "--id", sid, "--tokens", str(i32), "--wav", str(wav)], check=True)
+            if not i32.exists():
+                if tok is None:
+                    sys.path.insert(0, str(args.wannabe))
+                    from wannabe_tokenizer import WannabeTokenizer
+                    from wannabe_tokenizer.audio import load_audio
+                    tok = WannabeTokenizer(args.hoppou, device="cuda")
+                frames = len(np.load(work / album / "tokens" / (sid + ".npy")))
+                start, _ = excerpt(np.zeros(frames))  # the same spot the other arms use
+                ids = np.asarray(tok.tokenize(load_audio(work / album / "audio" / (sid + ".wav"))), dtype="<i4")
+                ids[start:start + FRAMES].tofile(i32)
+            for arm, lora in (("hoppou-base", None), ("hoppou-lora", work / album / "run" / ADAPTER.format(2000))):
+                wav = args.out / f"{tag}-{arm}.wav"
+                if wav.exists():
+                    continue
+                cmd = [str(args.bin / "flash-roundtrip.exe"), "--lm", m["lm"], "--dit", m["dit"], "--decoder", m["decoder"],
+                       "--corpus", str(work / album), "--id", sid, "--tokens", str(i32), "--wav", str(wav)]
+                if lora:
+                    cmd += ["--dit-lora", str(lora)]
+                subprocess.run(cmd, check=True)
 
 
 def match_loudness(paths):
@@ -143,11 +153,10 @@ def sheet(args):
     (folder / "clips").mkdir()
     keydir = folder.parent / (folder.name + "-key")
     keydir.mkdir(exist_ok=False)
-    rng = random.Random(1541)
+    rng = random.Random(args.seed)
     tracks, key = [], {}
-    arms = {"original": "original", "head-base": "head-base", "head-lora": "head-lora", "lm-lora": "lm-lora"}
-    if list(out.glob("*-hoppou-base.wav")):
-        arms["hoppou-base"] = "hoppou-base"
+    # --arms picks the clips and so the tab size; default is the HOTSTEP-1541 sheet
+    arms = {a: a for a in args.arms.split(",")}
     for album, artist in albums(args):
         for row in picks(rows(work, album)):
             tag = f"{album}-{row['id']}"
@@ -276,6 +285,8 @@ def main():
     p.add_argument("--flash", type=Path)
     p.add_argument("--bin", type=Path, default=Path(__file__).resolve().parents[2] / "build/Release")
     p.add_argument("--sheet", type=Path, help="sheet: a new folder under _experiments/_LISTENING")
+    p.add_argument("--arms", default="original,head-base,head-lora,lm-lora,hoppou-base", help="sheet: comma list of arms, shuffled per tab")
+    p.add_argument("--seed", type=int, default=1541, help="sheet: shuffle seed")
     p.add_argument("--head", type=Path)
     p.add_argument("--hoppou", type=Path, help="hoppou: the community Flash tokenizer checkpoint")
     p.add_argument("--wannabe", type=Path, help="hoppou: folder that contains the wannabe_tokenizer package")
