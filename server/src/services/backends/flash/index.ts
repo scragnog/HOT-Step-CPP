@@ -13,7 +13,8 @@ import type { GenerationJob } from '../../generation/jobTypes.js';
 import { scoreRawTracks } from '../../generation/postProcessing.js';
 import { logGeneration } from '../../logger.js';
 import type {
-  BackendCapabilities, BackendModelSelection, EngineBackend, GenerationContext, GenerationOutcome, ResolvedRequest,
+  BackendCapabilities, BackendExtensionParam, BackendModelSelection, EngineBackend, GenerationContext,
+  GenerationOutcome, ResolvedRequest,
 } from '../types.js';
 
 const MAX_DURATION = 600;
@@ -38,6 +39,7 @@ interface FlashPlan {
   keyscale: string;
   timesignature: string;
   duration: number;
+  models?: { lm: string; dit: string; decoder: string };
 }
 
 interface FlashStatus extends AceJobStatus {
@@ -56,7 +58,94 @@ async function props(): Promise<FlashProps | null> {
   }
 }
 
-// The chosen LM, DiT and decoder files. Empty lets the engine take the largest installed.
+// LM sampling per stage. The engine's defaults, which are upstream's evaluated recipe
+// (acemusic/options.py); the ranges are upstream's too.
+type Stage = 'plan' | 'abc' | 'music';
+type Field = 'temperature' | 'top_k' | 'top_p' | 'penalty' | 'window';
+const SAMPLING: Readonly<Record<Stage, Readonly<Record<Field, number>>>> = {
+  plan: { temperature: 1, top_k: 30, top_p: 0.9, penalty: 1, window: 0 },
+  abc: { temperature: 0.7, top_k: 30, top_p: 0.9, penalty: 1.005, window: 100 },
+  music: { temperature: 1, top_k: 100, top_p: 0.95, penalty: 1.2, window: 50 },
+};
+const STAGES: readonly (readonly [Stage, string, string, string])[] = [
+  ['plan', 'Plan', 'Plan sampling',
+    'The LM first writes a plan: it restates the caption and picks the tempo, key, metre, length and language.'],
+  ['abc', 'Abc', 'Score sampling', 'Then an ABC score: the melody and chords the music follows.'],
+  ['music', 'Music', 'Music sampling',
+    'Then the music tokens, 25 a second. Lower temperature gives safer, more repetitive songs; higher gives '
+    + 'more variety and more mistakes.'],
+];
+const FIELDS: readonly (readonly [Field, string, string, number, number, number, string])[] = [
+  ['temperature', 'Temperature', 'Temperature', 0.05, 2, 0.05, 'Higher is more varied, lower more predictable.'],
+  ['top_k', 'TopK', 'Top K', 1, 1000, 1, 'Sample only from this many of the most likely tokens.'],
+  ['top_p', 'TopP', 'Top P', 0.01, 1, 0.01, 'Sample from the smallest set of tokens whose probabilities add up to this.'],
+  ['penalty', 'Penalty', 'Repetition penalty', 1, 2, 0.005,
+    'Lowers a token\'s chance once for every time it appeared in the penalty window. 1 turns it off.'],
+  ['window', 'Window', 'Penalty window', 0, 100, 1, 'How many recent tokens the repetition penalty counts. 0 turns it off.'],
+];
+const samplingKey = (stage: string, field: string) => `flash${stage}${field}`;
+const SAMPLERS = ['ab3', 'midpoint', 'euler'] as const;
+const REDO = ['12', '16', '32'];
+
+export const flashExtensions: BackendExtensionParam[] = [
+  {
+    key: 'flashSampler', label: 'Solver', type: 'select', default: 'ab3',
+    options: [
+      { value: 'ab3', label: 'AB3' },
+      { value: 'midpoint', label: 'Midpoint' },
+      { value: 'euler', label: 'Euler' },
+    ],
+    hint: 'How the DiT steps from noise to audio. AB3 at 15 steps is 16 DiT passes per window and has been '
+      + 'HOT-Step\'s default. Upstream now defaults to midpoint at 16 steps, which is 32 passes: about twice '
+      + 'the DiT time. Euler is the plain first-order solver.',
+  },
+  {
+    key: 'flashSteps', label: 'DiT steps', type: 'slider', default: 0, min: 0, max: 100, step: 1,
+    hint: '0 uses the solver\'s own count: 15 for AB3, 16 for midpoint and Euler. DiT passes per window are '
+      + 'AB3 steps + 1, midpoint 2 x steps, Euler steps.',
+  },
+  {
+    key: 'flashStream', type: 'toggle', label: 'Play While Rendering', default: true,
+    hint: 'Start listening while the language model is still writing the song. Flash renders it in '
+      + '30-second windows that overlap by 10 seconds, so audio starts after the first window. '
+      + 'Off renders the whole song in one pass; the two give slightly different audio for the same seed. '
+      + 'Streaming keeps all three models loaded at once.',
+  },
+  {
+    key: 'flashRedo', label: 'Seam redo', type: 'select', default: '16',
+    options: REDO.map(value => ({ value, label: value + ' frames' })),
+    visible_when: { key: 'flashStream', equals: 'true' },
+    hint: 'How many of the overlap frames each streaming window denoises again before it crossfades into '
+      + 'the previous one (25 frames a second). More can smooth a seam.',
+  },
+  { key: 'flashDepth', group: 'lm', label: 'LM depth', type: 'slider', default: 2, min: 1, max: 3, step: 1,
+    hint: 'How many times the LM runs its looped core layers. Upstream reports 3 scores slightly higher on '
+      + 'SongBench but follows the prompt less closely than 1; 2 is its default.' },
+  { key: 'flashAbc', group: 'lm', label: 'Write a score', type: 'toggle', default: true,
+    hint: 'Have the LM write an ABC score (melody and chords) between the plan and the music. Off skips it, '
+      + 'which starts the music sooner.' },
+  ...STAGES.flatMap(([stage, name, section, intro]) => FIELDS.map(([field, fieldName, label, min, max, step, hint]) => ({
+    key: samplingKey(name, fieldName), group: 'lm' as const, label, type: 'slider' as const,
+    default: SAMPLING[stage][field], min, max, step, hint, section,
+    section_hint: intro + ' The defaults are upstream\'s evaluated settings.',
+    ...(stage === 'abc' ? { visible_when: { key: 'flashAbc', equals: 'true' } } : {}),
+  }))),
+];
+
+// Read a declared slider from the request, or its default; the range is the declared one.
+function knob(input: Readonly<Record<string, unknown>>, key: string): number {
+  const param = flashExtensions.find(p => p.key === key)!;
+  const value = input[key] ?? param.default;
+  const whole = param.step === 1;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < param.min! || value > param.max!
+      || (whole && !Number.isInteger(value))) {
+    throw new Error(`Flash ${param.label.toLowerCase()} must be ${whole ? 'a whole number ' : ''}from ${param.min} to ${param.max}`);
+  }
+  return value;
+}
+
+// The chosen LM, DiT and decoder files. Empty lets the engine take its default: a Q8_0 LM
+// when one is installed, otherwise the largest file of each kind.
 const SETTING = 'flash_models';
 const ROLES = ['lm', 'dit', 'decoder'] as const;
 export function flashSelection(): BackendModelSelection {
@@ -73,6 +162,9 @@ async function capabilities(): Promise<BackendCapabilities> {
     core: {
       duration: { max: MAX_DURATION, auto: true },
       bpm: false, keyscale: false, negativePrompt: false, batch: { max: 1 }, seed: true,
+      // The plan picks tempo, key, metre and the sung language itself, so Create hides those
+      // controls and vocal gender.
+      bpmKeyControls: false, timeSignature: false, languageMeans: 'lyrics',
       loraTrigger: false, modelsMissing: model?.synth_ready === false,
       modelsMissingHint: 'the Flash LM, DiT and decoder GGUFs',
     },
@@ -84,16 +176,7 @@ async function capabilities(): Promise<BackendCapabilities> {
       streaming: false, training: false, midi: false, stems: false, understand: false,
       conceptSteering: false,
     },
-    extensions: [
-      { key: 'flashDepth', label: 'LM depth', type: 'slider', default: 2, min: 1, max: 3, step: 1 },
-      {
-        key: 'flashStream', type: 'toggle', label: 'Play While Rendering', default: true,
-        hint: 'Start listening while the language model is still writing the song. Flash renders it in '
-          + '30-second windows that overlap by 10 seconds, so audio starts after the first window. '
-          + 'Off renders the whole song in one pass; the two give slightly different audio for the same seed. '
-          + 'Streaming keeps all three models loaded at once.',
-      },
-    ],
+    extensions: flashExtensions,
   };
 }
 
@@ -105,6 +188,28 @@ function firstText(input: Readonly<Record<string, unknown>>, keys: readonly stri
   return '';
 }
 
+/** The declared knobs of one request, validated, with the defaults filled in. */
+export function flashOptions(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const depth = input.flashDepth ?? 2;
+  if (depth !== 1 && depth !== 2 && depth !== 3) throw new Error('Flash depth must be 1, 2 or 3');
+  const stream = input.flashStream ?? true;
+  if (typeof stream !== 'boolean') throw new Error('Flash streaming must be on or off');
+  const sampler = input.flashSampler ?? 'ab3';
+  if (!SAMPLERS.includes(sampler as typeof SAMPLERS[number])) throw new Error('Flash solver must be ab3, midpoint or euler');
+  const redo = String(input.flashRedo ?? '16');
+  if (!REDO.includes(redo)) throw new Error('Flash seam redo must be 12, 16 or 32 frames');
+  const abc = input.flashAbc ?? true;
+  if (typeof abc !== 'boolean') throw new Error('Flash score writing must be on or off');
+  const options: Record<string, unknown> = {
+    flashDepth: depth, flashStream: stream, flashSampler: sampler, flashSteps: knob(input, 'flashSteps'),
+    flashRedo: redo, flashAbc: abc,
+  };
+  for (const [, name] of STAGES) {
+    for (const [, fieldName] of FIELDS) options[samplingKey(name, fieldName)] = knob(input, samplingKey(name, fieldName));
+  }
+  return options;
+}
+
 function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedRequest {
   const duration = input.duration === undefined || input.duration === 0 || input.duration === -1
     ? undefined : input.duration;
@@ -112,10 +217,7 @@ function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedReque
       || duration < MIN_DURATION || duration > MAX_DURATION)) {
     throw new Error('Flash duration must be between 0.08 and 600 seconds');
   }
-  const depth = input.flashDepth ?? 2;
-  if (depth !== 1 && depth !== 2 && depth !== 3) throw new Error('Flash depth must be 1, 2 or 3');
-  const stream = input.flashStream ?? true;
-  if (typeof stream !== 'boolean') throw new Error('Flash streaming must be on or off');
+  const options = flashOptions(input);
   if (input.batchSize !== undefined && input.batchSize !== 1) throw new Error('Flash renders one song per request');
   const caption = firstText(input, ['caption', 'prompt', 'songDescription', 'style']);
   const lyrics = input.instrumental === true ? '' : input.lyrics ?? '';
@@ -133,7 +235,7 @@ function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedReque
     operation: typeof input.taskType === 'string' ? input.taskType : 'text2music',
     common: { caption, lyrics, duration, seed, title: firstText(input, ['title']) },
     models: flashSelection(),
-    options: { flashDepth: depth, flashStream: stream },
+    options,
     policy: { retry: { maxAttempts: 1, reseedOnRetry: false } },
   };
 }
@@ -141,8 +243,9 @@ function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedReque
 async function generate(job: GenerationJob, ctx: GenerationContext): Promise<GenerationOutcome> {
   const started = performance.now();
   const { caption, lyrics, duration, seed: requestedSeed, title: inputTitle } = ctx.envelope.common;
-  const depth = ctx.envelope.options.flash?.flashDepth;
-  const stream = ctx.envelope.options.flash?.flashStream !== false;
+  const knobs = (ctx.envelope.options.flash ?? {}) as Record<string, unknown>;
+  const depth = knobs.flashDepth;
+  const stream = knobs.flashStream !== false;
   const seed = requestedSeed ?? randomInt(2 ** 32);
   // A chosen file deleted since falls back to the default, as the picker shows it.
   const listed = await props();
@@ -150,7 +253,17 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     const name = ctx.envelope.models[k] ?? '';
     return listed?.[k].includes(name) ? name : '';
   });
-  const wire = { caption, lyrics, duration, seed, depth, stream, lm, dit, decoder };
+  // A job queued before these knobs existed lacks them; JSON drops the undefined ones and the
+  // engine keeps its defaults.
+  const sampling = Object.fromEntries(STAGES.map(([stage, name]) => [stage, Object.fromEntries(
+    FIELDS.map(([field, fieldName]) => [field, knobs[samplingKey(name, fieldName)]]))]));
+  const wire = {
+    caption, lyrics, duration, seed, depth, stream, lm, dit, decoder, sampling,
+    abc: knobs.flashAbc === undefined ? undefined : knobs.flashAbc !== false,
+    sampler: knobs.flashSampler,
+    steps: knobs.flashSteps || undefined,  // 0: the solver's own count
+    redo: knobs.flashRedo === undefined ? undefined : Number(knobs.flashRedo),
+  };
   ctx.signal.throwIfAborted();
   ctx.attempt.effective.seed = seed;
   job.status = 'synth_running';
@@ -175,14 +288,14 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   job.mm3Takes = 1;
   ctx.attempt.engineJobIds.push(engineJob);
   ctx.hooks.onEngineJob(engineJob);
-  return finishJob(job, ctx, engineJob, wire, inputTitle, started);
+  return finishJob(job, ctx, engineJob, wire, knobs, inputTitle, started);
 }
 
 async function finishJob(
   job: GenerationJob, ctx: GenerationContext, engineJob: string,
-  wire: { caption: string; lyrics: string; duration?: number; seed: number; depth: unknown; stream: boolean;
-    lm: string; dit: string },
-  inputTitle: string | undefined, started: number,
+  wire: { caption: string; lyrics: string; duration?: number; seed: number; stream: boolean;
+    lm: string; dit: string; decoder: string },
+  knobs: Record<string, unknown>, inputTitle: string | undefined, started: number,
 ): Promise<GenerationOutcome> {
   // Use the phases the shared poller already fetched for this job.
   const ticker = setInterval(() => {
@@ -218,7 +331,8 @@ async function finishJob(
   fs.writeFileSync(filepath, wav, { flag: 'wx' });
   const audioUrl = '/audio/' + filename;
   const id = randomUUID();
-  const { flash_plan: plan, abc } = detail;
+  // The engine reports the files that rendered the song, defaults resolved.
+  const { flash_plan: { models, ...plan }, abc } = detail;
   const bpm = Number(plan.bpm) || 0;
   let duration: number;
   try {
@@ -229,8 +343,9 @@ async function finishJob(
     const quality = scoreRawTracks([audioUrl], (level, text) => logGeneration(job.id, level, text))[0];
     const stored = {
       backend: 'flash', caption: wire.caption, lyrics: wire.lyrics, seed: wire.seed, randomSeed: false,
-      duration: wire.duration, flashDepth: wire.depth, flashStream: wire.stream, flashPlan: plan, flashScore: abc ?? '',
-      flashLm: wire.lm || undefined, flashDit: wire.dit || undefined,
+      duration: wire.duration, ...knobs, flashStream: wire.stream, flashPlan: plan, flashScore: abc ?? '',
+      flashLm: models?.lm || wire.lm || undefined, flashDit: models?.dit || wire.dit || undefined,
+      flashDecoder: models?.decoder || wire.decoder || undefined,
     };
     getDb().prepare(
       'INSERT INTO songs (id, user_id, title, lyrics, style, caption, audio_url, duration, bpm, key_scale, time_signature, generation_params, quality_scores, backend)'
@@ -269,7 +384,8 @@ export const flashBackend: EngineBackend = {
   async models() {
     const model = await props();
     const buckets = { lm: model?.lm ?? [], dit: model?.dit ?? [], decoder: model?.decoder ?? [] };
-    // The engine lists the largest file first and renders with it when nothing is chosen.
+    // The engine lists its default first (a Q8_0 LM if installed, else the largest file) and
+    // renders with it when nothing is chosen.
     const saved = flashSelection();
     const defaults = Object.fromEntries(Object.entries(buckets).map(([key, names]) =>
       [key, names.includes(saved[key]) ? saved[key] : names[0] ?? '']));

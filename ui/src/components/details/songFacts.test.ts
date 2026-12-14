@@ -23,6 +23,29 @@ test('HeartMuLa details use the saved backend and actual model pick', () => {
   assert.equal(requestOnly.find(f => f.label === 'Seed')?.value, '0');
 });
 
+test('Flash details show the solver, sampling and the files that rendered it', () => {
+  const facts = (gp: object) => Object.fromEntries(buildFactGroups(normalizeSong({ backend: 'flash',
+    generation_params: JSON.stringify({ backend: 'flash', seed: 7, flashDepth: 2, ...gp }) }))
+    .flatMap(g => g.facts).map(f => [f.label, f.value]));
+  const sampling = { flashPlanTemperature: 1, flashPlanTopK: 30, flashPlanTopP: 0.9, flashPlanPenalty: 1, flashPlanWindow: 0,
+    flashAbcTemperature: 0.7, flashAbcTopK: 30, flashAbcTopP: 0.9, flashAbcPenalty: 1.005, flashAbcWindow: 100 };
+  const now = facts({ flashSampler: 'midpoint', flashSteps: 0, flashAbc: false, flashStream: true, flashRedo: '32',
+    flashLm: 'flash-lm-Q8_0.gguf', flashDit: 'dit.gguf', flashDecoder: 'decoder.gguf', ...sampling });
+  assert.equal(now['DiT steps'], '16');
+  assert.equal(now.Score, 'Skipped');
+  assert.equal(now['Seam redo'], '32 frames');
+  assert.equal(now['Plan sampling'], 'T 1 · K 30 · P 0.9 · penalty 1 / 0');
+  assert.equal(now['Score sampling'], undefined, 'no score, no score sampling');
+  assert.equal(now.LM, 'flash-lm-Q8_0.gguf');
+  assert.equal(now.Decoder, 'decoder.gguf');
+  // A song saved before these settings existed shows only what it recorded.
+  const old = facts({ flashStream: false, flashLm: 'lm.gguf' });
+  assert.equal(old.Solver, undefined);
+  assert.equal(old['DiT steps'], undefined);
+  assert.equal(old['Seam redo'], undefined);
+  assert.equal(old.LM, 'lm.gguf');
+});
+
 test('saved musical metadata wins and only ACE-Step falls back to request values (#344)', () => {
   for (const backend of ['ace', 'yue2', 'minimax-m3', 'sa3']) {
     const raw = { backend: 'ace', bpm: 0, key_scale: '', time_signature: '',

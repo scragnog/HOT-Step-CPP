@@ -84,9 +84,10 @@ open, so you can reach a file picker or another window without it collapsing. A 
 section closes when you click its header again, click outside it, or press Esc. Most
 controls have a small help card: hover the label to read what the control does.
 
-The bar changes shape with the active backend. MiniMax-Music3, YuE2 and Stable Audio 3
-show their own model pickers and generation controls, MiniMax-Music3 and YuE2 add their own
-planner controls and adapter panels, and a section the backend has no use for says so
+The bar changes shape with the active backend. MiniMax-Music3, YuE2, Stable Audio 3 and
+ACE Music v1 Flash show their own model pickers and generation controls, MiniMax-Music3,
+YuE2 and Flash add their own planner controls under LM, MiniMax-Music3 and YuE2 add
+adapter panels, and a section the backend has no use for says so
 instead of showing ACE-Step controls that would do nothing. Everything below
 describes the ACE-Step 1.5 layout. For the others, see [Backends](backends.md).
 

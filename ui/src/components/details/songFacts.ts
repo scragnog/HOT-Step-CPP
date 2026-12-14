@@ -479,9 +479,27 @@ export function buildFactGroups(song: Song): FactGroup[] {
       const settings: Fact[] = [];
       add(settings, 'LM depth', num(gp.flashDepth));
       add(settings, 'Seed', num(gp.seed), { mono: true });
+      add(settings, 'Solver', gp.flashSampler);
+      // 0 = the solver's own count (engine flow_default_steps).
+      if (gp.flashSampler) add(settings, 'DiT steps', num(gp.flashSteps || (gp.flashSampler === 'ab3' ? 15 : 16)));
+      if (gp.flashAbc !== undefined) add(settings, 'Score', gp.flashAbc ? 'Written' : 'Skipped');
+      if (gp.flashStream !== undefined) add(settings, 'Play while rendering', gp.flashStream ? 'On' : 'Off');
+      if (gp.flashStream && gp.flashRedo) add(settings, 'Seam redo', `${gp.flashRedo} frames`);
+      // Temperature / top-k / top-p / repetition penalty over the window, per LM stage.
+      for (const [label, name] of [['Plan sampling', 'Plan'], ['Score sampling', 'Abc'], ['Music sampling', 'Music']]) {
+        if (gp[`flash${name}Temperature`] === undefined || (name === 'Abc' && gp.flashAbc === false)) continue;
+        add(settings, label, [`T ${gp[`flash${name}Temperature`]}`, `K ${gp[`flash${name}TopK`]}`,
+          `P ${gp[`flash${name}TopP`]}`, `penalty ${gp[`flash${name}Penalty`]} / ${gp[`flash${name}Window`]}`].join(' · '),
+        { mono: true });
+      }
+      const files: Fact[] = [];
+      add(files, 'LM', gp.flashLm);
+      add(files, 'DiT', gp.flashDit);
+      add(files, 'Decoder', gp.flashDecoder);
       groups = [];
       if (plan.length) groups.push({ title: 'Flash plan', facts: plan });
       if (settings.length) groups.push({ title: 'Generation', facts: settings });
+      if (files.length) groups.push({ title: 'Models', facts: files });
       break;
     }
     default: groups = aceFacts(gp);

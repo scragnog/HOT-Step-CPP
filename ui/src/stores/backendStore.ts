@@ -63,6 +63,9 @@ export interface BackendCoreCapabilities {
   loraTrigger?: boolean;
   bpm: boolean;
   keyscale: boolean;
+  /** false hides Create's BPM and Key controls, for a backend that picks both itself and
+   *  has no way to take them (Flash's plan). Omitted shows them. */
+  bpmKeyControls?: boolean;
   negativePrompt: boolean;
   batch: { max: number };
   seed: boolean;

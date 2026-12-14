@@ -120,13 +120,15 @@ export const MetadataSection: React.FC<MetadataSectionProps> = ({
         </div>
       )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(150px,100%),1fr))] gap-3">
-        {/* BPM */}
+        {/* BPM — hidden where the backend's own plan picks it (Flash) */}
+        {capabilities?.core.bpmKeyControls !== false && (
         <div>
           <Slider label={t('metadataSection.bpm')} value={bpm} onChange={onBpmChange}
             min={0} max={240} step={1} showInput suffix="" defaultValue={0} controlClassName={CONTROL_ROW}
             headerRight={bpm === 0 ? autoHint : undefined}
             info={t('metadataSection.bpmInfo')} infoMeta={t('metadataSection.bpmMeta')} />
         </div>
+        )}
 
         {/* Duration — hidden in MM3 mode.
             MiniMax-Music3 has no length input: the number becomes a frame cap
@@ -162,7 +164,8 @@ export const MetadataSection: React.FC<MetadataSectionProps> = ({
         </div>
         )}
 
-        {/* Key */}
+        {/* Key — hidden with BPM */}
+        {capabilities?.core.bpmKeyControls !== false && (
         <div>
           <ParamLabel
             label={t('metadataSection.key')}
@@ -181,6 +184,7 @@ export const MetadataSection: React.FC<MetadataSectionProps> = ({
             options={KEY_SIGNATURES.map(k => ({ value: k, label: keyLabel(k) || t('metadataSection.auto') }))}
           />
         </div>
+        )}
 
         {/* Time Signature — no path to MiniMax-Music3 or YuE2, so hidden there */}
         {(capabilities?.core.timeSignature ?? (!mm3Mode && !yue2Mode && !tagsMode)) && (
