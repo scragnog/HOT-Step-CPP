@@ -5138,11 +5138,14 @@ static int cmd_yue2_tokenize(int argc, char ** argv) {
         else if (!strcmp(argv[i], "--dump-mert")) a.dump_mert = true;
         else if (!strcmp(argv[i], "--dump-mert-blocks")) {
             a.dump_mert = true;
-            for (const char * p = next("--dump-mert-blocks"); *p; p += *p == ',') {
-                char * e;
-                a.dump_mert_blocks.push_back((int) strtol(p, &e, 10));
-                if (e == p || (*e && *e != ',')) { fprintf(stderr, "ace-train: --dump-mert-blocks wants e.g. 4,8,12\n"); return 2; }
-                p = e;
+            // Comma-separated block numbers; empty entries ("4,", "4,,8") and out-of-range values are errors.
+            for (const char * p = next("--dump-mert-blocks");; ) {
+                char *     e;
+                const long v = strtol(p, &e, 10);
+                if (e == p || v < 0 || v > 255 || (*e && *e != ',')) { fprintf(stderr, "ace-train: --dump-mert-blocks wants e.g. 4,8,12\n"); return 2; }
+                a.dump_mert_blocks.push_back((int) v);
+                if (!*e) break;
+                p = e + 1;
             }
         }
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { print_usage(); return 0; }

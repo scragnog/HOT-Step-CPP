@@ -187,6 +187,30 @@ static bool i32_file_has(const std::string & path, int64_t frames) {
     return bytes == (long long) frames * 4;
 }
 
+// --dump-mert file suffixes: the head input, then one per --dump-mert-blocks block.
+static std::vector<std::string> mert_suffixes(const std::vector<int> & blocks) {
+    std::vector<std::string> sfx = { ".mert.f16" };
+    for (int b : blocks) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), ".mert.b%02d.f16", b);
+        sfx.push_back(buf);
+    }
+    return sfx;
+}
+
+// True when every requested feature file exists at [T, 1024] f16 with T within one frame
+// of `frames` (the features keep the tokenizer's T25; the codes are resized to `frames`).
+static bool mert_files_have(const std::string & stem_path, const std::vector<std::string> & sfx, int64_t frames) {
+    for (const std::string & x : sfx) {
+        long long bytes = 0;
+        if (!pm_stat_file(stem_path + x, &bytes, nullptr) || bytes % 2048 != 0 || bytes / 2048 < frames - 1 ||
+            bytes / 2048 > frames + 1) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool read_i32(const std::string & path, std::vector<int32_t> * out) {
     FILE * f = hs_fopen(path, "rb");
     if (!f) {
@@ -499,8 +523,12 @@ static int yue2_tokenize_run(const Yue2TokenizeArgs & a) {
 
         std::vector<int32_t> codes;
 
-        if (!force && i32_file_has(cp, s.frames) && read_i32(cp, &codes) &&
-            (int64_t) codes.size() == s.frames) {
+        // A cache hit needs every requested feature file too, so adding a block or retrying a
+        // partial dump re-encodes the song instead of skipping it.
+        const std::vector<std::string> mert_sfx  = mert_suffixes(a.dump_mert_blocks);
+        const std::string              stem_path = join_path(out_dir, "codes/" + s.stem);
+        if (!force && i32_file_has(cp, s.frames) && (!a.dump_mert || mert_files_have(stem_path, mert_sfx, s.frames)) &&
+            read_i32(cp, &codes) && (int64_t) codes.size() == s.frames) {
             s.cache_hit = true;
             s.T25       = s.frames;
             n_cached++;
@@ -597,20 +625,22 @@ static int yue2_tokenize_run(const Yue2TokenizeArgs & a) {
                 fprintf(stderr, "[yue2-tokenize] %zu/%zu %s: tokenizer level band gain %+.2f dB\n", pi + 1,
                         picked.size(), s.name.c_str(), res.level_gain_db);
             }
-            // The head input, then one file per --dump-mert-blocks block, same treatment.
-            for (size_t di = 0; a.dump_mert && di <= res.taps.size(); di++) {
-                const std::vector<float> & v      = di == 0 ? res.feat : res.taps[di - 1];
-                char                       sfx[24] = ".mert.f16";
-                if (di > 0) {
-                    snprintf(sfx, sizeof(sfx), ".mert.b%02d.f16", a.dump_mert_blocks[di - 1]);
-                }
-                std::string f16(v.size() * sizeof(ggml_fp16_t), '\0');
+            // The head input, then one file per --dump-mert-blocks block, same treatment. A failed
+            // write fails the song before its codes are written, so a re-run picks it up again.
+            bool feat_ok = true;
+            for (size_t di = 0; a.dump_mert && feat_ok && di < mert_sfx.size(); di++) {
+                const std::vector<float> & v = di == 0 ? res.feat : res.taps[di - 1];
+                std::string                f16(v.size() * sizeof(ggml_fp16_t), '\0');
                 ggml_fp32_to_fp16_row(v.data(), (ggml_fp16_t *) f16.data(), (int64_t) v.size());
-                const std::string fp = join_path(out_dir, "codes/" + s.stem + sfx);
-                if (!pm_write_atomic(fp, f16)) {
-                    fprintf(stderr, "[yue2-tokenize] %zu/%zu WARN %s: cannot write %s\n", pi + 1, picked.size(),
-                            s.name.c_str(), fp.c_str());
+                if (!pm_write_atomic(stem_path + mert_sfx[di], f16)) {
+                    fprintf(stderr, "[yue2-tokenize] %zu/%zu FAIL %s: cannot write %s\n", pi + 1, picked.size(),
+                            s.name.c_str(), (stem_path + mert_sfx[di]).c_str());
+                    feat_ok = false;
                 }
+            }
+            if (!feat_ok) {
+                n_failed++;
+                continue;
             }
 
             // ── the alignment resize (see the header) ──

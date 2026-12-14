@@ -82,7 +82,10 @@ def scan(corpus, cache, mert_dir, blocks):
 
 @torch.no_grad()
 def predict(model, feat, dev, stride=384):
-    """Sliding windows of MAXLEN, keep each window's middle; returns logits argmax [T] and top5 [T,5]."""
+    """Sliding windows of MAXLEN, keep each window's middle; returns logits argmax [T] and top5 [T,5].
+    feat is one [T, 1024] array (the single-block API other tools call) or a list of them, one per block."""
+    if isinstance(feat, np.ndarray):
+        feat = [feat]
     T = len(feat[0])
     x = torch.from_numpy(rows(feat, 0, T).astype(np.float32)).to(dev)
     top1 = np.zeros(T, np.int64)
@@ -164,6 +167,17 @@ def augment(x, time_mask, feat_mask):
     return x
 
 
+def load_head(model, path, blocks, mix, dev):
+    """Load a checkpoint, refusing one trained on other blocks or another mix (that would load and change the
+    logits silently). Checkpoints from before --blocks carry neither key and mean block 20 alone."""
+    state = torch.load(path, map_location=dev)
+    saved = state.get("blocks", [20])
+    if saved != blocks or (len(blocks) > 1 and state.get("mix", "softmax") != mix):
+        raise SystemExit(f"{path} was trained with --blocks {','.join(map(str, saved))} --mix {state.get('mix', 'softmax')}; "
+                         f"this run asks for --blocks {','.join(map(str, blocks))} --mix {mix}")
+    model.load_state_dict(state["model"])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--corpus", required=True)
@@ -200,12 +214,12 @@ def main():
     model = Tok(dropout=a.dropout, n_in=len(blocks), mix=a.mix).to(dev)
     ck = os.path.join(a.out, "head.pt")
     if a.resume and os.path.exists(ck):
-        model.load_state_dict(torch.load(ck, map_location=dev)["model"])
+        load_head(model, ck, blocks, a.mix, dev)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.wd, betas=(0.9, 0.95))
     print(f"params {sum(p.numel() for p in model.parameters())/1e6:.1f}M", flush=True)
     cache = {}
     if a.eval_only:
-        model.load_state_dict(torch.load(a.eval_only, map_location=dev)["model"])
+        load_head(model, a.eval_only, blocks, a.mix, dev)
         scan(a.corpus, cache, mert_dir, blocks)
         held = {k: v for k, v in cache.items() if is_heldout(k)}
         for sh in [int(v) for v in a.eval_shifts.split(",")]:
