@@ -206,6 +206,7 @@ struct DitRequest {
     int                  redo, steps;    // steps counts solver intervals
     std::string          sampler;        // "ab3", "midpoint", or anything else for Euler
     bool                 full_context;   // denoise a whole song instead of one streaming window
+    std::function<void()> check_cancel;  // optional: runs before every DiT forward and may throw
 };
 
 // Denoise one music-token sequence: [frames, 128].
@@ -230,6 +231,9 @@ static std::vector<float> dit_generate(Dit * m, const DitRequest & r) {
 
     FlowState   value(initial.size());
     FlowPredict predict = [&](const FlowState & x0, const FlowState & eps, double time) {
+        if (r.check_cancel) {
+            r.check_cancel();
+        }
         const float keep = (float) (1 - time), mix = (float) time;
         for (size_t i = 0; i < value.size(); i++) {
             const bool held = i < (size_t) locked * 128;

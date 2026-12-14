@@ -133,6 +133,7 @@ struct StreamAudio {
             request.reference    = timeline.reference(w);
             request.redo         = w.redo;
             request.full_context = false;
+            request.check_cancel = check_cancel;  // a long solver can take hundreds of forwards
             const auto latent    = dit_generate(dit, request);
             if (!std::all_of(latent.begin(), latent.end(), [](float v) { return std::isfinite(v); })) {
                 throw std::runtime_error("Flash DiT returned non-finite latents");

@@ -4,8 +4,8 @@
 #include "flash-pipeline.h"
 
 #include <algorithm>
-#include <cctype>
 #include <filesystem>
+#include <set>
 
 namespace flash {
 
@@ -43,6 +43,7 @@ struct ModelPaths {
 
 static ModelPaths discover(const std::vector<ModelEntry> & entries) {
     ModelPaths paths;
+    std::set<std::string> q8_lm;  // paths of LMs whose header says Q8_0, whatever the file is called
     for (const auto & entry : entries) {
         gguf_init_params params{true, nullptr};
         gguf_context * ctx = gguf_init_from_file(entry.path.c_str(), params);
@@ -52,6 +53,11 @@ static ModelPaths discover(const std::vector<ModelEntry> & entries) {
             const auto depth = gguf_find_key(ctx, "qwen35.loop.depth");
             if (depth >= 0 && gguf_get_kv_type(ctx, depth) == GGUF_TYPE_UINT32 && gguf_get_val_u32(ctx, depth) == 3) {
                 paths.lm.push_back(entry);
+                // llama.cpp's file-type enum: 7 is MOSTLY_Q8_0 (F16 is 1, Q4_K_M 15).
+                const auto type = gguf_find_key(ctx, "general.file_type");
+                if (type >= 0 && gguf_get_kv_type(ctx, type) == GGUF_TYPE_UINT32 && gguf_get_val_u32(ctx, type) == 7) {
+                    q8_lm.insert(entry.path);
+                }
             }
         } else if (family && !strcmp(family, "Flash DiT")) {
             const auto refiner = gguf_find_key(ctx, "dit.refiner.sha256");
@@ -71,11 +77,8 @@ static ModelPaths discover(const std::vector<ModelEntry> & entries) {
     // The Q8_0 LM is the default LM when installed: faster and 1.3 GB smaller than full precision
     // with 98% top-1 agreement (docs/dev/engine.md), and the full file has failed to load beside
     // other GPU work.
-    std::stable_partition(paths.lm.begin(), paths.lm.end(), [](const ModelEntry & model) {
-        std::string name = model.name;
-        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char) std::tolower(c); });
-        return name.find("q8_0") != std::string::npos;
-    });
+    std::stable_partition(paths.lm.begin(), paths.lm.end(),
+                          [&](const ModelEntry & model) { return q8_lm.count(model.path) > 0; });
     return paths;
 }
 

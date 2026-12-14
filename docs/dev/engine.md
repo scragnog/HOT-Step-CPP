@@ -39,7 +39,8 @@ when all three are present. `POST /flash/synth` accepts a caption, lyrics,
 optional duration in seconds, depth 1 to 3 (default 2), a seed and optional
 `lm`, `dit` and `decoder` file names from `/flash/props`. The engine lists each
 bucket largest file first and renders with the first when no name is given,
-except that a Q8_0 LM moves to the front of the LM list when one is installed
+except that a Q8_0 LM (by its `general.file_type`, not its file name) moves to the
+front of the LM list when one is installed
 (faster and smaller than full precision, measured below). The server keeps the
 Model picker's choice in the `flash_models` setting.
 

@@ -630,6 +630,32 @@ inference base that differs from the loaded DiT or an unparseable scale return 4
 The public adapter names and `/sa3/props` are unaffected. Details:
 [engine reference](../../docs/dev/engine.md#stable-audio-3-sampling).
 
+### ACE Music v1 Flash request (`POST /flash/synth`)
+
+A JSON body. It queues a job and returns `{"job_id", "streaming"}`; the shared `/job`
+endpoints report progress and return the WAV, and `GET /flash/stream?id=` serves the live
+audio of a streaming job. Every field but `caption` is optional, and a request with only
+the first nine renders exactly as it did before the rest existed. Bad values are a 400.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `caption` | required | Up to 4,096 UTF-8 bytes |
+| `lyrics` | empty | Up to 16,384 UTF-8 bytes. Empty or tags only is instrumental |
+| `duration` | auto | 0.08 to 600 seconds; auto lets the plan choose (30 to 600) |
+| `depth` | 2 | LM core passes, 1 to 3 |
+| `seed` | random | Unsigned 64-bit |
+| `stream` | `false` | Render 30.72 s windows while the LM writes the music |
+| `lm`, `dit`, `decoder` | engine default | File names from `GET /flash/props`. The default is the first listed: a Q8_0 LM (by its `general.file_type`) when installed, otherwise the largest file of each kind |
+| `sampling` | upstream's recipe | `{"plan": {...}, "abc": {...}, "music": {...}}`, each stage and field optional: `temperature` 0.05 to 2, `top_k` 1 to 1000, `top_p` 0.01 to 1, `penalty` 1 to 2, `window` 0 to 100. Defaults: plan 1.0 / 30 / 0.9 / 1.0 / 0, abc 0.7 / 30 / 0.9 / 1.005 / 100, music 1.0 / 100 / 0.95 / 1.2 / 50 |
+| `abc` | `true` | `false` skips the ABC score and sends `use_abc: false` |
+| `sampler` | `ab3` | `ab3`, `midpoint` or `euler` |
+| `steps` | 15 for `ab3`, 16 otherwise | 1 to 100 solver intervals. DiT forwards: AB3 steps + 1, midpoint 2 x steps, Euler steps |
+| `redo` | 16 | 12, 16 or 32 overlap frames denoised again per streaming window |
+
+The completed job status carries `flash_plan` (`bpm`, `keyscale`, `timesignature`,
+`duration`, and `models` with the LM, DiT and decoder file names that rendered it) and
+`abc`. Details: [engine reference](../../docs/dev/engine.md).
+
 ## Generation modes
 
 These apply to ACE-Step requests. The engine reads what is in the JSON: an empty
