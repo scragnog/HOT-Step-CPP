@@ -1,5 +1,44 @@
 # Flash audio-to-latent encoder
 
+## Translator data pilot
+
+`select_translator_data.py --datasets <library> --exclude-albums <holdout.json>
+--out <new.jsonl>` selects
+60-second center windows with a fixed seed, excluding the two real-audio
+evaluation albums and the cache directories. It selects two songs per usable
+album before assigning a third up to the target; it refuses to overwrite a
+manifest. Source files are only read. The manifest records the source path,
+window start and duration so staging can be repeated.
+
+`translator_pilot.py --audio <staged-wavs> --source <flash-source> --decoder
+<decoder-assets> --e1 <checkpoint> --roman <encoder-directory> --out
+<pilot.json>` compares the E1 and community-encoder starting points using the
+existing chunk-grid objective. It records the best mel SNR at every step and
+elapsed time for both trajectories per window; it resumes completed windows.
+This is the warm-start pilot, not stereo-aware refinement or translator training.
+`translator_refinement.refine_stereo` adds a normalized decoded left-minus-right
+waveform L1 term to the same objective. It returns the iterate with the lowest
+combined objective; its effect on held-out side energy still needs measurement.
+`translator_train.py` trains the 42.75M-parameter translator from JSONL pairs
+(`id`, `yue`, `flash`), where the arrays are `.npy` files shaped `[frames,64]`
+and `[frames,128]`. Train and holdout manifests must be disjoint. It normalizes
+both latent spaces using training-only statistics and uses L1 plus L2 loss;
+`--real` alternates real and corpus batches, and `--init` starts that run from
+the corpus checkpoint. `--resume` requires matching manifests and recipe. The
+checkpoint does not hash the referenced arrays, so keep those files unchanged.
+`translator_pairs.py --corpus <corpus> --preprocess <yue2_preprocess.json>
+--out <pairs>` converts the frame-major YuE2 cache to those paired manifests.
+It checks the source IDs and frame counts, requires disabled loudness
+normalization, and uses the fixed corpus holdout (`id % 20 == 19`).
+`translator_stage.py` stages the selected real windows and checks their source
+identity on resume. `translator_refine_run.py` writes stereo-aware targets and
+records model and input hashes. Give each shard its own output directory;
+`translator_real_pairs.py` checks and combines their reports using the same
+holdout configuration. The E2 path is
+`translator_e2_stage.py`, YuE2 preprocess, `translator_eval_pairs.py`, then
+`translator_eval.py`. The trainer, refinement runner and E2 path still need a
+full GPU run before their scores can be used as a gate.
+
 E0 learns the stored DiT latents from paired 48 kHz stereo audio. It takes
 the complex STFT at FFT 4096 and hop 480, reduces time by four and frequency
 by 256, then uses a 1-D bottleneck to produce 128 channels at 25 frames/s.
