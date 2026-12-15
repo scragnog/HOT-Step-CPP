@@ -55,6 +55,7 @@
 #    include <io.h>
 #    include <share.h>
 #    include <sys/stat.h>
+#    include <windows.h>
 #else
 #    include <fcntl.h>
 #    include <sys/file.h>
@@ -733,6 +734,11 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
     }
     g_flash_train_stop = 0;
     std::signal(SIGINT, [](int) { g_flash_train_stop = 1; });
+#ifdef _WIN32
+    // A process can start with Ctrl+C ignored, inherited from its parent (a new process
+    // group sets that), and then the handler above never runs. Take Ctrl+C back.
+    SetConsoleCtrlHandler(nullptr, FALSE);
+#endif
     printf("{\"stage\":\"load\",\"step\":%d,\"total\":%d,\"device\":%s,\"songs\":%d,\"holdout\":%d}\n", start, g.steps,
            flash_train_json_str(ggml_backend_name(be)).c_str(), n_train, g.holdout);
     fflush(stdout);

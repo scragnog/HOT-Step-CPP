@@ -867,19 +867,26 @@ segmented Studio run needs, with the YuE2 joint trainer's event names on stdout:
 - **Exact resume.** Every save writes `state-stepNNNNNN.bin` beside the adapter: the LoRA
   pairs, both AdamW moments, the step, the loss average and the generator that draws songs
   and offsets. `--resume <state>` continues in the state's folder (or a new `--out`). The
-  file names the recipe and a hash of the songs it trained on (ids, tokens, labels, split),
-  and a resume with any other is refused with both lines printed. `--steps`, `--save-every`
+  file names a digest of the LM file's bytes (about 2 s for the 4.1 GB BF16 LM), the recipe
+  with its floats written exactly (`%a`), and a hash of the songs it trained on (ids,
+  tokens, labels, split); a resume with any other is refused with both lines printed,
+  before anything in the folder is written. Each process holds `<out>/run.lock` (an
+  exclusive open on Windows, `flock` elsewhere; the OS releases it when the process ends),
+  so two segments never write one folder. `--steps`, `--save-every`
   and `--pause-at` may change between segments.
 - **Pause.** `--pause-at N` saves at step N, prints `paused` with the state to resume, and
   exits 0.
 - **Stop on request.** A `STOP` file in `--out`, or Ctrl+C, finishes the step in flight,
-  saves, prints `cancelled` with the state, and exits 130. A `STOP` left from an earlier
+  saves, prints `cancelled` with the state, and exits 130. The request is read before each
+  step's draws, so one that arrives during a save or held-out pass stops on that save. On
+  Windows the trainer turns Ctrl+C handling back on at start, since a process started in a
+  new process group inherits it switched off. A `STOP` left from an earlier
   segment is deleted at start, so write it only after the `load` event. The Windows server
   cannot send Ctrl+C to a child, so it uses the file.
 - **Device.** `--device` takes any ggml device name; the default is the best one.
 
 Checked on an RTX 4090 with the BF16 LM, rank 32, 40 steps saved every 20: a run paused at
-step 20 and resumed, and a run stopped by `STOP` at step 13 and resumed, logged the same
+step 20 and resumed, and runs stopped by `STOP` at step 13 and by Ctrl+C at step 8 and resumed, logged the same
 losses as an unbroken run for each of the next 20 steps, the same held-out readings, and
 a byte-identical step-40 adapter. A state file is about 375 MB at rank 32.
 
