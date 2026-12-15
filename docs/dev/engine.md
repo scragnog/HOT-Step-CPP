@@ -151,9 +151,10 @@ minute on an RTX 4090.
 
 It replaces `engine/tools/flash-encoder/prepare_album.py` for the LM. On two albums its manifests
 match the script's field for field and 97.7% of its tokens equal the script's. The rest are near
-ties: the script runs the head in bf16 autocast, whose logits tie often enough that re-running the
-script agrees with its own output on 96.6% of tokens, while this port agrees with the PyTorch head
-run in FP32 on 99.95%. On the corpus hold-out, from audio, its top-1 is the script's 19.7%.
+ties between bf16 and FP32: the script runs the head in bf16 autocast, and the same PyTorch head run
+in FP32 on the same features also agrees with it on 97.7%, while this port agrees with that FP32 run
+on 99.95%; nearly every token that differs had its two best logits within 0.1 of each other. On the
+corpus hold-out, from audio, its top-1 is the script's 19.7%.
 
 ### Flash LM LoRA training
 
