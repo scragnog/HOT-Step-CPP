@@ -145,7 +145,8 @@ token per latent frame to `tokens/<id>.npy`, and its 8 best tokens per frame wit
 probabilities to `topk/<id>.ids.npy` and `topk/<id>.probs.npy` for `flash-lm-train --soft` (column 0
 is the hard token). `manifest.jsonl` names both and carries the caption, lyrics and plan fields the
 trainer rebuilds the prompt from. A missing or undecodable file stops the run, since a
-skipped song would move the held-out split. There is no cache: an album of 40 minutes takes under a
+skipped song would move the held-out split. A relative `audio_path` is resolved against the
+dataset's folder, `--out` must not exist yet, and ffmpeg is started without a shell. There is no cache: an album of 40 minutes takes under a
 minute on an RTX 4090.
 
 It replaces `engine/tools/flash-encoder/prepare_album.py` for the LM. On two albums its manifests

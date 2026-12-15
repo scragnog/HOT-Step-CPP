@@ -1383,10 +1383,10 @@ CUDA or any backend the head and MERT run on; TF32 is turned off before the firs
 | Flag | Default | Effect |
 |---|---|---|
 | `--dataset <path>` | required | A `dataset.json` with a `samples` array (`audio_path`, `caption`, `lyrics`, `bpm`, `keyscale`, `timesignature`, `duration`, `language`, `excluded`), or the folder holding it. A relative `audio_path` is resolved against that folder |
-| `--out <dir>` | required | Gets `tokens/<id>.npy` (int32, one per 1920-sample frame), `topk/<id>.ids.npy` and `topk/<id>.probs.npy` (the head's 8 best tokens per frame and their probabilities, `[frames, 8]` int32 and float32, column 0 the hard token, for `flash-lm-train --soft`) and `manifest.jsonl`; ids are `a01`, `a02`, ... in sample order |
+| `--out <dir>` | required | Must not exist yet (claimed with one directory create). Gets `tokens/<id>.npy` (int32, one per 1920-sample frame), `topk/<id>.ids.npy` and `topk/<id>.probs.npy` (the head's 8 best tokens per frame and their probabilities, `[frames, 8]` int32 and float32, column 0 the hard token, for `flash-lm-train --soft`) and `manifest.jsonl`; ids are `a01`, `a02`, ... in sample order |
 | `--mert <file>` | required | `yue2-tok-*.gguf`, for its MERT blocks |
 | `--head <file>` | required | `flash-token-head-*.gguf` from `tools/flash-head/convert_head.py` |
-| `--ffmpeg <path>` | `ffmpeg` | Decoder for anything but WAV and MP3 |
+| `--ffmpeg <path>` | `ffmpeg` | Decoder for anything but WAV and MP3, started with an argument vector (no shell) |
 
 `ace-train flash-lm-train` trains an ACE Music Flash LM LoRA on songs rendered by
 `flash-corpus` (`manifest.jsonl` plus `tokens/<id>.npy`). CLI only, CUDA or any

@@ -18,12 +18,13 @@
 // ids are a01, a02, ... Each manifest line carries the caption, lyrics and plan fields as select
 // wrote them (bpm and time signature in Python's str() form), because the trainer rebuilds the
 // prompt from them. A missing or undecodable audio file stops the run: a skipped song would move
-// the held-out split, which is by id.
+// the held-out split, which is by id. A relative audio_path is the dataset folder's. --out must not
+// exist yet. ffmpeg runs from an argument vector, never through a shell.
 
 #include "audio-resample.h"
 #include "hot-step-fsutf8.h"
 #include "train/preprocess-io.h"
-#include "train/yue2-preprocess-run.h"  // yp_read_native_48k / yp_read_ffmpeg
+#include "train/yue2-preprocess-run.h"  // yp_read_native_48k, audio_io_read_wav_buf
 #include "yue2/yue2-mert.h"
 #include "flash/flash-token-head.h"
 #include "yyjson.h"
@@ -34,6 +35,11 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#ifndef _WIN32
+#    include <spawn.h>
+#    include <sys/wait.h>
+extern char ** environ;
+#endif
 
 struct FlashPrepareArgs {
     std::string dataset, out, mert, head, ffmpeg = "ffmpeg";
@@ -78,6 +84,78 @@ static bool flash_prepare_write_npy(const std::string & path, const char * descr
     return pm_write_atomic(path, bytes);
 }
 
+// Run a program with an argument vector, no shell in between, so nothing in a dataset's file names is
+// ever parsed as a command. Returns its exit code, -1 when it cannot start.
+static int flash_prepare_spawn(const std::vector<std::string> & args) {
+#ifdef _WIN32
+    // One command line in the quoting the MSVC runtime's argv parser undoes (ffmpeg's included).
+    std::wstring line;
+    for (const std::string & a8 : args) {
+        const std::wstring a = hs_widen(a8);
+        line += line.empty() ? L"\"" : L" \"";
+        size_t bs = 0;
+        for (wchar_t c : a) {
+            if (c == L'\\') {
+                bs++;
+                continue;
+            }
+            line.append(c == L'"' ? bs * 2 + 1 : bs, L'\\');
+            line += c;
+            bs = 0;
+        }
+        line.append(bs * 2, L'\\');
+        line += L'"';
+    }
+    STARTUPINFOW        si = { sizeof(si) };
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+        return -1;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (int) code;
+#else
+    std::vector<char *> argv;
+    for (const std::string & a : args) argv.push_back(const_cast<char *>(a.c_str()));
+    argv.push_back(nullptr);
+    pid_t pid = 0;
+    int   st  = 0;
+    if (posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ) != 0 || waitpid(pid, &st, 0) != pid) {
+        return -1;
+    }
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+#endif
+}
+
+// Anything ffmpeg reads -> planar 48 kHz stereo, through a float WAV in `tmp_wav`. "file:" keeps a name
+// that looks like a protocol ("concat:...") or an option a plain file.
+static float * flash_prepare_ffmpeg(const std::string & ffmpeg, const std::string & src, const std::string & tmp_wav,
+                                    int * T48, std::string * err) {
+    const int rc = flash_prepare_spawn({ ffmpeg, "-y", "-v", "error", "-i", "file:" + src, "-ac", "2", "-ar", "48000",
+                                         "-c:a", "pcm_f32le", "-f", "wav", "file:" + tmp_wav });
+    std::string bytes;
+    if (FILE * f = rc == 0 ? hs_fopen(tmp_wav, "rb") : nullptr) {
+        char buf[1 << 16];
+        for (size_t got; (got = fread(buf, 1, sizeof(buf), f)) > 0;) bytes.append(buf, got);
+        fclose(f);
+    }
+    if (rc != 0 || bytes.empty()) {
+        *err = rc == -1 ? "cannot start " + ffmpeg : "ffmpeg exit " + std::to_string(rc);
+        return nullptr;
+    }
+    int     sr     = 0;
+    float * planar = audio_io_read_wav_buf((const uint8_t *) bytes.data(), bytes.size(), T48, &sr);
+    if (planar && sr != 48000) {
+        free(planar);
+        planar = nullptr;
+    }
+    if (!planar) *err = "cannot read ffmpeg's 48 kHz output";
+    return planar;
+}
+
 static int flash_prepare_run(const FlashPrepareArgs & a) {
     if (!yue2_tok_tf32_disabled()) {
         fprintf(stderr, "[flash-prepare] REFUSING: NVIDIA_TF32_OVERRIDE is not \"0\" (MERT and the head were gated with TF32 off)\n");
@@ -104,8 +182,9 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         const char * cap = yyjson_get_str(yyjson_obj_get(s, "caption"));
         const char * ap  = yyjson_get_str(yyjson_obj_get(s, "audio_path"));
         if (yyjson_get_bool(yyjson_obj_get(s, "excluded")) || !cap || !*cap || !ap || !*ap) continue;
+        // A relative path is the dataset folder's, never the working directory's.
         std::string audio = ap;
-        if (!pm_file_exists(audio) && !base.empty() && pm_file_exists(base + "/" + audio)) audio = base + "/" + audio;
+        if (!std::filesystem::u8path(audio).has_root_path() && !base.empty()) audio = base + "/" + audio;
         if (!pm_file_exists(audio)) {
             fprintf(stderr, "[flash-prepare] audio not found: %s\n", ap);
             yyjson_doc_free(doc);
@@ -123,6 +202,19 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         char id[32];
         snprintf(id, sizeof(id), "a%0*zu", width, k + 1);
         songs[k].id = id;
+    }
+    // Claim --out with one directory create, as flash-lm-train does: a run never writes into a folder
+    // another run (or an earlier, published one) owns, so tokens and manifest always come from one run.
+    {
+        std::string out = a.out;
+        while (out.size() > 1 && (out.back() == '/' || out.back() == '\\') && out[out.size() - 2] != ':') out.pop_back();
+        const std::filesystem::path p = std::filesystem::u8path(out);
+        if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
+        if (!std::filesystem::create_directory(p, ec)) {
+            fprintf(stderr, "[flash-prepare] %s already exists or cannot be created; give each run a new --out\n", a.out.c_str());
+            yyjson_doc_free(doc);
+            return 1;
+        }
     }
 
     static Yue2MertModel m;
@@ -158,7 +250,7 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         if (ext == ".wav" || ext == ".mp3") {
             planar = yp_read_native_48k(song.audio, &T48);
         } else {
-            planar = yp_read_ffmpeg(a.ffmpeg, song.audio, tmp_wav, 48000, &T48, &err);
+            planar = flash_prepare_ffmpeg(a.ffmpeg, song.audio, tmp_wav, &T48, &err);
         }
         const int64_t frames = T48 / 1920;
         if (!planar || frames < 1) {
