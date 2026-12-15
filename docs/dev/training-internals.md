@@ -952,6 +952,9 @@ contract is `server/src/contracts/flashTraining.ts`, the routes are `routes/trai
   `stopped`; before `load` it kills the child. `resumeRun` continues from the newest state with
   the stored recipe; only `steps` and `saveEvery` may change. A resume renders the takes a stop
   cut short (a render in flight, the rung the stop itself saved) before or beside training.
+  The preview seed, strength, track and base take stay the run's own (`resumePreview`); only whether
+  previews run, and whether beside training, can change. A run started without previews gets its
+  prompt resolved on resume. Deleting a run keeps its rung and album scores.
 - **Previews at every saved rung.** One full-song take per rung from the run's preview prompt, at a
   fixed seed (default 424242) with the rung's adapter at the preview strength, rendered on the
   user's selected Flash models (Q8_0 by default) through `POST /flash/synth` (not streamed), plus
