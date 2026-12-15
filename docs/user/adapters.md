@@ -1,5 +1,9 @@
 # Adapters
 
+Flash DiT adapters can be selected alongside Flash LM adapters. Put the DiT
+`.safetensors` files under `<adapters>/flash-dit-adapters/`; the Flash adapter
+panel has a separate picker and strength control for each model.
+
 Flash LM adapters from `flash-lm-train` are `.safetensors` files under
 `<adapters>/flash-lm-adapters/` (up to three subfolders). Select one in the
 Adapters section and set strength from 0 to 2; None uses the base model.

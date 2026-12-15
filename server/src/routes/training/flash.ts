@@ -20,7 +20,7 @@ import type { FlashPrepareJobOpts } from '../../services/training/flashRunner.js
 import type { FlashTrainJobOpts } from '../../services/training/flashRunner.js';
 import {
   flashPreviewMode, flashRunDir, missingFlashModels, newFlashRunName, resolveFlashPreview, resolveFlashRecipe, resumePreview, resumeRecipe,
-  resolveFlashTrainModels,
+  resolveFlashTrainModels, flashLatentEncoders,
 } from '../../services/training/flashTrain.js';
 import type { TrainingDatasetRow } from '../../services/training/types.js';
 
@@ -63,7 +63,8 @@ export function mountFlashTrainingRoutes(router: Router): void {
   router.post('/datasets/:id/flash-prepare', trainingOp(async (req, res) => {
     const ds = dataset(req);
     const b = object(req.body, 'Options');
-    const opts: FlashPrepareJobOpts = { gpuUuid: gpuUuidOf(b) };
+    if (b.latentEncoderId !== undefined && (typeof b.latentEncoderId !== 'string' || !flashLatentEncoders().some(e => e.id === b.latentEncoderId && e.installed))) throw bad('Selected Flash latent encoder is not installed');
+    const opts: FlashPrepareJobOpts = { gpuUuid: gpuUuidOf(b), latentEncoderId: b.latentEncoderId as string | undefined };
     admit(ds, 'prepare');
     const job = queue.startFlashPrepareJob(ds.id, opts);
     res.status(202).json({ jobId: job.id, job: queue.toSummary(job) });

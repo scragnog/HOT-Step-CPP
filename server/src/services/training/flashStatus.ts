@@ -10,7 +10,7 @@ import { buildSamples } from './datasetScan.js';
 import { flashPrepared, readFlashCorpus } from './flashPrepare.js';
 import { flashPreviewSongs } from './flashPreview.js';
 import { flashRunSummary, listFlashRuns } from './flashRuns.js';
-import { missingFlashModels } from './flashTrain.js';
+import { flashLatentEncoders, missingFlashModels } from './flashTrain.js';
 import { activeJobForDataset } from './labelingQueue.js';
 import type { TrainingDatasetRow } from './types.js';
 
@@ -36,6 +36,7 @@ export async function flashStatus(ds: TrainingDatasetRow): Promise<FlashStatusRe
   return {
     ...flashTrainability(),
     missingModels: missingFlashModels(),
+    latentEncoders: flashLatentEncoders(),
     prepared: flashPrepared(ds.slug, samples),
     defaults: FLASH_RECIPE_DEFAULTS,
     previewDefaults: FLASH_PREVIEW_DEFAULTS,

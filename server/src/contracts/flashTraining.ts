@@ -24,6 +24,7 @@
 
 /** Member of TRAINING_TARGET_IDS in ./training.ts. */
 export const FLASH_TARGET_ID = 'flash' as const;
+export const FLASH_DEFAULT_LATENT_ENCODER = 'flash-latent-encoder-roman-v2-f16';
 
 /** Job kinds the Flash pipeline submits. Members of TrainingJobKind. */
 export const FLASH_JOB_KINDS = ['flash-prepare', 'flash-train'] as const;
@@ -116,6 +117,7 @@ export const FLASH_PREVIEW_DEFAULTS: FlashPreviewOptions = {
 export interface FlashPrepareRequest {
   /** Engine device, as for training. */
   gpuUuid?: string;
+  latentEncoderId?: string;
 }
 
 export interface FlashTrainRequest {
@@ -172,6 +174,7 @@ export interface FlashStatusResponse {
   engineBackend: string;
   /** Registry file ids the prepare or train stage needs that are not installed. */
   missingModels: string[];
+  latentEncoders: Array<{ id: string; name: string; installed: boolean }>;
   prepared: FlashPreparedCorpus | null;
   defaults: FlashRecipe;
   previewDefaults: FlashPreviewOptions;

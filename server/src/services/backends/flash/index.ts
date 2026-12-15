@@ -21,6 +21,7 @@ import type {
 const MAX_DURATION = 600;
 const MIN_DURATION = 2 / 25;
 const adapterRoot = () => path.join(config.aceServer.adapters, 'flash-lm-adapters');
+const ditAdapterRoot = () => path.join(config.aceServer.adapters, 'flash-dit-adapters');
 
 export function flashAdapters(root = adapterRoot()): string[] {
   const files: string[] = [];
@@ -211,11 +212,15 @@ function firstText(input: Readonly<Record<string, unknown>>, keys: readonly stri
 }
 
 /** The declared knobs of one request, validated, with the defaults filled in. */
-export function flashOptions(input: Readonly<Record<string, unknown>>, adapters = flashAdapters()): Record<string, unknown> {
+export function flashOptions(input: Readonly<Record<string, unknown>>, adapters = flashAdapters(), ditAdapters = flashAdapters(ditAdapterRoot())): Record<string, unknown> {
   const adapter = input.flashLmAdapter ?? '';
   const scale = input.flashLmAdapterScale ?? 1;
   if (typeof adapter !== 'string' || (adapter && !adapters.includes(adapter))) throw new Error('Flash LM adapter is not installed');
   if (typeof scale !== 'number' || !Number.isFinite(scale) || scale < 0 || scale > 2) throw new Error('Flash LM adapter strength must be from 0 to 2');
+  const ditAdapter = input.flashDitAdapter ?? '';
+  const ditScale = input.flashDitAdapterScale ?? 1;
+  if (typeof ditAdapter !== 'string' || (ditAdapter && !ditAdapters.includes(ditAdapter))) throw new Error('Flash DiT adapter is not installed');
+  if (typeof ditScale !== 'number' || !Number.isFinite(ditScale) || ditScale < 0 || ditScale > 2) throw new Error('Flash DiT adapter strength must be from 0 to 2');
   const depth = input.flashDepth ?? 2;
   if (depth !== 1 && depth !== 2 && depth !== 3) throw new Error('Flash depth must be 1, 2 or 3');
   const stream = input.flashStream ?? true;
@@ -228,7 +233,7 @@ export function flashOptions(input: Readonly<Record<string, unknown>>, adapters 
   if (typeof abc !== 'boolean') throw new Error('Flash score writing must be on or off');
   const options: Record<string, unknown> = {
     flashDepth: depth, flashStream: stream, flashSampler: sampler, flashSteps: knob(input, 'flashSteps'),
-    flashRedo: redo, flashAbc: abc, flashLmAdapter: adapter, flashLmAdapterScale: scale,
+    flashRedo: redo, flashAbc: abc, flashLmAdapter: adapter, flashLmAdapterScale: scale, flashDitAdapter: ditAdapter, flashDitAdapterScale: ditScale,
   };
   for (const [, name] of STAGES) {
     for (const [, fieldName] of FIELDS) options[samplingKey(name, fieldName)] = knob(input, samplingKey(name, fieldName));
@@ -272,6 +277,8 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   const knobs = (ctx.envelope.options.flash ?? {}) as Record<string, unknown>;
   const adapter = typeof knobs.flashLmAdapter === 'string' ? knobs.flashLmAdapter : '';
   if (adapter && !flashAdapters().includes(adapter)) throw new Error('Flash LM adapter is no longer installed');
+  const ditAdapter = typeof knobs.flashDitAdapter === 'string' ? knobs.flashDitAdapter : '';
+  if (ditAdapter && !flashAdapters(ditAdapterRoot()).includes(ditAdapter)) throw new Error('Flash DiT adapter is no longer installed');
   const depth = knobs.flashDepth;
   const stream = knobs.flashStream !== false;
   const seed = requestedSeed ?? randomInt(2 ** 32);
@@ -288,6 +295,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   const wire = {
     caption, lyrics, duration, seed, depth, stream, lm, dit, decoder, sampling,
     lora: adapter || undefined, lora_scale: adapter ? knobs.flashLmAdapterScale ?? 1 : undefined,
+    dit_lora: ditAdapter || undefined, dit_lora_scale: ditAdapter ? knobs.flashDitAdapterScale ?? 1 : undefined,
     abc: knobs.flashAbc === undefined ? undefined : knobs.flashAbc !== false,
     sampler: knobs.flashSampler,
     steps: knobs.flashSteps || undefined,  // 0: the solver's own count
@@ -418,7 +426,7 @@ export const flashBackend: EngineBackend = {
     const saved = flashSelection();
     const defaults = Object.fromEntries(Object.entries(buckets).map(([key, names]) =>
       [key, names.includes(saved[key]) ? saved[key] : names[0] ?? '']));
-    return { buckets, defaults, lmAdapters: flashAdapters() };
+    return { buckets, defaults, lmAdapters: flashAdapters(), adapters: flashAdapters(ditAdapterRoot()) };
   },
   async selectModel(update) {
     const previous = flashSelection();

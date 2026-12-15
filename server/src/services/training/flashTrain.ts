@@ -7,7 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { config } from '../../config.js';
+import { config, PORTABLE_MODE, PROJECT_ROOT } from '../../config.js';
 import {
   FLASH_ADAPTER_DIR, FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS,
   flashSaveEveryFor, flashStepsForPasses,
@@ -21,6 +21,14 @@ import { resolveYue2TokenizerModel } from './yue2Tokenize.js';
 /** Registry file ids (flash-lm-training pack) and the file names they land as. */
 const LM_FILE = 'flash-lm-bf16.gguf';
 const HEAD_FILE = 'flash-token-head-f16.gguf';
+export const flashRegistryPath = () => path.join(PROJECT_ROOT, 'server', ...(PORTABLE_MODE ? ['data'] : ['src', 'data']), 'model-registry.json');
+
+export function flashLatentEncoders(): Array<{ id: string; name: string; installed: boolean }> {
+  const registry = JSON.parse(fs.readFileSync(flashRegistryPath(), 'utf8')) as { files: Array<{ id: string; displayName: string; role: string; variant?: string; subdir?: string; filename: string }> };
+  return registry.files.filter(f => f.role === 'flash' && f.variant === 'latent-encoder').map(f => ({
+    id: f.id, name: f.displayName, installed: fs.existsSync(path.join(config.aceServer.models, f.subdir ?? '', f.filename)),
+  }));
+}
 
 const flashDirs = (modelsDir = config.aceServer.models): string[] => [path.join(modelsDir, 'flash'), modelsDir];
 
@@ -181,3 +189,4 @@ export function buildFlashTrainArgs(o: {
   if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));
   return args;
 }
+

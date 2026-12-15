@@ -1,7 +1,11 @@
 // FlashPrepareCard.tsx — the Flash Prepare stage on YuE2's stage shell: the
 // album's audio becomes Flash music tokens (ace-train flash-prepare).
 import { Database, Loader2 } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { FLASH_DEFAULT_LATENT_ENCODER } from '../../../../../server/src/contracts/flashTraining';
+import { Toggle } from '@/components/shared/controls/Toggle';
+import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import type { FlashPrepareRequest, FlashStatusResponse } from '../../../../../server/src/contracts/flashTraining';
 import { JobProgress } from '@/components/training-studio/panels/JobProgress';
 import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
@@ -16,6 +20,8 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
   onPrepare: (request?: FlashPrepareRequest) => void;
 }) {
   const { t } = useTranslation();
+  const [includeLatents, setIncludeLatents] = useState(false);
+  const [encoderId, setEncoderId] = useState(FLASH_DEFAULT_LATENT_ENCODER);
   const job = useActiveTrainingJob();
   const mine = job?.kind === 'flash-prepare' && job.datasetId === datasetId;
   const p = status.prepared;
@@ -31,7 +37,7 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
       </p>
       {blockedReason && <p className="text-xs text-amber-600 dark:text-amber-400">{blockedReason}</p>}
       <button type="button" className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 border border-amber-500/25 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 disabled:opacity-40 transition-colors flex items-center gap-1.5"
-        disabled={busy || !!blockedReason} onClick={() => onPrepare()}>
+        disabled={busy || !!blockedReason || (includeLatents && !status.latentEncoders.some(e => e.id === encoderId && e.installed))} onClick={() => onPrepare(includeLatents ? { latentEncoderId: encoderId } : undefined)}>
         {preparing && <Loader2 size={12} className="animate-spin" />}
         {preparing ? t('trainingStudio.flash.preparing', 'Preparing…') : p ? t('trainingStudio.flash.prepareAgain', 'Prepare again') : t('trainingStudio.flash.prepareStart', 'Prepare tokens')}
       </button>
@@ -39,6 +45,15 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
     footer={mine && <div className="mt-3 pt-3 border-t border-zinc-200 dark:border-white/10"><JobProgress /></div>}>
     <p className="text-xs text-zinc-500">{t('trainingStudio.flash.prepareInfo',
       'Listens to every labelled song with the MERT audio model and turns it into the music tokens the Flash language model writes. Each song needs its caption and lyrics, and a song marked excluded is skipped. Preparing again replaces the earlier tokens, so do it after the dataset changes.')}</p>
+    <div className="mt-3 space-y-2">
+      <Toggle accent="amber" disabled={busy} checked={includeLatents} defaultValue={false} onChange={setIncludeLatents}
+        label={t('trainingStudio.flash.prepareLatents', 'Also prepare DiT latents')}
+        info={t('trainingStudio.flash.prepareLatentsInfo', 'Encode audio as Flash latents for DiT adapter training.')} />
+      <p className="text-xs text-zinc-500">{t('trainingStudio.flash.ditListeningNote', 'The DiT adapter added no likeness on Sheet B so far.')}</p>
+      {includeLatents && <StyledSelect accent="amber" value={encoderId} disabled={busy} onChange={setEncoderId}
+        options={status.latentEncoders.map(e => ({ value: e.id, label: e.name + (e.installed ? '' : ' (install from Models)'), disabled: !e.installed }))} />}
+      {p?.latentEncoderId && <p className="text-xs text-zinc-500">{t('trainingStudio.flash.latentsReady', 'DiT latents: {{encoder}}', { encoder: p.latentEncoderId })}</p>}
+    </div>
     {p && <p className="mt-2 text-xs text-zinc-500">{t('trainingStudio.flash.prepareSoft', p.hasTopK
       ? 'The head\'s top eight guesses per frame are saved too, so soft targets are available.'
       : 'No top-eight files: soft targets are off for this preparation.')}</p>}

@@ -18,6 +18,10 @@ export function FlashLmAdapterDropdown() {
   const selected = String(params?.flashLmAdapter ?? '');
   const scale = Number(params?.flashLmAdapterScale ?? 1);
   const adapters = data?.lmAdapters ?? [];
+  const ditAdapters = data?.adapters ?? [];
+  const dit = String(params?.flashDitAdapter ?? '');
+  const ditScale = Number(params?.flashDitAdapterScale ?? 1);
+  const missingDit = !!dit && !isPending && !error && !ditAdapters.includes(dit);
   const missing = !!selected && !isPending && !error && !adapters.includes(selected);
   return <div className="space-y-3">
     <ParamLabel label={t('globalBar.flashAdapter', 'Flash LM adapter')}
@@ -33,6 +37,18 @@ export function FlashLmAdapterDropdown() {
     {selected && <Slider label={t('globalBar.flashAdapterStrength', 'Strength')}
       info={t('globalBar.flashAdapterStrengthInfo', 'Scales the adapter contribution. Zero leaves the base model unchanged.')}
       value={Number.isFinite(scale) ? scale : 1} onChange={v => set('flashLmAdapterScale', v)}
+      min={0} max={2} step={0.05} showInput defaultValue={1} />}
+    <ParamLabel label={t('globalBar.flashDitAdapter', 'Flash DiT adapter')}
+      info={t('globalBar.flashDitAdapterInfo', 'Choose a Flash DiT adapter alongside the LM adapter.')} />
+    <StyledSelect accent="emerald" className="w-full" value={dit} disabled={isPending || !!error}
+      options={[{ value: '', label: t('globalBar.flashAdapterNone', 'None, base model') },
+        ...(missingDit ? [{ value: dit, label: `${name(dit)} (file not found)` }] : []),
+        ...ditAdapters.map(value => ({ value, label: name(value) }))]}
+      onChange={value => set('flashDitAdapter', value)} />
+    {missingDit && <p className="text-xs text-amber-500">{t('globalBar.flashAdapterMissing', 'This adapter is no longer installed. Pick another or None.')}</p>}
+    {dit && <Slider label={t('globalBar.flashDitStrength', 'DiT strength')}
+      info={t('globalBar.flashAdapterStrengthInfo', 'Scales the adapter contribution. Zero leaves the base model unchanged.')}
+      value={Number.isFinite(ditScale) ? ditScale : 1} onChange={v => set('flashDitAdapterScale', v)}
       min={0} max={2} step={0.05} showInput defaultValue={1} />}
   </div>;
 }

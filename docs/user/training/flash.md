@@ -31,6 +31,11 @@ Each dataset card shows two chips: **Tokens** (prepared songs) and **LM adapter*
 - The **Flash LM Training Pack** from [Models](../models.md): the token head, the
   MERT audio model it reads and the Flash LM the adapter trains on. The Prepare and
   Train cards name any file that is missing.
+- To prepare latents for DiT training, install the **Flash DiT Training Pack** and
+  enable **Also prepare DiT latents**. Pick an installed encoder from the registry;
+  the default is the stereo latent encoder V2. This preparation replaces the prior
+  token corpus and records the encoder used. DiT training in the Studio is still
+  being wired; preparing latents does not start it.
 - Labelled tracks: each song needs its caption and lyrics. A track marked
   excluded is skipped.
 - About 8 GB of video memory to train, plus 6 GB if previews render beside

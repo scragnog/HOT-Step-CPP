@@ -39,6 +39,12 @@ test('Flash adapter catalogue and request validation', () => {
     assert.deepEqual(flashAdapters(root), [file]);
     assert.equal(flashOptions({ flashLmAdapter: file, flashLmAdapterScale: 0 }, flashAdapters(root)).flashLmAdapter, file);
     assert.equal(flashOptions({ flashLmAdapterScale: 0 }).flashLmAdapterScale, 0);
+    const both = flashOptions({ flashLmAdapter: file, flashDitAdapter: file, flashDitAdapterScale: 0 }, [file], [file]);
+    assert.equal(both.flashLmAdapter, file);
+    assert.equal(both.flashDitAdapter, file);
+    assert.equal(both.flashDitAdapterScale, 0);
+    assert.throws(() => flashOptions({ flashDitAdapter: file }, [file], []), /DiT adapter is not installed/);
+    for (const scale of [-1, 3, NaN, '1']) assert.throws(() => flashOptions({ flashDitAdapterScale: scale }), /DiT adapter strength/);
     assert.throws(() => flashOptions({ flashLmAdapter: file }), /not installed/);
     for (const scale of [-1, 3, NaN, '1']) assert.throws(() => flashOptions({ flashLmAdapterScale: scale }), /strength/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }

@@ -245,6 +245,9 @@ family detection, tokenizer caching and exact IDs for every fixture case.
 
 ### Flash audio-to-latent encoder
 
+The Flash synth request accepts `dit_lora` and `dit_lora_scale` alongside the
+LM's `lora` and `lora_scale`; the two adapter paths select independent models.
+
 The experiment trains a PyTorch encoder on the audio and latents from
 `flash-corpus`. The evaluation measures paired flow loss with
 `flash-dit-base-loss` and compares real recordings with reconstructions
