@@ -5,7 +5,7 @@ import {
   type FlashDatasetAssets, type FlashStatusResponse,
 } from '../../contracts/flashTraining.js';
 import { selectedGpuMemoryMB } from '../gpuDevices.js';
-import { aceTrainExe, engineGpuBackend } from './aceTrain.js';
+import { aceTrainExe, engineGpuBackend, engineSupportsFlashTraining } from './aceTrain.js';
 import { buildSamples } from './datasetScan.js';
 import { flashPrepared, readFlashCorpus } from './flashPrepare.js';
 import { flashPreviewSongs } from './flashPreview.js';
@@ -14,11 +14,11 @@ import { flashLatentEncoders, missingFlashModels } from './flashTrain.js';
 import { activeJobForDataset } from './labelingQueue.js';
 import type { TrainingDatasetRow } from './types.js';
 
-/** CUDA builds only: the trainer's backward ops are CUDA-only until the Metal slice (HOTSTEP-1584) lands. */
+/** CUDA and Metal builds: the trainer's backward ops exist there (Metal since HOTSTEP-1584). */
 export function flashTrainability(): { trainable: boolean; blockedReason?: string; engineBackend: string } {
   const engineBackend = engineGpuBackend();
-  if (engineBackend !== 'cuda') {
-    return { trainable: false, engineBackend, blockedReason: `Flash LM training needs a CUDA engine build (this one is ${engineBackend}).` };
+  if (!engineSupportsFlashTraining(engineBackend)) {
+    return { trainable: false, engineBackend, blockedReason: `Flash LM training needs a CUDA or Metal engine build (this one is ${engineBackend}).` };
   }
   if (!aceTrainExe()) return { trainable: false, engineBackend, blockedReason: 'ace-train was not found next to ace-server: rebuild the engine.' };
   return { trainable: true, engineBackend };

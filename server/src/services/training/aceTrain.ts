@@ -91,6 +91,13 @@ export function engineSupportsFlashAttnTraining(): boolean {
   return backend !== 'vulkan' && backend !== 'metal';
 }
 
+/** Whether the Flash LM trainer's backward ops exist for this build: CUDA, and Metal since
+ *  HOTSTEP-1584. ggml's Metal backend still declines them on tensor-API GPUs (M5 and later),
+ *  where the trainer's init probe stops with the reason; this file cannot see the GPU family. */
+export function engineSupportsFlashTraining(backend: EngineGpuBackend = engineGpuBackend()): boolean {
+  return backend === 'cuda' || backend === 'metal';
+}
+
 export interface Sa3Recipe {
   steps: number; rank: number; alpha: number; learningRate: number;
   duration: number; seed: number; checkpointEvery: number; exportEvery: number;

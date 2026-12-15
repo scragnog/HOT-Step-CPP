@@ -12,7 +12,7 @@ import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.
 import type { GenerationJob } from '../../generation/jobTypes.js';
 import { scoreRawTracks } from '../../generation/postProcessing.js';
 import { logGeneration } from '../../logger.js';
-import { engineGpuBackend } from '../../training/aceTrain.js';
+import { engineSupportsFlashTraining } from '../../training/aceTrain.js';
 import type {
   BackendCapabilities, BackendExtensionParam, BackendModelSelection, EngineBackend, GenerationContext,
   GenerationOutcome, ResolvedRequest,
@@ -195,8 +195,8 @@ async function capabilities(): Promise<BackendCapabilities> {
       postProcess: false, stableStep: false, whisper: false, lyricTimestamps: false,
       forcedAlignment: false, cover: false, repaint: false, lego: false, extract: false,
       streaming: false,
-      // Training Studio's `flash` target: the trainer's backward ops run on CUDA only (Metal is HOTSTEP-1584).
-      training: engineGpuBackend() === 'cuda', midi: false, stems: false, understand: false,
+      // Training Studio's `flash` target: the trainer's backward ops run on CUDA and Metal.
+      training: engineSupportsFlashTraining(), midi: false, stems: false, understand: false,
       conceptSteering: false,
     },
     extensions: flashExtensions,

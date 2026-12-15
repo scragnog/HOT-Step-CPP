@@ -170,7 +170,7 @@ export interface FlashRunSummary {
 }
 
 export interface FlashStatusResponse {
-  /** False on Metal, Vulkan, CPU and unknown engines: Train is disabled with `blockedReason`. */
+  /** False on Vulkan, HIP, CPU and unknown engines: Train is disabled with `blockedReason`. */
   trainable: boolean;
   blockedReason?: string;
   engineBackend: string;

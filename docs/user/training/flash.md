@@ -24,9 +24,10 @@ Each dataset card shows two chips: **Tokens** (prepared songs) and **LM adapter*
 
 ## Requirements
 
-- A CUDA build of the engine. Metal, Vulkan and CPU builds show **Train** disabled
+- A CUDA or Metal build of the engine. Vulkan and CPU builds show **Train** disabled
   with the reason, because the trainer needs operations those backends do not have
-  yet.
+  yet. On a Mac with an M5 or later chip the run stops at the start with the reason:
+  its matrix units have not been checked against the reference yet.
 - Training runs on this PC. Set **Train on** to this PC.
 - The **Flash LM Training Pack** from [Models](../models.md): the token head, the
   MERT audio model it reads and the Flash LM the adapter trains on. The Prepare and
@@ -124,7 +125,8 @@ complete** and **Delete run** work as on the other ladders.
 
 ## Limits
 
-- CUDA engines only. Metal training needs more engine work.
+- CUDA and Metal engines (Metal: M1 to M4 chips). On a Mac, a run takes about 5.5 s a
+  step on an M2 Max, so the 1,000 steps of a 13-song album take about 1.5 hours.
 - This PC only, no remote workers.
 - One tokenizer: the Flash token head. The tokens are one file per song, so another
   tokenizer can replace it later without changing the trainer.
