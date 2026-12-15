@@ -317,7 +317,7 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
                 std::map<std::string, flash::PlanField> fields;
                 plan_texts[k] = pipeline.write_plan(
                     lm, flash::chat_prompt(yyjson_get_str(yyjson_obj_get(row, "caption")), lyr ? lyr : "", false), planner,
-                    given, (uint64_t) (a.seed + (int) k), fields, plans[k]);
+                    given, (uint64_t) (a.seed + (int) k), fields, plans[k], /*compose_rule=*/false);
             } catch (const std::exception & e) {
                 fprintf(stderr, "[flash-prepare] %s: plan failed: %s\n", songs[k].id.c_str(), e.what());
                 rc = 1;

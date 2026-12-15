@@ -8,8 +8,7 @@ static int failures = 0;
 
 static void expect(const char * name, const std::string & plan, const std::map<std::string, std::string> & given,
                    const std::string & want) {
-    std::map<std::string, flash::PlanField> fields;
-    std::string got = flash::plan_fields(plan, fields) ? flash::given_plan_prefix(plan, fields, given) : "<unparsed>";
+    const std::string got = flash::given_plan_prefix(plan, given);
     const bool ok = got == want;
     printf("%s: %s\n", name, ok ? "PASS" : "FAIL");
     if (!ok) {
@@ -50,6 +49,14 @@ int main() {
     // An empty value is cut at its own line, not the next one.
     expect("empty value", "<think>\nbpm: 90\nduration:\nkeyscale: A minor\n</think>", { { "duration", "60" } },
            "<think>\nbpm: 90\nduration: 60\n");
+
+    // The raw first line is compared, as upstream: a quoted value is rewritten.
+    expect("quoted value is rewritten", "<think>\nbpm: 90\nduration: '20'\nkeyscale: A minor\n</think>",
+           { { "duration", "20" } }, "<think>\nbpm: 90\nduration: 20\n");
+    // A duplicate field (which plan_fields refuses) is judged by its first line and cut there.
+    const std::string duplicate = "<think>\nbpm: 90\nduration: 180\nkeyscale: A minor\nduration: 200\n</think>";
+    expect("duplicate: first line wrong", duplicate, { { "duration", "200" } }, "<think>\nbpm: 90\nduration: 200\n");
+    expect("duplicate: first line right", duplicate, { { "duration", "180" } }, "");
 
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

@@ -98,33 +98,61 @@ public:
     }
 
     // The plan, from <think> through </think>, in up to five attempts. `given` maps plan fields to
-    // the text they must read, as upstream's (acemusic/lm/stages.py): bpm is written before the
-    // model starts, and each other given field it leaves out or writes otherwise is cut there and
-    // written as given, in field order, for the model to go on from (given_plan_prefix).
-    // Generation gives only the duration; flash-prepare --plan-lm gives the dataset's values.
+    // the text they must read.
+    //
+    // compose_rule (generation; `given` holds at most the duration): the rule compose() has always
+    // had, kept as it was so renders do not change. The parsed duration is compared, a wrong or
+    // missing one is cut at the first of duration, keyscale, language, timesignature the plan has,
+    // and the model continues once.
+    //
+    // Otherwise (flash-prepare --plan-lm) upstream's (acemusic/lm/stages.py): bpm is written before
+    // the model starts; on each closed plan given_plan_prefix finds, from the raw lines, the first
+    // given field that is missing or written otherwise, cuts there, writes it as given, and the
+    // model goes on, until every given field reads as given. Only then is the plan parsed.
     std::string write_plan(FlashLM & lm, const std::string & chat, const FlashRecipe & planner,
                            const std::map<std::string, std::string> & given, uint64_t seed,
-                           std::map<std::string, PlanField> & fields, Plan & parsed) {
+                           std::map<std::string, PlanField> & fields, Plan & parsed, bool compose_rule) {
         const auto bpm = given.find("bpm");
+        const auto duration = given.find("duration");
+        const std::string desired = duration == given.end() ? std::string{} : duration->second;
         for (int attempt = 0; attempt < 5; ++attempt) {
             const uint64_t s = seed + attempt * uint64_t(1000003);
-            std::string plan = bpm == given.end() ? "" : "<think>\nbpm: " + bpm->second + "\n";
+            std::string plan = compose_rule || bpm == given.end() ? "" : "<think>\nbpm: " + bpm->second + "\n";
             sample(lm, chat + plan, planner, Stage::Plan, &plan, "</think>", plan_limit, s);
-            bool complete = false;
-            // Each round settles one more field in order, so a plan that still needs one after
-            // every given field has had its turn is rewriting the fields before it.
-            for (size_t round = 0; round <= given.size(); ++round) {
-                fields.clear();
-                if (!plan_fields(plan, fields)) break;
-                std::string forced = given_plan_prefix(plan, fields, given);
-                if (forced.empty()) {
-                    complete = true;
-                    break;
+            fields.clear();
+            if (compose_rule) {
+                if (!plan_fields(plan, fields)) continue;
+                if (!desired.empty() && metadata_value(fields, "duration") != desired) {
+                    size_t cut = plan.find("</think>");
+                    for (const char * field : {"duration", "keyscale", "language", "timesignature"}) {
+                        const auto found = fields.find(field);
+                        if (found == fields.end()) continue;
+                        cut = plan.rfind('\n', found->second.offset) + 1;
+                        break;
+                    }
+                    plan = plan.substr(0, cut);
+                    if (plan.empty() || plan.back() != '\n') plan += '\n';
+                    plan += "duration: " + desired + "\n";
+                    sample(lm, chat + plan, planner, Stage::Plan, &plan, "</think>", plan_limit, s);
+                    fields.clear();
+                    if (!plan_fields(plan, fields)) continue;
                 }
-                plan = std::move(forced);
-                sample(lm, chat + plan, planner, Stage::Plan, &plan, "</think>", plan_limit, s);
+            } else {
+                // Each round settles a later field in order, so a plan still being cut after every
+                // given field has had its turn is undoing an earlier one: the attempt fails.
+                bool settled = false;
+                for (size_t round = 0; round <= given.size() && plan.find("</think>") != std::string::npos; ++round) {
+                    std::string forced = given_plan_prefix(plan, given);
+                    if (forced.empty()) {
+                        settled = true;
+                        break;
+                    }
+                    plan = std::move(forced);
+                    sample(lm, chat + plan, planner, Stage::Plan, &plan, "</think>", plan_limit, s);
+                }
+                if (!settled || !plan_fields(plan, fields)) continue;
             }
-            if (complete && !text_has_invalid_utf8(plan) && parse_plan(fields, parsed)) return plan;
+            if (!text_has_invalid_utf8(plan) && parse_plan(fields, parsed)) return plan;
         }
         throw std::runtime_error("Flash could not write a complete plan in five attempts");
     }
@@ -252,7 +280,7 @@ private:
         std::map<std::string, std::string> given;
         if (req.duration) given["duration"] = duration_text(req.duration);
         std::map<std::string, PlanField> fields;
-        std::string plan = write_plan(*lm, chat, planner, given, req.seed, fields, result.plan);
+        std::string plan = write_plan(*lm, chat, planner, given, req.seed, fields, result.plan, true);
         const double seconds = req.duration ? req.duration : std::clamp(result.plan.duration, 30.0, (double) max_duration);
         if (seconds != result.plan.duration) {
             const auto & duration = fields.at("duration");

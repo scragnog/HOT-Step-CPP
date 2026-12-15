@@ -18,6 +18,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace flash {
 
@@ -140,32 +141,42 @@ static std::string metadata_value(const std::map<std::string, PlanField> & field
     return value;
 }
 
-// Upstream given_plan_prefix (acemusic/lm/stages.py): the plan cut at the first given field, in
-// PLAN_FIELDS order, that is missing or written otherwise, with that field written as given, for
-// the model to go on from. Empty when every given field reads as given. A missing field goes
-// before the earliest later field the plan has, else before </think>.
-static std::string given_plan_prefix(const std::string & plan, const std::map<std::string, PlanField> & fields,
-                                     const std::map<std::string, std::string> & given) {
+// Upstream given_plan_prefix (acemusic/lm/stages.py), line for line: on a closed plan, the text cut
+// at the first given field, in PLAN_FIELDS order, that is missing or whose first `key:` line reads
+// otherwise, with that field written as given, for the model to go on from. Empty when every given
+// field reads as given. A missing field goes before the earliest later field, else before
+// </think>. Fields are raw `^key:` lines, so a duplicate or unparsable later line never stops it.
+static std::string given_plan_prefix(const std::string & plan, const std::map<std::string, std::string> & given) {
     static const char * order[] = { "bpm", "caption", "duration", "keyscale", "language", "timesignature" };
-    const auto line_start = [&](const PlanField & f) { return plan.rfind('\n', f.offset - 1) + 1; };
+    struct Line { size_t start; std::string key, value; };
+    std::vector<Line> lines;  // re.finditer(r"(?m)^([a-z_]+):(.*)$")
+    for (size_t start = 0; start <= plan.size();) {
+        const size_t end = std::min(plan.find('\n', start), plan.size());
+        size_t i = start;
+        while (i < end && ((plan[i] >= 'a' && plan[i] <= 'z') || plan[i] == '_')) ++i;
+        if (i > start && i < end && plan[i] == ':') {
+            lines.push_back({ start, plan.substr(start, i - start), trim(std::string_view(plan).substr(i + 1, end - i - 1)) });
+        }
+        start = end + 1;
+    }
+    const auto first = [&](const char * key) {
+        return std::find_if(lines.begin(), lines.end(), [&](const Line & l) { return l.key == key; });
+    };
     for (size_t k = 0; k < 6; ++k) {
         const auto value = given.find(order[k]);
         if (value == given.end()) continue;
-        const auto written = fields.find(order[k]);
+        const auto written = first(order[k]);
+        if (written != lines.end() && written->value == value->second) continue;
         size_t cut = plan.find("</think>");
-        if (written != fields.end()) {
-            const std::string raw = plan.substr(written->second.offset, written->second.length);
-            if (trim(raw.substr(0, raw.find('\n'))) == value->second) continue;
-            cut = line_start(written->second);
+        if (written != lines.end()) {
+            cut = written->start;
         } else {
             for (size_t later = k + 1; later < 6; ++later) {
-                const auto f = fields.find(order[later]);
-                if (f != fields.end()) cut = std::min(cut, line_start(f->second));
+                const auto f = first(order[later]);
+                if (f != lines.end()) cut = std::min(cut, f->start);
             }
         }
-        std::string out = plan.substr(0, cut);
-        if (out.empty() || out.back() != '\n') out += '\n';
-        return out + order[k] + ": " + value->second + "\n";
+        return plan.substr(0, cut) + order[k] + ": " + value->second + "\n";
     }
     return {};
 }
