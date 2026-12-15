@@ -151,6 +151,8 @@ Genre-first song creation that fills in everything else. Details: [Auto-Gen](doc
 
 ## Custom-Gen
 
+Tiers Lab offers searchable arrangement-note suggestions for lyric section tags.
+
 Full manual control of caption, lyrics and music parameters. ACE-Step songs play after rendering; MiniMax-Music3 can play while rendering. Details: [Custom-Gen](docs/user/studios/create.md)
 
 | Feature | What it does |

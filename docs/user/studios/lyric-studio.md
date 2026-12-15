@@ -264,3 +264,7 @@ without repeating the render command.
 - [Adapters](../adapters.md)
 - [Getting started](../getting-started.md)
 - [Configuration reference](../../dev/config.md)
+
+## Arrangement notes
+
+In Tiers Create, select Lab. In the lyric sheet, choose a section and an arrangement note to insert a tag such as `[Chorus - Full Band]`. The searchable suggestions come from ACE Music Flash example prompts. Edit the inserted tag to combine notes or change the section name.

@@ -84,6 +84,8 @@ tools/*
 !tools/mm3-refiner/
 !tools/flash-corpus/
 !tools/flash-quant-ladder.mjs
+!tools/extract-flash-arrangement-notes.mjs
+!tools/extract-flash-arrangement-notes.test.mjs
 !tools/flash-head/
 tools/flash-head/__pycache__/
 tools/mm3-refiner/artifacts/

@@ -1,0 +1,9 @@
+ACE Music Flash example prompts
+
+The arrangement-note library is derived from acemusic/data/examples.json in
+ACE Music Flash, commit dd00bae. The upstream project is distributed under the
+Apache License, Version 2.0; see flash-spec-encoder-LICENSE in this directory
+for the license text.
+
+Source: https://github.com/ACE-Music/ACE-Music-V1-Flash
+
