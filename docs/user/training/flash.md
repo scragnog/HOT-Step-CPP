@@ -1,0 +1,121 @@
+# Flash LM training
+
+Train a LoRA adapter for the language model of ACE Music Flash from your own
+labelled songs in [Training Studio](../studios/training-studio.md). The language
+model writes the music tokens a song is made of; the adapter nudges it towards the
+style of your album. The Flash DiT and decoder stay as they are. Training is
+native: no Python runs at any point. Every saved adapter appears in the Flash LM
+adapter picker, see [Adapters](../adapters.md).
+
+## Where to find it
+
+Make ACE Music Flash the active backend in the engine picker at the top of the
+sidebar. Training Studio then shows four phase tabs, laid out like YuE2's:
+
+| Tab | What it does |
+|---|---|
+| Dataset | The dataset's tracks, captions and lyrics, as for every backend. |
+| Prepare | Turns each track into Flash music tokens. |
+| Train | Starts, stops and resumes a run, with live loss and a preview of every saved rung. |
+| Review | Lists the dataset's runs and their rungs: listen, score blind, pick one. |
+
+Each dataset card shows two chips: **Tokens** (prepared songs) and **LM adapter**
+(whether any run has saved a rung).
+
+## Requirements
+
+- A CUDA build of the engine. Metal, Vulkan and CPU builds show **Train** disabled
+  with the reason, because the trainer needs operations those backends do not have
+  yet.
+- Training runs on this PC. Set **Train on** to this PC.
+- The **Flash LM Training Pack** from [Models](../models.md): the token head, the
+  MERT audio model it reads and the Flash LM the adapter trains on. The Prepare and
+  Train cards name any file that is missing.
+- Labelled tracks: each song needs its caption and lyrics. A track marked
+  excluded is skipped.
+- About 8 GB of video memory to train, plus 6 GB if previews render beside
+  training (see below). The app stops the engine while a job needs the whole card
+  and restarts it afterwards.
+
+## Prepare
+
+Prepare listens to every labelled track with MERT and turns it into music tokens
+with the Flash token head, one token per 40 ms. It also saves the head's eight
+best guesses per frame, which soft targets use. The card shows the songs and
+tokens prepared, and says when the dataset changed since: prepare again after any
+edit to the audio, captions or lyrics. Preparing again replaces the earlier
+tokens.
+
+## Train
+
+Choose a **preset**, check the **Training GPU**, and press **Start training**.
+
+| Preset | Passes over the album | Heard? |
+|---|---|---|
+| Fast | 5 | Not heard yet |
+| Balanced | 10 | Yes: the recipe that beat the base model by ear on two real albums |
+| Thorough | 15 | Not heard yet |
+
+A pass is every prepared token once, so the step count follows the size of the
+album: ten passes over 13 songs is about 1,000 steps, ten passes over a discography
+is the cap of 3,000. The Steps field shows the passes beside it. **Save every**
+defaults to a quarter of the steps; each save is a rung.
+
+Under **Advanced** every setting the trainer has is shown, with the recipe that
+passed as the default: alpha, weight decay, warm-up, window (tokens per step),
+training seed, hold-out songs, loop depth and targets. **Changed from defaults**
+lists what you moved, each with its own reset. Rank 32 and alpha 32 give an adapter
+scale of 1. Targets are **hard** (the token the audio model picked, the recipe
+that passed) or **soft** (its top eight guesses, which lost the listening test).
+Hold-out is 0 by default: on two real albums the held-out loss ranked rungs the
+opposite way to the ear, and each held-out song is one fewer to learn from. You can
+save your own presets and share them as files.
+
+**Stop and save** finishes the step in flight, saves a resume state and stops. Pick
+the run under **Resume a previous run** to continue it with the same recipe and the
+same songs; only the step budget and save interval can change. A resumed run is
+exact: it trains the same steps to the same losses as an unbroken one. Remote
+workers are not supported yet.
+
+## Checkpoint previews
+
+With previews on, every saved rung gets one full-song take, made from a dataset
+track's caption and lyrics at a fixed seed, plus a take from the base model (no
+adapter) before training. The takes use the Flash LM you generate with. Rungs
+therefore compare like with like, and every rung can be compared with the base.
+Choose the track, the adapter strength and the seed under **Checkpoint previews**.
+
+There are two modes, and the Train page says which one a run will use:
+
+- **Beside training**: the card has 20 GB of memory or more, so the render runs
+  while training goes on. Both slow down while they overlap.
+- **Pausing training**: on a smaller card the trainer saves, stops, the engine
+  renders the rung, and training resumes exactly where it left off. A run loses
+  nothing, and each pause costs about the length of a render.
+
+Turn **Render beside training when the card has room** off to force pausing.
+
+## Review
+
+The ladder is YuE2's listening test. Rungs are lettered blindly so step order does
+not show; score each one for **likeness** and **corruption**, add notes and an
+album verdict, and a scoreboard ranks them by your scores. The training loss is
+drawn as a curve, but no rung is picked or badged by it. Each take says whether
+**the preview ended on its own** (the model wrote its stop token) or **hit the
+length limit** (a run-on, which is worth listening for).
+
+**Use this rung** puts that adapter in the Flash LM adapter picker of the
+generation panel, then offers to clean up around it: the other rungs, the other
+runs and the resume states. A resume state is about 375 MB at rank 32, so a run
+that saves every 250 steps uses about 1.5 GB until you clean up. **Render more**
+adds takes on new random seeds; those are not comparable across rungs. **Reviewing
+complete** and **Delete run** work as on the other ladders.
+
+## Limits
+
+- CUDA engines only. Metal training needs more engine work.
+- This PC only, no remote workers.
+- One tokenizer: the Flash token head. The tokens are one file per song, so another
+  tokenizer can replace it later without changing the trainer.
+- An adapter is trained on the Flash LM file in the Training Pack and heard on the
+  LM you generate with, usually a Q8_0 file. The previews render on the latter.
