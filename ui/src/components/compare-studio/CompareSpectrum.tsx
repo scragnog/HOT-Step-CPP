@@ -9,11 +9,11 @@ const MIN_HZ = 20;
 const MAX_HZ = 20_000;
 const MIN_DB = -100;
 const HALF_BAND = 2 ** (1 / 24); // Half-width of a 1/12-octave band
-const HEIGHT = 236;
-const LEFT = 47;
+export const HEIGHT = 236;
+export const LEFT = 47;
 const TOP = 25;
 const BOTTOM = HEIGHT - 27;
-const FREQUENCIES = [20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000];
+export const FREQUENCIES = [20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000];
 const LEVELS = [0, -20, -40, -60, -80, -100];
 
 const yAt = (db: number) => TOP + (BOTTOM - TOP) * Math.min(1, Math.max(0, db / MIN_DB));
@@ -90,9 +90,9 @@ interface Props {
   modeStorageKey: string;
 }
 
-function LiveTrace({ id, getAnalyser, xAt, color, peakHold }: {
+export function LiveTrace({ id, getAnalyser, xAt, color, peakHold }: {
   id: string;
-  getAnalyser: Props['getAnalyser'];
+  getAnalyser: (id: string) => AnalyserNode | null;
   xAt: (hz: number) => number;
   color: string;
   peakHold: boolean;
@@ -133,6 +133,29 @@ function LiveTrace({ id, getAnalyser, xAt, color, peakHold }: {
   );
 }
 
+export const spectrumLabels = (width: number) => (width < 440 ? [20, 100, 1_000, 5_000, 20_000] : FREQUENCIES);
+
+export function SpectrumGrid({ xAt, right, labels }: { xAt: (hz: number) => number; right: number; labels: number[] }) {
+  return (
+    <>
+        <g className="stroke-zinc-200 dark:stroke-zinc-700">
+          {FREQUENCIES.map(hz => <line key={hz} x1={xAt(hz)} x2={xAt(hz)} y1={TOP} y2={BOTTOM} />)}
+          {LEVELS.map(db => <line key={db} x1={LEFT} x2={right} y1={yAt(db)} y2={yAt(db)} />)}
+        </g>
+        <g className="fill-zinc-500 font-mono text-xs dark:fill-zinc-400">
+          <text x={LEFT - 6} y={14} textAnchor="end">dBFS</text>
+          {LEVELS.map(db => <text key={db} x={LEFT - 6} y={yAt(db) + 5} textAnchor="end">{db}</text>)}
+          {labels.map(hz => (
+            <text key={hz} x={xAt(hz)} y={HEIGHT - 8} textAnchor="middle">
+              {hz < 1000 ? hz : `${hz / 1000}k`}
+            </text>
+          ))}
+          <text x={LEFT - 20} y={HEIGHT - 8} textAnchor="end">Hz</text>
+        </g>
+    </>
+  );
+}
+
 export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, modeStorageKey }: Props) {
   const { t } = useTranslation();
   const [peakHold, setPeakHold] = useState(false);
@@ -154,7 +177,7 @@ export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, mode
     (hz: number) => LEFT + (right - LEFT) * Math.log(hz / MIN_HZ) / Math.log(MAX_HZ / MIN_HZ),
     [right],
   );
-  const labels = width < 440 ? [20, 100, 1_000, 5_000, 20_000] : FREQUENCIES;
+  const labels = spectrumLabels(width);
   const traces = [
     { slot: 'A', id: a.id, label: a.label, result: resultA, color: 'text-pink-600 dark:text-pink-400' },
     { slot: 'B', id: b.id, label: b.label, result: resultB, color: 'text-sky-700 dark:text-sky-400' },
@@ -194,20 +217,7 @@ export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, mode
       <svg ref={graphRef} viewBox={`0 0 ${width} ${HEIGHT}`} className="mx-auto mt-1 block h-[236px] w-full" role="img"
         aria-label={t('compare.spectrumGraph', 'Spectrum of A and B in dBFS, 20 Hz to 20 kHz')}
       >
-        <g className="stroke-zinc-200 dark:stroke-zinc-700">
-          {FREQUENCIES.map(hz => <line key={hz} x1={xAt(hz)} x2={xAt(hz)} y1={TOP} y2={BOTTOM} />)}
-          {LEVELS.map(db => <line key={db} x1={LEFT} x2={right} y1={yAt(db)} y2={yAt(db)} />)}
-        </g>
-        <g className="fill-zinc-500 font-mono text-xs dark:fill-zinc-400">
-          <text x={LEFT - 6} y={14} textAnchor="end">dBFS</text>
-          {LEVELS.map(db => <text key={db} x={LEFT - 6} y={yAt(db) + 5} textAnchor="end">{db}</text>)}
-          {labels.map(hz => (
-            <text key={hz} x={xAt(hz)} y={HEIGHT - 8} textAnchor="middle">
-              {hz < 1000 ? hz : `${hz / 1000}k`}
-            </text>
-          ))}
-          <text x={LEFT - 20} y={HEIGHT - 8} textAnchor="end">Hz</text>
-        </g>
+        <SpectrumGrid xAt={xAt} right={right} labels={labels} />
         {live && isPlaying ? traces.map(({ slot, id, color }) => (
           <LiveTrace key={JSON.stringify([slot, id])} id={id} getAnalyser={getAnalyser}
             xAt={xAt} color={color} peakHold={peakHold} />

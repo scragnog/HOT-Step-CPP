@@ -47,6 +47,7 @@ import { LyricTimelineMarks } from './components/player/LyricTimelineMarks';
 import { LyricsBar } from './components/player/LyricsBar';
 import { CropFadeControls } from './components/player/CropFadeControls';
 import { SpectrumAnalyzer } from './components/player/SpectrumAnalyzer';
+import { PlayerRta } from './components/player/PlayerRta';
 import { StreamSpectrum } from './components/player/StreamSpectrum';
 import { RightSidebar } from './components/details/RightSidebar';
 import { SongDetailsSlideOver } from './components/details/SongDetailsSlideOver';
@@ -235,6 +236,7 @@ const AppContent: React.FC = () => {
   const playMastered = usePlaybackSelector(s => s.playMastered);
   const playNoAdapter = usePlaybackSelector(s => s.playNoAdapter);
   const spectrumEnabled = usePlaybackSelector(s => s.spectrumEnabled);
+  const [spectrumView, setSpectrumView] = usePersistedState<'bars' | 'rta'>('hs-playerSpectrumView', 'bars');
   const shuffle = usePlaybackSelector(s => s.shuffle);
   const repeat = usePlaybackSelector(s => s.repeat);
   const editMode = usePlaybackSelector(s => s.editMode);
@@ -1126,9 +1128,20 @@ const AppContent: React.FC = () => {
                   collapsed rather than unmounted while a live render is playing. */}
               <SpectrumAnalyzer
                 mediaElement={spectrumMediaEl}
-                visible={spectrumEnabled && playerActive && !isStreamTrack}
+                visible={spectrumEnabled && playerActive && !isStreamTrack && spectrumView === 'bars'}
                 isPlaying={isPlaying}
               />
+              {spectrumEnabled && playerActive && !isStreamTrack && (
+                <div className="flex justify-end">
+                  <button type="button"
+                    title="Switch between the bar analyzer and the Compare view's Live spectrum (RTA)"
+                    onClick={() => setSpectrumView(spectrumView === 'bars' ? 'rta' : 'bars')}
+                    className="px-2 py-0.5 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-white">
+                    {spectrumView === 'bars' ? 'Show RTA' : 'Show bars'}
+                  </button>
+                </div>
+              )}
+              {spectrumEnabled && playerActive && !isStreamTrack && spectrumView === 'rta' && <PlayerRta />}
               <StreamSpectrum visible={spectrumEnabled && playerActive && isStreamTrack} />
               {editMode && (
                 <CropFadeControls
