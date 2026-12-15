@@ -141,8 +141,10 @@ Samples are taken in order, skipping excluded ones and ones with no caption; ids
 and so on. Each song is decoded to 48 kHz stereo (WAV and MP3 natively, the rest through ffmpeg),
 cut to whole 1920-sample frames and rounded to 16 bits, then mixed to mono at 24 kHz for MERT, whose
 blocks the head reads are tapped as `yue2-tokenize --dump-mert-blocks` taps them. The head writes one
-token per latent frame to `tokens/<id>.npy`; `manifest.jsonl` carries the caption, lyrics and plan
-fields the trainer rebuilds the prompt from. A missing or undecodable file stops the run, since a
+token per latent frame to `tokens/<id>.npy`, and its 8 best tokens per frame with their
+probabilities to `topk/<id>.ids.npy` and `topk/<id>.probs.npy` for `flash-lm-train --soft` (column 0
+is the hard token). `manifest.jsonl` names both and carries the caption, lyrics and plan fields the
+trainer rebuilds the prompt from. A missing or undecodable file stops the run, since a
 skipped song would move the held-out split. There is no cache: an album of 40 minutes takes under a
 minute on an RTX 4090.
 
