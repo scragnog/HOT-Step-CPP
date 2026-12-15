@@ -86,6 +86,12 @@ const EDITS = [
   ['app/features/focus-ring.ts', "if (pointerLast && !(o && 'focusVisible' in o) && !this.matches?.(TYPED))",
     "if (pointerLast && !(o && 'focusVisible' in o) && !this.matches?.(TYPED) && tiersPage().contains(this))"],
 
+  // the prompt card's presets are the app's shared style presets (a manager, the user's own, the built-ins), not the concept's list
+  ['app/features/prompt-presets.tsx', "presetStep, STYLE_PRESETS } from '../../derive.ts';", "presetStep, promptModel } from '../../derive.ts';"],
+  ['app/features/prompt-presets.tsx', "import { apply, tell } from './prompt-tools.ts';\n", "import { apply, tell } from './prompt-tools.ts';\nimport { STYLE_PRESETS } from '@/components/create/stylePresetData';\nimport { StylePresetManager, useStylePresets } from '@/components/create/stylePresetManager';\nimport { useTranslation } from 'react-i18next';\n"],
+  ['app/features/prompt-presets.tsx', "export function PresetsBody() {\n", "export function PresetsBody() {\n  const { t } = useTranslation();\n  const { entries } = useStylePresets();\n  const caption = useModel(s => promptModel(ix, KEY, s.desk).shown, 'presets-caption');\n"],
+  ['app/features/prompt-presets.tsx', "      <h4>{say(msg('presets.title'))}</h4>\n      <div className=\"presets\">{STYLE_PRESETS.map(p => <button key={p} type=\"button\" data-preset2={p} onClick={() => preset(p)}>{p}</button>)}</div>\n",
+    "      <StylePresetManager caption={caption} />\n      {entries.length > 0 && <><h4>{t('stylePresets.mine', 'My presets')}</h4><div className=\"presets\">{entries.map(p => <button key={p.key} type=\"button\" onClick={() => preset(p.body.value)}>{p.body.label}</button>)}</div></>}\n      <h4>{t('stylePresets.builtins', 'Built-in presets')}</h4>\n      <div className=\"presets\">{STYLE_PRESETS.map(p => <button key={p.id} type=\"button\" data-preset2={p.value} onClick={() => preset(p.value)} title={p.value}>{p.label}</button>)}</div>\n"],
   // what is not wired to the server is not offered (host/wired.ts): engine cards, and modules on a simulated service
   ['derive/vram.ts', "import { ENGINES, engineName } from '../definitions/engines.ts';", "import { ENGINES, engineName } from '../definitions/engines.ts';\nimport { WIRED_ENGINES } from '../host/wired.ts';"],
   ['derive/vram.ts', "cards: ENGINES.map(e => {", "cards: ENGINES.filter(e => WIRED_ENGINES.includes(e.id)).map(e => {"],

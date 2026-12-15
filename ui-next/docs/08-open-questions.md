@@ -212,6 +212,9 @@ naturalizer and the Quality evaluator there; the definitions, following the conc
 the naturalizer off Stable Audio 3. A user of the new page cannot turn them on there. Following the server is adding the
 engines (and a line in the validator's `FEATURE_ASKED` goes).
 
+The same goes for the Stable Audio 3 adapter picker: the existing page always sends `sa3Adapters`, and the Adapters module
+is not on that engine, so the new page sends none (`sa3-adapter-picker` in the accepted differences).
+
 ## 18. Choices made meanwhile
 
 These were the rebuild's to decide rather than the concept's, so they were decided in the way that is cheapest to undo;

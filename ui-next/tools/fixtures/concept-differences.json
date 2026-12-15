@@ -3,6 +3,18 @@
  "differences": [
   {
    "derivation": "undo step names",
+   "match": "yue2 {\"ad.ar[pc]\"",
+   "why": "The AR adapter's two dials start at 0.60, not the concept's 1.00 (the application's YuE2 default, fd853b62); an undo step names the value it goes back to.",
+   "rewrite": [
+    [
+     "1.00",
+     "0.60"
+    ]
+   ],
+   "n": 6
+  },
+  {
+   "derivation": "undo step names",
    "match": "tempo\\.dur",
    "why": "The page's steps write a length as m:ss (0:10) while its ruler and read-out write 10 s. The definitions write a value one way everywhere: m:ss from a minute (docs/05, How a number is written).",
    "rewrite": [

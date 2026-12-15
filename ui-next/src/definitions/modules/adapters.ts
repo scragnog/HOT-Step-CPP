@@ -351,7 +351,7 @@ export const adapters = {
       label: 'Plan',
       undoName: '{file:slots.0|AR adapter} plan',
       range: [0, 2, 0.05],
-      default: 1,
+      default: 0.6,
       engines: ['yue2'],
       wire: {
         to: 'model:yue2.ar.scales.plan',
@@ -364,7 +364,7 @@ export const adapters = {
       label: 'Compose',
       undoName: '{file:slots.0|AR adapter} compose',
       range: [0, 2, 0.05],
-      default: 1,
+      default: 0.6,
       engines: ['yue2'],
       wire: { to: 'model:yue2.ar.scales.global', note: 'The AR slot\'s composer strength (engine state).' },
     },

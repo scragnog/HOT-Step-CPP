@@ -817,6 +817,17 @@
    "question": 14
   },
   {
+   "id": "sa3-adapter-picker",
+   "engines": [
+    "sa3"
+   ],
+   "field": "sa3Adapters",
+   "existing": "sent",
+   "definitions": "absent",
+   "why": "The existing page has a Stable Audio 3 adapter picker in the top bar and always sends sa3Adapters (an empty list with none chosen); the definitions' Adapters module is not on Stable Audio 3, so the new page sends no adapters there.",
+   "question": 17
+  },
+  {
    "id": "sa3-tiled-decoder",
    "engines": [
     "sa3"
