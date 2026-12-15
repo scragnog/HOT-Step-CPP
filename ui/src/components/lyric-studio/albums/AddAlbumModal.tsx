@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X, Disc3, Link2 } from 'lucide-react';
@@ -10,6 +11,7 @@ interface AddAlbumModalProps {
 }
 
 export const AddAlbumModal: React.FC<AddAlbumModalProps> = ({ isOpen, onClose, onSubmit, artistName }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const [albumName, setAlbumName] = useState('');
   const { t } = useTranslation();
   const [imageUrl, setImageUrl] = useState('');
@@ -31,7 +33,7 @@ export const AddAlbumModal: React.FC<AddAlbumModalProps> = ({ isOpen, onClose, o
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
       <div className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-white/5">
           <div className="flex items-center gap-3">

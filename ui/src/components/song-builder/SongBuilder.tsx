@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 import { getSessionEpoch } from '@/queries/keys';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { projectsOptions, projectOptions } from '@/queries/studios/resources';
@@ -60,6 +61,7 @@ const BAR_PRESETS = [2, 4, 6, 8, 12, 16, 24, 32];
 // ── Main studio ──────────────────────────────────────────────────────────────
 
 export const SongBuilder: React.FC = () => {
+  const backdropDismiss = useBackdropDismiss(() => setEditingSectionId(null));
   const { token, sessionEpoch } = useAuth();
   void sessionEpoch;
   const client = useQueryClient();
@@ -1047,7 +1049,7 @@ export const SongBuilder: React.FC = () => {
 
       {/* Lyric editor — correct the sheet fed forward when the DiT alters lines */}
       {editingSectionId && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-6" onClick={() => setEditingSectionId(null)}>
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-6" {...backdropDismiss}>
           <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-zinc-900 p-4 shadow-2xl" onClick={e => e.stopPropagation()}>
             <h3 className="text-sm font-semibold text-white mb-1">Edit section lyrics</h3>
             <p className="text-[11px] text-zinc-500 mb-3">

@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 // CommandPalette.tsx: Ctrl/Cmd+K quick jump to studios and songs.
 // Studios and the already-loaded library songs are ranked locally with
 // utils/fuzzy.
@@ -41,6 +42,7 @@ interface Props {
 }
 
 export const CommandPalette: React.FC<Props> = ({ onClose, onNavigate, onPickSong, songs }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -79,7 +81,7 @@ export const CommandPalette: React.FC<Props> = ({ onClose, onNavigate, onPickSon
   };
 
   return (
-    <div className="fixed inset-0 z-[210] flex items-start justify-center bg-black/60 pt-[max(10vh,env(safe-area-inset-top))] px-3" onClick={onClose}>
+    <div className="fixed inset-0 z-[210] flex items-start justify-center bg-black/60 pt-[max(10vh,env(safe-area-inset-top))] px-3" {...backdropDismiss}>
       <div
         role="dialog"
         aria-modal="true"

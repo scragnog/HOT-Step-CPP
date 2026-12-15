@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X, FileText, Type } from 'lucide-react';
@@ -10,6 +11,7 @@ interface AddSongModalProps {
 }
 
 export const AddSongModal: React.FC<AddSongModalProps> = ({ isOpen, onClose, onSubmit, albumName }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const [title, setTitle] = useState('');
   const { t } = useTranslation();
   const [lyrics, setLyrics] = useState('');
@@ -32,7 +34,7 @@ export const AddSongModal: React.FC<AddSongModalProps> = ({ isOpen, onClose, onS
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
       <div className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-white/5">
           <div className="flex items-center gap-3">

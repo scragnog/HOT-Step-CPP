@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 // LadderReview.tsx — the listening-test parts every engine's checkpoint ladder
 // shows: the blind-rungs toggle, the album score, a rung's likeness/corruption
 // scores and notes, the floating scoreboard and the cleanup modal after "Use
@@ -125,10 +126,11 @@ export const LadderCleanupModal: React.FC<{
   choice: Yue2CleanupChoice; onChoice: (choice: Yue2CleanupChoice) => void;
   cleaning: boolean; planning?: boolean; children?: React.ReactNode; onClose: () => void; onCleanup: (choice: Yue2CleanupChoice) => void;
 }> = ({ title, intro, items, blind, idPrefix, choice, onChoice, cleaning, planning, children, onClose, onCleanup }) => {
+  const backdropDismiss = useBackdropDismiss(() => { if (!cleaning) onClose(); });
   const { t } = useTranslation();
   const totalBytes = items.reduce((s, i) => s + (choice[i.key] && i.item ? i.item.bytes : 0), 0);
   const keepAll: Yue2CleanupChoice = { caches: false, otherCheckpoints: false, otherRuns: false, resume: false, otherPreviews: false };
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => !cleaning && onClose()}>
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" {...backdropDismiss}>
     <div className="max-h-full w-full max-w-xl overflow-y-auto rounded-xl border border-zinc-300/70 dark:border-white/10 bg-white dark:bg-zinc-900 p-5 shadow-xl" onClick={e => e.stopPropagation()}>
       <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{title}</div>
       <p className="mt-1 text-[12px] text-zinc-600 dark:text-zinc-400">{intro}</p>

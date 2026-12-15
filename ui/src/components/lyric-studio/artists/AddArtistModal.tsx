@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X, User, Link2 } from 'lucide-react';
@@ -9,6 +10,7 @@ interface AddArtistModalProps {
 }
 
 export const AddArtistModal: React.FC<AddArtistModalProps> = ({ isOpen, onClose, onSubmit }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const [name, setName] = useState('');
   const { t } = useTranslation();
   const [imageUrl, setImageUrl] = useState('');
@@ -31,7 +33,7 @@ export const AddArtistModal: React.FC<AddArtistModalProps> = ({ isOpen, onClose,
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
       <div
         className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
         onClick={(e) => e.stopPropagation()}

@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 import React, { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HOTKEY_HELP } from '@/utils/hotkeys';
@@ -5,6 +6,7 @@ import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 /** Small cheat sheet for the global keyboard shortcuts ("?"). */
 export const HotkeyHelpModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, true, { onEscape: onClose, consumeEscape: true });
@@ -14,7 +16,7 @@ export const HotkeyHelpModal: React.FC<{ onClose: () => void }> = ({ onClose }) 
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60" onClick={onClose}>
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60" {...backdropDismiss}>
       <div
         ref={dialogRef}
         tabIndex={-1}

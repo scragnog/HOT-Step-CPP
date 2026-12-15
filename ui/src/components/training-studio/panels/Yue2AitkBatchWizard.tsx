@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 // Yue2AitkBatchWizard.tsx — pick the datasets for a server-side YuE2 batch.
 //
 // Selection only. The recipe is configured on the ordinary training card,
@@ -17,6 +18,7 @@ import { errorMessage } from '@/utils/format/errorMessage';
 interface Props { open: boolean; onClose: () => void; family?: 'yue2' | 'heartmula' | 'mm3'; onSelect?: (ids: string[]) => void }
 
 export const Yue2AitkBatchWizard: React.FC<Props> = ({ open, onClose, family = 'yue2', onSelect }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const { t } = useTranslation();
   const datasets = useTrainingStore(s => s.datasets);
   const batches = useTrainingStore(s => s.yue2Batches);
@@ -62,7 +64,7 @@ export const Yue2AitkBatchWizard: React.FC<Props> = ({ open, onClose, family = '
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" {...backdropDismiss}>
       <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-suno-card p-5 shadow-2xl">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">{t('trainingStudio.yue2.aitkBatch.title', 'Train several datasets')}</h3>

@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 /**
  * RenderAcrossModal.tsx — render a written song under ANOTHER album.
  *
@@ -57,6 +58,7 @@ function presetHint(p: AlbumPreset | undefined): string {
 export const RenderAcrossModal: React.FC<RenderAcrossModalProps> = ({
   mode, gen, target, currentLyricsSetId, onClose, onRender, onSendToCreate,
 }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const { t } = useTranslation();
   const { disguiseArtist } = useDisguiseMode();
   const albumQuery = useQuery({ ...snapshotOptions<LyricsSet[]>('lireek', '/lireek/lyrics-sets'), enabled: !!mode });
@@ -109,7 +111,7 @@ export const RenderAcrossModal: React.FC<RenderAcrossModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
       <div className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-white/5">
           <div className="flex items-center gap-3">

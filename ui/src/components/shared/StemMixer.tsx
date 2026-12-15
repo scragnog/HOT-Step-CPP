@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 import { readMedia } from '../../services/mediaTransport';
 // StemMixer.tsx — Shared interactive stem mixer
 //
@@ -44,6 +45,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 const CATEGORY_ORDER = ['vocals', 'instruments', 'drums', 'other'];
 
 export const StemMixer: React.FC<StemMixerProps> = ({ jobId, stems, controls, onControlsChange, onClose, onDownloadStem, onDownloadAll }) => {
+  const backdropDismiss = useBackdropDismiss(() => onClose?.());
   const [isPlaying, setIsPlaying] = useState(false);
   const [soloSet, setSoloSet] = useState<Set<number>>(new Set());
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -414,7 +416,7 @@ export const StemMixer: React.FC<StemMixerProps> = ({ jobId, stems, controls, on
   if (!onClose) return content;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }} {...backdropDismiss}>
        {content}
     </div>
   );

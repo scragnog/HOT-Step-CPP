@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 import { openCuratedProfile } from '@/services/curatedProfileTransport';
 import { useQueries } from '@tanstack/react-query';
 import { changed, snapshotOptions } from '@/queries/cover-lyrics/reads';
@@ -29,6 +30,7 @@ type SelectionMap = Record<number, Set<number>>;
 export const CuratedProfileModal: React.FC<CuratedProfileModalProps> = ({
   isOpen, onClose, artistId, artistName, albums, showToast, onComplete,
 }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const [expandedAlbumId, setExpandedAlbumId] = useState<number | null>(null);
   const { t } = useTranslation();
   const [selections, setSelections] = useState<SelectionMap>({});
@@ -157,7 +159,7 @@ export const CuratedProfileModal: React.FC<CuratedProfileModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
       <div
         className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}

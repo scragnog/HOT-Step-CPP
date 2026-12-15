@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 // ABCompareModal.tsx — Parameter diff modal for A/B track comparison
 //
 // Shows a side-by-side table of generation parameter differences between
@@ -152,6 +153,7 @@ function computeDiffs(paramsA: Record<string, any> | undefined, paramsB: Record<
 }
 
 export const ABCompareModal: React.FC = () => {
+  const backdropDismiss = useBackdropDismiss(closeModal);
   const isOpen = useABCompareSelector(s => s.isModalOpen);
   const trackA = useABCompareSelector(s => s.trackA);
   const trackB = useABCompareSelector(s => s.trackB);
@@ -162,7 +164,7 @@ export const ABCompareModal: React.FC = () => {
   const diffs = computeDiffs(trackA.generationParams, trackB.generationParams);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={closeModal}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" {...backdropDismiss}>
       <div
         className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-white/10 w-full max-w-2xl max-h-[80vh] overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}

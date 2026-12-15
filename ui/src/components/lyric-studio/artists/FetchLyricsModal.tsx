@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X, Search, Music, Disc3 } from 'lucide-react';
@@ -12,6 +13,7 @@ interface FetchLyricsModalProps {
 export const FetchLyricsModal: React.FC<FetchLyricsModalProps> = ({
   isOpen, onClose, onFetch, prefillArtist,
 }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const [artist, setArtist] = useState(prefillArtist || '');
   const { t } = useTranslation();
   const [album, setAlbum] = useState('');
@@ -36,7 +38,7 @@ export const FetchLyricsModal: React.FC<FetchLyricsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
       <div
         className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
         onClick={(e) => e.stopPropagation()}
