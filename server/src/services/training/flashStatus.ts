@@ -1,0 +1,54 @@
+// training/flashStatus.ts — GET /datasets/:id/flash, and the Flash block of the dataset asset chips.
+
+import {
+  FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS,
+  type FlashDatasetAssets, type FlashStatusResponse,
+} from '../../contracts/flashTraining.js';
+import { selectedGpuMemoryMB } from '../gpuDevices.js';
+import { aceTrainExe, engineGpuBackend } from './aceTrain.js';
+import { buildSamples } from './datasetScan.js';
+import { flashPrepared, readFlashCorpus } from './flashPrepare.js';
+import { flashPreviewSongs } from './flashPreview.js';
+import { flashRunSummary, listFlashRuns } from './flashRuns.js';
+import { missingFlashModels } from './flashTrain.js';
+import { activeJobForDataset } from './labelingQueue.js';
+import type { TrainingDatasetRow } from './types.js';
+
+/** CUDA builds only: the trainer's backward ops are CUDA-only until the Metal slice (HOTSTEP-1584) lands. */
+export function flashTrainability(): { trainable: boolean; blockedReason?: string; engineBackend: string } {
+  const engineBackend = engineGpuBackend();
+  if (engineBackend !== 'cuda') {
+    return { trainable: false, engineBackend, blockedReason: `Flash LM training needs a CUDA engine build (this one is ${engineBackend}).` };
+  }
+  if (!aceTrainExe()) return { trainable: false, engineBackend, blockedReason: 'ace-train was not found next to ace-server: rebuild the engine.' };
+  return { trainable: true, engineBackend };
+}
+
+function vramMb(): number | null {
+  try { return selectedGpuMemoryMB(); } catch { return null; }
+}
+
+export async function flashStatus(ds: TrainingDatasetRow): Promise<FlashStatusResponse> {
+  const samples = await buildSamples(ds);
+  const job = activeJobForDataset(ds.id);
+  const live = job?.kind === 'flash-train' ? (job.opts as { run?: string } | undefined)?.run ?? null : null;
+  const mb = vramMb();
+  return {
+    ...flashTrainability(),
+    missingModels: missingFlashModels(),
+    prepared: flashPrepared(ds.slug, samples),
+    defaults: FLASH_RECIPE_DEFAULTS,
+    previewDefaults: FLASH_PREVIEW_DEFAULTS,
+    parallel: { minVramMb: FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, vramMb: mb, supported: mb !== null && mb >= FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB },
+    runs: listFlashRuns(ds.id).map(r => flashRunSummary(r, r.run === live)),
+    activeRun: live,
+    previewSongs: flashPreviewSongs(samples),
+  };
+}
+
+/** The chips' block: cheap on purpose (no source scan; it runs for every row of the dataset list). */
+export function readFlashDatasetAssets(ds: TrainingDatasetRow): FlashDatasetAssets {
+  const corpus = readFlashCorpus(ds.slug);
+  const runs = listFlashRuns(ds.id);
+  return { prepared: !!corpus, songs: corpus?.songs ?? 0, trained: runs.some(r => r.steps.length > 0), runs: runs.length };
+}

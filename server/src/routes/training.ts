@@ -81,6 +81,7 @@ import { selectYue2Audio, YUE2_AUDIO_EXTS, yue2SeparationAudioDir } from '../ser
 //   GET    /datasets/:id/heartmula-previews?run=        — HeartMuLa checkpoint-preview takes
 //   POST   /datasets/:id/heartmula-previews/render      — render or retry one take (base or a saved step)
 //   GET    /datasets/:id/heartmula-previews/audio?run=&file= — one HeartMuLa preview WAV
+//   GET    /datasets/:id/flash                          — Flash LM training status (training/flash.ts lists the rest)
 //   POST   /datasets/:id/sa3-train                      — prepare and train SA3 Medium DoRA-rows
 //   GET    /datasets/:id/sa3-train                      — readiness, recipe and resumable SA3 runs
 //   GET    /datasets/:id/sa3-previews?run=              — SA3 checkpoint-preview records
@@ -239,6 +240,7 @@ import {
 import { datasetLanguage } from '../services/languageCodes.js';
 import { getGenerations, getLyricsSet } from '../db/lireekDb.js';
 import { trainingOp, TrainingOperationFailure, trainingOperationsRouter } from '../services/training/operations.js';
+import { mountFlashTrainingRoutes } from './training/flash.js';
 // Training operation domains register themselves at import (operations.ts).
 import '../services/training/recipes/operations.js';
 import { withReviewMutation } from '../services/training/review/operations.js';
@@ -1445,7 +1447,7 @@ function pickTargets(
 // it in place. Neither opens a sidecar — the aligner's lyrics come out of the
 // manifest, not the .txt the labeller writes — so a cloud captioner beside them
 // cannot lose an edit. `yue2-ar-train` joins for `yue2-nar-train`'s reason.
-const TRAINER_KINDS = new Set<string>(['train-lm', 'train-dit', 'sa3-train', 'mm3-train-lm', 'yue2-nar-train', 'yue2-tokenize', 'yue2-align', 'yue2-ar-train', 'lm-calibrate', 'dit-calibrate']);
+const TRAINER_KINDS = new Set<string>(['train-lm', 'train-dit', 'sa3-train', 'mm3-train-lm', 'flash-train', 'yue2-nar-train', 'yue2-tokenize', 'yue2-align', 'yue2-ar-train', 'lm-calibrate', 'dit-calibrate']);
 function labelBlockedBy(datasetId: string, needsEngine: boolean): ReturnType<typeof queue.activeJobForDataset> {
   const active = queue.activeJobForDataset(datasetId);
   if (!active) return undefined;
@@ -6645,6 +6647,10 @@ router.get('/datasets/:id/heartmula-previews/audio', (req: Request, res: Respons
     res.type('audio/wav').sendFile(file, { dotfiles: 'allow' }); // validated above; a data folder may sit under a dot directory
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
+
+// ── Flash LM LoRA (contracts/flashTraining.ts) ───────────────────────────
+// Routes live in training/flash.ts.
+mountFlashTrainingRoutes(router);
 
 router.post('/datasets/:id/train-dit', async (req: Request, res: Response) => {
   try {

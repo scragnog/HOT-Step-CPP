@@ -324,6 +324,36 @@ export function initDb(): void {
       updated_at   TEXT DEFAULT (datetime('now'))
     );
 
+    -- Flash LM ladder ear scores, per checkpoint and per run: the same listening test as MM3's,
+    -- in their own tables so one family's verdicts never feed another's.
+    CREATE TABLE IF NOT EXISTS flash_rung_scores (
+      checkpoint_dir TEXT PRIMARY KEY,
+      dataset_id     TEXT NOT NULL,
+      dataset_slug   TEXT NOT NULL,
+      run            TEXT NOT NULL,
+      step           INTEGER NOT NULL,
+      loss           REAL,
+      likeness       INTEGER,
+      corruption     INTEGER,
+      notes          TEXT NOT NULL DEFAULT '',
+      blind          INTEGER NOT NULL DEFAULT 0,
+      blind_label    TEXT NOT NULL DEFAULT '',
+      created_at     TEXT DEFAULT (datetime('now')),
+      updated_at     TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_flash_rung_scores_run ON flash_rung_scores(dataset_id, run, step);
+    CREATE TABLE IF NOT EXISTS flash_album_scores (
+      run          TEXT PRIMARY KEY,
+      dataset_id   TEXT NOT NULL,
+      dataset_slug TEXT NOT NULL,
+      score        INTEGER,
+      instruments  TEXT,
+      vocals       TEXT,
+      notes        TEXT NOT NULL DEFAULT '',
+      created_at   TEXT DEFAULT (datetime('now')),
+      updated_at   TEXT DEFAULT (datetime('now'))
+    );
+
     -- Compare studio: A/B listening sessions, their takes and per-criterion scores.
     CREATE TABLE IF NOT EXISTS compare_sessions (
       id               TEXT PRIMARY KEY,
