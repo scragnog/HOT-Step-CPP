@@ -164,7 +164,8 @@ corpus hold-out, from audio, its top-1 is the script's 19.7%.
 ```
 ace-train flash-lm-train --lm lm.gguf --corpus DIR --out DIR [--match <caption text>]
     [--holdout 3] [--rank 16] [--alpha 16] [--lr 1e-4] [--steps 2000] [--save-every 250]
-    [--window 512] [--chunk 1024] [--depth 2] [--soft]
+    [--window 512] [--chunk 1024] [--depth 2] [--soft] [--device CUDA0]
+    [--pause-at N] [--resume DIR/state-stepNNNNNN.bin]
 ```
 
 Each step trains one window of `--window` music tokens at a random offset in one
@@ -185,7 +186,11 @@ wrap differently from what the model wrote. `--match` keeps the songs whose
 caption contains the text; the last `--holdout` of them by id stay out of
 training and are listed in `songs.json`. `--out` must not exist yet: the trainer
 claims it with one directory create, so two runs cannot share it, and writes `adapter-stepNNNNNN.safetensors` files and `train_log.jsonl` there.
-There is no resume.
+Each save also writes `state-stepNNNNNN.bin`, and `--resume <state>` continues the run
+exactly; `--pause-at N` and a `STOP` file in `--out` (or Ctrl+C) end a run at a saved,
+resumable step. `--device` picks the ggml device. Events and exit codes:
+[ARCHITECTURE.md](../../engine/docs/ARCHITECTURE.md#ace-train-reference) and
+[training-internals.md](training-internals.md#flash-lm-run-control).
 
 The held-out songs' cross-entropy prints before the first step and at every save,
 beside the training loss, and goes into `train_log.jsonl`: every music token once,

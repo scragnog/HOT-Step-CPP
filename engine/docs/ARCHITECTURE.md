@@ -1390,15 +1390,18 @@ CUDA or any backend the head and MERT run on; TF32 is turned off before the firs
 
 `ace-train flash-lm-train` trains an ACE Music Flash LM LoRA on songs rendered by
 `flash-corpus` (`manifest.jsonl` plus `tokens/<id>.npy`). CLI only, CUDA or any
-backend that passes its `supports_op` probe; there is no resume.
+backend that passes its `supports_op` probe.
 
 | Flag | Default | Effect |
 |---|---|---|
 | `--lm <lm.gguf>` | required | Flash LM; also the tokenizer |
 | `--corpus <dir>` | required | `flash-corpus` output folder |
-| `--out <dir>` | required | Must not exist yet (claimed with one directory create). Gets `songs.json` (train and held-out ids), `train_log.jsonl` and `adapter-stepNNNNNN.safetensors` |
+| `--out <dir>` | required | Must not exist yet (claimed with one directory create), except with `--resume`. Gets `songs.json` (train and held-out ids), `train_log.jsonl`, `adapter-stepNNNNNN.safetensors` and `state-stepNNNNNN.bin` |
 | `--match <text>` | all songs | Keep songs whose caption contains the text |
 | `--holdout <n>` | 3 | The last n matching songs by id stay out of training |
+| `--device <name>` | best | ggml device: `CUDA0`, `Vulkan0`, `MTL0`, `CPU`. An unknown name lists the devices this build has |
+| `--resume <state>` | off | Continue from a `state-stepNNNNNN.bin`; `--out` defaults to its folder. The recipe and songs must be the ones it was saved with; `--steps`, `--save-every` and `--pause-at` may change |
+| `--pause-at <n>` | off | Save at step n and exit 0 with a `paused` event; n must lie after the start step and before `--steps` |
 | `--rank`, `--alpha` | 16, 16 | LoRA rank and alpha; the adapter's scale is alpha / rank |
 | `--lr`, `--wd`, `--warmup` | 1e-4, 0, 50 | AdamW rate, weight decay, linear warm-up steps |
 | `--steps`, `--save-every` | 2000, 250 | Optimizer steps (one window each) and the adapter save interval |
@@ -1408,6 +1411,15 @@ backend that passes its `supports_op` probe; there is no resume.
 | `--soft` | off | Labels from each line's `topk_ids`/`topk_probs` (`[tokens, k]` NPY, C order), normalised per row; inputs stay the hard tokens. A missing or malformed pair stops the run |
 
 Held-out cross-entropy prints at step 0 and every save and goes into `train_log.jsonl`.
+Every save also writes `state-stepNNNNNN.bin` (about 375 MB at rank 32): the adapter, both
+AdamW moments, the step, the loss average and the song and offset generator, so a resumed
+run trains the same songs and offsets to the same losses and adapter bytes as an unbroken
+one. A file named `STOP` in `--out`, or Ctrl+C, finishes the step in flight, saves, and
+exits 130 with a `cancelled` event. stdout carries one JSON object per event beside the
+human lines, with the YuE2 joint trainer's stage names: `load` (`step`, `total`, `device`,
+`songs`, `holdout`), `lm` per step (`loss`, `avg`, `lr`, `step_ms`), `holdout` (`ce`,
+`tokens`), `checkpoint` (`adapter`, `state`), `paused` and `cancelled` (`resume`: the state
+to continue from) and `done`.
 An adapter file holds `blk.<block>.<tensor>.lora_a` (r, in) and `.lora_b` (out, r)
 in F32 plus `lora.scale`. `flash-corpus` writes `music_end` (stop token, `length` or `context`) per manifest line, and its prompt lines take optional `lora` (path)
 and `lora_scale` (multiplier, default 1) fields to render with it.

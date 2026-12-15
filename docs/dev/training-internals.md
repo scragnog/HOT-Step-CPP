@@ -858,6 +858,47 @@ longer live and fully copied, `linkMirroredMm3Run` points the dataset's album pr
 its last checkpoint (`pointMm3PresetsAt`, as `refreshLinkedMm3Presets` does locally),
 once. Nothing is deleted on the worker.
 
+## Flash LM run control
+
+`ace-train flash-lm-train` (CLI flags in
+[ARCHITECTURE.md](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) has what a
+segmented Studio run needs, with the YuE2 joint trainer's event names on stdout:
+
+- **Exact resume.** Every save writes `state-stepNNNNNN.bin` beside the adapter: the LoRA
+  pairs, both AdamW moments, the step, the loss average and the generator that draws songs
+  and offsets. `--resume <state>` continues in the state's folder (or a new `--out`). The
+  file names the recipe and a hash of the songs it trained on (ids, tokens, labels, split),
+  and a resume with any other is refused with both lines printed. `--steps`, `--save-every`
+  and `--pause-at` may change between segments.
+- **Pause.** `--pause-at N` saves at step N, prints `paused` with the state to resume, and
+  exits 0.
+- **Stop on request.** A `STOP` file in `--out`, or Ctrl+C, finishes the step in flight,
+  saves, prints `cancelled` with the state, and exits 130. A `STOP` left from an earlier
+  segment is deleted at start, so write it only after the `load` event. The Windows server
+  cannot send Ctrl+C to a child, so it uses the file.
+- **Device.** `--device` takes any ggml device name; the default is the best one.
+
+Checked on an RTX 4090 with the BF16 LM, rank 32, 40 steps saved every 20: a run paused at
+step 20 and resumed, and a run stopped by `STOP` at step 13 and resumed, logged the same
+losses as an unbroken run for each of the next 20 steps, the same held-out readings, and
+a byte-identical step-40 adapter. A state file is about 375 MB at rank 32.
+
+**VRAM** (RTX 4090, BF16 LM for training, the app's BF16 DiT and F16 decoder for the
+render, a 239-second song at seed 42 with the step-40 adapter, `nvidia-smi` sampled every
+200 ms, 549 MiB in use before):
+
+| Load | Peak on the card | Above idle |
+|---|---:|---:|
+| Training alone (window 512, depth 2) | 7.9 GB | 7.3 GB |
+| One Flash render alone | 6.0 GB | 5.4 GB |
+| Training plus the render at once | 13.1 GB | 12.5 GB |
+
+Side by side, both slow down: the render took 260 s against 99 s alone, and the median
+training step went from 1.7 s to 4.1 s. The Flash pipeline frees each stage's weights
+before the next, so the render's peak is one stage's, not the three together. A Q8_0
+render should be smaller and a song near the 600-second cap larger; neither was measured.
+Studio parallel previews need a threshold above 13.1 GB with room for both; YuE2's is 28 GB.
+
 ## YuE2 NAR audio-domain loss
 
 `yue2-nar-train` gained two flags on 2026-10-17. `--companion` merges the
