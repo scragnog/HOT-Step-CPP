@@ -51,6 +51,9 @@ import type {
 } from '../services/backends/types.js';
 import { openStreamSession, type StreamSession } from '../services/streamSessions/index.js';
 import { getDb } from '../db/database.js';
+import { resolveSongAudioPath } from '../services/downloadSave.js';
+import { analyzeWithEssentia, essentiaKeyString, reconcileEssentiaBpm } from '../services/training/essentiaClient.js';
+import { readBpmTag } from '../services/training/audioMeta.js';
 import { GenerationJobLedger, ledgerStatusBody, type LedgerEntry } from '../services/generation/jobLedger.js';
 import { registerBusyCheck, registerJobsBusyCheck, trackBusy } from '../dataroot/pointer.js';
 
@@ -202,6 +205,54 @@ async function runGeneration(
 /** Each queued job's whole lane run, so a batch follower can wait for its lead. */
 const laneRuns = new Map<string, Promise<void>>();
 
+const missingBpm = 'COALESCE(bpm, 0) <= 0';
+const missingKey = "TRIM(COALESCE(key_scale, '')) = ''";
+
+/** Fill only empty fields on the same render, including when metadata was edited during analysis. */
+export async function fillGeneratedSongMetadata(
+  db: ReturnType<typeof getDb>, audioDir: string, userId: string, songId: string,
+  analyze = analyzeWithEssentia,
+): Promise<boolean> {
+  const song = db.prepare(`
+    SELECT audio_url, ${missingBpm} AS needsBpm, ${missingKey} AS needsKey
+    FROM songs WHERE id = ? AND user_id = ? AND (${missingBpm} OR ${missingKey})
+  `).get(songId, userId) as { audio_url: string | null; needsBpm: number; needsKey: number } | undefined;
+  if (!song) return false;
+  const audioPath = song.audio_url && resolveSongAudioPath(audioDir, song.audio_url);
+  if (!audioPath) throw new Error('Original audio is unavailable');
+  const result = await analyze(audioPath);
+  if (!result) throw new Error('Essentia could not measure the audio');
+
+  const bpm = song.needsBpm && result.bpm !== null
+    ? reconcileEssentiaBpm(result.bpm, await readBpmTag(audioPath)) : null;
+  const key = song.needsKey && /^[A-G][#b]?$/.test(result.key) && /^(major|minor)$/i.test(result.scale)
+    ? essentiaKeyString(result.key, result.scale) : null;
+  const tempo = bpm !== null && Number.isFinite(bpm) && bpm > 0 ? bpm : null;
+  if (tempo === null && key === null) throw new Error('Essentia returned no usable estimate for the missing fields');
+
+  return db.prepare(`
+    UPDATE songs
+    SET bpm = CASE WHEN ${missingBpm} AND @bpm IS NOT NULL THEN @bpm ELSE bpm END,
+        key_scale = CASE WHEN ${missingKey} AND @key IS NOT NULL THEN @key ELSE key_scale END
+    WHERE id = @songId AND user_id = @userId AND audio_url = @audioUrl
+      AND ((${missingBpm} AND @bpm IS NOT NULL) OR (${missingKey} AND @key IS NOT NULL))
+  `).run({ bpm: tempo, key, songId, userId, audioUrl: song.audio_url }).changes > 0;
+}
+
+// Essentia runs in its own CPU process. This serial queue is independent of the GPU lane.
+let metadataTail = Promise.resolve();
+function queueGeneratedSongMetadata(job: GenerationJob): void {
+  for (const songId of job.result?.songIds ?? []) {
+    metadataTail = metadataTail.then(async () => {
+      const changed = await trackBusy('automatic metadata measurement',
+        fillGeneratedSongMetadata(getDb(), config.data.audioDir, job.userId, songId));
+      if (changed) pushLog('[Generate] Measured missing BPM or key');
+    }).catch((err: unknown) => {
+      console.warn(`[Generate] Automatic metadata measurement failed for song ${songId}:`, err);
+    });
+  }
+}
+
 function enqueueGeneration(job: GenerationJob): void {
   const family = job.envelope.backendId;
   noteEnqueued(family);
@@ -301,6 +352,7 @@ function enqueueGeneration(job: GenerationJob): void {
     const lead = job.coalescedInto ? laneRuns.get(job.coalescedInto) : undefined;
     if (lead) await lead;
     withLedger('finish', ledger => ledger.finished(job));
+    if (job.status === 'succeeded') queueGeneratedSongMetadata(job);
     if (job.status === 'pending' && !job.coalescedInto) enqueueGeneration(job);
   }).finally(() => { if (laneRuns.get(job.id) === run) laneRuns.delete(job.id); });
   laneRuns.set(job.id, run);

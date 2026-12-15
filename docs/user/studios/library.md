@@ -339,6 +339,11 @@ for the track.
 
 ### Measure BPM and key
 
+After a track finishes generating, the app estimates any missing BPM or key
+from the original audio. Measurement runs on the CPU in the background, and
+the Library updates when results are ready. You can keep generating and using
+the Library while it runs. Existing BPM and key values are kept.
+
 Choose **Measure BPM and key** in a track's menu. The dialog starts with
 your defaults from **Settings → General**. Choose the BPM and key detectors
 and the detector device for this run, then start the measurement on the

@@ -54,6 +54,7 @@ import { yue2LyricsJson } from './align.js';
 import { applyYue2DurationCap, YUE2_TRIM_FADE_SEC } from './durationCap.js';
 import { buildYue2LyricSchedule } from './lyricSchedule.js';
 import { openingScoreBpm } from './scoreClock.js';
+import { abcKeyString } from '../../training/abcSidecar.js';
 import { classifyYue2Score, repairYue2ScoreHeader, type Yue2ScoreHealth, yue2PlanUsable, yue2PickPlan, yue2PlanDraws, readYue2StyleNorms, type Yue2StyleNorms } from './scoreHealth.js';
 import {
   yue2PickFromModels, yue2ResolvePick, yue2StackFrom, yue2PlanStackFrom, yue2PlanScaleDiffers, yue2CoverFromSubmission,
@@ -1793,6 +1794,14 @@ async function finishYue2Job(
       timing.push({ name: 'Align', ms: Math.round(performance.now() - alStart) });
     }
 
+    // Preserve metadata supplied with the request or an approved score.
+    const suppliedScore = p.abcSupplied ? req.abc ?? '' : '';
+    const requestedBpm = Number(job.params.bpm);
+    const bpm = openingScoreBpm(suppliedScore) ??
+      (Number.isFinite(requestedBpm) && requestedBpm > 0 ? requestedBpm : 0);
+    const keyScale = abcKeyString(suppliedScore) ||
+      (typeof job.params.keyScale === 'string' ? job.params.keyScale.trim() : '');
+
     // ── Persist: one song row per track ──
     const songIds: string[] = [];
     for (let i = 0; i < parts.length; i++) {
@@ -1839,7 +1848,7 @@ async function finishYue2Job(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         songId, job.userId, trackTitle, req.lyrics || '', style, req.style,
-        audioUrls[i], duration, 0, '', '',
+        audioUrls[i], duration, bpm, keyScale, '',
         JSON.stringify([]), 'yue2', JSON.stringify(trackParams),
         masteredUrls[i] || '', '', (q => (q?.unmastered || q?.mastered) ? JSON.stringify(q) : '')(ppQualityScores[i]),
         '', 'yue2',

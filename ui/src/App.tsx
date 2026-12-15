@@ -25,6 +25,8 @@ import { apiClient } from './services/httpClient';
 import { useJobProgressWatcher, requestNotifyPermissionFromGesture } from './hooks/useJobProgress';
 import { invalidateSongs, patchLibrary, removeSongs, songOptions, songsOptions } from './queries/shell-queue/songs';
 import { waitForQuery } from './queries/wait';
+import { bridgeEvents } from './queries/sseBridge';
+import { SONG_VIEWS } from './queries/shell-queue/songs';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { CreatePanel } from './components/create/CreatePanel';
 import { CreateBuildTab, CreateTabs } from './components/create/CreateBuildTab';
@@ -186,6 +188,12 @@ const AppContent: React.FC = () => {
   const { token, sessionEpoch, isLoading } = useAuth();
   void sessionEpoch;
   const queryClient = useQueryClient();
+  useEffect(() => bridgeEvents<{ source?: string; text?: string }>(queryClient, {
+    url: '/api/logs',
+    map: line => line?.source === 'server' && line.text === '[Generate] Measured missing BPM or key'
+      ? { invalidate: SONG_VIEWS }
+      : undefined,
+  }), [queryClient]);
   const [activeView, setActiveView] = useState(() => viewFromUrl());
   const songsQuery = useQuery({ ...songsOptions(), enabled: !!token });
   const songs = songsQuery.data?.songs ?? NO_SONGS;

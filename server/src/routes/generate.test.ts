@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import { expectedBackendMismatch, markGenerationJobCancelled, setGenerationJobLedgerForTests } from './generate.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { expectedBackendMismatch, fillGeneratedSongMetadata, markGenerationJobCancelled, setGenerationJobLedgerForTests } from './generate.js';
 import { GenerationJobLedger } from '../services/generation/jobLedger.js';
 
 test('expectedBackendMismatch is null when the caller named no expectation', () => {
@@ -67,3 +69,63 @@ test('a direct YuE2 submission with a Prepare document is checked, then queued w
   const plain = { backend: 'yue2', yue2Abc: abc, lyrics: 'anything' };
   assert.deepEqual(withoutPrepareDocument(plain), { submission: plain });
 });
+
+
+test('automatic metadata fills missing fields independently and skips a complete plan', async t => {
+  const { db, dir, read, put } = metadataFixture(t);
+  put.run('plan', 'u', '/audio/track.wav', 90, 'D Major');
+  put.run('tempo-only', 'u', '/audio/track.wav', 91, '');
+  put.run('key-only', 'u', '/audio/track.wav', 0, 'E Minor');
+  put.run('blank', 'u', '/audio/track.wav', null, null);
+  const analyze = async () => ({ bpm: 123, key: 'F#', scale: 'minor', loudness: null, danceability: null });
+
+  assert.equal(await fillGeneratedSongMetadata(db, dir, 'u', 'plan', async () => assert.fail('Plan already complete')), false);
+  assert.equal(await fillGeneratedSongMetadata(db, dir, 'other', 'blank', async () => assert.fail('Wrong owner')), false);
+  for (const id of ['tempo-only', 'key-only', 'blank']) {
+    assert.equal(await fillGeneratedSongMetadata(db, dir, 'u', id, analyze), true);
+  }
+  assert.deepEqual(read.get('plan'), { bpm: 90, key_scale: 'D Major' });
+  assert.deepEqual(read.get('tempo-only'), { bpm: 91, key_scale: 'F# Minor' });
+  assert.deepEqual(read.get('key-only'), { bpm: 123, key_scale: 'E Minor' });
+  assert.deepEqual(read.get('blank'), { bpm: 123, key_scale: 'F# Minor' });
+});
+
+test('automatic metadata respects edits and audio replacements made during measurement', async t => {
+  const { db, dir, read, put } = metadataFixture(t);
+  put.run('edited', 'u', '/audio/track.wav', 0, '');
+  put.run('replaced', 'u', '/audio/track.wav', 0, '');
+  put.run('failed', 'u', '/audio/track.wav', 0, '');
+  const estimate = { bpm: 125, key: 'E', scale: 'minor', loudness: null, danceability: null };
+
+  assert.equal(await fillGeneratedSongMetadata(db, dir, 'u', 'edited', async () => {
+    db.prepare("UPDATE songs SET bpm = 95 WHERE id = 'edited'").run();
+    return estimate;
+  }), true);
+  assert.deepEqual(read.get('edited'), { bpm: 95, key_scale: 'E Minor' });
+
+  assert.equal(await fillGeneratedSongMetadata(db, dir, 'u', 'replaced', async () => {
+    db.prepare("UPDATE songs SET audio_url = '/audio/new.wav' WHERE id = 'replaced'").run();
+    return estimate;
+  }), false);
+  assert.deepEqual(read.get('replaced'), { bpm: 0, key_scale: '' });
+
+  await assert.rejects(fillGeneratedSongMetadata(db, dir, 'u', 'failed', async () => null), /Essentia could not/);
+  assert.deepEqual(read.get('failed'), { bpm: 0, key_scale: '' });
+});
+
+function metadataFixture(t: { after: (callback: () => void) => void }) {
+  const db = new Database(':memory:');
+  const dir = fs.mkdtempSync(path.resolve('.test-generated-metadata-'));
+  t.after(() => {
+    db.close();
+    fs.unlinkSync(path.join(dir, 'track.wav'));
+    fs.rmdirSync(dir);
+  });
+  fs.writeFileSync(path.join(dir, 'track.wav'), '');
+  db.exec('CREATE TABLE songs (id TEXT PRIMARY KEY, user_id TEXT, audio_url TEXT, bpm INTEGER, key_scale TEXT)');
+  return {
+    db, dir,
+    read: db.prepare('SELECT bpm, key_scale FROM songs WHERE id = ?'),
+    put: db.prepare('INSERT INTO songs VALUES (?, ?, ?, ?, ?)'),
+  };
+}
