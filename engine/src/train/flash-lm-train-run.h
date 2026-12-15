@@ -33,14 +33,15 @@
 // losses an unbroken run would have had). The state names the recipe and songs it was
 // trained on, and a resume with other ones is refused; --steps, --save-every and --pause-at
 // may change. --pause-at N saves at step N and exits 0 with a paused event. A stop request
-// (an <out>/STOP file, or Ctrl+C) finishes the current step, saves, and exits 130 with a
-// cancelled event. stdout carries one JSON object per event, beside the human lines:
+// (an <out>/STOP file, or Ctrl+C) finishes the current step, saves (or reuses a save just
+// made), and exits 130 with a cancelled event. <out>/run.lock is held while a process runs,
+// so two segments never share a folder. stdout carries one JSON object per event, beside the human lines:
 //   {"stage":"load","step":start,"total":steps,"device":...,"songs":n,"holdout":n}
 //   {"stage":"lm","step":n,"total":steps,"loss":l,"avg":ema,"lr":lr,"step_ms":ms}
 //   {"stage":"holdout","step":n,"ce":ce,"tokens":n}
 //   {"stage":"checkpoint","step":n,"adapter":path,"state":path}
 //   {"stage":"paused","step":n,"resume":state path}     exit 0
-//   {"stage":"cancelled","step":n,"resume":state path}  exit 130
+//   {"stage":"cancelled","step":n,"resume":state path or null before any step}  exit 130
 //   {"stage":"done","step":n}                           exit 0
 
 #include "../flash/flash-contract.h"
@@ -48,6 +49,17 @@
 #include "../timer.h"
 
 #include <yyjson.h>
+
+#ifdef _WIN32
+#    include <fcntl.h>
+#    include <io.h>
+#    include <share.h>
+#    include <sys/stat.h>
+#else
+#    include <fcntl.h>
+#    include <sys/file.h>
+#    include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -204,6 +216,45 @@ static std::string flash_train_json_str(const std::string & v) {
     return o + "\"";
 }
 
+// Hold <dir>/run.lock for the life of the process, so two segments never write one run
+// folder. The OS drops the lock when the process ends, so a crash leaves nothing to clean.
+static bool flash_train_lock(const std::string & dir) {
+    const std::string path = dir + "/run.lock";
+#ifdef _WIN32
+    int fd = -1;
+    return _sopen_s(&fd, path.c_str(), _O_CREAT | _O_RDWR, _SH_DENYRW, _S_IREAD | _S_IWRITE) == 0;
+#else
+    const int fd = open(path.c_str(), O_CREAT | O_RDWR, 0644);
+    return fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0;
+#endif
+}
+
+// A 64-bit digest of a file's bytes, a word at a time (multiply, xorshift; both bijective, so
+// any one changed word changes it). Not cryptographic: it tells a resume that the weights
+// changed, at about disk speed.
+static bool flash_train_file_digest(const std::string & path, uint64_t * out) {
+    FILE * f = fopen(path.c_str(), "rb");
+    if (!f) {
+        return false;
+    }
+    std::vector<uint64_t> buf(1 << 21);
+    uint64_t              h = 1469598103934665603ull, total = 0;
+    for (size_t n; (n = fread(buf.data(), 1, buf.size() * 8, f)) > 0;) {
+        if (n % 8) {
+            memset((char *) buf.data() + n, 0, 8 - n % 8);
+        }
+        for (size_t i = 0; i < (n + 7) / 8; i++) {
+            h = (h ^ buf[i]) * 1099511628211ull;
+            h ^= h >> 29;
+        }
+        total += n;
+    }
+    const bool ok = !ferror(f);
+    fclose(f);
+    *out = h ^ total;
+    return ok;
+}
+
 // Resume state: the identity line, the step, the loss average, the draw generator, then each
 // tensor's bytes (adapter pairs, first moments, second moments). Written to .tmp and renamed,
 // so a state file is either whole or absent.
@@ -264,8 +315,9 @@ static bool flash_train_state_load(const std::string & path, const std::string &
     char        magic[8];
     std::string id, rs;
     int32_t     st = 0;
+    // States are saved after a step, so the step is at least 1.
     bool        ok = get(magic, 8) && !memcmp(magic, flash_train_state_magic, 8) && str(&id) && get(&st, 4) &&
-              get(ema, 8) && str(&rs);
+              st >= 1 && get(ema, 8) && str(&rs);
     if (ok && id != ident) {
         fprintf(stderr, "flash-lm-train: %s was trained with\n  %s\nand this run is\n  %s\n", path.c_str(), id.c_str(),
                 ident.c_str());
@@ -397,6 +449,11 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
             return 1;
         }
     }
+    // Fresh or resumed, this process owns the folder until it exits.
+    if (!flash_train_lock(g.out)) {
+        fprintf(stderr, "flash-lm-train: another run holds %s\n", g.out.c_str());
+        return 1;
+    }
 
     // ── data ──
     FlashTokenizer tok;
@@ -513,17 +570,6 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         return 1;
     }
     const int n_train = (int) songs.size() - g.holdout;
-    {
-        FILE * f = fopen((g.out + "/songs.json").c_str(), "wb");
-        if (f) {
-            fprintf(f, "{\"match\": \"%s\", \"train\": [", g.match.c_str());
-            for (int i = 0; i < (int) songs.size(); i++) {
-                fprintf(f, "%s\"%s\"", i == n_train ? "], \"holdout\": [" : i ? ", " : "", songs[i].id.c_str());
-            }
-            fprintf(f, "%s]}\n", g.holdout ? "" : "], \"holdout\": [");
-            fclose(f);
-        }
-    }
     size_t music_tokens = 0, longest = 0;
     for (int i = 0; i < n_train; i++) {
         music_tokens += songs[i].seq.size() - songs[i].n_prefix;
@@ -636,13 +682,20 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
             hash(s.soft_id.data(), s.soft_id.size() * 4);
             hash(s.soft_p.data(), s.soft_p.size() * 4);
         }
-        std::error_code ec;
-        char            b[512];
+        Timer    t;
+        uint64_t lm_digest = 0;
+        if (!flash_train_file_digest(g.lm, &lm_digest)) {
+            fprintf(stderr, "flash-lm-train: cannot read %s\n", g.lm.c_str());
+            return 1;
+        }
+        printf("flash-lm-train: LM digest %016llx (%.0f ms)\n", (unsigned long long) lm_digest, t.ms());
+        // %a: the floats exactly, so two learning rates that print alike under %g still differ.
+        char b[512];
         snprintf(b, sizeof(b),
-                 "flash-lm-train v1 lm_bytes=%llu songs=%zu/%016llx holdout=%d rank=%d alpha=%g lr=%g wd=%g warmup=%d "
+                 "flash-lm-train v2 lm=%016llx songs=%zu/%016llx holdout=%d rank=%d alpha=%a lr=%a wd=%a warmup=%d "
                  "window=%d chunk=%d depth=%d soft=%d seed=%llu",
-                 (unsigned long long) std::filesystem::file_size(g.lm, ec), songs.size(), (unsigned long long) h,
-                 g.holdout, g.rank, g.alpha, g.lr, g.wd, g.warmup, g.window, g.chunk, g.depth, (int) g.soft,
+                 (unsigned long long) lm_digest, songs.size(), (unsigned long long) h, g.holdout, g.rank,
+                 (double) g.alpha, (double) g.lr, (double) g.wd, g.warmup, g.window, g.chunk, g.depth, (int) g.soft,
                  (unsigned long long) g.seed);
         ident = b;
     }
@@ -661,6 +714,17 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         fprintf(stderr, "flash-lm-train: --steps %d and --pause-at %d must lie after the start step %d (pause before the last step)\n",
                 g.steps, g.pause_at, start);
         return 1;
+    }
+    {
+        FILE * f = fopen((g.out + "/songs.json").c_str(), "wb");
+        if (f) {
+            fprintf(f, "{\"match\": \"%s\", \"train\": [", g.match.c_str());
+            for (int i = 0; i < (int) songs.size(); i++) {
+                fprintf(f, "%s\"%s\"", i == n_train ? "], \"holdout\": [" : i ? ", " : "", songs[i].id.c_str());
+            }
+            fprintf(f, "%s]}\n", g.holdout ? "" : "], \"holdout\": [");
+            fclose(f);
+        }
     }
     const std::string stop_file = g.out + "/STOP";
     {
@@ -782,7 +846,41 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         ggml_backend_free(be);
         return code;
     };
+    // The newest saved state: what a stopped run continues from.
+    int         last_saved = start;
+    std::string last_state = g.resume;
+    auto        save       = [&](int step) {
+        char name[64], sname[64];
+        snprintf(name, sizeof(name), "/adapter-step%06d.safetensors", step);
+        snprintf(sname, sizeof(sname), "/state-step%06d.bin", step);
+        if (!flash_train_adapter_save(&a, &m, (g.out + name).c_str()) ||
+            !flash_train_state_save(g.out + sname, ident, step, ema, rng, state_ts)) {
+            fprintf(stderr, "flash-lm-train: cannot write %s or %s\n", name + 1, sname + 1);
+            return false;
+        }
+        last_saved = step;
+        last_state = g.out + sname;
+        printf("saved %s\n", name + 1);
+        printf("{\"stage\":\"checkpoint\",\"step\":%d,\"adapter\":%s,\"state\":%s}\n", step,
+               flash_train_json_str(g.out + name).c_str(), flash_train_json_str(last_state).c_str());
+        fflush(stdout);
+        return true;
+    };
     for (int step = start + 1; step <= g.steps; step++) {
+        // A stop request, checked before each step's draws so the state saved here is the
+        // one the step before left; one that arrived during a save or held-out pass reuses
+        // that save.
+        std::error_code ec;
+        if (g_flash_train_stop || std::filesystem::exists(stop_file, ec)) {
+            if (last_saved != step - 1 && !save(step - 1)) {
+                return 1;
+            }
+            std::filesystem::remove(stop_file, ec);
+            printf("{\"stage\":\"cancelled\",\"step\":%d,\"resume\":%s}\n", step - 1,
+                   last_state.empty() ? "null" : flash_train_json_str(last_state).c_str());
+            fflush(stdout);
+            return finish(130);
+        }
         Timer                  t;
         const FlashTrainSong & s = songs[rng() % n_train];
         const int              M = (int) s.seq.size() - s.n_prefix;
@@ -836,32 +934,16 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                     step, loss, lr, s.id.c_str(), P, ms);
             fflush(logf);
         }
-        std::error_code ec;
-        const bool      cadence = step % g.save_every == 0 || step == g.steps;
-        const bool      stop    = g_flash_train_stop || std::filesystem::exists(stop_file, ec);
-        const bool      pause   = step == g.pause_at;
-        if (cadence || stop || pause) {
-            char name[64], sname[64];
-            snprintf(name, sizeof(name), "/adapter-step%06d.safetensors", step);
-            snprintf(sname, sizeof(sname), "/state-step%06d.bin", step);
-            if (!flash_train_adapter_save(&a, &m, (g.out + name).c_str()) ||
-                !flash_train_state_save(g.out + sname, ident, step, ema, rng, state_ts)) {
-                fprintf(stderr, "flash-lm-train: cannot write %s or %s\n", name + 1, sname + 1);
+        const bool cadence = step % g.save_every == 0 || step == g.steps;
+        const bool pause   = step == g.pause_at;  // before --steps, checked at start
+        if (cadence || pause) {
+            if (!save(step) || (cadence && !holdout_loss(step, ema))) {
                 return 1;
             }
-            printf("saved %s\n", name + 1);
-            printf("{\"stage\":\"checkpoint\",\"step\":%d,\"adapter\":%s,\"state\":%s}\n", step,
-                   flash_train_json_str(g.out + name).c_str(), flash_train_json_str(g.out + sname).c_str());
-            fflush(stdout);
-            if (cadence && !holdout_loss(step, ema)) {
-                return 1;
-            }
-            if ((stop || pause) && step < g.steps) {
-                std::filesystem::remove(stop_file, ec);
-                printf("{\"stage\":\"%s\",\"step\":%d,\"resume\":%s}\n", stop ? "cancelled" : "paused", step,
-                       flash_train_json_str(g.out + sname).c_str());
+            if (pause) {
+                printf("{\"stage\":\"paused\",\"step\":%d,\"resume\":%s}\n", step, flash_train_json_str(last_state).c_str());
                 fflush(stdout);
-                return finish(stop ? 130 : 0);
+                return finish(0);
             }
         }
     }
