@@ -79,3 +79,30 @@ test('Flash prepare hands each song its ABC sidecar at the plan tempo, ending in
   assert.equal(rows[1].abc, 'X:1\nQ:1/4=80\nK:C\nC4|\n\n');
   assert.equal('abc' in rows[2], false);
 });
+
+test('a score rewritten while the prepare runs leaves the corpus stale', async () => {
+  const { writeFlashDatasetJson, writeFlashSource, flashPrepared } = await import('./flashPrepare.js');
+  const { flashCorpusDir } = await import('./flashTrain.js');
+  const audio = path.join(root, 'racing.flac');
+  fs.writeFileSync(audio, 'not audio');
+  fs.writeFileSync(path.join(root, 'racing.abc'), 'X:1\nK:C\nC4|\n', 'utf8');
+  const sample: TrainingSample = {
+    sampleId: 'racing', relPath: 'racing.flac', audioPath: audio,
+    filename: 'racing.flac', sidecarPath: path.join(root, 'racing.txt'), sidecarExists: false,
+    fileMissing: false, caption: 'Test caption', genre: '', bpm: null, key: '',
+    signature: '4/4', language: '', isInstrumental: true, lyrics: '', customTag: '',
+    repeat: 1, promptOverride: null, excluded: false, labelStatus: 'unlabeled',
+    error: null, hasAudioCodes: false, sources: {}, duration: 100, sizeBytes: 0,
+    tagArtist: '', tagTitle: '', tagAlbum: '', labeledAt: '',
+  };
+  const list = writeFlashDatasetJson('fixture-race', [sample]);
+  // The score changes after Prepare read it and before the run finishes.
+  fs.writeFileSync(path.join(root, 'racing.abc'), 'X:1\nK:C\nG4|\n', 'utf8');
+  fs.mkdirSync(flashCorpusDir('fixture-race'), { recursive: true });
+  fs.writeFileSync(path.join(flashCorpusDir('fixture-race'), 'manifest.jsonl'), '{"id":"a01","n_tokens":100}\n');
+  writeFlashSource('fixture-race', [sample], list.scores);
+  assert.equal(flashPrepared('fixture-race', [sample])?.stale, true);
+  // And the score it was prepared with reads as current.
+  fs.writeFileSync(path.join(root, 'racing.abc'), 'X:1\nK:C\nC4|\n', 'utf8');
+  assert.equal(flashPrepared('fixture-race', [sample])?.stale, false);
+});

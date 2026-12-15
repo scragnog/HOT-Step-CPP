@@ -78,7 +78,7 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
         if ((m = RE_FATAL_PREPARE.exec(line)) && /(cannot|failed|refusing|not found|already exists|no usable)/i.test(m[1])) s.fatalMessage ||= m[1];
       }, st, gpuEnv(opts.gpuUuid), true, [0], false);  // no log sinks: the tool claims --out itself
     if (isCancelled(job)) return;
-    writeFlashSource(ds.slug, samples);
+    writeFlashSource(ds.slug, samples, list.scores);
     finishJob(job, 'done');
   } catch (err: any) {
     if (!isCancelled(job)) finishJob(job, 'failed', err?.message || String(err));

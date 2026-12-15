@@ -50,11 +50,14 @@ export function flashScore(s: Pick<TrainingSample, 'audioPath' | 'bpm'>): string
 }
 
 /** The dataset.json flash-prepare reads, in the built dataset's field names, plus each song's score. */
-export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): { file: string; count: number } {
+/** `scores`: each song's score as written, by sample id; writeFlashSource fingerprints these, not the disk afterwards. */
+export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): { file: string; count: number; scores: Map<string, string> } {
   const dir = path.join(datasetDir(slug), 'flash-input');
   fs.mkdirSync(dir, { recursive: true });
+  const scores = new Map<string, string>();
   const rows = flashUsableSamples(samples).map(s => {
     const abc = flashScore(s);
+    scores.set(s.sampleId, abc);
     return {
       id: s.sampleId, audio_path: s.audioPath, caption: flashCaption(s), lyrics: flashLyrics(s),
       bpm: s.bpm === null ? null : Math.round(s.bpm),
@@ -65,7 +68,7 @@ export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): 
   const file = path.join(dir, 'dataset.json');
   fs.writeFileSync(`${file}.part`, JSON.stringify({ samples: rows }), 'utf8');
   fs.renameSync(`${file}.part`, file);
-  return { file, count: rows.length };
+  return { file, count: rows.length, scores };
 }
 
 // ── what the corpus was made from ────────────────────────────────────────
@@ -74,11 +77,11 @@ export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): 
 interface SourceRow { id: string; bytes: number; mtimeS: number; caption: string; lyrics: string; abc?: string }
 interface Source { version: 1; preparedAt: string; samples: SourceRow[] }
 
-function sourceRows(samples: TrainingSample[]): SourceRow[] {
+function sourceRows(samples: TrainingSample[], scoreOf: (s: TrainingSample) => string): SourceRow[] {
   return flashUsableSamples(samples).flatMap(s => {
     try {
       const st = fs.statSync(s.audioPath);
-      const abc = flashScore(s);
+      const abc = scoreOf(s);
       return [{
         id: s.sampleId, bytes: st.size, mtimeS: Math.floor(st.mtimeMs / 1000), caption: flashCaption(s), lyrics: flashLyrics(s),
         ...(abc ? { abc: crypto.createHash('sha1').update(abc).digest('hex') } : {}),
@@ -87,8 +90,9 @@ function sourceRows(samples: TrainingSample[]): SourceRow[] {
   });
 }
 
-export function writeFlashSource(slug: string, samples: TrainingSample[]): void {
-  const source: Source = { version: 1, preparedAt: new Date().toISOString(), samples: sourceRows(samples) };
+/** `scores` from writeFlashDatasetJson: a score edited while the prepare ran then reads as stale. */
+export function writeFlashSource(slug: string, samples: TrainingSample[], scores: ReadonlyMap<string, string>): void {
+  const source: Source = { version: 1, preparedAt: new Date().toISOString(), samples: sourceRows(samples, s => scores.get(s.sampleId) ?? '') };
   fs.writeFileSync(path.join(flashCorpusDir(slug), 'source.json'), JSON.stringify(source), 'utf8');
 }
 
@@ -127,7 +131,7 @@ export function flashPrepared(slug: string, samples: TrainingSample[]): FlashPre
   const corpus = readFlashCorpus(slug);
   if (!corpus) return null;
   const was = readSource(slug)?.samples;
-  const now = sourceRows(samples);
+  const now = sourceRows(samples, flashScore);
   const stale = !was || was.length !== now.length
     || now.some((n, i) => { const w = was[i]; return w.id !== n.id || w.bytes !== n.bytes || w.mtimeS !== n.mtimeS || w.caption !== n.caption || w.lyrics !== n.lyrics || w.abc !== n.abc; });
   return { ...corpus, stale };

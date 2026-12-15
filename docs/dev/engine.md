@@ -232,7 +232,10 @@ tokens of one song's score at a random offset, after the prefix through `<abc>` 
 tokenised apart from the score as the score stage samples it. The targets run through the last
 token of `</abc>`, never into the music, and the loss covers the whole vocabulary. A score over
 the score stage's 8,192 tokens, or one that takes the song past the context, is dropped and the
-song trains without it. Score steps print and log as their own event (`score`, `score_loss`), so
+song trains without it. The run's generator draws only the music windows (song, then offset);
+the coin and the score steps' song and offset are hashes of the seed and that step's own count,
+so at one seed, runs that differ only in these flags train the same music windows in the same
+order, and a resume needs no extra state. Score steps print and log as their own event (`score`, `score_loss`), so
 the loss average stays music only. Held-out songs with a score also print their music
 cross-entropy without and with it, and their score's own. A corpus with no scores draws and
 trains as before, byte for byte, and its older states still resume.

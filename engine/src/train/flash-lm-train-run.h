@@ -237,6 +237,14 @@ static std::string flash_train_music_prefix(yyjson_val * o, bool with_score) {
     return flash_train_score_prefix(o) + flash_train_score_text(abc) + "\n\n";
 }
 
+// A draw that depends only on (seed, stream, i): splitmix64's finaliser over their mix.
+static uint64_t flash_train_hash(uint64_t seed, uint64_t stream, uint64_t i) {
+    uint64_t z = seed + 0x9E3779B97F4A7C15ull * (i * 8 + stream + 1);
+    z          = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z          = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+
 static std::string flash_train_json_str(const std::string & v) {
     std::string o = "\"";
     for (unsigned char c : v) {
@@ -1049,15 +1057,22 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         Timer t;
         // A score step trains a window of a song's score over every row, as the score stage
         // samples it; a music step a window of its music, after the score on the coin's say.
-        // Neither draws more than before from a corpus without scores.
-        const bool             score_step = g.score_every > 0 && !scored.empty() && step % g.score_every == 0;
-        const FlashTrainSong & s          = score_step ? songs[scored[rng() % scored.size()]] : songs[rng() % n_train];
-        const bool with_abc = !score_step && !s.seq_abc.empty() && (double) (rng() >> 11) * 0x1.0p-53 >= g.abc_dropout;
+        // The run's generator draws only music windows (song, then offset), as it always has.
+        // The coin and the score steps' draws are hashes of the seed and the music or score
+        // step's own count, so runs that differ only in --abc-dropout or --score-every train
+        // the same music windows in the same order, and a resume needs no more state.
+        const bool             score_on   = g.score_every > 0 && !scored.empty();
+        const bool             score_step = score_on && step % g.score_every == 0;
+        const uint64_t         nth        = score_step ? step / g.score_every : step - (score_on ? step / g.score_every : 0);
+        const FlashTrainSong & s = score_step ? songs[scored[flash_train_hash(g.seed, 1, nth) % scored.size()]] :
+                                                songs[rng() % n_train];
+        const bool with_abc = !score_step && !s.seq_abc.empty() &&
+                              (double) (flash_train_hash(g.seed, 2, nth) >> 11) * 0x1.0p-53 >= g.abc_dropout;
         const int32_t * seq   = score_step ? s.score.data() : with_abc ? s.seq_abc.data() : s.seq.data();
         const int       n_pre = score_step ? s.n_score_prefix : with_abc ? s.n_prefix_abc : s.n_prefix;
         const int       M     = score_step ? (int) s.score.size() - n_pre : (int) s.seq.size() - s.n_prefix;
         const int       W     = std::min(score_step ? g.score_window : g.window, M);
-        const int       o     = (int) (rng() % (uint64_t) (M - W + 1));
+        const int       o     = (int) ((score_step ? flash_train_hash(g.seed, 3, nth) : rng()) % (uint64_t) (M - W + 1));
         const int       P     = n_pre - 1 + o;  // the window's first input predicts token o
 
         FlashTrainWindow win;
