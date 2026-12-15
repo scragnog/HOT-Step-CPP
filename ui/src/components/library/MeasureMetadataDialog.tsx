@@ -15,6 +15,7 @@ import { apiClient, ApiError } from '../../services/httpClient';
 import { songOptions } from '../../queries/shell-queue/songs';
 import { events, writeAndInvalidate } from '../../queries/writes';
 import { measuredMetadata } from './measuredMetadata';
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
 
 const DEFAULT_METADATA_BACKENDS: MetadataMeasurementBackends = {
   bpmBackend: 'beat-this',
@@ -170,6 +171,7 @@ export const MeasureMetadataDialog: React.FC<{ songId: string; onClose: () => vo
     if (!measuring) void client.resetQueries({ queryKey: measurementKey, exact: true });
     onClose();
   };
+  const backdropDismiss = useBackdropDismiss(close);
   const busy = measuring || save.isPending;
   const error = measureError || (save.error instanceof ApiError ? null : save.error);
   const changeBackends = (next: MetadataMeasurementBackends) => {
@@ -187,7 +189,7 @@ export const MeasureMetadataDialog: React.FC<{ songId: string; onClose: () => vo
 
   return ReactDOM.createPortal(
     <div data-portal-layer className="fixed inset-0 z-[150] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-      onClick={e => { e.stopPropagation(); close(); }}>
+      {...backdropDismiss}>
       <section role="dialog" aria-modal="true" aria-labelledby="measure-metadata-title"
         className="w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 p-5 space-y-4 shadow-2xl"
         onClick={e => e.stopPropagation()} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') close(); }}>

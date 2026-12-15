@@ -20,6 +20,8 @@ import { apiClient } from '@/services/httpClient';
 import { useCoverArtGeneration, songPromptInputs } from '@/hooks/useCoverArtGeneration';
 import { pollWhile } from '@/queries/contract';
 import { coverArtJobOptions, type CoverArtJob } from '@/queries/shell-queue/queue';
+import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDismiss';
+import { useEscapeKey } from '@/hooks/useEscapeKey';
 
 const coverArtEnded = (job: CoverArtJob | undefined) => job?.status === 'succeeded' || job?.status === 'failed';
 /** Give up following a job after this long; the server keeps working. */
@@ -54,6 +56,8 @@ export const CoverArtPromptModal: React.FC = () => {
     setPrompt('');
     setDefaultPrompt('');
   }, [resetJob, clearError]);
+  const backdropDismiss = useBackdropDismiss(() => { if (!generating) close(); });
+  useEscapeKey(e => { e.stopPropagation(); close(); }, !!song && !generating, true);
 
   // Listen for open requests
   useEffect(() => {
@@ -115,7 +119,7 @@ export const CoverArtPromptModal: React.FC = () => {
   return ReactDOM.createPortal(
     <div
       className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-      onClick={generating ? undefined : close}
+      {...backdropDismiss}
     >
       <div
         className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 shadow-2xl overflow-hidden"
