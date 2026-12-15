@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { flashExtensions, flashOptions } from './index.js';
+import { flashAdapters, flashExtensions, flashOptions } from './index.js';
 
 const header = fs.readFileSync(fileURLToPath(new URL('../../../../../engine/src/flash/flash-pipeline.h', import.meta.url)), 'utf8');
 
@@ -25,6 +27,21 @@ test('declared Flash defaults equal the engine Request defaults', () => {
   assert.equal(declared.flashAbc, header.match(/bool abc = (\w+)/)?.[1] === 'true');
   assert.equal(declared.flashDepth, Number(header.match(/int depth = (\d+)/)?.[1]));
   assert.equal(declared.flashSteps, 0, '0 lets the engine pick the solver\'s own step count');
+});
+
+test('Flash adapter catalogue and request validation', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flash-adapter-'));
+  try {
+    fs.mkdirSync(path.join(root, 'run'));
+    const file = path.join(root, 'run', 'checkpoint.safetensors');
+    fs.writeFileSync(file, '');
+    fs.writeFileSync(path.join(root, 'ignore.txt'), '');
+    assert.deepEqual(flashAdapters(root), [file]);
+    assert.equal(flashOptions({ flashLmAdapter: file, flashLmAdapterScale: 0 }, flashAdapters(root)).flashLmAdapter, file);
+    assert.equal(flashOptions({ flashLmAdapterScale: 0 }).flashLmAdapterScale, 0);
+    assert.throws(() => flashOptions({ flashLmAdapter: file }), /not installed/);
+    for (const scale of [-1, 3, NaN, '1']) assert.throws(() => flashOptions({ flashLmAdapterScale: scale }), /strength/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('flashOptions fills defaults and rejects out-of-range knobs', () => {

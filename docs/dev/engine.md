@@ -36,6 +36,7 @@ cannot render a song.
 
 `GET /flash/props` lists the three model buckets and reports `synth_ready`
 when all three are present. `POST /flash/synth` accepts a caption, lyrics,
+an optional LM adapter path `lora` and `lora_scale` (0 to 2, default 1),
 optional duration in seconds, depth 1 to 3 (default 2), a seed and optional
 `lm`, `dit` and `decoder` file names from `/flash/props`. The engine lists each
 bucket largest file first and renders with the first when no name is given,

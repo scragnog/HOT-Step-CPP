@@ -640,7 +640,9 @@ The finished song's details show the plan, the settings above, the LM, DiT and
 decoder files that rendered it and, when the planner wrote playable bars, the ABC
 score.
 
-Flash has no adapters, post-processing, Cover Studio or other studios yet; the
+Flash accepts one LM adapter per generation in the Adapters section. Place Flash LM
+`.safetensors` files under `<adapters>/flash-lm-adapters/`, up to three subfolders deep;
+the strength runs from 0 to 2. Flash has no post-processing, Cover Studio or other studios yet; the
 sidebar lists only what it can use. Install the "ACE Music v1 Flash" pack from the
 Model Manager. It needs the language model, the DiT and the decoder, about 10.4 GB.
 Two smaller packs quantize the language model and the DiT: "(Q8_0)", about 6.9 GB

@@ -19,6 +19,22 @@ import type {
 
 const MAX_DURATION = 600;
 const MIN_DURATION = 2 / 25;
+const adapterRoot = () => path.join(config.aceServer.adapters, 'flash-lm-adapters');
+
+export function flashAdapters(root = adapterRoot()): string[] {
+  const files: string[] = [];
+  const scan = (dir: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory() && depth < 3) scan(full, depth + 1);
+      else if (entry.isFile() && entry.name.toLowerCase().endsWith('.safetensors')) files.push(path.resolve(full));
+    }
+  };
+  scan(root, 0);
+  return files.sort();
+}
 const stagesByPhase: Readonly<Record<string, readonly [string, number]>> = {
   plan: ['Flash: writing the plan', 10],
   score: ['Flash: writing the score', 20],
@@ -171,7 +187,7 @@ async function capabilities(): Promise<BackendCapabilities> {
     },
     features: {
       models: true, lm: false, plugins: false, samplerPlugins: false,
-      adapters: false, lmAdapters: false, lmAdapterSelectable: false,
+      adapters: false, lmAdapters: true, lmAdapterSelectable: false, lmAdapterCatalogue: true,
       postProcess: false, stableStep: false, whisper: false, lyricTimestamps: false,
       forcedAlignment: false, cover: false, repaint: false, lego: false, extract: false,
       streaming: false, training: false, midi: false, stems: false, understand: false,
@@ -190,7 +206,11 @@ function firstText(input: Readonly<Record<string, unknown>>, keys: readonly stri
 }
 
 /** The declared knobs of one request, validated, with the defaults filled in. */
-export function flashOptions(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
+export function flashOptions(input: Readonly<Record<string, unknown>>, adapters = flashAdapters()): Record<string, unknown> {
+  const adapter = input.flashLmAdapter ?? '';
+  const scale = input.flashLmAdapterScale ?? 1;
+  if (typeof adapter !== 'string' || (adapter && !adapters.includes(adapter))) throw new Error('Flash LM adapter is not installed');
+  if (typeof scale !== 'number' || !Number.isFinite(scale) || scale < 0 || scale > 2) throw new Error('Flash LM adapter strength must be from 0 to 2');
   const depth = input.flashDepth ?? 2;
   if (depth !== 1 && depth !== 2 && depth !== 3) throw new Error('Flash depth must be 1, 2 or 3');
   const stream = input.flashStream ?? true;
@@ -203,7 +223,7 @@ export function flashOptions(input: Readonly<Record<string, unknown>>): Record<s
   if (typeof abc !== 'boolean') throw new Error('Flash score writing must be on or off');
   const options: Record<string, unknown> = {
     flashDepth: depth, flashStream: stream, flashSampler: sampler, flashSteps: knob(input, 'flashSteps'),
-    flashRedo: redo, flashAbc: abc,
+    flashRedo: redo, flashAbc: abc, flashLmAdapter: adapter, flashLmAdapterScale: scale,
   };
   for (const [, name] of STAGES) {
     for (const [, fieldName] of FIELDS) options[samplingKey(name, fieldName)] = knob(input, samplingKey(name, fieldName));
@@ -245,6 +265,8 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   const started = performance.now();
   const { caption, lyrics, duration, seed: requestedSeed, title: inputTitle } = ctx.envelope.common;
   const knobs = (ctx.envelope.options.flash ?? {}) as Record<string, unknown>;
+  const adapter = typeof knobs.flashLmAdapter === 'string' ? knobs.flashLmAdapter : '';
+  if (adapter && !flashAdapters().includes(adapter)) throw new Error('Flash LM adapter is no longer installed');
   const depth = knobs.flashDepth;
   const stream = knobs.flashStream !== false;
   const seed = requestedSeed ?? randomInt(2 ** 32);
@@ -260,6 +282,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     FIELDS.map(([field, fieldName]) => [field, knobs[samplingKey(name, fieldName)]]))]));
   const wire = {
     caption, lyrics, duration, seed, depth, stream, lm, dit, decoder, sampling,
+    lora: adapter || undefined, lora_scale: adapter ? knobs.flashLmAdapterScale ?? 1 : undefined,
     abc: knobs.flashAbc === undefined ? undefined : knobs.flashAbc !== false,
     sampler: knobs.flashSampler,
     steps: knobs.flashSteps || undefined,  // 0: the solver's own count
@@ -390,7 +413,7 @@ export const flashBackend: EngineBackend = {
     const saved = flashSelection();
     const defaults = Object.fromEntries(Object.entries(buckets).map(([key, names]) =>
       [key, names.includes(saved[key]) ? saved[key] : names[0] ?? '']));
-    return { buckets, defaults };
+    return { buckets, defaults, lmAdapters: flashAdapters() };
   },
   async selectModel(update) {
     const previous = flashSelection();

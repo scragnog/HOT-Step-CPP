@@ -647,6 +647,7 @@ files (the default LM is now the installed Q8_0 one). Bad values are a 400.
 | `seed` | random | Unsigned 64-bit |
 | `stream` | `false` | Render 30.72 s windows while the LM writes the music |
 | `lm`, `dit`, `decoder` | engine default | File names from `GET /flash/props`. The default is the first listed: a Q8_0 LM (by its `general.file_type`) when installed, otherwise the largest file of each kind |
+| `lora`, `lora_scale` | empty, 1 | Flash LM adapter safetensors path and strength from 0 to 2; applies to both streaming and non-streaming jobs |
 | `sampling` | upstream's recipe | `{"plan": {...}, "abc": {...}, "music": {...}}`, each stage and field optional: `temperature` 0.05 to 2, `top_k` 1 to 1000, `top_p` 0.01 to 1, `penalty` 1 to 2, `window` 0 to 100. Defaults: plan 1.0 / 30 / 0.9 / 1.0 / 0, abc 0.7 / 30 / 0.9 / 1.005 / 100, music 1.0 / 100 / 0.95 / 1.2 / 50 |
 | `abc` | `true` | `false` skips the ABC score and sends `use_abc: false` |
 | `sampler` | `midpoint` | `ab3`, `midpoint` or `euler` |

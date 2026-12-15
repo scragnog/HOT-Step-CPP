@@ -1,5 +1,9 @@
 # Adapters
 
+Flash LM adapters from `flash-lm-train` are `.safetensors` files under
+`<adapters>/flash-lm-adapters/` (up to three subfolders). Select one in the
+Adapters section and set strength from 0 to 2; None uses the base model.
+
 HeartMuLa's integration backend scans GGUF LM LoRAs in
 `<adapters>/heartmula-lm-adapters/`, including up to two levels of subfolders.
 It accepts one adapter per generation, with a strength from 0 to 2. The default

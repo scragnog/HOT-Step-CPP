@@ -180,6 +180,9 @@ static Request parse_request(const std::string & body) {
     request.lm = request_text(root, "lm", 512);
     request.dit = request_text(root, "dit", 512);
     request.decoder = request_text(root, "decoder", 512);
+    request.lora = request_text(root, "lora", 4096);
+    double lora_scale;
+    if (request_number(root, "lora_scale", 0, 2, false, lora_scale)) request.lora_scale = (float) lora_scale;
     if (auto * sampling = yyjson_obj_get(root, "sampling")) parse_sampling(sampling, request);
     if (auto * abc = yyjson_obj_get(root, "abc")) {
         if (!yyjson_is_bool(abc)) throw std::runtime_error("Flash abc must be true or false");

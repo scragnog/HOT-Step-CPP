@@ -20,6 +20,7 @@ import { BackendModelsDropdown, BackendModelsBadge } from './BackendModelsDropdo
 import { AdaptersDropdown, AdaptersBadge } from './AdaptersDropdown';
 import { Sa3AdapterBadge, Sa3AdapterDropdown } from './Sa3AdapterDropdown';
 import { Mm3LmAdapterDropdown, Mm3LmAdapterBadge } from './Mm3LmAdapterDropdown';
+import { FlashLmAdapterDropdown, FlashLmAdapterBadge } from './FlashLmAdapterDropdown';
 import { Yue2LmAdapterDropdown, Yue2LmAdapterBadge } from './Yue2LmAdapterDropdown';
 import { HeartmulaAdapterDropdown, HeartmulaAdapterBadge } from './HeartmulaAdapterDropdown';
 import { GenerationDropdown, GenerationBadge } from './GenerationDropdown';
@@ -187,12 +188,15 @@ export const GlobalParamBar: React.FC<{ onOpenMobileNav?: () => void; onOpenMobi
   // id (plan §2 principle 2).
   const lmAdaptersAreEngineState = lmAdaptersSupported
     && capabilities.features.lmAdapterSelectable === true;
+  const catalogueAdapters = !!capabilities && 'lmAdapterCatalogue' in capabilities.features
+    && capabilities.features.lmAdapterCatalogue === true;
   const heartmulaAdapters = lmAdaptersAreEngineState && activeBackendId === 'heartmula';
   const adapterBadge = isSa3
     ? <Sa3AdapterBadge />
     : aceAdaptersSupported ? <AdaptersBadge />
     : heartmulaAdapters ? <HeartmulaAdapterBadge />
     : lmAdaptersAreEngineState ? <Yue2LmAdapterBadge />
+    : lmAdaptersSupported && catalogueAdapters ? <FlashLmAdapterBadge />
     : lmAdaptersSupported ? <Mm3LmAdapterBadge />
     : <UnsupportedBadge />;
   const adapterPanel = isSa3
@@ -200,6 +204,7 @@ export const GlobalParamBar: React.FC<{ onOpenMobileNav?: () => void; onOpenMobi
     : aceAdaptersSupported ? <AdaptersDropdown />
     : heartmulaAdapters ? <HeartmulaAdapterDropdown />
     : lmAdaptersAreEngineState ? <Yue2LmAdapterDropdown />
+    : lmAdaptersSupported && catalogueAdapters ? <FlashLmAdapterDropdown />
     : lmAdaptersSupported ? <Mm3LmAdapterDropdown />
     : <NotYetPanel feature="Adapters" />;
   // Post-processing is NOT all-or-nothing. The VST chain, reference mastering
