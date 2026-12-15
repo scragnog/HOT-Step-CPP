@@ -14,7 +14,7 @@ import { LADDER_IN_USE, TrainingLadderActions, TrainingPreviewLadderRows, Traini
 
 const checkpointRenderPrefix = ['checkpoint-preview-render'] as const;
 
-export function checkpointRenderKey(family: 'minimax-m3' | 'yue2', datasetId: string, run: string) {
+export function checkpointRenderKey(family: 'minimax-m3' | 'yue2' | 'flash', datasetId: string, run: string) {
   return [...checkpointRenderPrefix, family, datasetId, run] as const;
 }
 
