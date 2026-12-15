@@ -257,6 +257,8 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
         yyjson_mut_obj_add_strcpy(doc.get(), plan, "keyscale", result.plan.key.c_str());
         yyjson_mut_obj_add_strcpy(doc.get(), plan, "timesignature", result.plan.metre.c_str());
         yyjson_mut_obj_add_real(doc.get(), plan, "duration", result.plan.duration);
+        // How the music ended: the stop token, or "length" / "context" when a limit cut it off.
+        yyjson_mut_obj_add_strcpy(doc.get(), plan, "music_end", result.music_end.c_str());
         // The files that rendered it, defaults resolved, so a song records them.
         auto * models = yyjson_mut_obj_add_obj(doc.get(), plan, "models");
         yyjson_mut_obj_add_strcpy(doc.get(), models, "lm", lm_model.name.c_str());

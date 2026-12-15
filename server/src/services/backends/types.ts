@@ -133,6 +133,11 @@ export interface BackendFeatureCapabilities {
   stems: boolean;
   understand: boolean;
   conceptSteering: boolean;
+  /** Not declared above: it rides the index signature, and only Flash sets it. The Global Param Bar
+   *  reads it with an `in` check. `lmAdapterCatalogue: true` means the LM adapter picker lists the
+   *  files the backend finds in its own adapter folder (`models().lmAdapters`, absolute paths, one
+   *  request parameter), not a catalogue held in the UI. Flash lists
+   *  `<adapters>/flash-lm-adapters/**.safetensors`, where Training Studio saves every rung of a run. */
   [key: string]: boolean;
 }
 

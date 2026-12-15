@@ -1,0 +1,268 @@
+// Flash LM LoRA training contracts shared by the Node server and the React UI
+// (types and constants only). HOTSTEP-1582 (W4), plan: HOTSTEP-1510.
+//
+// The server half (prepare and train runners, run folders, ladder, scores) and the
+// UI half (Training Studio target `flash`) build on these. Change this file first,
+// in the same commit as the code that needs the change.
+//
+// Routes these types describe (all scoped by the dataset, never by a path the
+// browser supplies), mounted under /api/training:
+//   GET    /datasets/:id/flash                       -> FlashStatusResponse
+//   POST   /datasets/:id/flash-prepare               <- FlashPrepareRequest, -> { jobId, job }  (202)
+//   POST   /datasets/:id/flash-train                 <- FlashTrainRequest,   -> FlashTrainStarted & { job }  (202)
+//   GET    /datasets/:id/flash-previews?run=         -> FlashLadderResponse
+//   POST   /datasets/:id/flash-previews/render       <- { run, step }, -> { previews: FlashLadderPreview[] }  (step 0 = base)
+//   GET    /flash/preview?run=&file=                 -> audio bytes
+//   DELETE /datasets/:id/flash-runs/:run             -> { run, unlinked }
+//   POST   /datasets/:id/flash-review-complete       <- { run, complete }, -> { reviewComplete }
+//   POST   /ops/flash/score | /ops/flash/album | /ops/flash/select | /ops/flash/cleanup
+//          (registerTrainingOperations('flash'), under /api/training/ops; select and cleanup take the
+//          same snapshot envelope as MM3's: { datasetId, runName, step[, blindLabel, choice] } -> select
+//          returns { ref, plan: FlashCleanupPlan }, cleanup returns { freedBytes, done })
+// Stopping a run is the generic job cancel; the trainer then saves its state and the
+// run can be continued with `resumeRun`.
+
+/** Member of TRAINING_TARGET_IDS in ./training.ts. */
+export const FLASH_TARGET_ID = 'flash' as const;
+
+/** Job kinds the Flash pipeline submits. Members of TrainingJobKind. */
+export const FLASH_JOB_KINDS = ['flash-prepare', 'flash-train'] as const;
+export type FlashJobKind = typeof FLASH_JOB_KINDS[number];
+
+/** Runs live in `<adapters>/flash-lm-adapters/<run>/`, so every saved rung is already in
+ *  the generation picker (the backend lists `*.safetensors` up to three folders deep). */
+export const FLASH_ADAPTER_DIR = 'flash-lm-adapters';
+
+/** Previews render beside training when the selected card has at least this much VRAM.
+ *  Measured peaks (HOTSTEP-1585, RTX 4090): training 7.9 GB, one render 6.0 GB, both
+ *  13.1 GB, so 20 GB leaves room for the desktop and the render's allocator slack.
+ *  Smaller or unknown cards pause: checkpoint, stop, render, resume. */
+export const FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB = 20 * 1024;
+
+export type FlashTargets = 'hard' | 'soft';
+
+/** Every flag `ace-train flash-lm-train` has, with the T2 recipe (HOTSTEP-1563) as the default. */
+export interface FlashRecipe {
+  steps: number;
+  saveEvery: number;
+  rank: number;
+  /** The adapter's scale is alpha / rank. */
+  alpha: number;
+  learningRate: number;
+  weightDecay: number;
+  warmup: number;
+  /** Trained tokens per step. */
+  window: number;
+  /** Core loop visits, as the songs were rendered: 1 to 3. */
+  depth: 1 | 2 | 3;
+  seed: number;
+  /** Songs held out of training (the last n by id). 0 trains on all of them. */
+  holdout: number;
+  /** `soft` passes `--soft` and needs the head's top-8 files from flash-prepare. */
+  targets: FlashTargets;
+}
+
+export const FLASH_RECIPE_DEFAULTS: FlashRecipe = {
+  steps: 1000, saveEvery: 250, rank: 32, alpha: 32, learningRate: 8e-5, weightDecay: 0,
+  warmup: 25, window: 512, depth: 2, seed: 1, holdout: 0, targets: 'hard',
+};
+
+/** Steps are derived from passes over the prepared tokens: steps = passes * tokens / window,
+ *  clamped. Balanced (10 passes) is the recipe that passed by ear on two albums; Fast and
+ *  Thorough are unheard and say so. */
+export const FLASH_STEP_LIMITS = { min: 300, max: 3000 } as const;
+export const FLASH_PRESET_IDS = ['fast', 'balanced', 'thorough'] as const;
+export type FlashPresetId = typeof FLASH_PRESET_IDS[number];
+export const FLASH_PRESET_PASSES: Record<FlashPresetId, number> = { fast: 5, balanced: 10, thorough: 15 };
+export const FLASH_PRESET_HEARD: Record<FlashPresetId, boolean> = { fast: false, balanced: true, thorough: false };
+
+/** Steps for a number of passes over `tokens` prepared tokens, clamped to FLASH_STEP_LIMITS. */
+export function flashStepsForPasses(tokens: number, window: number, passes: number): number {
+  const perPass = Math.max(1, tokens / Math.max(1, window));
+  return Math.min(FLASH_STEP_LIMITS.max, Math.max(FLASH_STEP_LIMITS.min, Math.round(passes * perPass)));
+}
+
+/** Passes a step count is, for the label beside the field; null when nothing is prepared. */
+export function flashPassesForSteps(tokens: number, window: number, steps: number): number | null {
+  return tokens > 0 && window > 0 ? steps * window / tokens : null;
+}
+
+/** A quarter of the steps, rounded to 25, at least 25. */
+export const flashSaveEveryFor = (steps: number): number => Math.max(25, Math.round(steps / 4 / 25) * 25);
+
+// ── Previews ─────────────────────────────────────────────────────────────
+
+export interface FlashPreviewOptions {
+  /** Render a take at every saved rung during the run. */
+  enabled: boolean;
+  /** Prefer rendering beside training; the runner turns it off on a card under the threshold. */
+  parallel: boolean;
+  /** One take with no adapter, once, before training. */
+  baseline: boolean;
+  /** Adapter strength for previews, 0 to 2. */
+  adapterScale: number;
+  /** Fixed seed of the first take at every rung, so rungs compare like with like. */
+  seed: number;
+  /** Dataset sample whose caption and lyrics the previews use; absent = the first sung track. */
+  songId?: string;
+}
+
+export const FLASH_PREVIEW_DEFAULTS: FlashPreviewOptions = {
+  enabled: true, parallel: true, baseline: true, adapterScale: 1, seed: 424242,
+};
+
+// ── Requests ─────────────────────────────────────────────────────────────
+
+export interface FlashPrepareRequest {
+  /** Engine device, as for training. */
+  gpuUuid?: string;
+}
+
+export interface FlashTrainRequest {
+  recipe: Partial<FlashRecipe>;
+  preview?: Partial<FlashPreviewOptions>;
+  gpuUuid?: string;
+  /** Continue a stopped run from its newest saved state (same recipe identity; steps may rise). */
+  resumeRun?: string;
+}
+
+export interface FlashTrainStarted {
+  jobId: string;
+  run: string;
+  /** What the runner decided at start: previews beside training, or pausing it. */
+  previewMode: 'parallel' | 'pause' | 'off';
+}
+
+// ── Status ───────────────────────────────────────────────────────────────
+
+export interface FlashPreparedCorpus {
+  songs: number;
+  /** Total music tokens (25 a second), the base of the pass count. */
+  tokens: number;
+  /** True when the head's top-8 files exist, so soft targets can run. */
+  hasTopK: boolean;
+  preparedAt: string;
+  /** The dataset changed (revision or sample list) after this was prepared. */
+  stale: boolean;
+}
+
+export type FlashRunState = 'running' | 'finished' | 'stopped' | 'failed';
+
+export interface FlashRunSummary {
+  run: string;
+  state: FlashRunState;
+  startedAt: number;
+  updatedAt: number;
+  steps: number;
+  /** Last saved step (0 = none). */
+  step: number;
+  /** A state file exists, so `resumeRun` can continue it. */
+  resumable: boolean;
+  checkpoints: number;
+  recipe: FlashRecipe;
+}
+
+export interface FlashStatusResponse {
+  /** False on Metal, Vulkan, CPU and unknown engines: Train is disabled with `blockedReason`. */
+  trainable: boolean;
+  blockedReason?: string;
+  engineBackend: string;
+  /** Registry file ids the prepare or train stage needs that are not installed. */
+  missingModels: string[];
+  prepared: FlashPreparedCorpus | null;
+  defaults: FlashRecipe;
+  previewDefaults: FlashPreviewOptions;
+  /** Selected card's VRAM and the preview mode a run would use now. */
+  parallel: { minVramMb: number; vramMb: number | null; supported: boolean };
+  runs: FlashRunSummary[];
+  /** Run folder of the job running for this dataset, if any. */
+  activeRun: string | null;
+  /** Dataset samples the previews can use (sung, with a caption). */
+  previewSongs: Array<{ id: string; title: string }>;
+}
+
+/** What "Use this rung" offers to remove: YuE2's cleanup plan, with no caches (the corpus stays). */
+export interface FlashCleanupPlan {
+  run: string; step: number; keep: string;
+  caches: FlashCleanupItem;
+  /** Other rungs' adapters and their ~375 MB `state-step*.bin` files. */
+  otherCheckpoints: FlashCleanupItem;
+  otherRuns: FlashCleanupItem;
+  /** This run's chosen state file: removing it ends the run's resumability. */
+  resume: FlashCleanupItem;
+  otherPreviews: FlashCleanupItem;
+}
+export interface FlashCleanupItem { count: number; bytes: number; detail?: string[] }
+
+/** Dataset asset block for the chips (datasetAssets.ts). */
+export interface FlashDatasetAssets {
+  prepared: boolean;
+  songs: number;
+  /** At least one run has a saved rung. */
+  trained: boolean;
+  runs: number;
+}
+
+// ── Ladder, scores ───────────────────────────────────────────────────────
+
+export interface FlashLadderPreview {
+  id: string;
+  /** 0 for the base take. */
+  step: number;
+  base: boolean;
+  /** Filename inside the run's previews/ folder. */
+  file: string;
+  audioUrl: string;
+  seconds: number;
+  seed: number;
+  caption: string;
+  /** The LM file it rendered on. */
+  renderBase?: string;
+  loss?: number;
+  /** Wall time of the render. */
+  ms: number;
+  ts: number;
+  /** Not the run's fixed seed: a new random take, not comparable across rungs. */
+  extra: boolean;
+  /** true: the LM wrote its stop token. false: it hit the length or context limit. null: not recorded. */
+  endedOnItsOwn: boolean | null;
+  /** Cleanup removed the audio. */
+  pruned?: boolean;
+}
+
+export interface FlashRungScore {
+  run: string; step: number; checkpointDir: string; loss: number | null;
+  likeness: number | null; corruption: number | null; notes: string;
+  blind: boolean; blindLabel: string; updatedAt: string;
+}
+
+export type FlashTrainedDirection = 'under' | 'right' | 'over';
+
+export interface FlashAlbumScore {
+  run: string; score: number | null; instruments: FlashTrainedDirection | null; vocals: FlashTrainedDirection | null;
+  notes: string; updatedAt: string;
+}
+
+export interface FlashLossPoint { step: number; loss: number }
+
+export interface FlashLadderResponse {
+  dataset: { id: string; revision: string };
+  datasetName: string;
+  run: string;
+  running: boolean;
+  createdAt: number;
+  reviewComplete: boolean;
+  /** Absolute adapter path of the rung the generation picker holds, or null. */
+  inUse: string | null;
+  /** `ref` is the absolute adapter path the generation picker and `flashLmAdapter` carry. */
+  checkpoints: Array<{ step: number; ref: string; loss?: number }>;
+  previews: FlashLadderPreview[];
+  /** Blind letter per checkpoint step. */
+  blindLabels: Record<string, string>;
+  scores: FlashRungScore[];
+  album: FlashAlbumScore | null;
+  /** The run's training loss, thinned to at most 600 points, for the chart on a finished run. */
+  loss: FlashLossPoint[];
+  holdout: FlashLossPoint[];
+  recipe: FlashRecipe;
+}

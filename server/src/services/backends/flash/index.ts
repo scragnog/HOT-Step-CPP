@@ -12,6 +12,7 @@ import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.
 import type { GenerationJob } from '../../generation/jobTypes.js';
 import { scoreRawTracks } from '../../generation/postProcessing.js';
 import { logGeneration } from '../../logger.js';
+import { engineGpuBackend } from '../../training/aceTrain.js';
 import type {
   BackendCapabilities, BackendExtensionParam, BackendModelSelection, EngineBackend, GenerationContext,
   GenerationOutcome, ResolvedRequest,
@@ -55,6 +56,8 @@ interface FlashPlan {
   keyscale: string;
   timesignature: string;
   duration: number;
+  /** The stop token, or "length" / "context" when a limit cut the music off. */
+  music_end?: string;
   models?: { lm: string; dit: string; decoder: string };
 }
 
@@ -190,7 +193,9 @@ async function capabilities(): Promise<BackendCapabilities> {
       adapters: false, lmAdapters: true, lmAdapterSelectable: false, lmAdapterCatalogue: true,
       postProcess: false, stableStep: false, whisper: false, lyricTimestamps: false,
       forcedAlignment: false, cover: false, repaint: false, lego: false, extract: false,
-      streaming: false, training: false, midi: false, stems: false, understand: false,
+      streaming: false,
+      // Training Studio's `flash` target: the trainer's backward ops run on CUDA only (Metal is HOTSTEP-1584).
+      training: engineGpuBackend() === 'cuda', midi: false, stems: false, understand: false,
       conceptSteering: false,
     },
     extensions: flashExtensions,
