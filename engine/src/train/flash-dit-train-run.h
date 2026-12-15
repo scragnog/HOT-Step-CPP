@@ -13,8 +13,23 @@
 //
 // Adapter files: backbone.layer.<i>.<tensor>.lora_a (r, in) and .lora_b (out, r), F32, plus
 // lora.scale (alpha / rank): flash::dit_load_lora (dit.h) reads them.
-// ponytail: no resume, and every song's text encoding stays in memory (fine for an album, a
-// few MB a song); stream them if a run ever covers thousands of songs.
+//
+// Run control is flash-lm-train's (flash-lm-train-run.h), with its helpers: every save also
+// writes state-stepNNNNNN.bin (adapter, AdamW moments, step, loss average, the song/offset/noise
+// generator and the flow-time generator), and --resume <state> continues exactly. A state
+// names the recipe, the DiT weights and the songs (ids, tokens, text encodings, latents bytes);
+// a resume with other ones is refused. --steps, --save-every, --pause-at and --device may
+// change. --pause-at N saves at N and exits 0; <out>/STOP or Ctrl+C saves after the current
+// step (or reuses a save just made) and exits 130; <out>/run.lock is held while a process runs.
+// stdout events, beside the human lines:
+//   {"stage":"load","step":start,"total":steps,"device":...,"songs":n,"holdout":0}
+//   {"stage":"dit","step":n,"total":steps,"loss":l,"avg":ema,"lr":lr,"step_ms":ms}
+//   {"stage":"checkpoint","step":n,"adapter":path,"state":path}
+//   {"stage":"paused","step":n,"resume":state path}     exit 0
+//   {"stage":"cancelled","step":n,"resume":state path or null before any step}  exit 130
+//   {"stage":"done","step":n}                           exit 0
+// ponytail: every song's text encoding stays in memory (fine for an album, a few MB a song);
+// stream them if a run ever covers thousands of songs.
 
 #include "../flash/dit-generate.h"
 #include "../flash/flash-dit-train-graph.h"
@@ -38,8 +53,8 @@ struct FlashDitSong {
 };
 
 struct FlashDitArgs {
-    std::string dit, lm, corpus, out, match, backend;  // backend empty: the best one
-    int         rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 768, accum = 1;
+    std::string dit, lm, corpus, out, match, device, resume;  // device empty: the best one
+    int         rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 768, accum = 1, pause_at = 0;
     float       alpha = 16.0f, lr = 1e-4f, wd = 0.0f;
     uint64_t    seed = 1;
 };
@@ -49,7 +64,12 @@ static void flash_dit_usage() {
             "usage: ace-train flash-dit-train --dit <dit.gguf> --lm <lm.gguf> --corpus <dir> --out <dir> [--match <text>]\n"
             "         [--rank 16] [--alpha 16] [--lr 1e-4] [--wd 0] [--steps 2000] [--save-every 250]\n"
             "         [--warmup 50] [--window 768] [--accum 1] [--seed 1]\n"
-            "  --lm gives the tokenizer. --match keeps the songs whose caption contains the text.\n");
+            "         [--device <name>] [--pause-at N] [--resume <state-stepN.bin>]\n"
+            "  --lm gives the tokenizer. --match keeps the songs whose caption contains the text.\n"
+            "  --device picks a ggml device (CUDA0, Vulkan0, MTL0, CPU; --backend is the old name);\n"
+            "  default the best one. --pause-at N saves at step N and exits 0. --resume continues from a\n"
+            "  saved state with the same recipe, weights and songs; --out defaults to the state's folder.\n"
+            "  <out>/STOP or Ctrl+C saves after the current step and exits 130.\n");
 }
 
 // Float32 [frames, 128] .npy in C order: a transposed or Fortran-order file of the same size
@@ -96,19 +116,35 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         else if (!strcmp(k, "--window")) g.window = atoi(next(k));
         else if (!strcmp(k, "--accum")) g.accum = atoi(next(k));
         else if (!strcmp(k, "--seed")) g.seed = strtoull(next(k), nullptr, 10);
-        else if (!strcmp(k, "--backend")) g.backend = next(k);
+        else if (!strcmp(k, "--device") || !strcmp(k, "--backend")) g.device = next(k);
+        else if (!strcmp(k, "--pause-at")) g.pause_at = atoi(next(k));
+        else if (!strcmp(k, "--resume")) g.resume = next(k);
         else {
             fprintf(stderr, "flash-dit-train: unknown argument %s\n", k);
             flash_dit_usage();
             return 2;
         }
     }
+    if (!g.resume.empty() && g.out.empty()) {
+        g.out = std::filesystem::path(g.resume).parent_path().string();
+        if (g.out.empty()) {
+            g.out = ".";
+        }
+    }
     if (g.dit.empty() || g.lm.empty() || g.corpus.empty() || g.out.empty() || g.rank < 1 || g.steps < 1 ||
-        g.save_every < 1 || g.window < 8 || g.accum < 1 || g.alpha <= 0.0f) {
+        g.save_every < 1 || g.window < 8 || g.accum < 1 || g.alpha <= 0.0f || g.pause_at < 0) {
         flash_dit_usage();
         return 2;
     }
-    {
+    if (!g.resume.empty()) {
+        // A resume continues in its folder (or a new one); nothing to claim.
+        std::error_code ec;
+        std::filesystem::create_directories(g.out, ec);
+        if (!std::filesystem::is_directory(g.out, ec)) {
+            fprintf(stderr, "flash-dit-train: cannot create %s\n", g.out.c_str());
+            return 1;
+        }
+    } else {
         // Claim the run folder with one mkdir, as flash-lm-train does: of two runs started on
         // the same --out only one creates it, and the other stops before writing anything.
         while (g.out.size() > 1 && (g.out.back() == '/' || g.out.back() == '\\') && g.out[g.out.size() - 2] != ':') {
@@ -124,6 +160,32 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
                     g.out.c_str());
             return 1;
         }
+    }
+    // Fresh or resumed, this process owns the folder until it exits.
+    if (!flash_train_lock(g.out)) {
+        fprintf(stderr, "flash-dit-train: another run holds %s\n", g.out.c_str());
+        return 1;
+    }
+    // The device first, so a wrong name stops the run before the text towers load.
+    ggml_backend_load_all();
+    ggml_backend_t be = nullptr;
+    if (g.device.empty()) {
+        be = ggml_backend_init_best();
+    } else if (g.device == "CPU") {
+        be = cpu_backend_new(backend_cpu_n_threads());
+    } else if (ggml_backend_dev_t dev = ggml_backend_dev_by_name(g.device.c_str())) {
+        be = ggml_backend_dev_init(dev, nullptr);
+    } else {
+        fprintf(stderr, "flash-dit-train: no device named %s; this build has:", g.device.c_str());
+        for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+            fprintf(stderr, " %s", ggml_backend_dev_name(ggml_backend_dev_get(i)));
+        }
+        fprintf(stderr, "\n");
+        return 1;
+    }
+    if (!be) {
+        fprintf(stderr, "flash-dit-train: no backend\n");
+        return 1;
     }
 
     // ── songs: the manifest, tokens and the text conditions ──
@@ -196,12 +258,12 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
     {
         // The text towers run once per song, then the model that held them goes: the trainer's
         // own copy of the backbone follows on this GPU.
-        // dit_load picks its device from GGML_BACKEND: follow --backend, so --backend CPU keeps the GPU out of it
-        if (!g.backend.empty()) {
+        // dit_load picks its device from GGML_BACKEND: follow --device, so --device CPU keeps the GPU out of it
+        if (!g.device.empty()) {
 #ifdef _WIN32
-            _putenv_s("GGML_BACKEND", g.backend.c_str());
+            _putenv_s("GGML_BACKEND", g.device.c_str());
 #else
-            setenv("GGML_BACKEND", g.backend.c_str(), 1);
+            setenv("GGML_BACKEND", g.device.c_str(), 1);
 #endif
         }
         flash::Dit dit{};
@@ -223,29 +285,10 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
     for (const FlashDitSong & s : songs) {
         frames_total += s.tokens.size();
     }
-    {
-        FILE * f = fopen((g.out + "/songs.json").c_str(), "wb");
-        if (f) {
-            fprintf(f, "{\"match\": \"%s\", \"songs\": [", g.match.c_str());
-            for (size_t i = 0; i < songs.size(); i++) {
-                fprintf(f, "%s\"%s\"", i ? ", " : "", songs[i].id.c_str());
-            }
-            fprintf(f, "]}\n");
-            fclose(f);
-        }
-    }
     printf("flash-dit-train: %zu songs, %zu frames (%.1f minutes of music)\n", songs.size(), frames_total,
            (double) frames_total / flash::token_rate / 60.0);
 
     // ── model, adapter, optimiser ──
-    ggml_backend_load_all();
-    ggml_backend_t be = g.backend.empty() ? ggml_backend_init_best() :
-                        g.backend == "CPU" ? cpu_backend_new(backend_cpu_n_threads()) :
-                                             ggml_backend_init_by_name(g.backend.c_str(), nullptr);
-    if (!be) {
-        fprintf(stderr, "flash-dit-train: no backend\n");
-        return 1;
-    }
     FlashDitTrain   m;
     FlashDitAdapter a;
     if (!flash_dit_train_load(&m, g.dit.c_str(), be, false) || !flash_dit_adapter_init(&a, &m, be, g.rank, g.alpha)) {
@@ -293,18 +336,150 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         return 1;
     }
     ggml_backend_buffer_clear(obuf, 0);
+    std::mt19937 time_rng((uint32_t) g.seed);
+
+    // What a state must match: the recipe, the DiT weights and the songs.
+    std::string ident;
+    {
+        uint64_t h    = 1469598103934665603ull;
+        auto     hash = [&](const void * p, size_t n) {
+            for (size_t i = 0; i < n; i++) {
+                h = (h ^ ((const uint8_t *) p)[i]) * 1099511628211ull;
+            }
+        };
+        Timer    t;
+        uint64_t dit_digest = 0;
+        for (const FlashDitSong & s : songs) {
+            uint64_t lat = 0;
+            if (!flash_train_file_digest(s.latents, &lat)) {
+                fprintf(stderr, "flash-dit-train: cannot read %s\n", s.latents.c_str());
+                return 1;
+            }
+            hash(s.id.data(), s.id.size() + 1);
+            hash(s.tokens.data(), s.tokens.size() * 4);
+            hash(s.prompt.data(), s.prompt.size() * 4);
+            hash(s.lyric.data(), s.lyric.size() * 4);
+            hash(&lat, 8);
+        }
+        if (!flash_train_file_digest(g.dit, &dit_digest)) {
+            fprintf(stderr, "flash-dit-train: cannot read %s\n", g.dit.c_str());
+            return 1;
+        }
+        printf("flash-dit-train: DiT digest %016llx, songs %016llx (%.0f ms)\n", (unsigned long long) dit_digest,
+               (unsigned long long) h, t.ms());
+        // %a: the floats exactly, so two learning rates that print alike under %g still differ.
+        char b[512];
+        snprintf(b, sizeof(b),
+                 "flash-dit-train v1 dit=%016llx songs=%zu/%016llx rank=%d alpha=%a lr=%a wd=%a warmup=%d window=%d "
+                 "accum=%d seed=%llu",
+                 (unsigned long long) dit_digest, songs.size(), (unsigned long long) h, g.rank, (double) g.alpha,
+                 (double) g.lr, (double) g.wd, g.warmup, g.window, g.accum, (unsigned long long) g.seed);
+        ident = b;
+    }
+    std::vector<ggml_tensor *> state_ts = params;
+    state_ts.insert(state_ts.end(), mom_m.begin(), mom_m.end());
+    state_ts.insert(state_ts.end(), mom_v.begin(), mom_v.end());
+    int    start = 0;
+    double ema   = 0;
+    if (!g.resume.empty()) {
+        if (!flash_train_state_load(g.resume, ident, &start, &ema, &rng, state_ts, &time_rng, "flash-dit-train")) {
+            return 1;
+        }
+        printf("flash-dit-train: resumed %s at step %d\n", g.resume.c_str(), start);
+    }
+    if (start >= g.steps || (g.pause_at && (g.pause_at <= start || g.pause_at >= g.steps))) {
+        fprintf(stderr, "flash-dit-train: --steps %d and --pause-at %d must lie after the start step %d (pause before the last step)\n",
+                g.steps, g.pause_at, start);
+        return 1;
+    }
+    {
+        FILE * f = fopen((g.out + "/songs.json").c_str(), "wb");
+        if (f) {
+            fprintf(f, "{\"match\": \"%s\", \"songs\": [", g.match.c_str());
+            for (size_t i = 0; i < songs.size(); i++) {
+                fprintf(f, "%s\"%s\"", i ? ", " : "", songs[i].id.c_str());
+            }
+            fprintf(f, "]}\n");
+            fclose(f);
+        }
+    }
+    const std::string stop_file = g.out + "/STOP";
+    {
+        std::error_code ec;
+        std::filesystem::remove(stop_file, ec);  // a stale request from an earlier segment
+    }
+    g_flash_train_stop = 0;
+    std::signal(SIGINT, [](int) { g_flash_train_stop = 1; });
+#ifdef _WIN32
+    // A process can start with Ctrl+C ignored, inherited from a new process group; take it back.
+    SetConsoleCtrlHandler(nullptr, FALSE);
+#endif
+    printf("{\"stage\":\"load\",\"step\":%d,\"total\":%d,\"device\":%s,\"songs\":%zu,\"holdout\":0}\n", start,
+           g.steps, flash_train_json_str(ggml_backend_name(be)).c_str(), songs.size());
+    fflush(stdout);
 
     // ── steps ──
     FILE *         logf = fopen((g.out + "/train_log.jsonl").c_str(), "ab");
     FlashTrainExec x;
     x.backend = be;
-    std::mt19937 time_rng((uint32_t) g.seed);
-    double       ema  = 0;
-    auto         fail = [&](const char * what) {
+    auto fail = [&](const char * what) {
         fprintf(stderr, "flash-dit-train: %s: %s\n", what, x.error.c_str());
         return 1;
     };
-    for (int step = 1; step <= g.steps; step++) {
+    auto finish = [&](int code) {
+        if (logf) {
+            fclose(logf);
+        }
+        flash_train_exec_free(&x);
+        ggml_backend_buffer_free(obuf);
+        ggml_free(octx);
+        flash_dit_adapter_free(&a);
+        flash_dit_train_unload(&m);
+        ggml_backend_free(be);
+        return code;
+    };
+    // The newest saved state: what a stopped run continues from.
+    int         last_saved = start;
+    std::string last_state = g.resume;
+    auto        save       = [&](int step) {
+        char name[64], sname[64];
+        snprintf(name, sizeof(name), "/adapter-step%06d.safetensors", step);
+        snprintf(sname, sizeof(sname), "/state-step%06d.bin", step);
+        if (!flash_dit_adapter_save(&a, (g.out + name).c_str()) ||
+            !flash_train_state_save(g.out + sname, ident, step, ema, rng, state_ts, &time_rng)) {
+            fprintf(stderr, "flash-dit-train: cannot write %s or %s\n", name + 1, sname + 1);
+            return false;
+        }
+        last_saved = step;
+        last_state = g.out + sname;
+        printf("saved %s\n", name + 1);
+        printf("{\"stage\":\"checkpoint\",\"step\":%d,\"adapter\":%s,\"state\":%s}\n", step,
+               flash_train_json_str(g.out + name).c_str(), flash_train_json_str(last_state).c_str());
+        fflush(stdout);
+        return true;
+    };
+    auto stop_requested = [&] {
+        std::error_code ec;
+        return g_flash_train_stop || std::filesystem::exists(stop_file, ec);
+    };
+    // End on a stop request after `done` steps: save unless that step was just saved.
+    auto cancel = [&](int done) {
+        if (last_saved != done && !save(done)) {
+            return 1;
+        }
+        std::error_code ec;
+        std::filesystem::remove(stop_file, ec);
+        printf("{\"stage\":\"cancelled\",\"step\":%d,\"resume\":%s}\n", done,
+               last_state.empty() ? "null" : flash_train_json_str(last_state).c_str());
+        fflush(stdout);
+        return finish(130);
+    };
+    for (int step = start + 1; step <= g.steps; step++) {
+        // Checked before the step's draws, so the state saved here is the one the step before
+        // left; a stop that arrived during a save reuses that save.
+        if (stop_requested()) {
+            return cancel(step - 1);
+        }
         Timer t;
         flash_dit_adapter_zero_grad(&a);
         double loss_sum = 0;
@@ -361,30 +536,33 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         ema = step == 1 ? loss : 0.98 * ema + 0.02 * loss;
         const double ms = t.ms();
         printf("step %d/%d loss %.4f (avg %.4f) lr %.2e last %s %.0f ms\n", step, g.steps, loss, ema, lr, which, ms);
+        printf("{\"stage\":\"dit\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"avg\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f}\n",
+               step, g.steps, loss, ema, lr, ms);
         fflush(stdout);
         if (logf) {
             fprintf(logf, "{\"step\": %d, \"loss\": %.6f, \"lr\": %.3e, \"last\": \"%s\", \"ms\": %.0f}\n", step, loss, lr,
                     which, ms);
             fflush(logf);
         }
-        if (step % g.save_every == 0 || step == g.steps) {
-            char name[64];
-            snprintf(name, sizeof(name), "/adapter-step%06d.safetensors", step);
-            if (!flash_dit_adapter_save(&a, (g.out + name).c_str())) {
-                fprintf(stderr, "flash-dit-train: cannot write %s\n", name + 1);
+        const bool cadence = step % g.save_every == 0 || step == g.steps;
+        const bool pause   = step == g.pause_at;  // before --steps, checked at start
+        if (cadence || pause) {
+            if (!save(step)) {
                 return 1;
             }
-            printf("saved %s\n", name + 1);
+            // A stop that came during this step or its save outranks the pause: the caller
+            // asked to end the run, not to preview and go on.
+            if (pause && stop_requested()) {
+                return cancel(step);
+            }
+            if (pause) {
+                printf("{\"stage\":\"paused\",\"step\":%d,\"resume\":%s}\n", step, flash_train_json_str(last_state).c_str());
+                fflush(stdout);
+                return finish(0);
+            }
         }
     }
-    if (logf) {
-        fclose(logf);
-    }
-    flash_train_exec_free(&x);
-    ggml_backend_buffer_free(obuf);
-    ggml_free(octx);
-    flash_dit_adapter_free(&a);
-    flash_dit_train_unload(&m);
-    ggml_backend_free(be);
-    return 0;
+    printf("{\"stage\":\"done\",\"step\":%d}\n", g.steps);
+    fflush(stdout);
+    return finish(0);
 }

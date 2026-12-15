@@ -256,15 +256,20 @@ static bool flash_train_file_digest(const std::string & path, uint64_t * out) {
     return ok;
 }
 
-// Resume state: the identity line, the step, the loss average, the draw generator, then each
-// tensor's bytes (adapter pairs, first moments, second moments). Written to .tmp and renamed,
-// so a state file is either whole or absent.
+// Resume state: the identity line, the step, the loss average, the draw generator (and a
+// second one, flash-dit-train's flow-time draws, when given), then each tensor's bytes
+// (adapter pairs, first moments, second moments). Written to .tmp and renamed, so a state file
+// is either whole or absent.
 static const char flash_train_state_magic[8] = { 'F', 'L', 'M', 'T', 'R', 'S', '1', '\0' };
 
 static bool flash_train_state_save(const std::string & path, const std::string & ident, int step, double ema,
-                                   const std::mt19937_64 & rng, const std::vector<ggml_tensor *> & ts) {
+                                   const std::mt19937_64 & rng, const std::vector<ggml_tensor *> & ts,
+                                   const std::mt19937 * rng2 = nullptr) {
     std::ostringstream r;
     r << rng;
+    if (rng2) {
+        r << ' ' << *rng2;
+    }
     const std::string rs  = r.str();
     const std::string tmp = path + ".tmp";
     FILE *            f   = fopen(tmp.c_str(), "wb");
@@ -298,10 +303,11 @@ static bool flash_train_state_save(const std::string & path, const std::string &
 }
 
 static bool flash_train_state_load(const std::string & path, const std::string & ident, int * step, double * ema,
-                                   std::mt19937_64 * rng, const std::vector<ggml_tensor *> & ts) {
+                                   std::mt19937_64 * rng, const std::vector<ggml_tensor *> & ts,
+                                   std::mt19937 * rng2 = nullptr, const char * who = "flash-lm-train") {
     FILE * f = fopen(path.c_str(), "rb");
     if (!f) {
-        fprintf(stderr, "flash-lm-train: cannot open %s\n", path.c_str());
+        fprintf(stderr, "%s: cannot open %s\n", who, path.c_str());
         return false;
     }
     auto get = [&](void * p, size_t n) { return fread(p, 1, n, f) == n; };
@@ -320,7 +326,7 @@ static bool flash_train_state_load(const std::string & path, const std::string &
     bool        ok = get(magic, 8) && !memcmp(magic, flash_train_state_magic, 8) && str(&id) && get(&st, 4) &&
               st >= 1 && get(ema, 8) && str(&rs);
     if (ok && id != ident) {
-        fprintf(stderr, "flash-lm-train: %s was trained with\n  %s\nand this run is\n  %s\n", path.c_str(), id.c_str(),
+        fprintf(stderr, "%s: %s was trained with\n  %s\nand this run is\n  %s\n", who, path.c_str(), id.c_str(),
                 ident.c_str());
         fclose(f);
         return false;
@@ -341,11 +347,14 @@ static bool flash_train_state_load(const std::string & path, const std::string &
     if (ok) {
         std::istringstream r(rs);
         r >> *rng;
+        if (rng2) {
+            r >> *rng2;
+        }
         ok    = !r.fail();
         *step = st;
     }
     if (!ok) {
-        fprintf(stderr, "flash-lm-train: %s is not a whole flash-lm-train state for this adapter\n", path.c_str());
+        fprintf(stderr, "%s: %s is not a whole %s state for this adapter\n", who, path.c_str(), who);
     }
     return ok;
 }
