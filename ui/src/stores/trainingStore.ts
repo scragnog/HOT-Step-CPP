@@ -7,6 +7,7 @@
 
 import { create } from 'zustand';
 import * as trainingApi from '@/services/trainingApi';
+import type { FlashPrepareRequest, FlashTrainRequest } from '../../../server/src/contracts/flashTraining';
 import type { HeartmulaPrepareRequest, HeartmulaTrainRequest } from '../../../server/src/contracts/heartmulaTraining';
 import * as preparationApi from '@/services/trainingPreparationApi';
 import type { Yue2PreparationPayload } from '@/services/trainingPreparationApi';
@@ -376,6 +377,10 @@ interface TrainingState {
   loadTrainLmStatus(q?: { variantKey?: string; adapterName?: string; lmSize?: LmSize }): Promise<void>;
   startTrainLm(opts: TrainLmOptions): Promise<void>;
   startSa3Train(opts: trainingApi.StartSa3TrainingRequest): Promise<void>;
+  /** Flash LM: labelled album -> music tokens (ace-train flash-prepare). */
+  startFlashPrepare(opts?: FlashPrepareRequest): Promise<void>;
+  /** Flash LM: a new adapter run, or `resumeRun` to continue a stopped one. */
+  startFlashTrain(opts: FlashTrainRequest): Promise<void>;
   /** HeartMuLa: audio -> HeartCodec codes + prompt ids. */
   startHeartmulaPrepare(opts?: HeartmulaPrepareRequest): Promise<void>;
   /** HeartMuLa: a new backbone-LoRA run, or `resumeRun` to continue one. */
@@ -870,6 +875,16 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
     }));
   },
 
+  startFlashPrepare: async (opts) => {
+    await startJob(set, get, (id, target) => trainingApi.startFlashPrepare(id, opts, target));
+  },
+
+  startFlashTrain: async (opts) => {
+    await startJob(set, get, (id, target) => trainingApi.startFlashTraining(id, opts, target), () => ({
+      ...blankTrainSeries(), trainMaxEpochs: 0, trainTargetLoss: 0,
+    }));
+  },
+
   startHeartmulaPrepare: async (opts) => {
     await startJob(set, get, (id, target) => trainingApi.startHeartmulaPrepare(id, opts, target));
   },
@@ -1177,7 +1192,7 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
         // yue2-ar-train's relay parses a different log line into the same
         // vocabulary (services/training/yue2ArTrainRunner.ts), so it too draws
         // on the shared chart.
-        if (chartKind === 'train-lm' || chartKind === 'train-dit' || chartKind === 'sa3-train' || chartKind === 'heartmula-train' || chartKind === 'mm3-train-lm'
+        if (chartKind === 'train-lm' || chartKind === 'train-dit' || chartKind === 'sa3-train' || chartKind === 'heartmula-train' || chartKind === 'flash-train' || chartKind === 'mm3-train-lm'
           || chartKind === 'yue2-nar-train' || chartKind === 'yue2-ar-train') {
           if (ev.metric === 'data' && typeof ev.stepsPerEpoch === 'number' && ev.stepsPerEpoch > 0) {
             set({ trainStepsPerEpoch: ev.stepsPerEpoch });
@@ -1220,6 +1235,11 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
                 totalMb: typeof ev.totalMb === 'number' ? ev.totalMb : base.totalMb,
               } });
             }
+          }
+          // Flash reports its held-out cross-entropy as `eval`, like MM3: the same replace-by-step series.
+          if (chartKind === 'flash-train' && ev.metric === 'eval' && typeof ev.loss === 'number' && typeof ev.step === 'number') {
+            set({ trainEvalSeries: [...get().trainEvalSeries.filter(e => e.step !== ev.step),
+              { step: ev.step, loss: ev.loss, ep: ev.step }].sort((x, y) => x.step - y.step) });
           }
           // YuE2's live tiles. Unlike MM3 there is no separate `vram` frame:
           // the trainer prints used/total VRAM on the step line itself, so the
@@ -1553,8 +1573,8 @@ function refreshAfterJob(get: GetState, jobId: string): void {
   // run usually leaves one on disk, so this refresh matters on every terminal
   // status, not just 'done'.
   if (kind === 'train-dit') void get().loadTrainDitStatus();
-  // The published HeartMuLa adapter appears in the generation picker.
-  if (kind === 'heartmula-train' && get().trainingWorker === null) {
+  // The published HeartMuLa adapter, and every saved Flash rung, appear in the generation picker.
+  if ((kind === 'heartmula-train' || kind === 'flash-train') && get().trainingWorker === null) {
     void queryManager.invalidate(queryClient, resourceKey('global-models/backend-models'));
   }
   if (kind === 'sa3-train' && get().trainingWorker === null) {

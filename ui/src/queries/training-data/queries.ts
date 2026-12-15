@@ -19,6 +19,7 @@ import { apiClient } from '@/services/httpClient';
 import { browseOptions } from '@/queries/shell-queue/settings';
 import type { LmSize } from '@/services/trainingApi';
 import { pollWhile } from '@/queries/contract';
+import type { FlashStatusResponse } from '../../../../server/src/contracts/flashTraining';
 import type { HeartmulaPreviewListResponse, HeartmulaStatusResponse } from '../../../../server/src/contracts/heartmulaTraining';
 
 /** One captioned track in a YuE2 source dataset. The caption a render
@@ -65,6 +66,7 @@ export const TD = {
   yue2CaptionSource: 'training-data/yue2-caption-source',
   heartmulaStatus: 'training-data/heartmula-status',
   heartmulaPreviews: 'training-data/heartmula-previews',
+  flashStatus: 'training-data/flash-status',
 } as const satisfies Record<string, Resource>;
 
 /** The worker captured in a key; reads never consult the live selection. */
@@ -190,6 +192,13 @@ export const trainingQueries = {
     queryFn: ({ queryKey, signal }) => api.getHeartmulaStatus(id, { worker: workerOf(queryKey), signal }),
     staleTime: 0,
     refetchInterval: pollWhile<HeartmulaStatusResponse>(() => busy),
+  }),
+  /** Flash LM: the dataset's prepare, recipe defaults, runs and preview mode. Live while a job runs. */
+  flashStatus: (worker: Worker, id: string, busy: boolean) => queryOptions({
+    queryKey: serverKey(TD.flashStatus, { worker, id }),
+    queryFn: ({ signal }) => api.getFlashStatus(id, { signal }),
+    staleTime: 0,
+    refetchInterval: pollWhile<FlashStatusResponse>(() => busy),
   }),
   /** Takes of one HeartMuLa run; polls while the job runs or a take moves. */
   heartmulaPreviews: (worker: Worker, id: string, run: string, busy: boolean) => queryOptions({

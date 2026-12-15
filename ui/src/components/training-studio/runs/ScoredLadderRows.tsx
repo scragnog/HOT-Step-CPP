@@ -17,8 +17,6 @@ export interface ScoredPreview {
   kind?: 'artist' | 'control';
   /** A Render more take on a random seed. Absent = read it off the file name (`…-s123.wav`). */
   extra?: boolean;
-  /** Short line shown after the take's label, e.g. how the music ended. */
-  note?: string;
 }
 export interface ScoredRungScore {
   run: string; step: number; checkpointDir: string; loss: number | null;
@@ -96,6 +94,10 @@ export const ScoredLadderRows: React.FC<{
   useLabel?: string;
   /** The caption heading of a take; absent = MM3's artist or control caption. */
   captionLabel?: (p: ScoredPreview) => string;
+  /** Show each rung's training loss beside it. Default on; Flash turns it off so loss never ranks rungs. */
+  showLoss?: boolean;
+  /** A short line after a take's label, e.g. how its music ended. */
+  takeNote?: (p: ScoredPreview) => string | undefined;
   header?: ReactNode;
   /** Step being rendered, or null. */
   rendering: number | null;
@@ -105,7 +107,7 @@ export const ScoredLadderRows: React.FC<{
   pickError?: { step: number; message: string } | null;
   onRender: (step: number) => void;
   onUse: (step: number) => void;
-}> = ({ ladder, review, header, rendering, renderError, picking, pickError, onRender, onUse, useLabel, captionLabel }) => {
+}> = ({ ladder, review, header, rendering, renderError, picking, pickError, onRender, onUse, useLabel, captionLabel, takeNote, showLoss = true }) => {
   const { t } = useTranslation();
   const { blind } = review;
   const label = (step: number) => ladder.blindLabels[step] ?? '';
@@ -120,7 +122,7 @@ export const ScoredLadderRows: React.FC<{
       label: `${caption} · ${t('trainingStudio.mm3.previewTake', '{{seconds}} s · seed {{seed}} · rendered in {{renderSeconds}} s', {
         seconds: p.seconds, seed: p.seed, renderSeconds: (p.ms / 1000).toFixed(0) })}${r.base ? '' : extraTake(p)
         ? ` · ${t('trainingStudio.refine.seedRandom', 'random seed: a new song, not comparable with other rungs')}`
-        : ` · ${t('trainingStudio.refine.seedFixed', 'same seed on every rung: compare rungs on this one')}`}${p.note ? ` · ${p.note}` : ''}`,
+        : ` · ${t('trainingStudio.refine.seedFixed', 'same seed on every rung: compare rungs on this one')}`}${takeNote?.(p) ? ` · ${takeNote(p)}` : ''}`,
       sublabel: p.caption || undefined,
     };
   }),
@@ -146,7 +148,7 @@ export const ScoredLadderRows: React.FC<{
         takes: takeRows(r),
         className: r.base ? 'border-sky-500/30 bg-sky-500/5' : r.ref && r.step === best ? 'border-sky-500/70' : undefined,
         badges: <>
-          {!blind && r.loss !== undefined && <span className="text-[11px] text-zinc-500 tabular-nums">
+          {showLoss && !blind && r.loss !== undefined && <span className="text-[11px] text-zinc-500 tabular-nums">
             {t('trainingStudio.mm3.previewLoss', 'Avg loss {{loss}}', { loss: r.loss.toFixed(3) })}</span>}
           {r.ref && r.step === best && <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-semibold">{t('trainingStudio.refine.bestBadge', 'best by score')}</span>}
           {o !== null && <span className="font-mono text-sky-700 dark:text-sky-300" title={t('trainingStudio.mm3.overallInfo', 'overall = (likeness + (6 − corruption)) / 2')}>{t('trainingStudio.refine.overall', 'overall {{n}}', { n: o.toFixed(2) })}</span>}

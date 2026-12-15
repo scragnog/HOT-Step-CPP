@@ -32,7 +32,7 @@ type Direction = 'under' | 'right' | 'over' | null;
 export interface ScoredLadderFamily<L extends ScoredLadder = ScoredLadder> {
   /** Keys the shared "a render is running" mutation state. */
   renderFamily: Parameters<typeof checkpointRenderKey>[0];
-  query: (datasetId: string, run: string) => UseQueryOptions<L, Error, L, ServerKey>;
+  options: (datasetId: string, run: string) => UseQueryOptions<L, Error, L, ServerKey>;
   fetch: (datasetId: string, run: string) => Promise<L>;
   render: (datasetId: string, run: string, step: number, opts?: { seconds?: number; scaleMlp?: number }) => Promise<unknown>;
   setReviewComplete: (datasetId: string, run: string, complete: boolean) => Promise<{ reviewComplete: boolean }>;
@@ -54,6 +54,9 @@ export interface ScoredLadderFamily<L extends ScoredLadder = ScoredLadder> {
   cleanupIntro: (t: TFunction) => string;
   scoreboardFormula: (t: TFunction) => string;
   captionLabel?: (t: TFunction) => (p: ScoredPreview) => string;
+  /** Show each rung's training loss. Default on. */
+  showRungLoss?: boolean;
+  takeNote?: (t: TFunction) => (p: ScoredPreview) => string | undefined;
   /** Drawn under the rungs, e.g. the run's loss chart. */
   footer?: (ladder: L) => ReactNode;
 }
@@ -72,7 +75,7 @@ export const ScoredCheckpointLadder: React.FC<{
 }> = ({ family, datasetId, run, reloadKey, renderOpts, picker }) => {
   const { t } = useTranslation();
   const client = useQueryClient();
-  const options = family.query(datasetId, run);
+  const options = family.options(datasetId, run);
   const query = useQuery({ ...options, enabled: !!datasetId && !!run });
   useReload(options.queryKey, reloadKey);
   const [note, setNote] = useState('');
@@ -226,7 +229,7 @@ export const ScoredCheckpointLadder: React.FC<{
     {error && <div className="mt-2 text-[12px] text-rose-500">{error}</div>}
     {labelsPending ? <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-200">
       {t('trainingStudio.refine.labelsPending', 'Blind labels for this run are not in yet — scoring opens once they are.')}
-    </div> : <ScoredLadderRows ladder={ladder} useLabel={family.useLabel(t)} captionLabel={family.captionLabel?.(t)} rendering={rendering} renderError={renderError}
+    </div> : <ScoredLadderRows ladder={ladder} useLabel={family.useLabel(t)} captionLabel={family.captionLabel?.(t)} takeNote={family.takeNote?.(t)} showLoss={family.showRungLoss !== false} rendering={rendering} renderError={renderError}
       picking={selectMut.isPending} pickError={pickError} onRender={step => {
         if (!client.isMutating({ mutationKey: renderKey, exact: true })) renderMut.mutate(step);
       }} onUse={step => selectMut.mutate(step)}

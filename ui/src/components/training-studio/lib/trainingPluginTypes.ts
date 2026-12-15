@@ -35,8 +35,8 @@ export interface TrainingRecipeSpec {
 }
 
 /** Where a backend's checkpoint previews come from. The ladder sources
- *  ('yue2-ladder', 'mm3-ladder') both draw CheckpointLadder.tsx. */
-export type TrainingPreviewSource = 'none' | 'yue2-ladder' | 'mm3-ladder' | 'sa3-previews' | 'heartmula-previews';
+ *  ('yue2-ladder', 'mm3-ladder', 'flash-ladder') all draw CheckpointLadder.tsx. */
+export type TrainingPreviewSource = 'none' | 'yue2-ladder' | 'mm3-ladder' | 'flash-ladder' | 'sa3-previews' | 'heartmula-previews';
 
 export interface TrainingPhaseLabel {
   key: string;

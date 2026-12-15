@@ -144,6 +144,31 @@ export const heartmulaChips: Chips = (assets, { t, formatWhen }) => {
 
 export const heartmulaReadiness: Ready = assets => ({ prepared: !!assets?.heartmula?.prepared, trained: !!assets?.heartmula?.adapter });
 
+export const flashChips: Chips = (assets, { t }) => {
+  const fl = assets.flash;
+  return [
+    {
+      id: 'tokens',
+      on: !!fl?.prepared,
+      label: t('trainingStudio.assets.flashTokens', { defaultValue: 'Tokens' }),
+      suffix: fl && fl.songs > 0 ? String(fl.songs) : '',
+      title: fl?.prepared
+        ? t('trainingStudio.assets.flashTokensOn', { defaultValue: '{{count}} song(s) turned into Flash music tokens', count: fl.songs })
+        : t('trainingStudio.assets.flashTokensOff', { defaultValue: 'No Flash music tokens yet: run Prepare' }),
+    },
+    {
+      id: 'adapter',
+      on: !!fl?.trained,
+      label: t('trainingStudio.assets.flashAdapter', { defaultValue: 'LM adapter' }),
+      title: fl?.trained
+        ? t('trainingStudio.assets.flashAdapterOn', { defaultValue: '{{count}} Flash LM run(s) with saved rungs', count: fl.runs })
+        : t('trainingStudio.assets.flashAdapterOff', { defaultValue: 'No Flash LM adapter trained yet' }),
+    },
+  ];
+};
+
+export const flashReadiness: Ready = assets => ({ prepared: !!assets?.flash?.prepared, trained: !!assets?.flash?.trained });
+
 /** "Done" for the dataset list and the Train-multiple wizard: the adapter(s) the family trains are linked. YuE2 needs the AR+NAR pair; HeartMuLa and MM3 their single adapter. A new family adds one line. */
 export const TRAINED_BY_FAMILY: Record<'yue2' | 'heartmula' | 'mm3', (a: DatasetAssets | undefined) => boolean> = {
   yue2: a => !!(a?.yue2?.arAdapter && a.yue2.narAdapter),

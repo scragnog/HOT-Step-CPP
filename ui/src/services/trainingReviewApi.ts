@@ -1,3 +1,4 @@
+import type { FlashAlbumScore, FlashCleanupPlan, FlashRungScore, FlashTrainedDirection } from '../../../server/src/contracts/flashTraining';
 import type { Mm3AlbumScore, Mm3CleanupPlan, Mm3RungScore, Yue2CleanupChoice, Yue2CleanupPlan, Yue2TrainedDirection } from './trainingApi';
 import { snapshotFor, trainingOperation, type TrainingSnapshot } from './trainingOperations';
 import { apiClient, type ReadOptions } from './httpClient';
@@ -111,4 +112,27 @@ export function scoreMm3Rung(body: { datasetId: string; runName: string; step: n
 export function scoreMm3Album(body: { datasetId: string; runName: string; score?: number | null;
   instruments?: Yue2TrainedDirection | null; vocals?: Yue2TrainedDirection | null; notes?: string }) {
   return trainingOperation<{ score: Mm3AlbumScore }>('mm3', '/album', { body, silent: true });
+}
+
+// ── Flash LM ladder: the same listening test, domain 'flash' ──────────────
+
+/** "Use this rung" on a Flash ladder: returns the adapter path the generation picker takes, and the cleanup plan. */
+export function selectFlashRung(dataset: { id: string; revision: string }, runName: string, step: number) {
+  return trainingOperation<{ ref: string; plan: FlashCleanupPlan | null }>('flash', '/select', { body: snapshotFor({
+    kind: 'flash:select', idempotencyKey: newId(), worker: { kind: 'local' }, dataset,
+    sources: [], payload: { datasetId: dataset.id, runName, step } }), silent: true });
+}
+export function cleanupFlashRung(dataset: { id: string; revision: string }, runName: string, step: number,
+  choice: Yue2CleanupChoice, blindLabel?: string) {
+  return trainingOperation<{ freedBytes: number; done: string[] }>('flash', '/cleanup', { body: snapshotFor({
+    kind: 'flash:cleanup', idempotencyKey: newId(), worker: { kind: 'local' }, dataset,
+    sources: [], payload: { datasetId: dataset.id, runName, step, choice, ...(blindLabel ? { blindLabel } : {}) } }), silent: true });
+}
+export function scoreFlashRung(body: { datasetId: string; runName: string; step: number; likeness?: number | null;
+  corruption?: number | null; notes?: string; blind: boolean; blindLabel: string }) {
+  return trainingOperation<{ score: FlashRungScore }>('flash', '/score', { body, silent: true });
+}
+export function scoreFlashAlbum(body: { datasetId: string; runName: string; score?: number | null;
+  instruments?: FlashTrainedDirection | null; vocals?: FlashTrainedDirection | null; notes?: string }) {
+  return trainingOperation<{ score: FlashAlbumScore }>('flash', '/album', { body, silent: true });
 }

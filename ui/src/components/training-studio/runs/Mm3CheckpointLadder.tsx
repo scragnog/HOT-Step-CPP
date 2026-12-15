@@ -12,7 +12,7 @@ import { ScoredCheckpointLadder, type ScoredLadderFamily } from './ScoredCheckpo
 
 const MM3_FAMILY: ScoredLadderFamily<Mm3Ladder> = {
   renderFamily: 'minimax-m3',
-  query: runQueries.mm3Ladder,
+  options: runQueries.mm3Ladder,
   fetch: getMm3Ladder,
   render: renderMm3LadderTake,
   setReviewComplete: setMm3ReviewComplete,

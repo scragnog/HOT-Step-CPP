@@ -28,6 +28,7 @@ export function targetForJobKind(kind: TrainingJobKind | null | undefined): Trai
   if (kind.startsWith('mm3-')) return 'minimax-m3';
   if (kind.startsWith('yue2-')) return 'yue2';
   if (kind.startsWith('heartmula-')) return 'heartmula';
+  if (kind.startsWith('flash-')) return 'flash';
   return null;
 }
 
@@ -110,6 +111,18 @@ export const TRAINING_TARGETS: Record<TrainingTargetId, TrainingTargetSpec> = {
     // The recipe is the status route's `defaults`, as SA3's is.
     recipeFields: [],
     previewSource: 'heartmula-previews',
+  },
+  // Flash LM: YuE2's tabs less Optimise. Prepare turns the album into music tokens; Review is the checkpoint ladder.
+  flash: {
+    id: 'flash',
+    phases: ['dataset', 'preprocess', 'train', 'review'],
+    reachablePhases: ['dataset', 'preprocess', 'train', 'review'],
+    phaseLabels: { preprocess: PREPARE_LABEL },
+    prepareStages: [stage('tokens', 'trainingStudio.flash.stageTokens', 'music tokens')],
+    trainStages: [stage('lm', 'trainingStudio.assets.lmAdapter', 'LM adapter')],
+    // The recipe is the status route's `defaults`, as HeartMuLa's and SA3's are.
+    recipeFields: [],
+    previewSource: 'flash-ladder',
   },
   // No Preprocess tab: the trainer prepares audio and encodes inside the Train page.
   sa3: {

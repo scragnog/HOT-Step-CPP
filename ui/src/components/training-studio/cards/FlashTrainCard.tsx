@@ -1,0 +1,246 @@
+// FlashTrainCard.tsx — the Flash LM train page, laid out like YuE2's joint
+// card: presets, device, every recipe flag under Advanced with the recipe that
+// passed as the defaults, checkpoint previews at every saved rung, Start, Stop
+// and Resume, the live loss chart and the run's ladder. Pure: the form state is
+// here, the commands and the status come from useFlashController.
+import { useQuery } from '@tanstack/react-query';
+import { Loader2, Play } from 'lucide-react';
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe,
+} from '../../../../../server/src/contracts/flashTraining';
+import { ParamLabel } from '@/components/shared/controls/ParamLabel';
+import { StyledSelect } from '@/components/shared/controls/StyledSelect';
+import { Toggle } from '@/components/shared/controls/Toggle';
+import { Yue2SplitChart } from '@/components/training-studio/charts/Yue2SplitChart';
+import { TrainingEtaLine } from '@/components/training-studio/charts/TrainingEtaLine';
+import {
+  FLASH_FIELDS, flashActivePreset, flashChanged, flashDefaults, flashParallelNeedGb, flashPresetEdits, flashPreviewMode, flashRecipeError,
+  flashRecipeOf, flashTrainRequest, type FlashEdits, type FlashNumericKey,
+} from '@/components/training-studio/lib/flashRecipe';
+import { trainingRunEta } from '@/components/training-studio/lib/trainingRunEta';
+import { ChangedSettingsRow, useNamedPresets, UserPresetRow } from '@/components/training-studio/lib/trainingUserPresets';
+import { PreviewField, TrainingPresetChoice, TrainingPreviewSettings, TrainingRunPicker } from '@/components/training-studio/panels/TrainingPreviewPanel';
+import { FlashCheckpointLadder } from '@/components/training-studio/runs/FlashCheckpointLadder';
+import type { FlashTrainingView } from '@/components/training-studio/hooks/useFlashController';
+import { usePersistedState } from '@/hooks/usePersistedState';
+import { runQueries } from '@/queries/training-runs/queries';
+import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
+import { useTrainingStore } from '@/stores/trainingStore';
+import { TrainingRunPanel } from './Yue2StageCard';
+
+const INPUT = 'w-full px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 outline-none focus:border-amber-500/50 focus:ring-1 focus:ring-amber-500/20 disabled:opacity-50';
+const BUTTON = 'px-4 py-2 rounded-lg text-xs font-semibold bg-amber-500 text-black hover:bg-amber-400 disabled:opacity-40 flex items-center gap-2';
+const FIELD = Object.fromEntries(FLASH_FIELDS.map(f => [f.key, f])) as Record<FlashNumericKey, typeof FLASH_FIELDS[number]>;
+/** Shown first; the rest sit under Advanced. */
+const MAIN: FlashNumericKey[] = ['steps', 'saveEvery', 'rank', 'learningRate'];
+const ADVANCED: FlashNumericKey[] = ['alpha', 'weightDecay', 'warmup', 'window', 'seed', 'holdout'];
+/** What a saved preset must not carry over: nothing is per machine in this form. */
+const NO_EXCLUDED: ReadonlySet<string> = new Set();
+
+type PreviewEdits = Partial<FlashPreviewOptions>;
+
+export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
+  const { t } = useTranslation();
+  const { status, datasetId, busy, training } = view;
+  const [edits, setEdits] = usePersistedState<FlashEdits>(`hs-flash-edits:${datasetId}`, {});
+  const [previewEdits, setPreviewEdits] = usePersistedState<PreviewEdits>(`hs-flash-preview-edits:${datasetId}`, {});
+  const [gpuUuid, setGpuUuid] = usePersistedState<string>(`hs-flash-gpu:${datasetId}`, '');
+  const [resumeRun, setResumeRun] = useState('');
+  const job = useActiveTrainingJob();
+  const trainStepSeries = useTrainingStore(s => s.trainStepSeries);
+  const trainMilestones = useTrainingStore(s => s.trainMilestones);
+  const trainEvalSeries = useTrainingStore(s => s.trainEvalSeries);
+  const jobLog = useTrainingStore(s => s.jobLog);
+  const gpuQuery = useQuery(runQueries.gpus());
+  const gpus = gpuQuery.data?.gpus ?? [];
+  const presets = useNamedPresets<FlashEdits>({
+    storageKey: 'hs-flash-training-presets', fileKind: 'flash-training-preset', excluded: NO_EXCLUDED,
+    snapshot: () => ({ ...edits }),
+  });
+  if (!status) return null;
+
+  const saved = status.runs.find(run => run.run === resumeRun);
+  const resuming = !!saved;
+  const defaults = flashDefaults(status, resuming ? saved.recipe.window : edits.window);
+  // A resumed run keeps its saved recipe: only the step budget and the save interval can move.
+  const recipe: FlashRecipe = resuming
+    ? { ...saved.recipe, steps: edits.steps ?? saved.recipe.steps, saveEvery: edits.saveEvery ?? saved.recipe.saveEvery }
+    : flashRecipeOf(status, edits);
+  const preview: FlashPreviewOptions = { ...status.previewDefaults, ...previewEdits };
+  const tokens = status.prepared?.tokens ?? 0;
+  const locked = busy;
+  const recipeLocked = busy || resuming;
+  const mode = flashPreviewMode(status, preview);
+  const problem = flashRecipeError(recipe, preview);
+  const ready = !!status.prepared && status.prepared.songs > 0 && !status.prepared.stale;
+  const resumable = !resuming || (saved.resumable && saved.state !== 'running');
+  const canStart = !busy && !view.trainBlockedReason && ready && !problem && resumable;
+  const setEdit = <K extends keyof FlashRecipe>(key: K, value: FlashRecipe[K]) => setEdits(previous => ({ ...previous, [key]: value }));
+  const resetEdit = (key: keyof FlashRecipe) => setEdits(previous => { const next = { ...previous }; delete next[key]; return next; });
+  const setPreview = (patch: PreviewEdits) => setPreviewEdits(previous => ({ ...previous, ...patch }));
+  const resetPreview = (key: keyof FlashPreviewOptions) => () => setPreviewEdits(previous => { const next = { ...previous }; delete next[key]; return next; });
+  const previewEdited = (key: keyof FlashPreviewOptions) => !locked && previewEdits[key] !== undefined && previewEdits[key] !== status.previewDefaults[key];
+  const activePreset = flashActivePreset(recipe, tokens);
+  const passes = flashPassesForSteps(tokens, recipe.window, recipe.steps);
+  const changed = flashChanged(recipe, defaults);
+  const start = () => view.onTrain(flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined, resumeRun: resumeRun || undefined }));
+
+  const numberField = (key: FlashNumericKey) => {
+    const f = FIELD[key];
+    const stepLocked = recipeLocked && !(resuming && (key === 'steps' || key === 'saveEvery') && !busy);
+    const value = recipe[key];
+    return <PreviewField key={key} label={t(`trainingStudio.flash.field.${key}`, f.label)} info={t(`trainingStudio.flash.field.${key}Info`, f.info)}
+      meta={key === 'steps' && passes !== null ? t('trainingStudio.flash.passes', '≈ {{n}} passes', { n: passes.toFixed(1) }) : undefined}
+      onReset={!stepLocked && edits[key] !== undefined && edits[key] !== defaults[key] ? () => resetEdit(key) : undefined}>
+      <input className={INPUT} type="number" min={f.min} max={f.max} step={f.step} disabled={stepLocked}
+        value={Number.isFinite(value) ? value : ''} onChange={event => setEdit(key, event.target.valueAsNumber as never)} />
+    </PreviewField>;
+  };
+
+  const run = status.runs.find(r => r.run === status.activeRun);
+  const live = busy && job?.kind === 'flash-train' && job.datasetId === datasetId;
+  const msPerStep = trainStepSeries.slice(-20).map(p => p.stepMs).filter((ms): ms is number => typeof ms === 'number' && ms > 0);
+  const last = trainStepSeries.at(-1);
+  const eta = live && last && msPerStep.length
+    ? trainingRunEta({ step: last.step, totalSteps: recipe.steps, msPerStep: msPerStep.reduce((a, b) => a + b, 0) / msPerStep.length, everySteps: 0, previews: [] }) : null;
+  const shownRun = status.activeRun ?? (resumeRun || null);
+
+  return <div className="flex flex-col gap-4">
+    <TrainingRunPanel title={t('trainingStudio.flash.selected', 'Flash LM LoRA training is selected')}
+      description={t('trainingStudio.flash.selectedInfo', 'Trains a LoRA on the Flash language model from the prepared album, so it writes music in that album\'s style. Every saved rung is an adapter you can hear and pick; rungs are not ranked by loss.')}>
+      <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+        <div className="flex flex-col gap-1">
+          <TrainingRunPicker label={t('trainingStudio.yue2.method.resumePrevious', 'Resume a previous run')}
+            info={t('trainingStudio.flash.resumeInfo', 'Continue a stopped run from its newest saved state, with its recipe and the same songs. Only the step budget and the save interval can change.')}
+            value={resumeRun} disabled={busy} onChange={setResumeRun}
+            options={[{ value: '', label: t('trainingStudio.yue2.method.resumeStartNew', 'Start a new run') },
+              ...status.runs.map(r => ({ value: r.run, label: `${r.run} · ${r.step}/${r.steps} · ${r.state}`, disabled: !r.resumable }))]} />
+          {resuming && !resumable && !busy && <p role="alert" className="text-xs text-amber-600">{t('trainingStudio.flash.resumeInvalid', 'This run has no saved state to continue from.')}</p>}
+        </div>
+        <label className="flex flex-col gap-1">
+          <ParamLabel label={t('trainingStudio.yue2.method.trainingGpu', 'Training GPU')} className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
+            info={t('trainingStudio.flash.gpuInfo', 'The NVIDIA card for this run. Settings uses the GPU selected on the Settings page. Previews run beside training only when this card has enough memory.')} />
+          <StyledSelect accent="amber" className="w-full" disabled={locked} value={gpus.find(g => g.uuid.toLowerCase() === gpuUuid.toLowerCase())?.uuid ?? gpuUuid}
+            onChange={setGpuUuid}
+            options={[{ value: '', label: t('trainingStudio.yue2.method.trainingGpuSettings', 'Settings GPU') },
+              ...gpus.map(g => ({ value: g.uuid, label: `GPU ${g.index}: ${g.name} (${Math.round(g.memoryMB / 1024)} GB)` })),
+              ...(gpuUuid && !gpus.some(g => g.uuid.toLowerCase() === gpuUuid.toLowerCase())
+                ? [{ value: gpuUuid, label: t('trainingStudio.yue2.method.trainingGpuUnavailable', 'Unavailable GPU: {{uuid}}', { uuid: gpuUuid }) }] : [])]} />
+        </label>
+      </div>
+
+      <div className="mt-4">
+        <ParamLabel label={t('trainingStudio.yue2.method.preset', 'Preset')} className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
+          info={t('trainingStudio.flash.presetInfo', 'A preset sets the step budget as passes over the prepared album and leaves the other settings alone. Balanced, 10 passes, is the recipe that passed by ear on two real albums. Fast and Thorough have not been heard yet.')} />
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2">
+          {FLASH_PRESET_IDS.map(id => <TrainingPresetChoice key={id} disabled={recipeLocked || tokens <= 0} selected={activePreset === id}
+            onClick={() => setEdits(previous => ({ ...previous, ...flashPresetEdits(id, tokens, recipe.window) }))}>
+            <span className="text-base font-bold">{t(`trainingStudio.flash.preset.${id}`, id[0].toUpperCase() + id.slice(1))}</span>
+            <span className="text-xs text-zinc-500">{t('trainingStudio.flash.presetPasses', '{{n}} passes', { n: FLASH_PRESET_PASSES[id] })}</span>
+            {!FLASH_PRESET_HEARD[id] && <span className="text-[10px] text-amber-600 dark:text-amber-400">{t('trainingStudio.flash.unheard', 'not heard yet')}</span>}
+          </TrainingPresetChoice>)}
+        </div>
+        <UserPresetRow state={presets} busy={recipeLocked}
+          info={t('trainingStudio.flash.userPresetInfo', 'Save and share recipe settings. A preset holds the values you changed from the defaults.')}
+          isActive={p => JSON.stringify(p.settings) === JSON.stringify(edits)}
+          onLoad={p => setEdits({ ...p.settings })} />
+        <ChangedSettingsRow disabled={recipeLocked}
+          changed={changed.map(([key, value]) => [key, value])}
+          onReset={key => resetEdit(key as keyof FlashRecipe)} onResetAll={() => setEdits({})} />
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">{MAIN.map(numberField)}</div>
+      <details className="mt-4 rounded-lg border border-zinc-300/70 dark:border-white/10 bg-white/50 dark:bg-black/10 p-3">
+        <summary className="cursor-pointer text-xs font-semibold text-zinc-700 dark:text-zinc-300">{t('trainingStudio.yue2.method.advanced', 'Advanced')}</summary>
+        <div className="mt-3 grid grid-cols-2 md:grid-cols-3 gap-3">
+          {ADVANCED.map(numberField)}
+          <PreviewField label={t('trainingStudio.flash.field.depth', 'Loop depth')}
+            info={t('trainingStudio.flash.field.depthInfo', 'How many times the language model runs its looped core layers. The songs were rendered at 2, so 2 is the default; train with the depth you generate with.')}
+            onReset={!recipeLocked && edits.depth !== undefined && edits.depth !== defaults.depth ? () => resetEdit('depth') : undefined}>
+            <StyledSelect accent="amber" className="w-full" disabled={recipeLocked} value={String(recipe.depth)}
+              onChange={value => setEdit('depth', Number(value) as 1 | 2 | 3)}
+              options={['1', '2', '3'].map(v => ({ value: v, label: v }))} />
+          </PreviewField>
+          <PreviewField label={t('trainingStudio.flash.field.targets', 'Targets')}
+            info={t('trainingStudio.flash.field.targetsInfo', "Hard trains on the token the audio model picked at each frame: the recipe that passed. Soft trains on the model's top eight guesses and their weights; it lost the listening test, and needs the top-eight files from Prepare.")}
+            onReset={!recipeLocked && edits.targets !== undefined && edits.targets !== defaults.targets ? () => resetEdit('targets') : undefined}>
+            <StyledSelect accent="amber" className="w-full" disabled={recipeLocked} value={recipe.targets}
+              onChange={value => setEdit('targets', value === 'soft' ? 'soft' : 'hard')}
+              options={[{ value: 'hard', label: t('trainingStudio.flash.targetsHard', 'Hard (the recipe that passed)') },
+                { value: 'soft', label: status.prepared?.hasTopK ? t('trainingStudio.flash.targetsSoft', 'Soft (top eight)') : t('trainingStudio.flash.targetsSoftOff', 'Soft (needs Prepare with top-eight files)'), disabled: !status.prepared?.hasTopK }]} />
+          </PreviewField>
+        </div>
+      </details>
+
+      <TrainingPreviewSettings title={t('trainingStudio.yue2.method.previewTitle', 'Checkpoint previews (optional)')}
+        enabled={preview.enabled} disabled={locked} onEnabledChange={enabled => setPreview({ enabled })}
+        enableDefault={FLASH_PREVIEW_DEFAULTS.enabled}
+        enableLabel={t('trainingStudio.flash.enablePreviews', 'Render a full-song preview at every saved rung')}
+        enableInfo={t('trainingStudio.flash.enablePreviewsInfo', 'Each saved rung gets one full-song take from a dataset track\'s caption and lyrics at a fixed seed, rendered on the Flash LM you generate with. The takes appear in the ladder below as they land.')}
+        afterToggle={<p className="mt-2 text-[11px] text-zinc-500" aria-live="polite">{mode === 'parallel'
+          ? t('trainingStudio.flash.modeParallel', 'Previews render beside training: this card has room for both ({{gb}} GB or more).', { gb: flashParallelNeedGb })
+          : mode === 'pause'
+            ? t('trainingStudio.flash.modePause', 'Previews pause training at each rung: it saves, stops, the rung renders, and training resumes exactly where it left off. {{why}}', {
+              why: preview.parallel ? t('trainingStudio.flash.modeNoRoom', 'This card has {{have}} of the {{need}} GB needed to render beside training.', {
+                have: status.parallel.vramMb === null ? '?' : Math.round(status.parallel.vramMb / 1024), need: flashParallelNeedGb }) : '' })
+            : t('trainingStudio.flash.modeOff', 'No previews: rungs are saved and can be rendered from the ladder afterwards.')}</p>}>
+        <PreviewField label={t('trainingStudio.flash.previewStrength', 'Adapter strength')}
+          info={t('trainingStudio.flash.previewStrengthInfo', 'How strongly the adapter is applied in previews, 0 to 2. 1 is the strength the recipe was heard at.')}
+          meta={t('trainingStudio.flash.previewStrengthMeta', 'default 1')} onReset={previewEdited('adapterScale') ? resetPreview('adapterScale') : undefined}>
+          <input className={INPUT} type="number" min={0} max={2} step={0.05} disabled={locked} value={Number.isFinite(preview.adapterScale) ? preview.adapterScale : ''}
+            onChange={event => setPreview({ adapterScale: event.target.valueAsNumber })} />
+        </PreviewField>
+        <PreviewField label={t('trainingStudio.flash.previewSeed', 'Preview seed')}
+          info={t('trainingStudio.flash.previewSeedInfo', 'The seed of the first take at every rung, so rungs compare like with like rather than each landing on a different song.')}
+          meta={t('trainingStudio.flash.previewSeedMeta', 'default {{seed}}', { seed: FLASH_PREVIEW_DEFAULTS.seed })} onReset={previewEdited('seed') ? resetPreview('seed') : undefined}>
+          <input className={INPUT} type="number" min={0} step={1} disabled={locked} value={Number.isFinite(preview.seed) ? preview.seed : ''}
+            onChange={event => setPreview({ seed: event.target.valueAsNumber })} />
+        </PreviewField>
+        <PreviewField wide label={t('trainingStudio.flash.previewSong', 'Preview track')}
+          info={t('trainingStudio.flash.previewSongInfo', "The dataset track whose caption and lyrics every preview uses. Automatic picks the first sung track.")}
+          onReset={previewEdited('songId') ? resetPreview('songId') : undefined}>
+          <StyledSelect accent="amber" className="w-full" disabled={locked} value={preview.songId ?? ''} onChange={value => setPreview({ songId: value || undefined })}
+            options={[{ value: '', label: t('trainingStudio.flash.previewSongAuto', 'Automatic: the first sung track') },
+              ...status.previewSongs.map(s => ({ value: s.id, label: s.title }))]} />
+        </PreviewField>
+        <Toggle accent="amber" disabled={locked} checked={preview.baseline} defaultValue={FLASH_PREVIEW_DEFAULTS.baseline} onChange={baseline => setPreview({ baseline })}
+          label={t('trainingStudio.flash.previewBaseline', 'Render the base model first')}
+          info={t('trainingStudio.flash.previewBaselineInfo', 'One take with no adapter at the same seed, so every rung has something to be compared with. Every score so far was relative to the base.')} />
+        <Toggle accent="amber" disabled={locked} checked={preview.parallel} defaultValue={FLASH_PREVIEW_DEFAULTS.parallel} onChange={parallel => setPreview({ parallel })}
+          label={t('trainingStudio.flash.previewParallel', 'Render beside training when the card has room')}
+          info={t('trainingStudio.flash.previewParallelInfo', 'Off pauses training for each preview even on a big card. Both modes give the same rungs; pausing is slower but uses less memory.')} />
+      </TrainingPreviewSettings>
+
+      <p className="text-[11px] text-zinc-500 mt-3">{resuming
+        ? t('trainingStudio.flash.resumeSummary', 'Resume {{run}} from step {{step}} with its saved recipe.', { run: saved.run, step: saved.step })
+        : t('trainingStudio.flash.recipeSummary', 'Flash LM LoRA · rank {{rank}} · alpha {{alpha}} · {{steps}} steps · {{targets}} targets', { ...recipe })}</p>
+      <p className="text-[11px] text-zinc-500 mt-1">{t('trainingStudio.flash.adapterFolder', 'Adapters are saved in your global adapters folder under flash-lm-adapters/, one folder per run, and appear in the Flash LM adapter picker.')}</p>
+      {!ready && !view.trainBlockedReason && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">{t('trainingStudio.flash.prepareRequired', 'Prepare the dataset first, and again after it changes.')}</p>}
+      {view.trainBlockedReason && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">{view.trainBlockedReason}</p>}
+      {problem && <p className="mt-2 text-xs text-red-500">{t('trainingStudio.flash.invalid', 'Check this setting: {{what}}', { what: problem })}</p>}
+      <div className="mt-4 flex items-center gap-3 flex-wrap">
+        <button type="button" className={BUTTON} disabled={!canStart} onClick={start}>
+          {training ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+          {resuming ? t('trainingStudio.flash.resume', 'Resume run') : t('trainingStudio.flash.start', 'Start training')}
+        </button>
+        {training && <button type="button" className="text-xs text-red-600 dark:text-red-400 hover:underline" onClick={view.onCancel}
+          title={t('trainingStudio.flash.stopInfo', 'Finishes the step in flight, saves a resume state and stops. The run can be resumed.')}>{t('trainingStudio.flash.stop', 'Stop and save')}</button>}
+        {live && job && <span className="text-[11px] text-zinc-600 dark:text-zinc-400">{job.phase ?? job.status}{last ? ` · ${last.step}/${recipe.steps}` : ''}</span>}
+        {!live && run && <span className="text-[11px] text-zinc-600 dark:text-zinc-400">{run.state} · {run.step}/{run.steps}</span>}
+      </div>
+      {view.error && <p role="alert" className="mt-2 text-xs text-red-500">{view.error}</p>}
+      {live && trainStepSeries.length > 1 && <div className="mt-3" aria-live="polite">
+        <Yue2SplitChart mode="mm3" points={trainStepSeries.map(s => ({ ...s, ep: s.step }))} milestones={trainMilestones}
+          evals={trainEvalSeries.map(e => ({ ep: e.step, loss: e.loss }))} totalSteps={recipe.steps} />
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] tabular-nums text-zinc-500">{eta && <TrainingEtaLine eta={eta} />}</div>
+      </div>}
+      {live && jobLog.length > 0 && <details className="mt-2">
+        <summary className="cursor-pointer text-[11px] text-zinc-600 dark:text-zinc-400">{t('trainingStudio.yue2.method.showLogs', 'Show training log (last 100 lines)')}</summary>
+        <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-zinc-950 p-2 text-[10px] leading-4 text-zinc-300 whitespace-pre-wrap">{jobLog.slice(-100).map(line => line.message).join('\n')}</pre>
+      </details>}
+      {shownRun && <FlashCheckpointLadder datasetId={datasetId} run={shownRun} reloadKey={`${trainMilestones.length}:${job?.status ?? ''}`} />}
+    </TrainingRunPanel>
+  </div>;
+}

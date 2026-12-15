@@ -13,6 +13,7 @@ import { heartmulaChips, heartmulaReadiness } from '@/components/training-studio
 import { TRAINING_TARGETS } from './trainingTargets';
 import { useHeartmulaController } from '@/components/training-studio/hooks/useHeartmulaController';
 import { yue2Plugin } from '@/components/training-studio/plugins/yue2';
+import { flashPlugin } from '@/components/training-studio/plugins/flash';
 
 const heartmulaPlugin = createHeartmulaPlugin({
   target: { ...TRAINING_TARGETS.heartmula, chips: heartmulaChips, readiness: heartmulaReadiness },
@@ -25,6 +26,7 @@ export const TRAINING_PLUGINS: Record<TrainingTargetId, TrainingPlugin> = {
   'minimax-m3': mm3Plugin,
   sa3: sa3Plugin,
   heartmula: heartmulaPlugin,
+  flash: flashPlugin,
 };
 
 export const getTrainingPlugin = (target: TrainingTargetId): TrainingPlugin => TRAINING_PLUGINS[target];

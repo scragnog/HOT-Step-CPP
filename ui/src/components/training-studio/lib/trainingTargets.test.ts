@@ -110,3 +110,19 @@ test('HeartMuLa trains under its own target: Prepare, Train, Review, no ACE stag
   assert.equal(resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'heartmula-train' }), 'heartmula');
   assert.equal(resolvePhase('heartmula', 'optimise'), 'train');
 });
+
+test('Flash trains under its own target: Prepare, Train, Review, no Optimise, previews on the ladder', () => {
+  const fl = TRAINING_TARGETS.flash;
+  assert.deepEqual(fl.phases, ['dataset', 'preprocess', 'train', 'review']);
+  assert.equal(fl.phaseLabels.preprocess?.fallback, 'Prepare');
+  assert.deepEqual(fl.prepareStages.map(s => s.id), ['tokens']);
+  assert.deepEqual(fl.trainStages.map(s => s.id), ['lm']);
+  assert.equal(fl.previewSource, 'flash-ladder');
+  assert.equal(targetForJobKind('flash-prepare'), 'flash');
+  assert.equal(targetForJobKind('flash-train'), 'flash');
+  assert.equal(targetForBackend('flash'), 'flash');
+  assert.equal(resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'flash-train' }), 'flash');
+  assert.equal(resolvePhase('flash', 'optimise'), 'train');
+  assert.equal(resolvePhase('flash', 'refine'), 'train');
+  assert.equal(resolvePhase('flash', 'review'), 'review');
+});

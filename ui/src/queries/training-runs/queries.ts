@@ -19,6 +19,7 @@ const TR = {
   arStatus: 'training-runs/ar-status',
   mm3Runs: 'training-runs/mm3-runs',
   mm3Ladder: 'training-runs/mm3-ladder',
+  flashLadder: 'training-runs/flash-ladder',
   narRuns: 'training-runs/nar-runs',
   arRuns: 'training-runs/ar-runs',
   jointRuns: 'training-runs/joint-runs',
@@ -74,6 +75,12 @@ export const runQueries = {
   mm3Ladder: (id: string, run: string) => queryOptions({
     queryKey: serverKey(TR.mm3Ladder, { id, filters: { run } }),
     queryFn: ({ signal }) => api.getMm3Ladder(id, run, { signal }),
+  }),
+  flashLadder: (id: string, run: string) => queryOptions({
+    queryKey: serverKey(TR.flashLadder, { id, filters: { run } }),
+    queryFn: ({ signal }) => api.getFlashLadder(id, run, { signal }),
+    // A rung and its take land while the run trains.
+    refetchInterval: pollWhile<Awaited<ReturnType<typeof api.getFlashLadder>>>(data => !!data?.running, 5000),
   }),
   narRuns: (id: string) => queryOptions({
     queryKey: serverKey(TR.narRuns, { id }),
