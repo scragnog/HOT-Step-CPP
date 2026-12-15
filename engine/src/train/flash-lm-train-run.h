@@ -26,7 +26,22 @@
 //
 // Adapter files: blk.<block>.<tensor>.lora_a (r, in) and .lora_b (out, r), F32, plus
 // lora.scale (alpha / rank). flash_train_adapter_read and flash_lm_load_lora (lm.h) read them.
-// ponytail: no resume; a run restarts from step 0. Add one if runs outgrow an evening.
+//
+// Run control, with the YuE2 joint trainer's event names. Every save also writes
+// state-stepNNNNNN.bin: the adapter, both AdamW moments, the step, the loss average and the
+// draw generator, so --resume <state> continues the run exactly (the songs, offsets and
+// losses an unbroken run would have had). The state names the recipe and songs it was
+// trained on, and a resume with other ones is refused; --steps, --save-every and --pause-at
+// may change. --pause-at N saves at step N and exits 0 with a paused event. A stop request
+// (an <out>/STOP file, or Ctrl+C) finishes the current step, saves, and exits 130 with a
+// cancelled event. stdout carries one JSON object per event, beside the human lines:
+//   {"stage":"load","step":start,"total":steps,"device":...,"songs":n,"holdout":n}
+//   {"stage":"lm","step":n,"total":steps,"loss":l,"avg":ema,"lr":lr,"step_ms":ms}
+//   {"stage":"holdout","step":n,"ce":ce,"tokens":n}
+//   {"stage":"checkpoint","step":n,"adapter":path,"state":path}
+//   {"stage":"paused","step":n,"resume":state path}     exit 0
+//   {"stage":"cancelled","step":n,"resume":state path}  exit 130
+//   {"stage":"done","step":n}                           exit 0
 
 #include "../flash/flash-contract.h"
 #include "../flash/flash-lm-train-stack.h"
@@ -36,11 +51,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
+
+static volatile std::sig_atomic_t g_flash_train_stop = 0;
 
 struct FlashTrainSong {
     std::string          id;
@@ -168,10 +187,120 @@ static std::string flash_train_music_prefix(yyjson_val * o) {
            (abc.back() == '\n' ? "</abc>\n\n" : "\n</abc>\n\n");
 }
 
+static std::string flash_train_json_str(const std::string & v) {
+    std::string o = "\"";
+    for (unsigned char c : v) {
+        if (c == '"' || c == '\\') {
+            o += '\\';
+            o += (char) c;
+        } else if (c < 0x20) {
+            char b[8];
+            snprintf(b, sizeof(b), "\\u%04x", c);
+            o += b;
+        } else {
+            o += (char) c;
+        }
+    }
+    return o + "\"";
+}
+
+// Resume state: the identity line, the step, the loss average, the draw generator, then each
+// tensor's bytes (adapter pairs, first moments, second moments). Written to .tmp and renamed,
+// so a state file is either whole or absent.
+static const char flash_train_state_magic[8] = { 'F', 'L', 'M', 'T', 'R', 'S', '1', '\0' };
+
+static bool flash_train_state_save(const std::string & path, const std::string & ident, int step, double ema,
+                                   const std::mt19937_64 & rng, const std::vector<ggml_tensor *> & ts) {
+    std::ostringstream r;
+    r << rng;
+    const std::string rs  = r.str();
+    const std::string tmp = path + ".tmp";
+    FILE *            f   = fopen(tmp.c_str(), "wb");
+    if (!f) {
+        return false;
+    }
+    auto put = [&](const void * p, size_t n) { return fwrite(p, 1, n, f) == n; };
+    auto str = [&](const std::string & v) {
+        const uint64_t n = v.size();
+        return put(&n, 8) && put(v.data(), v.size());
+    };
+    const int32_t st = step;
+    bool          ok = put(flash_train_state_magic, 8) && str(ident) && put(&st, 4) && put(&ema, 8) && str(rs);
+    std::vector<char> buf;
+    for (ggml_tensor * t : ts) {
+        const uint64_t n = ggml_nbytes(t);
+        buf.resize(n);
+        ggml_backend_tensor_get(t, buf.data(), 0, n);
+        ok = ok && put(&n, 8) && put(buf.data(), n);
+    }
+    ok = fclose(f) == 0 && ok;
+    std::error_code ec;
+    if (ok) {
+        std::filesystem::rename(tmp, path, ec);
+    }
+    if (!ok || ec) {
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+static bool flash_train_state_load(const std::string & path, const std::string & ident, int * step, double * ema,
+                                   std::mt19937_64 * rng, const std::vector<ggml_tensor *> & ts) {
+    FILE * f = fopen(path.c_str(), "rb");
+    if (!f) {
+        fprintf(stderr, "flash-lm-train: cannot open %s\n", path.c_str());
+        return false;
+    }
+    auto get = [&](void * p, size_t n) { return fread(p, 1, n, f) == n; };
+    auto str = [&](std::string * v) {
+        uint64_t n = 0;
+        if (!get(&n, 8) || n > (1u << 20)) {
+            return false;
+        }
+        v->resize(n);
+        return get(v->data(), n);
+    };
+    char        magic[8];
+    std::string id, rs;
+    int32_t     st = 0;
+    bool        ok = get(magic, 8) && !memcmp(magic, flash_train_state_magic, 8) && str(&id) && get(&st, 4) &&
+              get(ema, 8) && str(&rs);
+    if (ok && id != ident) {
+        fprintf(stderr, "flash-lm-train: %s was trained with\n  %s\nand this run is\n  %s\n", path.c_str(), id.c_str(),
+                ident.c_str());
+        fclose(f);
+        return false;
+    }
+    std::vector<char> buf;
+    for (size_t i = 0; ok && i < ts.size(); i++) {
+        uint64_t n = 0;
+        ok         = get(&n, 8) && n == ggml_nbytes(ts[i]);
+        if (ok) {
+            buf.resize(n);
+            ok = get(buf.data(), n);
+            ggml_backend_tensor_set(ts[i], buf.data(), 0, n);
+        }
+    }
+    char extra;
+    ok = ok && fread(&extra, 1, 1, f) == 0;
+    fclose(f);
+    if (ok) {
+        std::istringstream r(rs);
+        r >> *rng;
+        ok    = !r.fail();
+        *step = st;
+    }
+    if (!ok) {
+        fprintf(stderr, "flash-lm-train: %s is not a whole flash-lm-train state for this adapter\n", path.c_str());
+    }
+    return ok;
+}
+
 struct FlashTrainArgs {
-    std::string lm, corpus, out, match;
+    std::string lm, corpus, out, match, resume, device;
     int         holdout = 3, rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 512, chunk = 1024;
-    int         depth = 2;
+    int         depth = 2, pause_at = 0;
     bool        soft  = false;
     float       alpha = 16.0f, lr = 1e-4f, wd = 0.0f;
     uint64_t    seed  = 1;
@@ -182,11 +311,15 @@ static void flash_train_usage() {
             "usage: ace-train flash-lm-train --lm <lm.gguf> --corpus <dir> --out <dir> [--match <text>]\n"
             "         [--holdout 3] [--rank 16] [--alpha 16] [--lr 1e-4] [--wd 0] [--steps 2000]\n"
             "         [--save-every 250] [--warmup 50] [--window 512] [--chunk 1024] [--depth 2] [--seed 1]\n"
-            "         [--soft]\n"
+            "         [--soft] [--device <name>] [--pause-at N] [--resume <state-stepN.bin>]\n"
             "  --match keeps the songs whose caption contains the text; the last --holdout of them\n"
             "  by id stay out of training and are listed in <out>/songs.json for the listening test;\n"
             "  their cross-entropy prints at the start and at every save.\n"
-            "  --soft trains on the manifest's topk_ids / topk_probs (the token head's top-k) as labels.\n");
+            "  --soft trains on the manifest's topk_ids / topk_probs (the token head's top-k) as labels.\n"
+            "  --device picks a ggml device (CUDA0, Vulkan0, MTL0, CPU); default the best one.\n"
+            "  --pause-at N saves at step N and exits 0. --resume continues from a saved state with the\n"
+            "  same recipe and songs; --out defaults to the state's folder. <out>/STOP or Ctrl+C saves\n"
+            "  after the current step and exits 130.\n");
 }
 
 static int cmd_flash_lm_train(int argc, char ** argv) {
@@ -217,18 +350,35 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         else if (!strcmp(k, "--depth")) g.depth = atoi(next(k));
         else if (!strcmp(k, "--seed")) g.seed = strtoull(next(k), nullptr, 10);
         else if (!strcmp(k, "--soft")) g.soft = true;
+        else if (!strcmp(k, "--device")) g.device = next(k);
+        else if (!strcmp(k, "--pause-at")) g.pause_at = atoi(next(k));
+        else if (!strcmp(k, "--resume")) g.resume = next(k);
         else {
             fprintf(stderr, "flash-lm-train: unknown argument %s\n", k);
             flash_train_usage();
             return 2;
         }
     }
+    if (!g.resume.empty() && g.out.empty()) {
+        g.out = std::filesystem::path(g.resume).parent_path().string();
+        if (g.out.empty()) {
+            g.out = ".";
+        }
+    }
     if (g.lm.empty() || g.corpus.empty() || g.out.empty() || g.rank < 1 || g.steps < 1 || g.save_every < 1 ||
-        g.window < 2 || g.chunk < 1 || g.holdout < 0) {
+        g.window < 2 || g.chunk < 1 || g.holdout < 0 || g.pause_at < 0) {
         flash_train_usage();
         return 2;
     }
-    {
+    if (!g.resume.empty()) {
+        // A resume continues in its folder (or a new one); nothing to claim.
+        std::error_code ec;
+        std::filesystem::create_directories(g.out, ec);
+        if (!std::filesystem::is_directory(g.out, ec)) {
+            fprintf(stderr, "flash-lm-train: cannot create %s\n", g.out.c_str());
+            return 1;
+        }
+    } else {
         // Claim the run folder: create_directory is one mkdir, so of two runs started on the
         // same --out only one creates it; the other stops before writing anything.
         // Trailing separators off first: the parent of "run/" is "run" itself, which would be
@@ -388,7 +538,19 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
 
     // ── model, adapter, optimiser ──
     ggml_backend_load_all();
-    ggml_backend_t be = ggml_backend_init_best();
+    ggml_backend_t be = nullptr;
+    if (g.device.empty()) {
+        be = ggml_backend_init_best();
+    } else if (ggml_backend_dev_t dev = ggml_backend_dev_by_name(g.device.c_str())) {
+        be = ggml_backend_dev_init(dev, nullptr);
+    } else {
+        fprintf(stderr, "flash-lm-train: no device named %s; this build has:", g.device.c_str());
+        for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+            fprintf(stderr, " %s", ggml_backend_dev_name(ggml_backend_dev_get(i)));
+        }
+        fprintf(stderr, "\n");
+        return 1;
+    }
     if (!be) {
         fprintf(stderr, "flash-lm-train: no backend\n");
         return 1;
@@ -458,11 +620,63 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
     }
     ggml_backend_buffer_clear(obuf, 0);
 
+    // What a state must match: the recipe and the songs (ids, tokens, labels, split).
+    std::string ident;
+    {
+        uint64_t h    = 1469598103934665603ull;
+        auto     hash = [&](const void * p, size_t n) {
+            for (size_t i = 0; i < n; i++) {
+                h = (h ^ ((const uint8_t *) p)[i]) * 1099511628211ull;
+            }
+        };
+        for (const FlashTrainSong & s : songs) {
+            hash(s.id.data(), s.id.size() + 1);
+            hash(s.seq.data(), s.seq.size() * 4);
+            hash(&s.n_prefix, 4);
+            hash(s.soft_id.data(), s.soft_id.size() * 4);
+            hash(s.soft_p.data(), s.soft_p.size() * 4);
+        }
+        std::error_code ec;
+        char            b[512];
+        snprintf(b, sizeof(b),
+                 "flash-lm-train v1 lm_bytes=%llu songs=%zu/%016llx holdout=%d rank=%d alpha=%g lr=%g wd=%g warmup=%d "
+                 "window=%d chunk=%d depth=%d soft=%d seed=%llu",
+                 (unsigned long long) std::filesystem::file_size(g.lm, ec), songs.size(), (unsigned long long) h,
+                 g.holdout, g.rank, g.alpha, g.lr, g.wd, g.warmup, g.window, g.chunk, g.depth, (int) g.soft,
+                 (unsigned long long) g.seed);
+        ident = b;
+    }
+    std::vector<ggml_tensor *> state_ts = params;
+    state_ts.insert(state_ts.end(), mom_m.begin(), mom_m.end());
+    state_ts.insert(state_ts.end(), mom_v.begin(), mom_v.end());
+    int    start = 0;
+    double ema   = 0;
+    if (!g.resume.empty()) {
+        if (!flash_train_state_load(g.resume, ident, &start, &ema, &rng, state_ts)) {
+            return 1;
+        }
+        printf("flash-lm-train: resumed %s at step %d\n", g.resume.c_str(), start);
+    }
+    if (start >= g.steps || (g.pause_at && (g.pause_at <= start || g.pause_at >= g.steps))) {
+        fprintf(stderr, "flash-lm-train: --steps %d and --pause-at %d must lie after the start step %d (pause before the last step)\n",
+                g.steps, g.pause_at, start);
+        return 1;
+    }
+    const std::string stop_file = g.out + "/STOP";
+    {
+        std::error_code ec;
+        std::filesystem::remove(stop_file, ec);  // a stale request from an earlier segment
+    }
+    g_flash_train_stop = 0;
+    std::signal(SIGINT, [](int) { g_flash_train_stop = 1; });
+    printf("{\"stage\":\"load\",\"step\":%d,\"total\":%d,\"device\":%s,\"songs\":%d,\"holdout\":%d}\n", start, g.steps,
+           flash_train_json_str(ggml_backend_name(be)).c_str(), n_train, g.holdout);
+    fflush(stdout);
+
     // ── steps ──
     FILE *         logf = fopen((g.out + "/train_log.jsonl").c_str(), "ab");
     FlashTrainExec x;
     x.backend          = be;
-    double ema         = 0;
     auto   fail        = [&](const char * what) {
         fprintf(stderr, "flash-lm-train: %s: %s\n", what, x.error.c_str());
         return 1;
@@ -542,6 +756,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         const double ce = sum / (double) n;
         printf("holdout step %d: cross-entropy %.4f over %zu tokens of %d songs (train avg %.4f) %.0f ms\n", step, ce, n,
                g.holdout, train_avg, t.ms());
+        printf("{\"stage\":\"holdout\",\"step\":%d,\"ce\":%.6f,\"tokens\":%zu}\n", step, ce, n);
         fflush(stdout);
         if (logf) {
             fprintf(logf, "{\"step\": %d, \"holdout_loss\": %.6f, \"holdout_tokens\": %zu, \"train_avg\": %.6f}\n", step, ce, n,
@@ -550,10 +765,24 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         }
         return true;
     };
-    if (!holdout_loss(0, 0.0)) {
+    // A resumed run read its held-out loss at the step it was saved.
+    if (start == 0 && !holdout_loss(0, 0.0)) {
         return 1;
     }
-    for (int step = 1; step <= g.steps; step++) {
+    auto finish = [&](int code) {
+        if (logf) {
+            fclose(logf);
+        }
+        flash_train_exec_free(&x);
+        ggml_backend_buffer_free(obuf);
+        ggml_free(octx);
+        flash_train_adapter_free(&a);
+        flash_train_head_free(&head);
+        flash_train_unload(&m);
+        ggml_backend_free(be);
+        return code;
+    };
+    for (int step = start + 1; step <= g.steps; step++) {
         Timer                  t;
         const FlashTrainSong & s = songs[rng() % n_train];
         const int              M = (int) s.seq.size() - s.n_prefix;
@@ -599,34 +828,44 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         const double ms = t.ms();
         printf("step %d/%d loss %.4f (avg %.4f) lr %.2e song %s prefix %d %.0f ms\n", step, g.steps, loss, ema, lr,
                s.id.c_str(), P, ms);
+        printf("{\"stage\":\"lm\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"avg\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f}\n", step,
+               g.steps, loss, ema, lr, ms);
         fflush(stdout);
         if (logf) {
             fprintf(logf, "{\"step\": %d, \"loss\": %.6f, \"lr\": %.3e, \"song\": \"%s\", \"prefix\": %d, \"ms\": %.0f}\n",
                     step, loss, lr, s.id.c_str(), P, ms);
             fflush(logf);
         }
-        if (step % g.save_every == 0 || step == g.steps) {
-            char name[64];
+        std::error_code ec;
+        const bool      cadence = step % g.save_every == 0 || step == g.steps;
+        const bool      stop    = g_flash_train_stop || std::filesystem::exists(stop_file, ec);
+        const bool      pause   = step == g.pause_at;
+        if (cadence || stop || pause) {
+            char name[64], sname[64];
             snprintf(name, sizeof(name), "/adapter-step%06d.safetensors", step);
-            if (!flash_train_adapter_save(&a, &m, (g.out + name).c_str())) {
-                fprintf(stderr, "flash-lm-train: cannot write %s\n", name + 1);
+            snprintf(sname, sizeof(sname), "/state-step%06d.bin", step);
+            if (!flash_train_adapter_save(&a, &m, (g.out + name).c_str()) ||
+                !flash_train_state_save(g.out + sname, ident, step, ema, rng, state_ts)) {
+                fprintf(stderr, "flash-lm-train: cannot write %s or %s\n", name + 1, sname + 1);
                 return 1;
             }
             printf("saved %s\n", name + 1);
-            if (!holdout_loss(step, ema)) {
+            printf("{\"stage\":\"checkpoint\",\"step\":%d,\"adapter\":%s,\"state\":%s}\n", step,
+                   flash_train_json_str(g.out + name).c_str(), flash_train_json_str(g.out + sname).c_str());
+            fflush(stdout);
+            if (cadence && !holdout_loss(step, ema)) {
                 return 1;
+            }
+            if ((stop || pause) && step < g.steps) {
+                std::filesystem::remove(stop_file, ec);
+                printf("{\"stage\":\"%s\",\"step\":%d,\"resume\":%s}\n", stop ? "cancelled" : "paused", step,
+                       flash_train_json_str(g.out + sname).c_str());
+                fflush(stdout);
+                return finish(stop ? 130 : 0);
             }
         }
     }
-    if (logf) {
-        fclose(logf);
-    }
-    flash_train_exec_free(&x);
-    ggml_backend_buffer_free(obuf);
-    ggml_free(octx);
-    flash_train_adapter_free(&a);
-    flash_train_head_free(&head);
-    flash_train_unload(&m);
-    ggml_backend_free(be);
-    return 0;
+    printf("{\"stage\":\"done\",\"step\":%d}\n", g.steps);
+    fflush(stdout);
+    return finish(0);
 }
