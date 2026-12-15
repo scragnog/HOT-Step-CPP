@@ -68,7 +68,10 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const recipe: FlashRecipe = resuming
     ? { ...saved.recipe, steps: edits.steps ?? saved.recipe.steps, saveEvery: edits.saveEvery ?? saved.recipe.saveEvery }
     : flashRecipeOf(status, edits);
-  const preview: FlashPreviewOptions = { ...status.previewDefaults, ...previewEdits };
+  const preview: FlashPreviewOptions = { ...status.previewDefaults, ...previewEdits, ...(resuming ? {
+    adapterScale: saved.preview.adapterScale, seed: saved.preview.seed,
+    songId: saved.preview.songId, baseline: saved.preview.baseline,
+  } : {}) };
   const tokens = status.prepared?.tokens ?? 0;
   const locked = busy;
   const recipeLocked = busy || resuming;
@@ -81,7 +84,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const resetEdit = (key: keyof FlashRecipe) => setEdits(previous => { const next = { ...previous }; delete next[key]; return next; });
   const setPreview = (patch: PreviewEdits) => setPreviewEdits(previous => ({ ...previous, ...patch }));
   const resetPreview = (key: keyof FlashPreviewOptions) => () => setPreviewEdits(previous => { const next = { ...previous }; delete next[key]; return next; });
-  const previewEdited = (key: keyof FlashPreviewOptions) => !locked && previewEdits[key] !== undefined && previewEdits[key] !== status.previewDefaults[key];
+  const previewEdited = (key: keyof FlashPreviewOptions) => !locked && !(resuming && ['adapterScale', 'seed', 'songId', 'baseline'].includes(key)) && previewEdits[key] !== undefined && previewEdits[key] !== status.previewDefaults[key];
   const activePreset = flashActivePreset(recipe, tokens);
   const passes = flashPassesForSteps(tokens, recipe.window, recipe.steps);
   const changed = flashChanged(recipe, defaults);

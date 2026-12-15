@@ -160,6 +160,7 @@ export interface FlashRunSummary {
   resumable: boolean;
   checkpoints: number;
   recipe: FlashRecipe;
+  preview: FlashPreviewOptions;
 }
 
 export interface FlashStatusResponse {

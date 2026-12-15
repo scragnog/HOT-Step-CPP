@@ -177,6 +177,6 @@ export function flashRunSummary(r: FlashRunInfo, live: boolean): FlashRunSummary
   const step = r.steps[r.steps.length - 1] ?? 0;
   return {
     run: r.run, state, startedAt: r.manifest.createdAt, updatedAt: r.updatedAt, steps: r.manifest.recipe.steps, step,
-    resumable: !live && state !== 'finished' && r.stateSteps.length > 0, checkpoints: r.steps.length, recipe: r.manifest.recipe,
+    resumable: !live && state !== 'finished' && r.stateSteps.length > 0, checkpoints: r.steps.length, recipe: r.manifest.recipe, preview: r.manifest.preview,
   };
 }
