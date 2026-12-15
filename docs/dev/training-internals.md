@@ -926,7 +926,8 @@ contract is `server/src/contracts/flashTraining.ts`, the routes are `routes/trai
 - **Prepare** (`flash-prepare`, GPU lane, engine stopped). `flashPrepare.ts` writes
   `<dataset folder>/flash-input/dataset.json` from the dataset's samples (not excluded, audio on
   disk, a caption; `caption` falls back to the genre tags; an instrumental trains on
-  `[Instrumental]`; key and metre go through `metadataVocab.ts`, as a built dataset's do). The
+  `[Instrumental]`; key and metre go through `metadataVocab.ts`, as a built dataset's do; the
+  duration is read from the audio, since the plan's duration field trains from it). The
   corpus is `<dataset folder>/flash-corpus`. The tool claims its `--out` with one directory
   create, so the runner removes the old corpus first and passes no log sinks to
   `runYue2AceTrain` (its `logSinks` flag): a folder made by the server would stop the tool.

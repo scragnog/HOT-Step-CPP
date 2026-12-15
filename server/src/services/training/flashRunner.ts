@@ -57,7 +57,8 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
     const missing = missingFlashModels('prepare', models);
     if (missing.length) throw new Error(`Flash training models are missing: ${missing.join(', ')}`);
     if (opts.latentEncoderId && !flashLatentEncoders().some(e => e.id === opts.latentEncoderId && e.installed)) throw new Error('Selected Flash latent encoder is not installed');
-    const samples = await buildSamples(ds);
+    // Durations read from the audio: the plan's duration field trains from them.
+    const samples = await buildSamples(ds, { withDuration: true });
     if (isCancelled(job)) return;
     const list = writeFlashDatasetJson(ds.slug, samples);
     if (list.count === 0) throw new Error('The dataset has no usable track: each needs audio on disk and a caption');
