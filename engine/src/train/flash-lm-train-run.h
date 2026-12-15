@@ -968,8 +968,9 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                 return 1;
             }
             // A stop that came during this step, its save or its held-out pass outranks the
-            // pause: the caller asked to end the run, not to preview and go on.
-            if (pause && stop_requested()) {
+            // pause (the caller asked to end the run, not to preview and go on) and the last
+            // step's done: a later step would catch it at the loop top, these two never get there.
+            if ((pause || step == g.steps) && stop_requested()) {
                 return cancel(step);
             }
             if (pause) {
