@@ -62,6 +62,8 @@ export interface FlashRenderInput {
   depth: number;
   extra: boolean;
   loss?: number;
+  /** Write a score before the music, or not; absent leaves it to the engine (on). */
+  abc?: boolean;
   signal?: AbortSignal;
 }
 
@@ -75,7 +77,7 @@ export async function renderFlashTake(input: FlashRenderInput): Promise<FlashTak
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       caption: input.prompt.caption, lyrics: input.prompt.lyrics, seed: input.seed, depth: input.depth, stream: false,
-      lm, dit, decoder, ...(input.adapter ? { lora: input.adapter, lora_scale: input.scale } : {}),
+      lm, dit, decoder, ...(input.abc !== undefined ? { abc: input.abc } : {}), ...(input.adapter ? { lora: input.adapter, lora_scale: input.scale } : {}),
       ...(input.ditAdapter ? { dit_lora: input.ditAdapter, dit_lora_scale: input.scale } : {}),
     }),
     signal: AbortSignal.timeout(10_000),
