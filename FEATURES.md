@@ -151,13 +151,11 @@ Genre-first song creation that fills in everything else. Details: [Auto-Gen](doc
 
 ## Custom-Gen
 
-Tiers Lab offers searchable arrangement-note suggestions for lyric section tags.
-
 Full manual control of caption, lyrics and music parameters. ACE-Step songs play after rendering; MiniMax-Music3 can play while rendering. Details: [Custom-Gen](docs/user/studios/create.md)
 
 | Feature | What it does |
 |---|---|
-| Style and lyrics | Caption, section-tagged lyrics, negative prompt, instrumental toggle and song info. |
+| Style and lyrics | Caption, section-tagged lyrics, negative prompt, instrumental toggle and song info. Tiers Lab offers searchable arrangement-note suggestions. |
 | Wildcards | `{a\|b\|c}` syntax in caption and lyrics, expanded in place or at generate time from the seed. |
 | Style presets | Built-in ensemble descriptions and named, server-saved user presets shared by both Create layouts, with rename, overwrite and delete. |
 | Style genre picker | A Genres button beside Presets adds a genre from the built-in dictionary to the end of the caption, so styles can be stacked. |

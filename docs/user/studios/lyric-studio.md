@@ -256,6 +256,10 @@ profiles, presets or drafts refreshes their saved lists while unsaved lyric
 text stays in the editor. Reconnecting a workflow stream refreshes its status
 without repeating the render command.
 
+## Arrangement notes
+
+In Tiers Create, select Lab. In the lyric sheet, choose a section and an arrangement note to insert a tag such as `[Chorus - Full Band]`. The searchable suggestions come from ACE Music Flash example prompts. Edit the inserted tag to combine notes or change the section name.
+
 ## Related
 
 - [Custom-Gen](create.md)
@@ -265,6 +269,3 @@ without repeating the render command.
 - [Getting started](../getting-started.md)
 - [Configuration reference](../../dev/config.md)
 
-## Arrangement notes
-
-In Tiers Create, select Lab. In the lyric sheet, choose a section and an arrangement note to insert a tag such as `[Chorus - Full Band]`. The searchable suggestions come from ACE Music Flash example prompts. Edit the inserted tag to combine notes or change the section name.

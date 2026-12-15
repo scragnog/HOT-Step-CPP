@@ -1,9 +1,5 @@
 {
   "translation": {
-    "songBuilder.noteSection": "Section for arrangement note",
-    "songBuilder.arrangementNote": "Add an arrangement note",
-    "songBuilder.searchArrangementNotes": "Search arrangement notes",
-    "songBuilder.noArrangementNotes": "No matching notes",
     "createPanel.scoreTranspose": "Transpose (semitones)",
     "createPanel.scoreTransposeInfo": "Shift the score by -12 to +12 semitones.",
     "createPanel.scoreApplyTranspose": "Transpose",

@@ -12,4 +12,8 @@ export const WORDS: { [id: string]: string } = {
   'ui.prompt.trigger.aria': 'Adapter trigger word, up to 24 characters',
   'ui.lyrics.wildAuto': 'Expand on Generate',
   'ui.lyrics.builtIn': 'built in',
+  'ui.lyrics.arrangementNote': 'Add an arrangement note',
+  'ui.lyrics.noteSection': 'Section for arrangement note',
+  'ui.lyrics.searchArrangementNotes': 'Search arrangement notes',
+  'ui.lyrics.noArrangementNotes': 'No matching notes',
 };
