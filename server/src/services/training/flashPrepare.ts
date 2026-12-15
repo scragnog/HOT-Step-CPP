@@ -1,0 +1,97 @@
+// training/flashPrepare.ts — what a dataset hands `ace-train flash-prepare`, and what the
+// server reads back from the corpus it wrote (song and token counts, soft-target files,
+// whether the dataset moved on since).
+//
+// The corpus is `<dataset folder>/flash-corpus`: flash-prepare claims that folder with one
+// directory create, so a re-run removes the old one first (runner). `source.json` beside the
+// manifest is ours: the fingerprint of the samples the corpus was made from.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import type { FlashPreparedCorpus } from '../../contracts/flashTraining.js';
+import { normalizeKeyscale, normalizeTimeSignature } from './metadataVocab.js';
+import { datasetDir } from './paths.js';
+import { flashCorpusDir } from './flashTrain.js';
+import type { TrainingSample } from './types.js';
+
+/** Samples flash-prepare will use: not excluded, audio on disk, and some caption. */
+export const flashUsableSamples = (samples: TrainingSample[]): TrainingSample[] =>
+  samples.filter(s => !s.excluded && !s.fileMissing && flashCaption(s));
+
+/** The text a song trains and previews under: the dataset caption, else its genre tags. */
+export const flashCaption = (s: Pick<TrainingSample, 'caption' | 'genre'>): string => (s.caption.trim() || s.genre.trim());
+
+/** Lyrics as the built dataset writes them: an instrumental trains on `[Instrumental]`. */
+export const flashLyrics = (s: Pick<TrainingSample, 'lyrics' | 'isInstrumental'>): string =>
+  !s.isInstrumental && s.lyrics.trim() ? s.lyrics : '[Instrumental]';
+
+/** The dataset.json flash-prepare reads, in the built dataset's field names. */
+export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): { file: string; count: number } {
+  const dir = path.join(datasetDir(slug), 'flash-input');
+  fs.mkdirSync(dir, { recursive: true });
+  const rows = flashUsableSamples(samples).map(s => ({
+    id: s.sampleId, audio_path: s.audioPath, caption: flashCaption(s), lyrics: flashLyrics(s),
+    bpm: s.bpm, keyscale: normalizeKeyscale(s.key), timesignature: normalizeTimeSignature(s.signature),
+    duration: s.duration, language: s.language, excluded: false,
+  }));
+  const file = path.join(dir, 'dataset.json');
+  fs.writeFileSync(`${file}.part`, JSON.stringify({ samples: rows }), 'utf8');
+  fs.renameSync(`${file}.part`, file);
+  return { file, count: rows.length };
+}
+
+// ── what the corpus was made from ────────────────────────────────────────
+
+interface SourceRow { id: string; bytes: number; mtimeS: number; caption: string; lyrics: string }
+interface Source { version: 1; preparedAt: string; samples: SourceRow[] }
+
+function sourceRows(samples: TrainingSample[]): SourceRow[] {
+  return flashUsableSamples(samples).flatMap(s => {
+    try {
+      const st = fs.statSync(s.audioPath);
+      return [{ id: s.sampleId, bytes: st.size, mtimeS: Math.floor(st.mtimeMs / 1000), caption: flashCaption(s), lyrics: flashLyrics(s) }];
+    } catch { return []; }
+  });
+}
+
+export function writeFlashSource(slug: string, samples: TrainingSample[]): void {
+  const source: Source = { version: 1, preparedAt: new Date().toISOString(), samples: sourceRows(samples) };
+  fs.writeFileSync(path.join(flashCorpusDir(slug), 'source.json'), JSON.stringify(source), 'utf8');
+}
+
+function readSource(slug: string): Source | null {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(flashCorpusDir(slug), 'source.json'), 'utf8')) as Source;
+    return Array.isArray(s.samples) ? s : null;
+  } catch { return null; }
+}
+
+/** Songs and tokens in a finished corpus, from its manifest; null when there is none. */
+export function readFlashCorpus(slug: string): Omit<FlashPreparedCorpus, 'stale'> | null {
+  const dir = flashCorpusDir(slug);
+  let manifest: string;
+  try { manifest = fs.readFileSync(path.join(dir, 'manifest.jsonl'), 'utf8'); } catch { return null; }
+  let songs = 0, tokens = 0, topk = 0;
+  for (const line of manifest.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line) as { n_tokens?: number; topk_ids?: string };
+      songs++; tokens += Number(row.n_tokens) || 0;
+      if (row.topk_ids && fs.existsSync(path.join(dir, row.topk_ids))) topk++;
+    } catch { /* a torn line is not a song */ }
+  }
+  if (!songs) return null;
+  const preparedAt = readSource(slug)?.preparedAt ?? fs.statSync(path.join(dir, 'manifest.jsonl')).mtime.toISOString();
+  return { songs, tokens, hasTopK: topk === songs, preparedAt };
+}
+
+/** The corpus plus whether the dataset's audio, captions or lyrics differ from what it was made from. */
+export function flashPrepared(slug: string, samples: TrainingSample[]): FlashPreparedCorpus | null {
+  const corpus = readFlashCorpus(slug);
+  if (!corpus) return null;
+  const was = readSource(slug)?.samples;
+  const now = sourceRows(samples);
+  const stale = !was || was.length !== now.length
+    || now.some((n, i) => { const w = was[i]; return w.id !== n.id || w.bytes !== n.bytes || w.mtimeS !== n.mtimeS || w.caption !== n.caption || w.lyrics !== n.lyrics; });
+  return { ...corpus, stale };
+}

@@ -44,6 +44,7 @@ import { withFfmpegOnPath } from '../../config.js';
 import { resumeEngines, suspendEngines } from '../aceEngineProcess.js';
 import { YUE2_LICENSE_NOTICE } from '../backends/yue2/index.js';
 import type { HeartmulaJobKind } from '../../contracts/heartmulaTraining.js';
+import type { FlashJobKind } from '../../contracts/flashTraining.js';
 import { aceTrainExe } from './aceTrain.js';
 import { getDataset } from './datasetsRepo.js';
 import { buildSamples } from './datasetScan.js';
@@ -378,7 +379,7 @@ export const YUE2_IDLE_MS = TRAINER_IDLE_MS;
 
 export async function runYue2AceTrain<S extends RelayState>(
   job: TrainingJob,
-  kind: Yue2Kind | HeartmulaJobKind,
+  kind: Yue2Kind | HeartmulaJobKind | FlashJobKind,
   args: string[],
   idleMs: number,
   verifyOutput: () => string | null,
@@ -390,6 +391,9 @@ export async function runYue2AceTrain<S extends RelayState>(
   stopEngine = true,
   // Exit codes that are not a failure (HeartMuLa: 3 = paused at a checkpoint).
   okCodes: readonly number[] = [0],
+  // false: the caller owns the run folder's log files. Flash's trainer claims a fresh --out with
+  // one directory create, and opening the logs here would create it first.
+  logSinks = true,
 ): Promise<S> {
   const exe = aceTrainExe();
   if (!exe) {
@@ -416,7 +420,7 @@ export async function runYue2AceTrain<S extends RelayState>(
 
   try {
     if (!engineExited) {
-      throw new Error(`The engine did not shut down — ${kind.startsWith('heartmula') ? 'HeartMuLa' : 'YuE2'} training needs its VRAM. `
+      throw new Error(`The engine did not shut down — ${kind.startsWith('heartmula') ? 'HeartMuLa' : kind.startsWith('flash') ? 'Flash' : 'YuE2'} training needs its VRAM. `
         + 'Restart the app and try again.');
     }
     if (isCancelled(job)) return st;
@@ -429,7 +433,7 @@ export async function runYue2AceTrain<S extends RelayState>(
     trainerLine(job, `$ ${exe} ${args.join(' ')}`);
     job.child = child;
 
-    const sinks = openRunLog(args, wantsJsonl(kind));
+    const sinks = logSinks ? openRunLog(args, wantsJsonl(kind)) : { jsonl: null, console: null };
     const record = (stream: fs.WriteStream | null, line: string): void => {
       if (!stream) return;
       try { stream.write(line + '\n'); } catch { /* a full disk must not kill a run */ }

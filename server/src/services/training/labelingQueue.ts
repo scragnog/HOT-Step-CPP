@@ -544,6 +544,8 @@ function laneFor(job: TrainingJob): 'gpu' | 'net' {
     case 'yue2-base-loss':   // forward-only base planner + decoder over every song
     case 'heartmula-prepare': // HeartCodec encoder pack, whole-card
     case 'heartmula-train':  // backbone LoRA through a frozen 3B base
+    case 'flash-prepare':    // MERT and the token head over every song, whole-card
+    case 'flash-train':      // Flash LM LoRA, 7.9 GB alone, 13.1 GB with a render beside it
       return 'gpu';
     case 'yue2-prepare-aitk': // native cache import; CPU-only, never stops ace-server
       return 'net';
@@ -2160,6 +2162,26 @@ export function startHeartmulaTrainJob(datasetId: string, opts: unknown): Traini
   enqueue(job, async (j) => {
     const { runHeartmulaTrainJob } = await import('./heartmulaRunner.js');
     await runHeartmulaTrainJob(j);
+  });
+  return job;
+}
+
+/** Flash audio -> music tokens through MERT and the token head (flashRunner.ts). */
+export function startFlashPrepareJob(datasetId: string, opts: unknown): TrainingJob {
+  const job = createJob('flash-prepare', datasetId, [], opts);
+  enqueue(job, async (j) => {
+    const { runFlashPrepareJob } = await import('./flashRunner.js');
+    await runFlashPrepareJob(j);
+  });
+  return job;
+}
+
+/** Flash LM LoRA training; a new run or a resume (flashRunner.ts). */
+export function startFlashTrainJob(datasetId: string, opts: unknown): TrainingJob {
+  const job = createJob('flash-train', datasetId, [], opts);
+  enqueue(job, async (j) => {
+    const { runFlashTrainJob } = await import('./flashRunner.js');
+    await runFlashTrainJob(j);
   });
   return job;
 }

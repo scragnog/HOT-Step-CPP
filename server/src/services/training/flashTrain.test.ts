@@ -1,0 +1,86 @@
+// flashTrain.test.ts — recipe validation, step maths, the preview-mode decision, pause points and argv.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, FLASH_RECIPE_DEFAULTS, flashPassesForSteps, flashSaveEveryFor, flashStepsForPasses } from '../../contracts/flashTraining.js';
+import {
+  buildFlashPrepareArgs, buildFlashTrainArgs, flashPreviewMode, nextFlashPause, resolveFlashPreview, resolveFlashRecipe, resumeRecipe,
+} from './flashTrain.js';
+
+test('the T2 recipe is the default, and steps follow ten passes over the prepared tokens', () => {
+  assert.deepEqual(resolveFlashRecipe({}), FLASH_RECIPE_DEFAULTS);
+  // 50,897 tokens at window 512 is 99.4 steps a pass: ten passes is the 1,000 steps that were heard.
+  const r = resolveFlashRecipe({}, { tokens: 50_897, hasTopK: true, songs: 13 });
+  assert.equal(r.steps, 994);
+  assert.equal(r.saveEvery, flashSaveEveryFor(994));
+  assert.equal(flashStepsForPasses(100, 512, 10), 300, 'clamped up');
+  assert.equal(flashStepsForPasses(10_000_000, 512, 15), 3000, 'clamped down');
+  assert.ok(Math.abs(flashPassesForSteps(50_897, 512, 994)! - 10) < 0.05);
+  assert.equal(flashPassesForSteps(0, 512, 100), null);
+});
+
+test('every field is range checked; soft targets need the top-8 files; a hold-out cannot take every song', () => {
+  assert.throws(() => resolveFlashRecipe({ rank: 0 }), /rank/);
+  assert.throws(() => resolveFlashRecipe({ rank: 1.5 }), /rank/);
+  assert.throws(() => resolveFlashRecipe({ learningRate: 1 }), /learningRate/);
+  assert.throws(() => resolveFlashRecipe({ steps: '100' }), /steps/);
+  assert.throws(() => resolveFlashRecipe({ steps: 100, saveEvery: 200 }), /saveEvery/);
+  assert.throws(() => resolveFlashRecipe({ depth: 4 }), /depth/);
+  assert.throws(() => resolveFlashRecipe({ targets: 'medium' }), /targets/);
+  assert.throws(() => resolveFlashRecipe({ targets: 'soft' }, { tokens: 1, hasTopK: false, songs: 3 }), /top-8/);
+  assert.throws(() => resolveFlashRecipe({ holdout: 3 }, { tokens: 1, hasTopK: true, songs: 3 }), /holdout/);
+  assert.equal(resolveFlashRecipe({ holdout: 2 }, { tokens: 1000, hasTopK: true, songs: 3 }).holdout, 2);
+  assert.equal(resolveFlashRecipe({ holdout: 0 }).holdout, 0, 'hold-out 0 is the default and is allowed');
+});
+
+test('preview options default on, in the safe range, with a fixed seed', () => {
+  assert.deepEqual(resolveFlashPreview(undefined), { enabled: true, parallel: true, baseline: true, adapterScale: 1, seed: 424242 });
+  assert.equal(resolveFlashPreview({ songId: 'abc' }).songId, 'abc');
+  assert.throws(() => resolveFlashPreview({ adapterScale: 3 }), /adapterScale/);
+  assert.throws(() => resolveFlashPreview({ seed: -1 }), /seed/);
+  assert.throws(() => resolveFlashPreview({ baseline: 'yes' }), /baseline/);
+});
+
+test('previews render beside training only on a card that holds both, else they pause it', () => {
+  const on = { enabled: true, parallel: true };
+  assert.equal(flashPreviewMode(on, FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB), 'parallel');
+  assert.equal(flashPreviewMode(on, 32 * 1024), 'parallel');
+  assert.equal(flashPreviewMode(on, 24 * 1024), 'parallel', 'a 4090 holds training (7.9 GB) and a render (6.0 GB)');
+  assert.equal(flashPreviewMode(on, 16 * 1024), 'pause');
+  assert.equal(flashPreviewMode(on, null), 'pause', 'an unknown card is not trusted');
+  assert.equal(flashPreviewMode({ enabled: true, parallel: false }, 32 * 1024), 'pause', 'the user asked for pausing');
+  assert.equal(flashPreviewMode({ enabled: false, parallel: true }, 32 * 1024), 'off');
+});
+
+test('pause mode stops at every save but the last, so no rung is lost', () => {
+  for (const [steps, every] of [[20, 10], [1000, 250], [1000, 300], [25, 25], [7, 3], [100, 1000 > 100 ? 100 : 1]] as const) {
+    const saves = new Set<number>();
+    for (let k = every; k < steps; k += every) saves.add(k);
+    const paused: number[] = [];
+    for (let from = 0, at = nextFlashPause(from, every, steps); at; from = at, at = nextFlashPause(from, every, steps)) paused.push(at);
+    assert.deepEqual(paused, [...saves].sort((a, b) => a - b), `${steps}/${every}`);
+  }
+  assert.equal(nextFlashPause(250, 250, 1000), 500, 'resumed from a pause: the next save, not the same one');
+  assert.equal(nextFlashPause(990, 250, 1000), 0, 'the last segment runs to done');
+});
+
+test('a resume may change steps and the save cadence and nothing else', () => {
+  const stored = { ...FLASH_RECIPE_DEFAULTS, steps: 500, saveEvery: 100, rank: 16 };
+  assert.deepEqual(resumeRecipe(stored, undefined), stored);
+  assert.deepEqual(resumeRecipe(stored, { steps: 800, saveEvery: 200, rank: 64, learningRate: 1 }), { ...stored, steps: 800, saveEvery: 200 });
+  assert.throws(() => resumeRecipe(stored, { saveEvery: 600 }), /saveEvery/);
+  assert.throws(() => resumeRecipe(stored, { steps: 0 }), /steps/);
+});
+
+test('argv carries every recipe flag, soft targets, the resume state and the pause step', () => {
+  const recipe = { ...FLASH_RECIPE_DEFAULTS, steps: 40, saveEvery: 20, targets: 'soft' as const, holdout: 2 };
+  const args = buildFlashTrainArgs({ lm: 'lm.gguf', corpus: 'c', out: 'o', recipe, resumeState: 'o/state-step000020.bin', pauseAt: 30 });
+  assert.equal(args[0], 'flash-lm-train');
+  const at = (flag: string) => args[args.indexOf(flag) + 1];
+  assert.deepEqual(['--lm', '--corpus', '--out', '--holdout', '--rank', '--alpha', '--lr', '--wd', '--warmup', '--steps', '--save-every', '--window', '--depth', '--seed', '--resume', '--pause-at']
+    .map(at), ['lm.gguf', 'c', 'o', '2', '32', '32', '0.00008', '0', '25', '40', '20', '512', '2', '1', 'o/state-step000020.bin', '30']);
+  assert.ok(args.includes('--soft'));
+  const plain = buildFlashTrainArgs({ lm: 'l', corpus: 'c', out: 'o', recipe: FLASH_RECIPE_DEFAULTS });
+  assert.ok(!plain.includes('--soft') && !plain.includes('--resume') && !plain.includes('--pause-at'));
+  assert.deepEqual(buildFlashPrepareArgs({ dataset: 'd', out: 'o', mert: 'm', head: 'h' }),
+    ['flash-prepare', '--dataset', 'd', '--out', 'o', '--mert', 'm', '--head', 'h']);
+});

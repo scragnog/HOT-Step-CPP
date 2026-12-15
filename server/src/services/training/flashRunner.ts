@@ -1,0 +1,292 @@
+// training/flashRunner.ts — runs one `ace-train flash-prepare` or `flash-lm-train` job.
+//
+// Spawn, engine stop/restore and the idle watchdog are runYue2AceTrain's. What differs:
+//  - The trainer claims a fresh run folder itself, so the runner never creates it. The run's
+//    manifest, console log and the base take are written once the trainer prints `load`.
+//  - Stdout carries `{"stage": ...}` events (load, lm, holdout, checkpoint, paused, cancelled,
+//    done). Exit codes: 0 done or paused, 130 stopped on request (state saved, resumable).
+//  - Stop = a `STOP` file in the run folder, written once the trainer has loaded (an earlier
+//    one is deleted at start); the trainer finishes its step, saves and exits 130.
+//  - Previews at every saved rung, in YuE2's two modes. Parallel: the engine stays up and each
+//    `checkpoint` event queues a render. Pause: the trainer runs to the next save with
+//    `--pause-at` (exit 0), the engine comes back, the rung renders, the engine stops, and the
+//    next segment resumes exactly. A failed render never fails the run.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { buildGpuEnv } from '../gpuDevices.js';
+import type { FlashPreviewOptions, FlashRecipe } from '../../contracts/flashTraining.js';
+import { runOnGpuLane } from '../generation/gpuLane.js';
+import { evictOtherFamilies } from '../generation/residency.js';
+import { getDataset } from './datasetsRepo.js';
+import { buildSamples } from './datasetScan.js';
+import {
+  buildFlashPrepareArgs, buildFlashTrainArgs, flashAdapterFile, flashCorpusDir, flashStateFile, missingFlashModels, nextFlashPause,
+  resolveFlashTrainModels,
+} from './flashTrain.js';
+import { writeFlashDatasetJson, writeFlashSource } from './flashPrepare.js';
+import {
+  flashTakeDone, renderFlashTake, resolveFlashPreviewPrompt, saveFlashTake, type FlashTake,
+} from './flashPreview.js';
+import {
+  flashAdapterSteps, flashStateSteps, lossAt, patchFlashManifest, readFlashLog, readFlashManifest, writeFlashManifest, type FlashPreviewPrompt, type FlashRunManifest,
+} from './flashRuns.js';
+import { log, runYue2AceTrain, YUE2_IDLE_MS, type RelayState } from './yue2TrainRunner.js';
+import { emitJob, emitProgress, finishJob, isCancelled, killJobChild, pushEvent, releaseJobCleanup, type TrainingJob } from './labelingQueue.js';
+
+// ── prepare ──────────────────────────────────────────────────────────────
+
+export interface FlashPrepareJobOpts { gpuUuid?: string }
+
+/** `[flash-prepare] a01 12345 tokens (MERT …) 246.8 s audio in 9.1 s`, one per song. */
+const RE_SONG = /^\[flash-prepare\]\s+(a\d+)\s+(\d+)\s+tokens/;
+const RE_FATAL_PREPARE = /^\[flash-prepare\]\s+(?!a\d+\s+\d+\s+tokens)(.+)$/;
+
+/** TF32 off, as MERT and the head were gated; the tool refuses to run otherwise. */
+const gpuEnv = (gpuUuid?: string) => ({ ...buildGpuEnv(process.env, gpuUuid).env, NVIDIA_TF32_OVERRIDE: '0' });
+
+export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
+  const opts = (job.opts ?? {}) as FlashPrepareJobOpts;
+  const st: RelayState = { fatalMessage: '', doneSeen: false, lastStep: 0, totalSteps: 0 };
+  try {
+    const ds = getDataset(job.datasetId);
+    if (!ds) throw new Error('Dataset not found');
+    const models = resolveFlashTrainModels();
+    const missing = missingFlashModels('prepare', models);
+    if (missing.length) throw new Error(`Flash training models are missing: ${missing.join(', ')}`);
+    const samples = await buildSamples(ds);
+    if (isCancelled(job)) return;
+    const list = writeFlashDatasetJson(ds.slug, samples);
+    if (list.count === 0) throw new Error('The dataset has no usable track: each needs audio on disk and a caption');
+    // flash-prepare claims --out with one directory create, so the previous corpus goes first.
+    // The folder is ours (inside this dataset's own training folder) and nothing trains from it
+    // while a prepare is admitted (the route refuses with any job active for the dataset).
+    const out = flashCorpusDir(ds.slug);
+    fs.rmSync(out, { recursive: true, force: true });
+    job.total = list.count; job.done = 0; job.failed = 0; job.currentSampleId = null;
+    log(job, 'info', `Turning ${list.count} track(s) into Flash tokens (MERT, then the token head).`);
+    await runYue2AceTrain(job, 'flash-prepare', buildFlashPrepareArgs({ dataset: path.dirname(list.file), out, mert: models.mert, head: models.head }),
+      YUE2_IDLE_MS, () => fs.existsSync(path.join(out, 'manifest.jsonl')) ? null : 'flash-prepare finished but wrote no manifest',
+      (line, s) => {
+        let m: RegExpExecArray | null;
+        if ((m = RE_SONG.exec(line))) { job.done++; job.phase = 'encoding'; job.currentSampleId = m[1]; emitProgress(job); log(job, 'info', line.replace('[flash-prepare] ', '')); return; }
+        if ((m = RE_FATAL_PREPARE.exec(line)) && /(cannot|failed|refusing|not found|already exists|no usable)/i.test(m[1])) s.fatalMessage ||= m[1];
+      }, st, gpuEnv(opts.gpuUuid), true, [0], false);  // no log sinks: the tool claims --out itself
+    if (isCancelled(job)) return;
+    writeFlashSource(ds.slug, samples);
+    finishJob(job, 'done');
+  } catch (err: any) {
+    if (!isCancelled(job)) finishJob(job, 'failed', err?.message || String(err));
+  }
+}
+
+// ── train ────────────────────────────────────────────────────────────────
+
+export interface FlashTrainJobOpts {
+  run: string;
+  runDir: string;
+  /** The manifest of a new run; a resume reads the stored one. */
+  manifest: FlashRunManifest;
+  resume: boolean;
+  previewMode: 'parallel' | 'pause' | 'off';
+  gpuUuid?: string;
+}
+
+interface FlashState extends RelayState {
+  loaded: boolean;
+  pausedAt: number;
+  resumeState: string;
+  cancelledAt: number;
+}
+
+/** Jobs whose trainer has printed `load`; a STOP written before that is deleted at start. */
+const loaded = new Set<string>();
+
+/** Ask the trainer to save and exit; false (and a kill) before it has loaded. */
+export function requestFlashStop(job: TrainingJob, runDir: string): void {
+  if (!loaded.has(job.id)) { killJobChild(job); return; }
+  try { fs.writeFileSync(path.join(runDir, 'STOP'), 'x\n'); } catch { killJobChild(job); }
+}
+
+const consoleLog = (dir: string, line: string): void => {
+  try { if (fs.existsSync(dir)) fs.appendFileSync(path.join(dir, 'train-console.log'), line + '\n'); } catch { /* a full disk must not kill a run */ }
+};
+
+export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
+  const opts = job.opts as FlashTrainJobOpts | undefined;
+  if (!opts?.runDir || !opts.manifest) { finishJob(job, 'failed', 'flash-train job is missing its run'); return; }
+  const dir = opts.runDir;
+  let recipe: FlashRecipe = opts.manifest.recipe;
+  const preview: FlashPreviewOptions = opts.manifest.preview;
+  const mode = opts.previewMode;
+  let prompt: FlashPreviewPrompt | undefined = opts.manifest.previewPrompt;
+  const st: FlashState = { fatalMessage: '', doneSeen: false, lastStep: 0, totalSteps: recipe.steps, loaded: false, pausedAt: 0, resumeState: '', cancelledAt: 0 };
+  job.total = recipe.steps; job.done = 0; job.cleanupPending = true;
+  let killTimer: ReturnType<typeof setTimeout> | undefined;
+  job.cancelChild = () => {
+    requestFlashStop(job, dir);
+    // The save is 375 MB at rank 32; a trainer that has not exited by now is hung.
+    killTimer ??= setTimeout(() => killJobChild(job), 120_000);
+  };
+  let pendingBase: FlashTake | undefined;
+  let previewChain: Promise<void> = Promise.resolve();
+
+  /** One rung's take. Never throws: previews are not worth a run. */
+  const renderRung = async (step: number): Promise<void> => {
+    if (!prompt || mode === 'off' || isCancelled(job) || flashTakeDone(dir, step, false, preview.seed)) return;
+    if (mode === 'pause') { job.phase = 'preview'; emitProgress(job); }  // beside training the phase stays `training`
+    log(job, 'info', `Rendering the step ${step} preview.`);
+    try {
+      const take = await runOnGpuLane(async () => {
+        await evictOtherFamilies('flash');
+        return renderFlashTake({ prompt: prompt!, adapter: flashAdapterFile(dir, step), step, seed: preview.seed, scale: preview.adapterScale,
+          depth: recipe.depth, extra: false, loss: lossAt(readFlashLog(dir).loss, step), signal: job.controller.signal });
+      }, { label: 'flash checkpoint preview', family: 'flash' });
+      saveFlashTake(dir, take);
+      log(job, 'info', `Step ${step} preview rendered in ${(take.record.ms / 1000).toFixed(0)} s${take.record.endedOnItsOwn === false ? ' (the music hit a length limit)' : ''}.`);
+    } catch (err: any) {
+      if (!isCancelled(job)) log(job, 'warn', `Preview at step ${step} failed; training goes on: ${err?.message || err}`);
+    }
+  };
+
+  const onLine = (line: string, s: FlashState): void => {
+    consoleLog(dir, line);
+    if (!line.startsWith('{')) {
+      const m = /^flash-lm-train:\s+(.+)$/.exec(line);
+      if (m) s.fatalMessage ||= m[1];
+      return;
+    }
+    let ev: Record<string, unknown>;
+    try { ev = JSON.parse(line); } catch { return; }
+    const step = Number(ev.step);
+    switch (ev.stage) {
+      case 'load': {
+        s.loaded = true; loaded.add(job.id);
+        s.totalSteps = Number(ev.total) || recipe.steps;
+        job.phase = 'training'; job.total = s.totalSteps; job.done = step || 0; emitProgress(job);
+        // The trainer has made the folder: now the run is on disk and may say what it is.
+        if (!opts.resume && !readFlashManifest(dir)) writeFlashManifest(dir, { ...opts.manifest, previewPrompt: prompt });
+        if (pendingBase) { saveFlashTake(dir, pendingBase); pendingBase = undefined; }
+        pushEvent(job, { type: 'metric', metric: 'data', ts: Date.now(), samples: Number(ev.songs) || undefined, totalSteps: s.totalSteps });
+        log(job, 'info', `Training ${ev.songs} song(s)${Number(ev.holdout) ? ` (+${ev.holdout} held out)` : ''} on ${ev.device}, ${s.totalSteps} steps from step ${step}.`);
+        break;
+      }
+      case 'lm': {
+        const loss = Number(ev.loss);
+        if (!Number.isFinite(loss)) { s.fatalMessage ||= 'The trainer reported a non-finite loss'; break; }
+        s.lastStep = step; s.lastLoss = loss;
+        pushEvent(job, { type: 'metric', metric: 'step', ts: Date.now(), step, totalSteps: s.totalSteps, loss, lr: Number(ev.lr), stepMs: Number(ev.step_ms) });
+        job.done = step; emitProgress(job);
+        break;
+      }
+      case 'holdout':
+        pushEvent(job, { type: 'metric', metric: 'eval', ts: Date.now(), step, loss: Number(ev.ce), crops: Number(ev.tokens) });
+        log(job, 'info', `Held-out loss ${Number(ev.ce).toFixed(4)} at step ${step}.`);
+        break;
+      case 'checkpoint':
+        pushEvent(job, { type: 'metric', metric: 'milestone', ts: Date.now(), step, loss: s.lastLoss, path: String(ev.adapter ?? '') });
+        log(job, 'info', `Saved step ${step}.`);
+        if (mode === 'parallel') previewChain = previewChain.then(() => renderRung(step));
+        break;
+      case 'paused': s.pausedAt = step; s.resumeState = String(ev.resume ?? ''); break;
+      case 'cancelled': s.cancelledAt = step; s.resumeState = String(ev.resume ?? ''); break;
+      case 'done': s.doneSeen = true; s.lastStep = step || s.lastStep; break;
+    }
+  };
+
+  try {
+    // The base take renders before the trainer starts, so the job is running from here (enqueue does not say so).
+    job.status = 'running'; job.startedAt ??= Date.now(); emitJob(job);
+    const ds = getDataset(job.datasetId);
+    if (!ds) throw new Error('Dataset not found');
+    const models = resolveFlashTrainModels();
+    const missing = missingFlashModels('train', models);
+    if (missing.length) throw new Error(`Flash training models are missing: ${missing.join(', ')}`);
+    const corpus = flashCorpusDir(ds.slug);
+    if (!fs.existsSync(path.join(corpus, 'manifest.jsonl'))) throw new Error('The Flash corpus is gone: run Prepare again');
+    if (opts.resume) {
+      const stored = readFlashManifest(dir);
+      if (!stored) throw new Error('The run to resume has no record');
+      prompt ??= stored.previewPrompt;
+      patchFlashManifest(dir, { recipe, outcome: undefined, error: undefined });
+    } else if (mode !== 'off' && !prompt) {
+      try { prompt = resolveFlashPreviewPrompt(await buildSamples(ds), preview.songId); }
+      catch (err: any) { log(job, 'warn', `No checkpoint previews: ${err?.message || err}`); }
+    }
+    log(job, 'info', `${opts.resume ? 'Resuming' : 'Starting'}: ${recipe.steps} steps at rank ${recipe.rank}, a save every ${recipe.saveEvery}`
+      + `${prompt && mode !== 'off' ? `, a full-song preview at every save (${mode === 'parallel' ? 'beside training' : 'pausing training'}).` : ', no previews.'}`);
+
+    // The base model once, while the engine is up and before the trainer takes the card. Held in
+    // memory: the run folder is the trainer's to create.
+    if (!opts.resume && prompt && mode !== 'off' && preview.baseline) {
+      job.phase = 'preview'; emitProgress(job);
+      log(job, 'info', 'Rendering the base model preview.');
+      try {
+        pendingBase = await runOnGpuLane(async () => {
+          await evictOtherFamilies('flash');
+          return renderFlashTake({ prompt: prompt!, step: 0, seed: preview.seed, scale: preview.adapterScale, depth: recipe.depth, extra: false, signal: job.controller.signal });
+        }, { label: 'flash base preview', family: 'flash' });
+      } catch (err: any) { if (!isCancelled(job)) log(job, 'warn', `Base preview failed; training goes on: ${err?.message || err}`); }
+    }
+    if (isCancelled(job)) return;
+
+    // A resume owes the takes a stop cut short: a render in flight when the run was stopped, and any rung saved
+    // by the stop itself. Pause mode renders them now (the engine is up); parallel mode queues them beside training.
+    if (opts.resume && prompt && mode !== 'off') {
+      const owed = flashAdapterSteps(dir).filter(s => !flashTakeDone(dir, s, false, preview.seed));
+      if (preview.baseline && !flashTakeDone(dir, 0, true, preview.seed)) {
+        try {
+          saveFlashTake(dir, await runOnGpuLane(async () => {
+            await evictOtherFamilies('flash');
+            return renderFlashTake({ prompt: prompt!, step: 0, seed: preview.seed, scale: preview.adapterScale, depth: recipe.depth, extra: false, signal: job.controller.signal });
+          }, { label: 'flash base preview', family: 'flash' }));
+        } catch (err: any) { if (!isCancelled(job)) log(job, 'warn', `Base preview failed; training goes on: ${err?.message || err}`); }
+      }
+      for (const step of owed) {
+        if (mode === 'parallel') previewChain = previewChain.then(() => renderRung(step));
+        else await renderRung(step);
+      }
+    }
+    let resumeState = opts.resume ? flashStateFile(dir, Math.max(0, ...flashStateSteps(dir))) : undefined;
+    if (opts.resume && (!resumeState || !fs.existsSync(resumeState))) throw new Error('The run has no saved state to resume from');
+    let from = opts.resume ? Math.max(0, ...flashStateSteps(dir)) : 0;
+    for (;;) {
+      if (isCancelled(job)) break;
+      const pauseAt = mode === 'pause' ? nextFlashPause(from, recipe.saveEvery, recipe.steps) : 0;
+      st.loaded = false; st.pausedAt = 0; st.resumeState = ''; st.cancelledAt = 0; loaded.delete(job.id);
+      await runYue2AceTrain(job, 'flash-train', buildFlashTrainArgs({ lm: models.lm, corpus, out: dir, recipe, resumeState, pauseAt }),
+        YUE2_IDLE_MS, () => null, onLine, st, gpuEnv(opts.gpuUuid), mode !== 'parallel', [0, 130], false);
+      loaded.delete(job.id);
+      if (isCancelled(job) || st.exitCode === 130) break;
+      if (st.pausedAt > 0) {
+        // The engine is back up (runYue2AceTrain's finally): render the rung, then the next segment stops it again.
+        await renderRung(st.pausedAt);
+        resumeState = st.resumeState || flashStateFile(dir, st.pausedAt);
+        from = st.pausedAt;
+        continue;
+      }
+      break;
+    }
+    await previewChain;
+    if (isCancelled(job) || st.exitCode === 130) {
+      // A stop saved its state; the run can be continued. A stop before the trainer made the folder leaves nothing.
+      if (fs.existsSync(dir)) patchFlashManifest(dir, { outcome: 'stopped' });
+      return;
+    }
+    if (!st.doneSeen) throw new Error(st.fatalMessage || 'The trainer ended without finishing');
+    // Pause mode: the last rung renders now that the engine is up (parallel mode queued it at its checkpoint).
+    if (mode === 'pause') await renderRung(recipe.steps);
+    if (isCancelled(job)) { patchFlashManifest(dir, { outcome: 'finished' }); return; }
+    patchFlashManifest(dir, { outcome: 'finished' });
+    finishJob(job, 'done');
+  } catch (err: any) {
+    const message = err?.message || String(err);
+    if (fs.existsSync(dir)) patchFlashManifest(dir, { outcome: isCancelled(job) ? 'stopped' : 'failed', ...(isCancelled(job) ? {} : { error: message }) });
+    if (!isCancelled(job)) finishJob(job, 'failed', message);
+  } finally {
+    clearTimeout(killTimer);
+    loaded.delete(job.id);
+    job.cancelChild = undefined;
+    releaseJobCleanup(job);
+  }
+}
