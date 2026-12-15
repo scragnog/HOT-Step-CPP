@@ -25,14 +25,29 @@ export const flashCaption = (s: Pick<TrainingSample, 'caption' | 'genre'>): stri
 export const flashLyrics = (s: Pick<TrainingSample, 'lyrics' | 'isInstrumental'>): string =>
   !s.isInstrumental && s.lyrics.trim() ? s.lyrics : '[Instrumental]';
 
+const FLASH_ENHARMONICS: Readonly<Record<string, string>> = {
+  'B#': 'C', 'D♭': 'C#', 'D#': 'E♭', 'F♭': 'E', 'E#': 'F',
+  'G♭': 'F#', 'A#': 'B♭', 'C♭': 'B',
+};
+
+function flashKeyscale(raw: string): string {
+  const normalized = normalizeKeyscale(raw);
+  if (!normalized) return '';
+  const [note, mode] = normalized.replace('♯', '#').replace('b', '♭').split(' ');
+  // The base Flash LM spells this pitch class differently in major and minor.
+  if (note === 'G#' || note === 'A♭') return mode === 'major' ? 'A♭ major' : 'G# minor';
+  return `${FLASH_ENHARMONICS[note] ?? note} ${mode}`;
+}
+
 /** The dataset.json flash-prepare reads, in the built dataset's field names. */
 export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): { file: string; count: number } {
   const dir = path.join(datasetDir(slug), 'flash-input');
   fs.mkdirSync(dir, { recursive: true });
   const rows = flashUsableSamples(samples).map(s => ({
     id: s.sampleId, audio_path: s.audioPath, caption: flashCaption(s), lyrics: flashLyrics(s),
-    bpm: s.bpm, keyscale: normalizeKeyscale(s.key), timesignature: normalizeTimeSignature(s.signature),
-    duration: s.duration, language: s.language, excluded: false,
+    bpm: s.bpm === null ? null : Math.round(s.bpm),
+    keyscale: flashKeyscale(s.key), timesignature: normalizeTimeSignature(s.signature),
+    duration: Math.round(s.duration), language: s.language, excluded: false,
   }));
   const file = path.join(dir, 'dataset.json');
   fs.writeFileSync(`${file}.part`, JSON.stringify({ samples: rows }), 'utf8');

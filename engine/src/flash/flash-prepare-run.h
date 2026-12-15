@@ -386,7 +386,7 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         const char *      lyr     = yyjson_get_str(yyjson_obj_get(song.s, "lyrics"));
         const char *      key     = yyjson_get_str(yyjson_obj_get(song.s, "keyscale"));
         const char *      lang    = yyjson_get_str(yyjson_obj_get(song.s, "language"));
-        std::string       language = lang && *lang ? lang : "english";
+        std::string       language = lang ? lang : "english";
         if (language == "english") language = "en";
         yyjson_mut_obj_add_strcpy(md, o, "id", song.id.c_str());
         yyjson_mut_obj_add_strcpy(md, o, "caption", caption.c_str());
