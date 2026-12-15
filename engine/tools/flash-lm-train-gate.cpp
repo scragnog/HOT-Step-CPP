@@ -162,7 +162,9 @@ static bool gate2(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, c
     x_.backend = be;
     Timer           t;
     FlashTrainCtx   c;
-    FlashParamGuard px(w.h[0]);
+    // A plain set, not a FlashParamGuard: a guard's destructor would run after the
+    // window_free below and write into the freed context (a segfault on macOS).
+    ggml_set_param(w.h[0]);
     ggml_tensor *   out = flash_lt_layer(m, c.ctx, 0, a->w[0], a->scale, w.h[0], w.in, w.pre[0], nullptr);
     ggml_tensor *   l   = ggml_sum(c.ctx, ggml_mul(c.ctx, out, w.h[2]));
     ggml_cgraph *   gf  = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, true);
