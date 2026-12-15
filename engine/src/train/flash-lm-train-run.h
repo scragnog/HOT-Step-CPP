@@ -872,20 +872,28 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         fflush(stdout);
         return true;
     };
+    auto stop_requested = [&] {
+        std::error_code ec;
+        return g_flash_train_stop || std::filesystem::exists(stop_file, ec);
+    };
+    // End on a stop request after `done` steps: save unless that step was just saved.
+    auto cancel = [&](int done) {
+        if (last_saved != done && !save(done)) {
+            return 1;
+        }
+        std::error_code ec;
+        std::filesystem::remove(stop_file, ec);
+        printf("{\"stage\":\"cancelled\",\"step\":%d,\"resume\":%s}\n", done,
+               last_state.empty() ? "null" : flash_train_json_str(last_state).c_str());
+        fflush(stdout);
+        return finish(130);
+    };
     for (int step = start + 1; step <= g.steps; step++) {
         // A stop request, checked before each step's draws so the state saved here is the
         // one the step before left; one that arrived during a save or held-out pass reuses
         // that save.
-        std::error_code ec;
-        if (g_flash_train_stop || std::filesystem::exists(stop_file, ec)) {
-            if (last_saved != step - 1 && !save(step - 1)) {
-                return 1;
-            }
-            std::filesystem::remove(stop_file, ec);
-            printf("{\"stage\":\"cancelled\",\"step\":%d,\"resume\":%s}\n", step - 1,
-                   last_state.empty() ? "null" : flash_train_json_str(last_state).c_str());
-            fflush(stdout);
-            return finish(130);
+        if (stop_requested()) {
+            return cancel(step - 1);
         }
         Timer                  t;
         const FlashTrainSong & s = songs[rng() % n_train];
@@ -945,6 +953,11 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         if (cadence || pause) {
             if (!save(step) || (cadence && !holdout_loss(step, ema))) {
                 return 1;
+            }
+            // A stop that came during this step, its save or its held-out pass outranks the
+            // pause: the caller asked to end the run, not to preview and go on.
+            if (pause && stop_requested()) {
+                return cancel(step);
             }
             if (pause) {
                 printf("{\"stage\":\"paused\",\"step\":%d,\"resume\":%s}\n", step, flash_train_json_str(last_state).c_str());
