@@ -285,6 +285,10 @@ struct Yue2TokHeadConfig {
     bool     has_enc_norm = true;  // must be FALSE — trap 1 above
     bool     causal       = true;  // must be FALSE — trap 5 above
     bool     qkv_fused    = false;
+    // Exact erf GELU instead of the tanh form below. Never set from a yue2-tok file; the Flash token
+    // head (flash/flash-token-head.h) sets it, since its reference ran under autocast, which turns
+    // PyTorch's fused (tanh) encoder fast path off.
+    bool     gelu_erf     = false;
     // yue2tok.head.activation. Parsed for reporting, NOT validated: the
     // converter writes "gelu_erf" from pin §1.6 and the reference actually
     // runs the tanh form. See the GELU section in this file's header.
@@ -720,7 +724,7 @@ static ggml_tensor * yue2_tok_head_layer(ggml_context * ctx, const Yue2TokHeadCo
     // departs from the pin's prose, and it is the pin's own fixtures that
     // forced it — see "GELU: the pin's prose says erf; its fixtures say tanh"
     // in this file's header for the measurements and the mechanism.
-    f = ggml_gelu(ctx, f);
+    f = c.gelu_erf ? ggml_gelu_erf(ctx, f) : ggml_gelu(ctx, f);
     f               = yue2_tok_linear(ctx, w.ffn_down_w, w.ffn_down_b, f);
     return ggml_add(ctx, x, f);
 }

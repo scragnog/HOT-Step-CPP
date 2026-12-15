@@ -70,6 +70,7 @@
 #include "train/heartmula-train-run.h"  // HeartMuLa backbone LoRA trainer
 #include "train/flash-lm-train-run.h"   // ACE Music Flash LM LoRA trainer
 #include "train/flash-dit-train-run.h"  // ACE Music Flash DiT LoRA trainer
+#include "flash/flash-prepare-run.h"     // ACE Music Flash: album folder -> LM training songs
 
 #include <chrono>
 #include <cstdarg>
@@ -428,6 +429,10 @@ static void print_usage(void) {
             "                      [--dtype f32|bf16] [--vae-chunk 384] [--vae-overlap 48]\n"
             "                yue2: [--vae standard|legacy] [--loudness-lufs 0 = off, or a target]\n"
             "                mm3:  [--enc <mm3-enc-*.gguf>]   heartmula: [--seed 42]\n"
+            "  flash-prepare  A labelled album folder -> songs flash-lm-train reads: manifest.jsonl and\n"
+            "                tokens/<id>.npy from MERT and the Flash token head.\n"
+            "                --dataset <dataset.json or its folder> --out <dir> --mert <yue2-tok-*.gguf>\n"
+            "                --head <flash-token-head-*.gguf> [--ffmpeg <path>]. Notes: flash/flash-prepare-run.h.\n"
             "  flash-lm-train  ACE Music Flash LM LoRA on flash-corpus songs (exact music tokens).\n"
             "                --lm <lm.gguf> --corpus <dir> --out <dir> [--match <caption text>] [--holdout 3]\n"
             "                [--rank 16] [--alpha 16] [--lr 1e-4] [--steps 2000] [--save-every 250]\n"
@@ -4956,6 +4961,37 @@ static int cmd_heartmula_prepare(int argc, char ** argv) {
     }
 }
 
+// ─── flash-prepare ──────────────────────────────────────────────────────────
+//
+// Album folder -> Flash LM training songs (flash/flash-prepare-run.h). TF32 off first, before any
+// CUDA context: the driver reads it at creation.
+static int cmd_flash_prepare(int argc, char ** argv) {
+#ifdef _WIN32
+    _putenv_s("NVIDIA_TF32_OVERRIDE", "0");
+#else
+    setenv("NVIDIA_TF32_OVERRIDE", "0", 1);
+#endif
+    FlashPrepareArgs a;
+    for (int i = 1; i < argc; i++) {
+        auto next = [&](const char * w) -> const char * {
+            if (i + 1 >= argc) { fprintf(stderr, "ace-train: %s needs a value\n", w); exit(2); }
+            return argv[++i];
+        };
+        if      (!strcmp(argv[i], "--dataset")) a.dataset = next("--dataset");
+        else if (!strcmp(argv[i], "--out"))     a.out     = next("--out");
+        else if (!strcmp(argv[i], "--mert"))    a.mert    = next("--mert");
+        else if (!strcmp(argv[i], "--head"))    a.head    = next("--head");
+        else if (!strcmp(argv[i], "--ffmpeg"))  a.ffmpeg  = next("--ffmpeg");
+        else { fprintf(stderr, "ace-train flash-prepare: unknown option %s\n", argv[i]); return 2; }
+    }
+    if (a.dataset.empty() || a.out.empty() || a.mert.empty() || a.head.empty()) {
+        fprintf(stderr, "ace-train flash-prepare: --dataset, --out, --mert and --head are required\n");
+        return 2;
+    }
+    ggml_time_init();
+    return flash_prepare_run(a);
+}
+
 // ─── heartmula-train ────────────────────────────────────────────────────────
 //
 // HeartMuLa backbone LoRA (train/heartmula-train-run.h). TF32 off and the
@@ -7061,6 +7097,9 @@ static int ace_train_main(int argc, char ** argv) {
     }
     if (!strcmp(argv[1], "heartmula-prepare")) {
         return cmd_heartmula_prepare(argc - 1, argv + 1);
+    }
+    if (!strcmp(argv[1], "flash-prepare")) {
+        return cmd_flash_prepare(argc - 1, argv + 1);
     }
     if (!strcmp(argv[1], "flash-lm-train")) {
         return cmd_flash_lm_train(argc - 1, argv + 1);
