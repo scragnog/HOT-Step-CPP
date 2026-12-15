@@ -83,6 +83,8 @@ test('argv carries every recipe flag, soft targets, the resume state and the pau
   assert.ok(!plain.includes('--soft') && !plain.includes('--resume') && !plain.includes('--pause-at'));
   assert.deepEqual(buildFlashPrepareArgs({ dataset: 'd', out: 'o', mert: 'm', head: 'h' }),
     ['flash-prepare', '--dataset', 'd', '--out', 'o', '--mert', 'm', '--head', 'h']);
+  assert.deepEqual(buildFlashPrepareArgs({ dataset: 'd', out: 'o', mert: 'm', head: 'h', latent: { encoderId: 'encoder-v2', registry: 'registry.json', models: 'models' } }).slice(-6),
+    ['--latent-encoder', 'encoder-v2', '--model-registry', 'registry.json', '--models', 'models']);
 });
 
 test('a resume pins the previews to the run: only on/off and beside-or-pause can change', () => {

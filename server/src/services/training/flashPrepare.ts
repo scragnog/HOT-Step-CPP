@@ -71,18 +71,22 @@ export function readFlashCorpus(slug: string): Omit<FlashPreparedCorpus, 'stale'
   const dir = flashCorpusDir(slug);
   let manifest: string;
   try { manifest = fs.readFileSync(path.join(dir, 'manifest.jsonl'), 'utf8'); } catch { return null; }
-  let songs = 0, tokens = 0, topk = 0;
+  let songs = 0, tokens = 0, topk = 0, latentEncoderId: string | undefined;
+  let allLatents = true;
   for (const line of manifest.split('\n')) {
     if (!line.trim()) continue;
     try {
-      const row = JSON.parse(line) as { n_tokens?: number; topk_ids?: string };
+      const row = JSON.parse(line) as { n_tokens?: number; topk_ids?: string; latents?: string; latent_encoder?: string };
       songs++; tokens += Number(row.n_tokens) || 0;
       if (row.topk_ids && fs.existsSync(path.join(dir, row.topk_ids))) topk++;
+      if (!row.latent_encoder || !row.latents || !fs.existsSync(path.join(dir, row.latents))) allLatents = false;
+      else if (latentEncoderId && latentEncoderId !== row.latent_encoder) allLatents = false;
+      else latentEncoderId = row.latent_encoder;
     } catch { /* a torn line is not a song */ }
   }
   if (!songs) return null;
   const preparedAt = readSource(slug)?.preparedAt ?? fs.statSync(path.join(dir, 'manifest.jsonl')).mtime.toISOString();
-  return { songs, tokens, hasTopK: topk === songs, preparedAt };
+  return { songs, tokens, hasTopK: topk === songs, preparedAt, ...(allLatents && latentEncoderId ? { latentEncoderId } : {}) };
 }
 
 /** The corpus plus whether the dataset's audio, captions or lyrics differ from what it was made from. */

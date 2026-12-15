@@ -126,6 +126,7 @@ Quick Start pack for ACE-Step 1.5; add a pack per backend you want to use.
 | ACE Music v1 Flash (Q8_0) | flash | 3 | 6.9 GB | ACE Music v1 Flash with the LM and DiT at Q8_0 (importance matrix) and the F16 decoder, ~6.9 GB total instead of ~10.4 GB, closest to the full-precision pack. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required "ACE Music" credit). |
 | ACE Music v1 Flash (Q4_K_M) | flash | 3 | 5.1 GB | ACE Music v1 Flash with the LM and DiT at Q4_K_M (importance matrix) and the F16 decoder, ~5.1 GB total, for smaller GPUs. Same songs in style, with more drift from the full-precision render for a given seed. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required "ACE Music" credit). |
 | Flash LM Training Pack | flash | 3 | 5.4 GB | The Flash token head and YuE2 MERT features turn dataset audio into music tokens. The F16 Flash LM is the base for adapter training. Requires a CUDA engine. |
+| Flash DiT Training Pack | flash | 5 | 11.5 GB | The Flash latent encoder and DiT base for adapter training, plus the token and language models needed to prepare songs. Requires a CUDA engine. |
 <!-- generated:end packs -->
 
 ## Files: as1.5

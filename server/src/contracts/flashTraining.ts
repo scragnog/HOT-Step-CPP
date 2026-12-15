@@ -141,6 +141,8 @@ export interface FlashPreparedCorpus {
   tokens: number;
   /** True when the head's top-8 files exist, so soft targets can run. */
   hasTopK: boolean;
+  /** Encoder registry id when every song has a latent from the same encoder. */
+  latentEncoderId?: string;
   preparedAt: string;
   /** The dataset changed (revision or sample list) after this was prepared. */
   stale: boolean;

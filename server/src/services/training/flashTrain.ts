@@ -161,8 +161,10 @@ export function nextFlashPause(from: number, saveEvery: number, steps: number): 
 
 // ── argv ─────────────────────────────────────────────────────────────────
 
-export function buildFlashPrepareArgs(o: { dataset: string; out: string; mert: string; head: string }): string[] {
-  return ['flash-prepare', '--dataset', o.dataset, '--out', o.out, '--mert', o.mert, '--head', o.head];
+export function buildFlashPrepareArgs(o: { dataset: string; out: string; mert: string; head: string; latent?: { encoderId: string; registry: string; models: string } }): string[] {
+  const args = ['flash-prepare', '--dataset', o.dataset, '--out', o.out, '--mert', o.mert, '--head', o.head];
+  if (o.latent) args.push('--latent-encoder', o.latent.encoderId, '--model-registry', o.latent.registry, '--models', o.latent.models);
+  return args;
 }
 
 export function buildFlashTrainArgs(o: {

@@ -596,6 +596,19 @@
         "yue2-tok-f16",
         "flash-lm-bf16"
       ]
+    },
+    {
+      "id": "flash-dit-training",
+      "family": "flash",
+      "name": "Flash DiT Training Pack",
+      "description": "The Flash latent encoder and DiT base for adapter training, plus the token and language models needed to prepare songs. Requires a CUDA engine.",
+      "fileIds": [
+        "flash-latent-encoder-roman-v2-f16",
+        "flash-dit-bf16",
+        "flash-token-head-f16",
+        "yue2-tok-f16",
+        "flash-lm-bf16"
+      ]
     }
   ],
   "files": [
