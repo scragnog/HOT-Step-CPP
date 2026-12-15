@@ -227,7 +227,8 @@ through the frozen decoder, see the [encoder runbook](../../engine/tools/flash-e
 ```
 ace-train flash-dit-train --dit dit.gguf --lm lm.gguf --corpus DIR --out DIR [--match <caption text>]
     [--rank 16] [--alpha 16] [--lr 1e-4] [--steps 2000] [--save-every 250]
-    [--window 768] [--accum 1] [--seed 1]
+    [--window 768] [--accum 1] [--seed 1] [--device CUDA0]
+    [--pause-at N] [--resume DIR/state-stepNNNNNN.bin]
 ```
 
 Each step takes `--accum` windows of `--window` frames at random offsets in random
@@ -235,9 +236,19 @@ songs. A window gets a flow time drawn uniformly and the seeded noise inference
 uses, and trains the flow loss of `flash-dit-train-graph.h`: x_t = (1 - t) x0 + t eps,
 target eps - x0, one conditional evaluation. The conditions (silence source, mask,
 time marks, caption and lyric text) come from the code inference runs. The text
-towers run once per song before training. `--out` must not exist yet; the trainer
-writes `songs.json`, `train_log.jsonl` and `adapter-stepNNNNNN.safetensors`. There is
-no resume. Matmuls run strict F32 (see the graph header).
+towers run once per song before training. `--out` must not exist yet, except with
+`--resume`, where it defaults to the state's folder; the trainer writes `songs.json`,
+`train_log.jsonl`, `adapter-stepNNNNNN.safetensors` and `state-stepNNNNNN.bin`.
+Run control is `flash-lm-train`'s: `--resume <state>` continues the run exactly
+(songs, offsets, flow times, noise, losses and adapter bytes), and is refused when
+the recipe, the DiT weights or the songs changed. The songs' text encodings are
+compared as the device computed them, so resume on the device that wrote the state:
+another backend can refuse the same inputs. `--pause-at N` saves and exits 0; a
+`STOP` file in `--out` or Ctrl+C saves after the current step and exits 130.
+`--device` picks the ggml device (`--backend` is the old name). The per-step event
+is `dit`, not `lm`; events and exit codes:
+[ARCHITECTURE.md](../../engine/docs/ARCHITECTURE.md#ace-train-reference). Matmuls
+run strict F32 (see the graph header).
 
 `flash-tokenizer-test` takes the converted LM, oracle tokenizer JSON, the
 24-layer intermediate, DiT and decoder GGUF paths, in that order. It checks

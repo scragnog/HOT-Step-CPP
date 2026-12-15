@@ -1432,21 +1432,26 @@ and `lora_scale` (multiplier, default 1) fields to render with it.
 `ace-train flash-dit-train` trains an ACE Music Flash DiT LoRA on songs with exact
 music tokens and latents: `flash-corpus` renders, or an album prepared by
 `engine/tools/flash-encoder/prepare_album.py`. CLI only, CUDA or any backend that
-passes its `supports_op` probe; there is no resume.
+passes its `supports_op` probe. Run control, events and exit codes are `flash-lm-train`'s
+(above), with `dit` in place of `lm` for the per-step event and `holdout` 0 in `load`:
+there is no held-out pass. A stop during the last step or its save ends with
+`cancelled` and exit 130 on that save, not `done`.
 
 | Flag | Default | Effect |
 |---|---|---|
 | `--dit <dit.gguf>` | required | Flash DiT |
 | `--lm <lm.gguf>` | required | Only for its tokenizer |
 | `--corpus <dir>` | required | Folder with `manifest.jsonl`, `tokens/` and `latents/` |
-| `--out <dir>` | required | Must not exist yet (claimed with one directory create). Gets `songs.json`, `train_log.jsonl` and `adapter-stepNNNNNN.safetensors` |
+| `--out <dir>` | required | Must not exist yet (claimed with one directory create), except with `--resume`. Gets `songs.json`, `train_log.jsonl`, `adapter-stepNNNNNN.safetensors` and `state-stepNNNNNN.bin` (adapter, AdamW moments, step, loss average and both generators) |
 | `--match <text>` | all songs | Keep songs whose caption contains the text |
 | `--rank`, `--alpha` | 16, 16 | LoRA rank and alpha; the adapter's scale is alpha / rank |
 | `--lr`, `--wd`, `--warmup` | 1e-4, 0, 50 | AdamW rate, weight decay, linear warm-up steps |
 | `--steps`, `--save-every` | 2000, 250 | Optimizer steps and the adapter save interval |
 | `--window`, `--accum` | 768, 1 | Frames per window; windows whose gradients add into one step |
 | `--seed` | 1 | Song, offset, flow time, noise and A-initialisation draws |
-| `--backend <name>` | best | `CPU`, `CUDA0` and so on |
+| `--device <name>` | best | ggml device: `CUDA0`, `Vulkan0`, `MTL0`, `CPU` (`--backend` is the old name). An unknown name lists the devices this build has |
+| `--resume <state>` | off | Continue from a `state-stepNNNNNN.bin`; `--out` defaults to its folder. The DiT file (a digest of its bytes), the recipe and the songs (ids, tokens, text encodings, latents bytes) must be the ones it was saved with. The text encodings are compared as the device computed them, so resume on the device that wrote the state. `--steps`, `--save-every`, `--pause-at` and `--device` may change |
+| `--pause-at <n>` | off | Save at step n and exit 0 with a `paused` event; n must lie after the start step and before `--steps` |
 
 An adapter file holds `backbone.layer.<i>.<tensor>.lora_a` (r, in) and `.lora_b`
 (out, r) in F32 plus `lora.scale`. `flash-corpus` prompt lines take optional
