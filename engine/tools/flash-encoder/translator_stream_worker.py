@@ -25,6 +25,11 @@ def send(value):
     sys.stdout.flush()
 
 
+def ratios(actual, expected):
+    """Return None where the reference energy is zero, as for mono side."""
+    return [float(x/y) if float(y) > 0 else None for x, y in zip(actual, expected)]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'decoder', 'roman'):
@@ -77,9 +82,9 @@ def main():
                 snr_before = song_snr(decoder, metrics, audio, warm)
                 snr_after = song_snr(decoder, metrics, audio, refined)
                 expected, actual = measurements(audio[0]), measurements(decoder(refined)[0])
-                if any(float(x) <= 0 for x in expected):
-                    raise ValueError('Zero reference energy')
-                flux, side, side_low = [float(x/y) for x, y in zip(actual, expected)]
+                # A mono reference has exactly zero side energy. Its ratio is
+                # undefined, but its valid zero-side training target is useful.
+                flux, side, side_low = ratios(actual, expected)
             buffer = io.BytesIO()
             np.save(buffer, refined[0].cpu().numpy().astype('<f4'), allow_pickle=False)
             latent_bytes = buffer.getvalue()

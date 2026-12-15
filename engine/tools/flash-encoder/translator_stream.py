@@ -29,6 +29,22 @@ def receive(stream):
         print(text, file=sys.stderr, flush=True)
 
 
+def accept_identity(state, identity, allow_worker_update):
+    old = state.get('identity', {})
+    if old == identity:
+        return False
+    old_sha, new_sha = old.get('sha256', []), identity['sha256']
+    unchanged = {k: v for k, v in old.items() if k != 'sha256'} == {k: v for k, v in identity.items() if k != 'sha256'}
+    worker_only = len(old_sha) == len(new_sha) and len(new_sha) > 5 and all(
+        x == y for i, (x, y) in enumerate(zip(old_sha, new_sha)) if i != 5)
+    if not (allow_worker_update and unchanged and worker_only and old_sha[5] != new_sha[5]):
+        raise ValueError('Resume requires the same models, input list and recipe')
+    state.setdefault('worker_revisions', []).append({'after_windows': len(state['windows']),
+                                                     'old_sha256': old_sha[5], 'new_sha256': new_sha[5]})
+    state['identity'] = identity
+    return True
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('selection', 'audio', 'out'):
@@ -40,6 +56,7 @@ def main():
     p.add_argument('--shards', type=int, default=2)
     p.add_argument('--shard', type=int, default=0)
     p.add_argument('--limit', type=int, default=0)
+    p.add_argument('--allow-worker-update', action='store_true', help='accept a reviewed worker-only code change on resume')
     a = p.parse_args()
     if a.steps < 1 or a.side_weight < 0 or a.shards < 1 or a.limit < 0 or not 0 <= a.shard < a.shards:
         p.error('Invalid recipe or shard')
@@ -67,9 +84,12 @@ def main():
                     'sha256': ready['sha256']}
         report = a.out / 'refine.json'
         state = json.loads(report.read_text(encoding='utf-8')) if report.exists() else {'identity': identity, 'windows': {}}
-        if state.get('identity') != identity:
-            raise ValueError('Resume requires the same worker, input list and recipe')
+        if accept_identity(state, identity, a.allow_worker_update):
+            write_json(report, state)
         for key in chosen:
+            if (a.out / 'STOP').exists():
+                print('STOP requested; completed windows are saved', flush=True)
+                break
             audio = a.audio / (key + '.wav')
             audio_hash = digest(audio)
             dest, temp = a.out / (key + '.npy'), a.out / (key + '.npy.tmp')
