@@ -6587,6 +6587,7 @@ static int cmd_mm3_launder(int argc, char ** argv) {
         greq.cached_hiddens      = cond.data();
         greq.cached_frames       = T;
         greq.keep_window_latents = true;
+        greq.reference_stitch    = true;  // step 6's crops and the RVQ timeline assume it
         MM3GenResult gres;
         // A real no-op, not an empty std::function: two stage-1 progress calls
         // are unguarded, and "stage 1 is always skipped here" is one refactor

@@ -131,10 +131,12 @@
 //     left    = span / 4   (seam: middle of the splice) 86
 //     right   = span - left                            258
 //
-// L - span is where the stitch puts the next window's origin, so rounding the
-// hop's latent position keeps that within half a latent of the true one for
-// any hop (the reference sits 0.47 off). Truncating (win - hop) instead gives
-// the same 344 here but drifts up to a whole latent at other hops.
+// L - span is where the stitch puts the next window's origin. These are the
+// NOMINAL numbers: a fixed advance of round(344.53) = 345 latents per window
+// drifts 0.47 latent per window against the AR timeline (~128 ms by 100 s, and
+// a repeated column every other window at a2a strength 1). The render uses
+// mm3_window_geom_at() instead, which takes the advance from the exact column
+// of each window's first frame, so the error never exceeds half a latent.
 // left + right = span, so the kept spans still tile the song exactly once, and
 // the seam still sits in the middle of the spliced half, where both sides of
 // the vocoder's input are the previous window's latents.
@@ -167,6 +169,22 @@ static inline int64_t mm3_a2a_column(const MM3CondConfig & cc, int64_t frame) {
     const double r = (double) frame * (double) cc.output_sampling_rate / (double) cc.input_sampling_rate *
                      (double) cc.input_hop_length / (double) cc.output_hop_length;
     return (int64_t) std::llround(r);
+}
+
+// Window k's geometry on the song timeline. Window k starts at latent column
+// mm3_a2a_column(k * hop), so it advances to window k+1 by 344 or 345 latents
+// (at the default hop), not a fixed 345. The span it shares with window k+1,
+// hence the carry start (L - span) and its right crop, follows that advance;
+// the carry length and the left crop stay nominal. Kept spans still tile the
+// song exactly once: window k ends where window k+1's left crop begins.
+// The first advance is 345, so a two-window render is unchanged.
+static inline MM3WindowGeom mm3_window_geom_at(const MM3WindowGeom & g, const MM3CondConfig & cc, int64_t k,
+                                               int64_t hop, int64_t L) {
+    const int64_t adv = mm3_a2a_column(cc, (k + 1) * hop) - mm3_a2a_column(cc, k * hop);
+    MM3WindowGeom out = g;
+    out.span          = L > adv ? L - adv : 0;
+    out.crop_right    = out.span > g.crop_left ? out.span - g.crop_left : 0;
+    return out;
 }
 
 // One window's view of the source. `src` points at the window's first column
@@ -246,7 +264,12 @@ static inline void mm3_window_crop_lr(bool is_first, bool is_last, int64_t L, in
  *  Two spellings, because the streaming dispatcher knows "is there another
  *  window after this one?" before it knows how many there are in total — but
  *  they resolve to ONE piece of arithmetic, which is what keeps the streamed
- *  bytes and the stitched file identical. */
+ *  bytes and the stitched file identical.
+ *
+ *  The default `g` is the reference's fixed 345-latent stitch. The render
+ *  passes mm3_window_geom_at() instead; ace-train's launder keeps the default
+ *  because the RVQ encoder's timeline (mm3_rvq_frame_starts, 345 latents per
+ *  hop) is defined on the reference stitch. */
 static inline void mm3_window_crop(int64_t k, int64_t NW, int64_t L, int64_t UP, int64_t * left, int64_t * len,
                                    const MM3WindowGeom & g = MM3WindowGeom{}) {
     mm3_window_crop_lr(k == 0, k == NW - 1, L, UP, left, len, g);
@@ -870,6 +893,10 @@ struct MM3GenRequest {
     float              a2a_hold     = 0.0f;
 
     bool keep_window_latents = false;  // populate MM3GenResult::window_latents
+    // The reference's fixed 345-latent window advance instead of
+    // mm3_window_geom_at(). Only ace-train's launder sets it: its RVQ timeline
+    // is defined on that stitch, and its codes stay byte-identical.
+    bool reference_stitch = false;
 
     /** Natural-ending candidates (2026-09-09). The takes are candidates: any
      *  take that reaches max_frames without EOS is DROPPED before stage 2 and
@@ -1121,6 +1148,10 @@ static bool mm3_generate_takes(const MM3Model & m, const MM3GenRequest & req, MM
     // The reference literals unless a hop was asked for, so a default render
     // takes the exact numbers it always has.
     const MM3WindowGeom geom = req.flow_hop_frames > 0 ? mm3_window_geom(cc, win_frames, hop_frames) : MM3WindowGeom{};
+    // Window k's carry and crops: the carry and both stitch paths must agree.
+    const auto geom_at = [&](int64_t k, int64_t L) {
+        return req.reference_stitch ? geom : mm3_window_geom_at(geom, cc, k, hop_frames, L);
+    };
     if (req.flow_hop_frames > 0) {
         fprintf(stderr,
                 "[MM3-Pipe] flow hop %lld frames (checkpoint %lld): carry %lld latents, crop %lld/%lld\n",
@@ -1496,10 +1527,12 @@ static bool mm3_generate_takes(const MM3Model & m, const MM3GenRequest & req, MM
         out->flow_forwards += fstats.forwards;
         out->dit_compute_bytes = fstats.compute_bytes;
 
-        // (3) carry: latents[L-344 : L-172] and the matching condition rows
-        // (at the reference geometry; geom.span / geom.overlap in general).
-        const int64_t ostart = L - geom.span > 0 ? L - geom.span : 0;
-        const int64_t oend   = L - geom.overlap > ostart ? L - geom.overlap : ostart;
+        // (3) carry: latents[adv : adv+172] and the matching condition rows,
+        // where adv (344 or 345) is where window k+1 starts in this window
+        // (mm3_window_geom_at; the reference uses a fixed 345).
+        const MM3WindowGeom gk     = geom_at(k, L);
+        const int64_t       ostart = L - gk.span > 0 ? L - gk.span : 0;
+        const int64_t       oend   = ostart + gk.overlap < L ? ostart + gk.overlap : L;
         st.prev_len          = oend - ostart;
         st.prev_latent.assign((size_t) (CH * st.prev_len), 0.0f);
         for (int64_t c = 0; c < CH; c++) {
@@ -1531,7 +1564,7 @@ static bool mm3_generate_takes(const MM3Model & m, const MM3GenRequest & req, MM
             out->voc_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_v1).count();
 
             int64_t left = 0, len = 0;
-            mm3_window_crop_lr(k == 0, is_last, L, UP, &left, &len, geom);
+            mm3_window_crop_lr(k == 0, is_last, L, UP, &left, &len, gk);
             stream_buf.assign((size_t) (2 * len), 0.0f);
             for (int ch = 0; ch < 2; ch++) {
                 const float * src = st.wavs[(size_t) k].data() + (int64_t) ch * (L * UP) + left;
@@ -2166,7 +2199,7 @@ static bool mm3_generate_takes(const MM3Model & m, const MM3GenRequest & req, MM
         int64_t              total = 0;
         for (int64_t k = 0; k < NW; k++) {
             mm3_window_crop(k, st.NW, out->window_L[(size_t) k], UP, &keep_left[(size_t) k], &keep_len[(size_t) k],
-                            geom);
+                            geom_at(k, out->window_L[(size_t) k]));
             total += keep_len[(size_t) k];
         }
 

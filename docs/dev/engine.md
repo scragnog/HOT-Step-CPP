@@ -1269,6 +1269,14 @@ caption + lyrics -> prompt assembly and caption cleaning (mm3-request.h)
   -> overlap stitch -> WAV
 ```
 
+The stitch places window k at latent column `round(k * hop * 3.4453125)`, so the
+advance between windows is 344 or 345 latents at the default hop. The reference
+advances a fixed 345, which runs the audio about 128 ms behind the plan by 100 s
+and repeats a source column every other window at `a2a_strength` 1. Renders of
+one or two windows are unchanged. `ace-train mm3-launder` keeps the fixed advance
+(`MM3GenRequest::reference_stitch`), because the RVQ encoder's frame timeline
+assumes it.
+
 `mm3-model.h` owns loading and residency; the weights come as five role files
 (`mm3-{lm,depth,cond,dit,voc}-<quant>.gguf`) and older `mm3-synth-*` bundles still
 load. `mm3-plugins.h` lets the same Lua solvers, schedulers and guidance run on the
