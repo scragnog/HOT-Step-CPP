@@ -70,7 +70,7 @@
 #include "train/heartmula-train-run.h"  // HeartMuLa backbone LoRA trainer
 #include "train/flash-lm-train-run.h"   // ACE Music Flash LM LoRA trainer
 #include "train/flash-dit-train-run.h"  // ACE Music Flash DiT LoRA trainer
-#include "flash/flash-prepare-run.h"     // ACE Music Flash: album folder -> LM training songs
+#include "flash/flash-prepare-run.h"     // ACE Music Flash: album folder -> LM/DiT training songs
 
 #include <chrono>
 #include <cstdarg>
@@ -429,10 +429,10 @@ static void print_usage(void) {
             "                      [--dtype f32|bf16] [--vae-chunk 384] [--vae-overlap 48]\n"
             "                yue2: [--vae standard|legacy] [--loudness-lufs 0 = off, or a target]\n"
             "                mm3:  [--enc <mm3-enc-*.gguf>]   heartmula: [--seed 42]\n"
-            "  flash-prepare  A labelled album folder -> songs flash-lm-train reads: manifest.jsonl and\n"
-            "                tokens/<id>.npy from MERT and the Flash token head.\n"
+            "  flash-prepare  A labelled album folder -> tokens, top-k labels and optional DiT latents.\n"
             "                --dataset <dataset.json or its folder> --out <dir> --mert <yue2-tok-*.gguf>\n"
-            "                --head <flash-token-head-*.gguf> [--ffmpeg <path>]. Notes: flash/flash-prepare-run.h.\n"
+            "                --head <flash-token-head-*.gguf> [--ffmpeg <path>]\n"
+            "                [--latent-encoder <id> --model-registry <json> --models <dir>].\n"
             "  flash-lm-train  ACE Music Flash LM LoRA on flash-corpus songs (exact music tokens).\n"
             "                --lm <lm.gguf> --corpus <dir> --out <dir> [--match <caption text>] [--holdout 3]\n"
             "                [--rank 16] [--alpha 16] [--lr 1e-4] [--steps 2000] [--save-every 250]\n"
@@ -4963,7 +4963,7 @@ static int cmd_heartmula_prepare(int argc, char ** argv) {
 
 // ─── flash-prepare ──────────────────────────────────────────────────────────
 //
-// Album folder -> Flash LM training songs (flash/flash-prepare-run.h). TF32 off first, before any
+// Album folder -> Flash LM/DiT training songs (flash/flash-prepare-run.h). TF32 off first, before any
 // CUDA context: the driver reads it at creation.
 static int cmd_flash_prepare(int argc, char ** argv) {
 #ifdef _WIN32
@@ -4982,10 +4982,18 @@ static int cmd_flash_prepare(int argc, char ** argv) {
         else if (!strcmp(argv[i], "--mert"))    a.mert    = next("--mert");
         else if (!strcmp(argv[i], "--head"))    a.head    = next("--head");
         else if (!strcmp(argv[i], "--ffmpeg"))  a.ffmpeg  = next("--ffmpeg");
+        else if (!strcmp(argv[i], "--latent-encoder")) a.latent_encoder = next("--latent-encoder");
+        else if (!strcmp(argv[i], "--model-registry")) a.model_registry = next("--model-registry");
+        else if (!strcmp(argv[i], "--models")) a.models = next("--models");
         else { fprintf(stderr, "ace-train flash-prepare: unknown option %s\n", argv[i]); return 2; }
     }
     if (a.dataset.empty() || a.out.empty() || a.mert.empty() || a.head.empty()) {
         fprintf(stderr, "ace-train flash-prepare: --dataset, --out, --mert and --head are required\n");
+        return 2;
+    }
+    if ((!a.latent_encoder.empty() || !a.model_registry.empty() || !a.models.empty()) &&
+        (a.latent_encoder.empty() || a.model_registry.empty() || a.models.empty())) {
+        fprintf(stderr, "ace-train flash-prepare: --latent-encoder, --model-registry and --models must be set together\n");
         return 2;
     }
     ggml_time_init();

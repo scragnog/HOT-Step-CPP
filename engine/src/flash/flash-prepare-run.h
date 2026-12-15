@@ -1,13 +1,15 @@
 #pragma once
 // flash/flash-prepare-run.h — `ace-train flash-prepare`: a labelled album folder -> Flash LM training
 // songs in the corpus layout `flash-lm-train` reads (manifest.jsonl + tokens/<id>.npy, and the head's
-// top 8 per frame in topk/<id>.ids.npy and topk/<id>.probs.npy for --soft).
+// top 8 per frame in topk/<id>.ids.npy and topk/<id>.probs.npy for --soft). An optional registry
+// encoder also writes the stereo song's DiT target in latents/<id>.npy.
 //
 //   ace-train flash-prepare --dataset <dataset.json or its folder> --out <dir>
 //                           --mert <yue2-tok-*.gguf> --head <flash-token-head-*.gguf> [--ffmpeg <path>]
+//                           [--latent-encoder <id> --model-registry <json> --models <dir>]
 //
 // The native port of prepare_album.py's select, stage, tokens and manifest steps (engine/tools/
-// flash-encoder) for the LM only: no latents. Per song:
+// flash-encoder). Per song:
 //
 //   decode to 48 kHz stereo (WAV/MP3 natively, the rest through ffmpeg), cut to whole 1920-sample
 //   frames and round to 16 bits, as stage's WAVs are; mono, 24 kHz, MERT with the head's blocks
@@ -27,12 +29,14 @@
 #include "train/yue2-preprocess-run.h"  // yp_read_native_48k, audio_io_read_wav_buf
 #include "yue2/yue2-mert.h"
 #include "flash/flash-token-head.h"
+#include "flash/flash-spec-encoder.h"
 #include "yyjson.h"
 
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 #ifndef _WIN32
@@ -43,8 +47,44 @@ extern char ** environ;
 
 struct FlashPrepareArgs {
     std::string dataset, out, mert, head, ffmpeg = "ffmpeg";
+    std::string latent_encoder, model_registry, models;
     int         seed = 1528;
 };
+
+static std::string flash_prepare_latent_encoder_path(const FlashPrepareArgs & a, std::string & err) {
+    std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> doc(
+        yyjson_read_file(a.model_registry.c_str(), 0, nullptr, nullptr), yyjson_doc_free);
+    auto * files = doc ? yyjson_obj_get(yyjson_doc_get_root(doc.get()), "files") : nullptr;
+    if (!yyjson_is_arr(files)) {
+        err = "cannot read files[] from model registry: " + a.model_registry;
+        return {};
+    }
+    size_t i, n;
+    yyjson_val * entry;
+    yyjson_arr_foreach(files, i, n, entry) {
+        if (!yyjson_equals_str(yyjson_obj_get(entry, "id"), a.latent_encoder.c_str())) continue;
+        const char * filename = yyjson_get_str(yyjson_obj_get(entry, "filename"));
+        const char * subdir = yyjson_get_str(yyjson_obj_get(entry, "subdir"));
+        if (!yyjson_equals_str(yyjson_obj_get(entry, "role"), "flash") ||
+            !yyjson_equals_str(yyjson_obj_get(entry, "variant"), "latent-encoder") || !filename || !*filename) {
+            err = "registry entry is not a Flash latent encoder: " + a.latent_encoder;
+            return {};
+        }
+        const auto file = std::filesystem::u8path(filename);
+        const auto folder = std::filesystem::u8path(subdir ? subdir : "");
+        if (file.filename() != file || file.extension() != ".gguf" ||
+            folder.filename() != folder || folder == "." || folder == "..") {
+            err = "invalid latent encoder install path for registry ID: " + a.latent_encoder;
+            return {};
+        }
+        const auto path = (std::filesystem::u8path(a.models) / folder / file).u8string();
+        if (pm_file_exists(path)) return path;
+        err = "install latent encoder " + a.latent_encoder + " first: " + path;
+        return {};
+    }
+    err = "unknown latent encoder registry ID: " + a.latent_encoder;
+    return {};
+}
 
 // Python's str(x or "") of a JSON value: strings as they are, integers bare, floats with a ".0"
 // when integral (repr), falsy values empty.
@@ -161,6 +201,14 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         fprintf(stderr, "[flash-prepare] REFUSING: NVIDIA_TF32_OVERRIDE is not \"0\" (MERT and the head were gated with TF32 off)\n");
         return 1;
     }
+    std::string err, encoder_path;
+    if (!a.latent_encoder.empty()) {
+        encoder_path = flash_prepare_latent_encoder_path(a, err);
+        if (encoder_path.empty()) {
+            fprintf(stderr, "[flash-prepare] %s\n", err.c_str());
+            return 1;
+        }
+    }
     std::string dataset = a.dataset;
     std::error_code ec;
     if (std::filesystem::is_directory(std::filesystem::u8path(dataset), ec)) dataset += "/dataset.json";
@@ -219,7 +267,12 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
 
     static Yue2MertModel m;
     static FlashTokHead  head;
-    std::string          err;
+    flash::SpecEncoder   encoder;
+    if (!encoder_path.empty() && !encoder.load(encoder_path, err)) {
+        fprintf(stderr, "[flash-prepare] %s\n", err.c_str());
+        yyjson_doc_free(doc);
+        return 1;
+    }
     if (!yue2_mert_load(&m, a.mert, /*want_blocks=*/true, &err) || !flash_tok_head_load(a.head, &head, &err)) {
         fprintf(stderr, "[flash-prepare] %s\n", err.c_str());
         yyjson_doc_free(doc);
@@ -236,6 +289,11 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
     }
     pm_mkdir_p(a.out + "/tokens");
     pm_mkdir_p(a.out + "/topk");
+    if (!encoder_path.empty() && !pm_mkdir_p(a.out + "/latents")) {
+        fprintf(stderr, "[flash-prepare] cannot create %s/latents\n", a.out.c_str());
+        yyjson_doc_free(doc);
+        return 1;
+    }
     const std::string tmp_wav = a.out + "/.decode.wav";
     Yue2MertEncGraph  g;
     std::string       manifest;
@@ -262,7 +320,23 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         // stage's WAV: whole frames, 16 bits (round half to even, as torch.round).
         std::vector<float> mono((size_t) (frames * 1920));
         auto q16 = [](float x) { return (float) std::nearbyint(std::min(std::max(x, -1.0f), 32767.0f / 32768) * 32768) / 32768; };
-        for (size_t t = 0; t < mono.size(); t++) mono[t] = 0.5f * (q16(planar[t]) + q16(planar[T48 + t]));
+        for (size_t t = 0; t < mono.size(); t++) {
+            const float l = q16(planar[t]), r = q16(planar[T48 + t]);
+            mono[t] = 0.5f * (l + r);
+            planar[t] = l;
+            planar[T48 + t] = r;
+        }
+        const std::string latent_file = "latents/" + song.id + ".npy";
+        if (!encoder_path.empty()) {
+            std::vector<float> latent;
+            if (!encoder.encode(planar, planar + T48, (int) frames, latent, err) ||
+                !flash_prepare_write_npy(a.out + "/" + latent_file, "<f4", (size_t) frames, encoder.channels, latent.data())) {
+                fprintf(stderr, "[flash-prepare] %s: latent encode or write failed: %s\n", song.id.c_str(), err.c_str());
+                free(planar);
+                rc = 1;
+                break;
+            }
+        }
         free(planar);
         int     n24 = 0;
         float * r   = audio_resample(mono.data(), (int) mono.size(), 48000, (int) m.cfg.sample_rate, 1, &n24);
@@ -328,6 +402,10 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         yyjson_mut_obj_add_int(md, o, "n_tokens", frames);
         yyjson_mut_obj_add_strcpy(md, o, "topk_ids", ("topk/" + song.id + ".ids.npy").c_str());
         yyjson_mut_obj_add_strcpy(md, o, "topk_probs", ("topk/" + song.id + ".probs.npy").c_str());
+        if (!encoder_path.empty()) {
+            yyjson_mut_obj_add_strcpy(md, o, "latents", latent_file.c_str());
+            yyjson_mut_obj_add_strcpy(md, o, "latent_encoder", a.latent_encoder.c_str());
+        }
         yyjson_mut_obj_add_int(md, o, "seed", a.seed + (int) (&song - songs.data()));
         char * line = yyjson_mut_write(md, 0, nullptr);
         manifest += std::string(line) + "\n";

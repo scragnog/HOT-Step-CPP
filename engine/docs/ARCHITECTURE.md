@@ -1387,6 +1387,9 @@ CUDA or any backend the head and MERT run on; TF32 is turned off before the firs
 | `--mert <file>` | required | `yue2-tok-*.gguf`, for its MERT blocks |
 | `--head <file>` | required | `flash-token-head-*.gguf` from `tools/flash-head/convert_head.py` |
 | `--ffmpeg <path>` | `ffmpeg` | Decoder for anything but WAV and MP3, started with an argument vector (no shell) |
+| `--latent-encoder <id>` | off | Flash latent encoder registry ID. Writes `latents/<id>.npy` (float32 `[frames, 128]`) and adds `latents` and `latent_encoder` to each manifest row for `flash-dit-train` |
+| `--model-registry <json>` | required with encoder | Model catalogue. The selected file must have role `flash` and variant `latent-encoder` |
+| `--models <dir>` | required with encoder | Installed models root. The registry supplies the encoder's subdirectory and filename |
 
 `ace-train flash-lm-train` trains an ACE Music Flash LM LoRA on songs rendered by
 `flash-corpus` (`manifest.jsonl` plus `tokens/<id>.npy`). CLI only, CUDA or any

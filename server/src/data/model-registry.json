@@ -11005,6 +11005,29 @@
       ]
     },
     {
+      "id": "flash-latent-encoder-roman-v2-f16",
+      "filename": "flash-latent-encoder-roman-v2-f16.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "Flash Stereo Latent Encoder V2 (F16)",
+      "variant": "latent-encoder",
+      "quant": "F16",
+      "sizeBytes": 156178912,
+      "sha256": "5420d7b1830d09284d7cd31d7ffb71c019378751676684a0df36d675c8acd6f4",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "Optional for Flash DiT adapter training. AceSpecEncoder V2 by romananderson encodes stereo dataset audio to 25 Hz latents in one pass. Apache License 2.0.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "flash-spec-encoder-LICENSE"
+        },
+        {
+          "filename": "flash-spec-encoder-NOTICE"
+        }
+      ]
+    },
+    {
       "id": "flash-lm-bf16",
       "filename": "flash-lm-bf16.gguf",
       "role": "flash",

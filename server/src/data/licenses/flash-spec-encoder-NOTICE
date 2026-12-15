@@ -1,0 +1,11 @@
+AceSpecEncoder V2
+
+The Flash one-pass latent encoder is a C++/ggml port of AceSpecEncoderV2 by
+romananderson. The converted GGUF contains the one-pass weights with weight
+normalization folded. The source and weights are available under the Apache
+License, Version 2.0.
+
+Source: https://huggingface.co/romananderson/ACE-Music-V1-Flash-utils/tree/489cf0671de7b5d0bf0d070ae833e470e87baee7
+
+Upstream credits ACE Music V1 Flash for the frozen decoder used in training
+and EAR_VAE2 for the SnakeBeta activation.

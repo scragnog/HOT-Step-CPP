@@ -858,6 +858,18 @@ longer live and fully copied, `linkMirroredMm3Run` points the dataset's album pr
 its last checkpoint (`pointMm3PresetsAt`, as `refreshLinkedMm3Presets` does locally),
 once. Nothing is deleted on the worker.
 
+## Flash DiT latent targets
+
+`flash-prepare` can write training tokens and DiT latents from one labelled dataset. Select an
+installed encoder by registry ID with `--latent-encoder` and pass the catalogue and model root
+with `--model-registry` and `--models`. Each row of the float32 latent array matches the token
+at the same 25 Hz frame. Pass the prepared folder as `flash-dit-train --corpus`.
+
+To convert the AceSpecEncoder V2 checkpoint, run `tools/flash-head/convert_latent_encoder.py`.
+The converter folds weight normalization and exports the forward encoder weights. Run
+`engine/tools/flash-encoder/spec-encoder-ggml-parity.py` on a prepared PCM16 dataset to compare
+latent cosine and decoded mel SNR with the upstream one-pass PyTorch encoder.
+
 ## Flash LM run control
 
 `ace-train flash-lm-train` (CLI flags in

@@ -135,6 +135,7 @@ and its audio) into songs `flash-lm-train` reads, with the token head instead of
 ```
 ace-train flash-prepare --dataset <dataset.json or its folder> --out DIR
     --mert <yue2-tok-*.gguf> --head <flash-token-head-*.gguf> [--ffmpeg <path>]
+    [--latent-encoder <registry-id> --model-registry <registry.json> --models <models-dir>]
 ```
 
 Samples are taken in order, skipping excluded ones and ones with no caption; ids are `a01`, `a02`,
@@ -149,7 +150,13 @@ skipped song would move the held-out split. A relative `audio_path` is resolved 
 dataset's folder, `--out` must not exist yet, and ffmpeg is started without a shell. There is no cache: an album of 40 minutes takes under a
 minute on an RTX 4090.
 
-It replaces `engine/tools/flash-encoder/prepare_album.py` for the LM. On two albums its manifests
+For DiT training, pass all three encoder flags. The registry selects the installed encoder by ID.
+`flash-latent-encoder-roman-v2-f16` is the AceSpecEncoder V2 port. It runs one forward pass per
+overlapping window of the same stereo PCM16 audio and writes contiguous float32 `[frames, 128]`
+rows to `latents/<id>.npy`. The manifest records the encoder ID and the relative latent path for
+`flash-dit-train`. Each latent row aligns with one music token at 25 Hz.
+
+The native token path replaces `engine/tools/flash-encoder/prepare_album.py` for the LM. On two albums its manifests
 match the script's field for field and 97.7% of its tokens equal the script's. The rest are near
 ties between bf16 and FP32: the script runs the head in bf16 autocast, and the same PyTorch head run
 in FP32 on the same features also agrees with it on 97.7%, while this port agrees with that FP32 run
@@ -2149,7 +2156,7 @@ for the tensor format, generation warning and CPU regression check.
 | `yue2-optim-check` | Optimizer self-check |
 | `yue2-batch-check` | CPU self-check of the AR sequence layouts the joint trainer builds, no model needed |
 | `heartmula-prepare` | Sample list (audio, tags, lyrics) to HeartCodec codes and prompt ids, one sample per track, none cut ([HeartMuLa training](#heartmula-training)) |
-| `flash-prepare` | Labelled album folder to Flash LM training songs through MERT and the Flash token head ([Flash album preparation](#flash-album-preparation); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
+| `flash-prepare` | Labelled album folder to Flash LM training tokens and optional DiT latents ([Flash album preparation](#flash-album-preparation), [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `flash-lm-train` | Train an ACE Music Flash LM LoRA on `flash-corpus` songs ([Flash LM LoRA training](#flash-lm-lora-training); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `flash-dit-train` | Train an ACE Music Flash DiT LoRA on songs with exact tokens and latents ([Flash DiT LoRA training](#flash-dit-lora-training); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `heartmula-train` | Train a HeartMuLa backbone LoRA from a prepared cache; `--stop-after` and `--resume` drive checkpoint previews; `--eval` scores the base or adapters on held-out samples instead ([HeartMuLa training](#heartmula-training)) |
