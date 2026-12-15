@@ -655,8 +655,9 @@ files (the default LM is now the installed Q8_0 one). Bad values are a 400.
 | `redo` | 16 | 12, 16 or 32 overlap frames denoised again per streaming window |
 
 The completed job status carries `flash_plan` (`bpm`, `keyscale`, `timesignature`,
-`duration`, and `models` with the LM, DiT and decoder file names that rendered it) and
-`abc`. Details: [engine reference](../../docs/dev/engine.md).
+`duration`, `music_end`, and `models` with the LM, DiT and decoder file names that rendered it) and
+`abc`. `music_end` says how the music token stage ended: the stop token the LM wrote, or `length`
+or `context` when a limit cut it off. Training Studio's checkpoint previews show it as "ended on its own". Details: [engine reference](../../docs/dev/engine.md).
 
 ## Generation modes
 

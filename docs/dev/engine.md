@@ -43,7 +43,8 @@ bucket largest file first and renders with the first when no name is given,
 except that a Q8_0 LM (by its `general.file_type`, not its file name) moves to the
 front of the LM list when one is installed
 (faster and smaller than full precision, measured below). The server keeps the
-Model picker's choice in the `flash_models` setting.
+Model picker's choice in the `flash_models` setting. The finished job's `flash_plan` adds `music_end`:
+the stop token the LM wrote, or `length` or `context` when a limit ended the music.
 
 Optional fields set what upstream's API exposes, with upstream's ranges. Missing
 fields use these defaults:
