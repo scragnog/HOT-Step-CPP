@@ -18,8 +18,10 @@
 // writes state-stepNNNNNN.bin (adapter, AdamW moments, step, loss average, the song/offset/noise
 // generator and the flow-time generator), and --resume <state> continues exactly. A state
 // names the recipe, the DiT weights and the songs (ids, tokens, text encodings, latents bytes);
-// a resume with other ones is refused. --steps, --save-every, --pause-at and --device may
-// change. --pause-at N saves at N and exits 0; <out>/STOP or Ctrl+C saves after the current
+// a resume with other ones is refused. The text encodings are hashed as the device computed
+// them, so a resume on another backend (CPU after CUDA, say) may be refused even with the same
+// inputs: resume on the device that wrote the state. --steps, --save-every, --pause-at and
+// --device may change. --pause-at N saves at N and exits 0; <out>/STOP or Ctrl+C saves after the current
 // step (or reuses a save just made) and exits 130; <out>/run.lock is held while a process runs.
 // stdout events, beside the human lines:
 //   {"stage":"load","step":start,"total":steps,"device":...,"songs":n,"holdout":0}
@@ -550,9 +552,10 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
             if (!save(step)) {
                 return 1;
             }
-            // A stop that came during this step or its save outranks the pause: the caller
-            // asked to end the run, not to preview and go on.
-            if (pause && stop_requested()) {
+            // A stop that came during this step or its save outranks the pause (the caller
+            // asked to end the run, not to preview and go on) and the last step's done: a
+            // later step would catch it at the loop top, these two never get there.
+            if ((pause || step == g.steps) && stop_requested()) {
                 return cancel(step);
             }
             if (pause) {
