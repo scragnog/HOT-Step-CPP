@@ -10,6 +10,15 @@
 // <|im_end|>, so the loss also sees when songs stop. AdamW, linear warm-up, then a constant
 // rate.
 //
+// --soft trains on the token head's top-k guesses instead of its single pick: each manifest
+// line names topk_ids (int32 [tokens, k], music ids) and topk_probs (float32 [tokens, k]), and
+// a target's label row is those probabilities over their sum. The window's input tokens stay
+// the hard tokens (the head's top pick) either way; the stop token's row stays one-hot.
+//
+// Held-out loss: before the first step and at every save, the held-out songs run forward
+// only, every music token once in --window windows after their prefix, against the same
+// labels as training (soft with --soft). Printed and logged beside the training loss.
+//
 // The music prefix is rebuilt from the manifest as compose() in flash-pipeline.h lays it out:
 // chat prompt, plan, "\n<abc>\n", score, "</abc>\n\n". The corpus keeps the plan's fields, not
 // its text, so the plan is written back in the model's field order, one line per field; the
@@ -37,6 +46,8 @@ struct FlashTrainSong {
     std::string          id;
     std::vector<int32_t> seq;      // music prefix then music ids
     int                  n_prefix = 0;  // music starts here
+    std::vector<int32_t> soft_id;  // --soft: k vocabulary ids per music token and stop, [M, k]
+    std::vector<float>   soft_p;
 };
 
 // The data bytes of a .npy file whose dtype is `descr` ("'<i4'" or "'<f4'"), as flash-corpus
@@ -120,6 +131,7 @@ struct FlashTrainArgs {
     std::string lm, corpus, out, match;
     int         holdout = 3, rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 512, chunk = 1024;
     int         depth = 2;
+    bool        soft  = false;
     float       alpha = 16.0f, lr = 1e-4f, wd = 0.0f;
     uint64_t    seed  = 1;
 };
@@ -129,8 +141,11 @@ static void flash_train_usage() {
             "usage: ace-train flash-lm-train --lm <lm.gguf> --corpus <dir> --out <dir> [--match <text>]\n"
             "         [--holdout 3] [--rank 16] [--alpha 16] [--lr 1e-4] [--wd 0] [--steps 2000]\n"
             "         [--save-every 250] [--warmup 50] [--window 512] [--chunk 1024] [--depth 2] [--seed 1]\n"
+            "         [--soft]\n"
             "  --match keeps the songs whose caption contains the text; the last --holdout of them\n"
-            "  by id stay out of training and are listed in <out>/songs.json for the listening test.\n");
+            "  by id stay out of training and are listed in <out>/songs.json for the listening test;\n"
+            "  their cross-entropy prints at the start and at every save.\n"
+            "  --soft trains on the manifest's topk_ids / topk_probs (the token head's top-k) as labels.\n");
 }
 
 static int cmd_flash_lm_train(int argc, char ** argv) {
@@ -160,6 +175,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         else if (!strcmp(k, "--chunk")) g.chunk = atoi(next(k));
         else if (!strcmp(k, "--depth")) g.depth = atoi(next(k));
         else if (!strcmp(k, "--seed")) g.seed = strtoull(next(k), nullptr, 10);
+        else if (!strcmp(k, "--soft")) g.soft = true;
         else {
             fprintf(stderr, "flash-lm-train: unknown argument %s\n", k);
             flash_train_usage();
@@ -209,7 +225,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         return 1;
     }
     const int im_end = end_it->second;
-    int       n_stopped = 0, n_unsure = 0;
+    int       n_stopped = 0, n_unsure = 0, soft_k = 0;
 
     std::vector<FlashTrainSong> songs;
     {
@@ -269,6 +285,41 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                     if (stop_id >= 0) {
                         s.seq.push_back(stop_id);
                     }
+                    if (ok && g.soft) {
+                        // [music, k] from the head; the stop row is one-hot (weight 0 on padding)
+                        std::vector<char> ids, ps;
+                        std::string       hi, hp;
+                        ok = flash_train_read_npy(g.corpus + "/" + flash_train_str(o, "topk_ids"), "'<i4'", &ids, &hi) &&
+                             flash_train_read_npy(g.corpus + "/" + flash_train_str(o, "topk_probs"), "'<f4'", &ps, &hp) &&
+                             ids.size() == ps.size() && !music.empty() && ids.size() % (4 * music.size()) == 0;
+                        const int         k     = ok ? (int) (ids.size() / (4 * music.size())) : 0;
+                        const std::string shape = "(" + std::to_string(music.size()) + ", " + std::to_string(k) + ")";
+                        ok = ok && k > 0 && (soft_k == 0 || k == soft_k) && hi.find(shape) != std::string::npos &&
+                             hp.find(shape) != std::string::npos;
+                        if (!ok) {
+                            fprintf(stderr, "flash-lm-train: %s: topk_ids / topk_probs missing, unreadable or not "
+                                            "[%zu, k] with one k for every song, skipped\n", s.id.c_str(), music.size());
+                            yyjson_doc_free(doc);
+                            if (ch == EOF) {
+                                break;
+                            }
+                            continue;
+                        }
+                        soft_k = k;
+                        s.soft_id.resize(ids.size() / 4);
+                        s.soft_p.resize(ps.size() / 4);
+                        memcpy(s.soft_id.data(), ids.data(), ids.size());
+                        memcpy(s.soft_p.data(), ps.data(), ps.size());
+                        for (int32_t & t : s.soft_id) {
+                            ok = ok && t >= 0 && t < music_count;
+                            t  = music_first + t;
+                        }
+                        if (stop_id >= 0) {
+                            s.soft_id.insert(s.soft_id.end(), k, stop_id);
+                            s.soft_p.push_back(1.0f);
+                            s.soft_p.insert(s.soft_p.end(), k - 1, 0.0f);
+                        }
+                    }
                     if (ok && (int) s.seq.size() - s.n_prefix >= g.window) {
                         n_stopped += stop_id >= 0;
                         n_unsure += stop_id == -2;
@@ -311,6 +362,9 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
     printf("flash-lm-train: %d training songs (%zu music tokens, longest sequence %zu), %d held out; of all %zu "
            "matching songs %d end on a stop token, %d have an unknown end and no stop label\n", n_train, music_tokens,
            longest, g.holdout, songs.size(), n_stopped, n_unsure);
+    if (g.soft) {
+        printf("flash-lm-train: soft labels, top-%d per token\n", soft_k);
+    }
 
     // ── model, adapter, optimiser ──
     ggml_backend_load_all();
@@ -393,20 +447,16 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         fprintf(stderr, "flash-lm-train: %s: %s\n", what, x.error.c_str());
         return 1;
     };
-    for (int step = 1; step <= g.steps; step++) {
-        Timer                  t;
-        const FlashTrainSong & s = songs[rng() % n_train];
-        const int              M = (int) s.seq.size() - s.n_prefix;
-        const int              W = std::min(g.window, M);
-        const int              o = (int) (rng() % (uint64_t) (M - W + 1));
-        const int              P = s.n_prefix - 1 + o;  // the window's first input predicts music token o
-
-        FlashTrainWindow win;
-        if (!flash_train_window_init(&win, &m, be, W, P, true, true, &head) ||
-            !flash_train_window_set(&win, &m, s.seq.data() + P, s.seq.data() + P + 1)) {
-            return 1;
-        }
-        // detached prefix, chunk by chunk; each chunk leaves its state in the next one's canvases
+    // A window's labels: music token o onwards, hard or soft.
+    auto set_window = [&](FlashTrainWindow * w, const FlashTrainSong & s, int o) {
+        const int P = s.n_prefix - 1 + o;  // the window's first input predicts music token o
+        return flash_train_window_set(w, &m, s.seq.data() + P, s.seq.data() + P + 1,
+                                      g.soft ? s.soft_id.data() + (size_t) o * soft_k : nullptr,
+                                      g.soft ? s.soft_p.data() + (size_t) o * soft_k : nullptr, soft_k);
+    };
+    // The detached prefix seq[0, P), chunk by chunk; each chunk leaves its state in the next
+    // one's canvases and the last in win's.
+    auto run_prefix = [&](const FlashTrainSong & s, int P, FlashTrainWindow * win) {
         FlashTrainWindow cur;
         bool             ok = P == 0 || flash_train_window_init(&cur, &m, be, std::min(g.chunk, P), 0, false, false);
         for (int pos = 0; ok && P > 0;) {
@@ -415,7 +465,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
             const bool       last = pos + c >= P;
             ok = (last || flash_train_window_init(&nw, &m, be, std::min(g.chunk, P - pos - c), pos + c, false, false)) &&
                  flash_train_window_set(&cur, &m, s.seq.data() + pos, nullptr) &&
-                 flash_train_forward(&x, &m, &a, &cur, last ? &win : &nw);
+                 flash_train_forward(&x, &m, &a, &cur, last ? win : &nw);
             flash_train_window_free(&cur);
             pos += c;
             if (!ok) {
@@ -427,8 +477,76 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
             }
             cur = nw;  // takes ownership; nw is not freed
         }
+        return ok;
+    };
+    // Mean cross-entropy over every music token of the held-out songs, forward only: each song's
+    // prefix once, then its music in --window windows, each window's state the next one's prefix.
+    auto holdout_loss = [&](int step, double train_avg) {
+        if (g.holdout == 0) {
+            return true;
+        }
+        Timer  t;
+        double sum = 0;
+        size_t n   = 0;
+        for (int i = n_train; i < (int) songs.size(); i++) {
+            const FlashTrainSong & s = songs[i];
+            const int              M = (int) s.seq.size() - s.n_prefix;
+            FlashTrainWindow       cur;
+            bool ok = flash_train_window_init(&cur, &m, be, std::min(g.window, M), s.n_prefix - 1, false, false, &head) &&
+                      run_prefix(s, s.n_prefix - 1, &cur);
+            for (int o = 0; ok && o < M;) {
+                const int        c = cur.n;
+                FlashTrainWindow nw;
+                const bool       last = o + c >= M;
+                float            l    = 0;
+                ok = (last || flash_train_window_init(&nw, &m, be, std::min(g.window, M - o - c), s.n_prefix - 1 + o + c,
+                                                      false, false, &head)) &&
+                     set_window(&cur, s, o) && flash_train_forward(&x, &m, &a, &cur, last ? nullptr : &nw) &&
+                     flash_train_window_loss(&x, &m, &cur, &l);
+                flash_train_window_free(&cur);
+                if (!ok) {
+                    flash_train_window_free(&nw);
+                    break;
+                }
+                sum += (double) l * c;
+                n += c;
+                o += c;
+                cur = nw;  // takes ownership (empty after the last window)
+            }
+            flash_train_window_free(&cur);
+            if (!ok) {
+                fprintf(stderr, "flash-lm-train: held-out song %s: %s\n", s.id.c_str(), x.error.c_str());
+                return false;
+            }
+        }
+        const double ce = sum / (double) n;
+        printf("holdout step %d: cross-entropy %.4f over %zu tokens of %d songs (train avg %.4f) %.0f ms\n", step, ce, n,
+               g.holdout, train_avg, t.ms());
+        fflush(stdout);
+        if (logf) {
+            fprintf(logf, "{\"step\": %d, \"holdout_loss\": %.6f, \"holdout_tokens\": %zu, \"train_avg\": %.6f}\n", step, ce, n,
+                    train_avg);
+            fflush(logf);
+        }
+        return true;
+    };
+    if (!holdout_loss(0, 0.0)) {
+        return 1;
+    }
+    for (int step = 1; step <= g.steps; step++) {
+        Timer                  t;
+        const FlashTrainSong & s = songs[rng() % n_train];
+        const int              M = (int) s.seq.size() - s.n_prefix;
+        const int              W = std::min(g.window, M);
+        const int              o = (int) (rng() % (uint64_t) (M - W + 1));
+        const int              P = s.n_prefix - 1 + o;  // the window's first input predicts music token o
+
+        FlashTrainWindow win;
+        if (!flash_train_window_init(&win, &m, be, W, P, true, true, &head) || !set_window(&win, s, o)) {
+            return 1;
+        }
         float loss = 0;
-        if (!ok) {
+        if (!run_prefix(s, P, &win)) {
             return fail("prefix forward");
         }
         flash_train_adapter_zero_grad(&a);
@@ -475,6 +593,9 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                 return 1;
             }
             printf("saved %s\n", name + 1);
+            if (!holdout_loss(step, ema)) {
+                return 1;
+            }
         }
     }
     if (logf) {

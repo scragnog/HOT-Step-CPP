@@ -8,7 +8,9 @@
 //   sum(y * dY). Pass: y, dx and every factor gradient at cosine >= 0.9999, rel L2 <= 1e-3.
 // Gate 3: the whole model at depth 2, a detached 1705-token prefix, then a 512-token window
 //   with mean cross-entropy over the tied head. Pass: |loss - ref| <= 1e-3 and every factor
-//   gradient at cosine >= 0.999.
+//   gradient at cosine >= 0.999. Then the same window again with soft labels whose rows are
+//   one-hot (top-8, weight 1 on the target, 0 on seven other ids): loss and every factor
+//   gradient must match the hard run bit for bit.
 // Gate 4: the inference LM (lm.h) with the fixture adapter loaded against the training graph,
 //   next-token logits after gate 3's window. Pass: cosine >= 0.999 and the gap at most a tenth
 //   of the adapter's effect. Always native weights, as inference runs.
@@ -348,8 +350,49 @@ static bool gate3(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, c
     const bool   ok_loss = fabs(loss - ref) <= 1e-3;
     printf("loss %.6f, oracle %.6f, |diff| %.3e -> %s\n", loss, ref, fabs(loss - ref), ok_loss ? "pass" : "FAIL");
     const bool ok_g = compare_grads(m, a, dir + "/gate3/grads.safetensors", -1, 0.999, 1e30);
+
+    // soft labels with one-hot rows against the hard run
+    std::vector<std::vector<float>> hard;
+    for (const auto & L : a->grad) {
+        for (const auto & p : L.f) {
+            if (p.a) {
+                hard.push_back(get(p.a));
+                hard.push_back(get(p.b));
+            }
+        }
+    }
+    const int            k = 8;
+    std::vector<int32_t> ids((size_t) n * k);
+    std::vector<float>   ps((size_t) n * k, 0.0f);
+    for (int r = 0; r < n; r++) {
+        for (int j = 0; j < k; j++) {
+            ids[(size_t) r * k + j] = (tok[P + 1 + r] + j * 997) % m->n_vocab;
+        }
+        ps[(size_t) r * k] = 1.0f;
+    }
+    float soft_loss = 0;
+    flash_train_adapter_zero_grad(a);
+    ok = flash_train_window_set(&win, m, tok.data() + P, tok.data() + P + 1, ids.data(), ps.data(), k) &&
+         flash_train_forward(&x, m, a, &win, nullptr) && flash_train_backward(&x, m, a, &win, &soft_loss);
+    if (!ok) {
+        fprintf(stderr, "%s\n", x.error.c_str());
+    }
+    size_t differ = 0, i = 0;
+    for (const auto & L : a->grad) {
+        for (const auto & p : L.f) {
+            for (ggml_tensor * g : { p.a, p.b }) {
+                if (ok && g) {
+                    differ += memcmp(get(g).data(), hard[i++].data(), ggml_nbytes(g)) != 0;
+                }
+            }
+        }
+    }
+    flash_train_exec_free(&x);
+    const bool ok_soft = ok && soft_loss == loss && differ == 0;
+    printf("one-hot soft labels: loss %.9g vs hard %.9g, %zu of %zu factor gradients differ -> %s\n", soft_loss, loss,
+           differ, hard.size(), ok_soft ? "pass (bit-identical)" : "FAIL");
     flash_train_window_free(&win);
-    return ok_loss && ok_g;
+    return ok_loss && ok_g && ok_soft;
 }
 
 // Next-token logits of the inference LM (lm.h, F16 KV cache, flash attention) over every row.

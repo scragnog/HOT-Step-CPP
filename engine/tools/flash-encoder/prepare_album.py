@@ -6,7 +6,11 @@ album and the rendered corpus train the same way. Steps, in order:
   select   dataset.json -> album.jsonl (id, audio path, caption, lyrics, plan fields)
   stage    full songs -> audio/<id>.wav (48 kHz stereo) and yue2_preprocess.json for MERT
            (then: ace-train yue2-tokenize --manifest <dir>/yue2_preprocess.json --tok <mert> --dump-mert)
-  tokens   MERT features -> tokens/<id>.npy through the Flash token head
+  tokens   MERT features -> tokens/<id>.npy through the Flash token head (its top pick), plus
+           topk/<id>.ids.npy and topk/<id>.probs.npy: the head's top --topk ids and softmax
+           probabilities per frame, [frames, k], for flash-lm-train --soft. A head trained on several
+           MERT blocks reads <dir>/codes/<id>.npy.mert.bNN.f16 per block (block 20 is the plain
+           .mert.f16); dump them with ace-train yue2-tokenize --dump-mert-blocks.
   latents  encoder latents, then per-song refinement through the frozen decoder ->
            latents/<id>.npy (refined) and latents-encoder/<id>.npy (the warm start only)
   manifest manifest.jsonl for the trainer
@@ -109,24 +113,60 @@ def read_song(folder, clip):
     return torch.from_numpy(data.reshape(-1, 2).T.copy())
 
 
+@torch.no_grad()
+def predict_topk(model, feat, device, k, maxlen, rows, stride=384):
+    """train_head.predict with the top-k: sliding windows of maxlen, each window's middle kept.
+    Returns ids [T, k] (the logits' top k, best first) and their softmax probabilities [T, k]."""
+    T = len(feat[0])
+    x = torch.from_numpy(rows(feat, 0, T).astype(np.float32)).to(device)
+    ids = np.zeros((T, k), np.int64)
+    probs = np.zeros((T, k), np.float32)
+    margin = (maxlen - stride) // 2
+    s = 0
+    while True:
+        e = min(s + maxlen, T)
+        s0 = max(0, e - maxlen)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            lg = model(x[s0:e][None])[0].float()
+        lo = 0 if s0 == 0 else margin
+        hi = e - s0 if e == T else maxlen - margin
+        top = lg[lo:hi].topk(k, dim=-1).indices
+        ids[s0 + lo:s0 + hi] = top.cpu().numpy()
+        probs[s0 + lo:s0 + hi] = lg[lo:hi].softmax(-1).gather(-1, top).cpu().numpy()
+        if e == T:
+            break
+        s = s0 + stride
+    return ids, probs
+
+
 def tokens(args):
     sys.path.insert(0, str(args.head_source))
-    from train_head import Tok, predict
+    from train_head import MAXLEN, Tok, rows
 
     device = torch.device(args.device)
-    model = Tok().to(device).eval()
-    model.load_state_dict(torch.load(args.head, map_location=device, weights_only=True)["model"])
+    state = torch.load(args.head, map_location=device, weights_only=True)
+    blocks = state.get("blocks") or [20]
+    model = Tok(n_in=len(blocks), mix=state.get("mix") or "softmax").to(device).eval()
+    model.load_state_dict(state["model"])
+    k = max(1, args.topk)
     (args.dir / "tokens").mkdir(exist_ok=True)
+    if args.topk:
+        (args.dir / "topk").mkdir(exist_ok=True)
     for row in album_rows(args.manifest):
         clip = row["id"]
-        features = np.fromfile(args.dir / "codes" / (clip + ".npy.mert.f16"), dtype="<f2").reshape(-1, 1024)
+        features = [np.fromfile(args.dir / "codes" / (clip + (".npy.mert.f16" if b == 20 else f".npy.mert.b{b:02d}.f16")),
+                                dtype="<f2").reshape(-1, 1024) for b in blocks]
+        n = min(len(f) for f in features)
         frames = song_frames(args.dir, clip)
-        if not len(features) or abs(len(features) - frames) > 1:
-            raise ValueError(f"{clip}: {len(features)} MERT rows for {frames} latent frames")
-        predicted, _ = predict(model, features, device)
-        indices = (np.arange(frames) - args.shift).clip(0, len(predicted) - 1)
-        np.save(args.dir / "tokens" / (clip + ".npy"), predicted[indices].astype("<i4"))
-        print(clip, frames, "tokens", flush=True)
+        if not n or abs(n - frames) > 1 or any(len(f) != n for f in features):
+            raise ValueError(f"{clip}: {[len(f) for f in features]} MERT rows (blocks {blocks}) for {frames} latent frames")
+        ids, probs = predict_topk(model, features, device, k, MAXLEN, rows)
+        indices = (np.arange(frames) - args.shift).clip(0, len(ids) - 1)
+        np.save(args.dir / "tokens" / (clip + ".npy"), ids[indices, 0].astype("<i4"))
+        if args.topk:
+            np.save(args.dir / "topk" / (clip + ".ids.npy"), ids[indices].astype("<i4"))
+            np.save(args.dir / "topk" / (clip + ".probs.npy"), probs[indices].astype("<f4"))
+        print(clip, frames, "tokens", f"top-{k} mass {probs[:, :k].sum(1).mean():.3f}" if args.topk else "", flush=True)
 
 
 def refine_song(decoder, metrics, audio, initial, steps, lr):
@@ -236,6 +276,12 @@ def manifest(args):
         line = {k: v for k, v in row.items() if k != "audio"}
         line.update(audio=f"audio/{clip}.wav", tokens=f"tokens/{clip}.npy", latents=f"latents/{clip}.npy",
                     n_tokens=int(frames), seed=int(args.seed) + len(out))
+        topk = [args.dir / "topk" / (clip + suffix) for suffix in (".ids.npy", ".probs.npy")]
+        if all(path.exists() for path in topk):
+            shapes = [np.load(path, mmap_mode="r").shape for path in topk]
+            if shapes[0] != shapes[1] or len(shapes[0]) != 2 or shapes[0][0] != frames:
+                raise ValueError(f"{clip}: top-k {shapes} for {frames} tokens")
+            line.update(topk_ids=f"topk/{clip}.ids.npy", topk_probs=f"topk/{clip}.probs.npy")
         out.append(line)
     (args.dir / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in out), encoding="utf-8")
     print(f"{len(out)} songs -> {args.dir / 'manifest.jsonl'}")
@@ -259,6 +305,7 @@ def main():
             c.add_argument("--head", type=Path, required=True)
             c.add_argument("--head-source", type=Path, default=Path(__file__).resolve().parents[3] / "tools/flash-head")
             c.add_argument("--shift", type=int, default=0)
+            c.add_argument("--topk", type=int, default=8, help="top-k ids and probabilities per frame; 0 skips")
             c.add_argument("--device", default="cuda")
         elif name == "latents":
             c.add_argument("--weights", type=Path, required=True, help="encoder checkpoint (the warm start)")
