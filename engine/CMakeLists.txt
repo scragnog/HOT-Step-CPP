@@ -828,6 +828,10 @@ link_ggml_backends(flash-lm-train-gate)
 add_executable(flash-dit-train-gate tools/flash-dit-train-gate.cpp)
 target_link_libraries(flash-dit-train-gate PRIVATE yyjson)
 link_ggml_backends(flash-dit-train-gate)
+# Flash music tokens from the token head's top-k re-ranked by the base LM (token fusion, measured).
+add_executable(flash-fuse tools/flash-fuse.cpp)
+target_link_libraries(flash-fuse PRIVATE yyjson)
+link_ggml_backends(flash-fuse)
 # HeartCodec decode parity probe (RVQ, flow, scalar decoder) against S1's fixtures.
 add_executable(heartcodec-probe tools/heartcodec-probe.cpp)
 target_link_libraries(heartcodec-probe PRIVATE yyjson)
