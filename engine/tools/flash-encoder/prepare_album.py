@@ -116,7 +116,9 @@ def read_song(folder, clip):
 @torch.no_grad()
 def predict_topk(model, feat, device, k, maxlen, rows, stride=384):
     """train_head.predict with the top-k: sliding windows of maxlen, each window's middle kept.
-    Returns ids [T, k] (the logits' top k, best first) and their softmax probabilities [T, k]."""
+    Returns ids [T, k] and their softmax probabilities [T, k]. Column 0 is predict()'s own pick
+    (the first of its top 5), so the hard tokens do not depend on k when bf16 logits tie; the rest
+    are the next best ids in topk order."""
     T = len(feat[0])
     x = torch.from_numpy(rows(feat, 0, T).astype(np.float32)).to(device)
     ids = np.zeros((T, k), np.int64)
@@ -130,7 +132,11 @@ def predict_topk(model, feat, device, k, maxlen, rows, stride=384):
             lg = model(x[s0:e][None])[0].float()
         lo = 0 if s0 == 0 else margin
         hi = e - s0 if e == T else maxlen - margin
-        top = lg[lo:hi].topk(k, dim=-1).indices
+        hard = lg[lo:hi].topk(5, dim=-1).indices[:, :1]
+        top = lg[lo:hi].topk(k + 1, dim=-1).indices
+        # the other ids, in order, with predict's pick taken out wherever it appears
+        rest = top.gather(-1, torch.sort((top == hard).to(torch.int8), dim=-1, stable=True).indices)
+        top = torch.cat([hard, rest[:, :k - 1]], -1)
         ids[s0 + lo:s0 + hi] = top.cpu().numpy()
         probs[s0 + lo:s0 + hi] = lg[lo:hi].softmax(-1).gather(-1, top).cpu().numpy()
         if e == T:
@@ -162,6 +168,9 @@ def tokens(args):
             raise ValueError(f"{clip}: {[len(f) for f in features]} MERT rows (blocks {blocks}) for {frames} latent frames")
         ids, probs = predict_topk(model, features, device, k, MAXLEN, rows)
         indices = (np.arange(frames) - args.shift).clip(0, len(ids) - 1)
+        stale = [args.dir / "topk" / (clip + suffix) for suffix in (".ids.npy", ".probs.npy")]
+        for path in stale:  # an older pair must not outlive the tokens it was made with
+            path.unlink(missing_ok=True)
         np.save(args.dir / "tokens" / (clip + ".npy"), ids[indices, 0].astype("<i4"))
         if args.topk:
             np.save(args.dir / "topk" / (clip + ".ids.npy"), ids[indices].astype("<i4"))
@@ -281,6 +290,8 @@ def manifest(args):
             shapes = [np.load(path, mmap_mode="r").shape for path in topk]
             if shapes[0] != shapes[1] or len(shapes[0]) != 2 or shapes[0][0] != frames:
                 raise ValueError(f"{clip}: top-k {shapes} for {frames} tokens")
+            if not (np.load(topk[0])[:, 0] == np.load(args.dir / "tokens" / (clip + ".npy"))).all():
+                raise ValueError(f"{clip}: top-k column 0 is not the hard tokens; rerun tokens")
             line.update(topk_ids=f"topk/{clip}.ids.npy", topk_probs=f"topk/{clip}.probs.npy")
         out.append(line)
     (args.dir / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in out), encoding="utf-8")

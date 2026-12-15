@@ -100,6 +100,47 @@ static std::string flash_train_str(yyjson_val * o, const char * k) {
     return s ? s : "";
 }
 
+// --soft labels of one song: topk_ids (int32) and topk_probs (float32), both C-order [T, k],
+// stored as vocabulary ids and weights, plus a one-hot row for the stop token when the song
+// ends on one (weight 0 on the padding). *k is the run's k, 0 until the first song sets it.
+static bool flash_train_read_topk(const std::string & corpus, yyjson_val * o, size_t T, int music_first,
+                                  int music_count, int stop_id, int * k, FlashTrainSong * s) {
+    std::vector<char> ids, ps;
+    std::string       hi, hp;
+    if (!T || !flash_train_read_npy(corpus + "/" + flash_train_str(o, "topk_ids"), "'<i4'", &ids, &hi) ||
+        !flash_train_read_npy(corpus + "/" + flash_train_str(o, "topk_probs"), "'<f4'", &ps, &hp) ||
+        ids.size() != ps.size() || ids.size() % (4 * T)) {
+        return false;
+    }
+    const int         kk    = (int) (ids.size() / (4 * T));
+    const std::string shape = "'shape': (" + std::to_string(T) + ", " + std::to_string(kk) + ")";
+    for (const std::string * h : { &hi, &hp }) {
+        if (h->find("'fortran_order': False") == std::string::npos || h->find(shape) == std::string::npos) {
+            return false;
+        }
+    }
+    if (kk < 1 || (*k && kk != *k)) {
+        return false;
+    }
+    s->soft_id.resize(ids.size() / 4);
+    s->soft_p.resize(ps.size() / 4);
+    memcpy(s->soft_id.data(), ids.data(), ids.size());
+    memcpy(s->soft_p.data(), ps.data(), ps.size());
+    for (int32_t & t : s->soft_id) {
+        if (t < 0 || t >= music_count) {
+            return false;
+        }
+        t += music_first;
+    }
+    if (stop_id >= 0) {
+        s->soft_id.insert(s->soft_id.end(), kk, stop_id);
+        s->soft_p.push_back(1.0f);
+        s->soft_p.insert(s->soft_p.end(), kk - 1, 0.0f);
+    }
+    *k = kk;
+    return true;
+}
+
 // The text the music stage continued from, rebuilt from one manifest line.
 static std::string flash_train_music_prefix(yyjson_val * o) {
     const std::string caption = flash_train_str(o, "caption"), lyrics = flash_train_str(o, "lyrics");
@@ -225,7 +266,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         return 1;
     }
     const int im_end = end_it->second;
-    int       n_stopped = 0, n_unsure = 0, soft_k = 0;
+    int       n_stopped = 0, n_unsure = 0, soft_k = 0, soft_bad = 0;
 
     std::vector<FlashTrainSong> songs;
     {
@@ -285,45 +326,20 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                     if (stop_id >= 0) {
                         s.seq.push_back(stop_id);
                     }
-                    if (ok && g.soft) {
-                        // [music, k] from the head; the stop row is one-hot (weight 0 on padding)
-                        std::vector<char> ids, ps;
-                        std::string       hi, hp;
-                        ok = flash_train_read_npy(g.corpus + "/" + flash_train_str(o, "topk_ids"), "'<i4'", &ids, &hi) &&
-                             flash_train_read_npy(g.corpus + "/" + flash_train_str(o, "topk_probs"), "'<f4'", &ps, &hp) &&
-                             ids.size() == ps.size() && !music.empty() && ids.size() % (4 * music.size()) == 0;
-                        const int         k     = ok ? (int) (ids.size() / (4 * music.size())) : 0;
-                        const std::string shape = "(" + std::to_string(music.size()) + ", " + std::to_string(k) + ")";
-                        ok = ok && k > 0 && (soft_k == 0 || k == soft_k) && hi.find(shape) != std::string::npos &&
-                             hp.find(shape) != std::string::npos;
-                        if (!ok) {
-                            fprintf(stderr, "flash-lm-train: %s: topk_ids / topk_probs missing, unreadable or not "
-                                            "[%zu, k] with one k for every song, skipped\n", s.id.c_str(), music.size());
-                            yyjson_doc_free(doc);
-                            if (ch == EOF) {
-                                break;
-                            }
-                            continue;
-                        }
-                        soft_k = k;
-                        s.soft_id.resize(ids.size() / 4);
-                        s.soft_p.resize(ps.size() / 4);
-                        memcpy(s.soft_id.data(), ids.data(), ids.size());
-                        memcpy(s.soft_p.data(), ps.data(), ps.size());
-                        for (int32_t & t : s.soft_id) {
-                            ok = ok && t >= 0 && t < music_count;
-                            t  = music_first + t;
-                        }
-                        if (stop_id >= 0) {
-                            s.soft_id.insert(s.soft_id.end(), k, stop_id);
-                            s.soft_p.push_back(1.0f);
-                            s.soft_p.insert(s.soft_p.end(), k - 1, 0.0f);
-                        }
-                    }
                     if (ok && (int) s.seq.size() - s.n_prefix >= g.window) {
-                        n_stopped += stop_id >= 0;
-                        n_unsure += stop_id == -2;
-                        songs.push_back(std::move(s));
+                        // A song the hard arm trains on must have valid top-k, or the run stops:
+                        // skipping it would move the held-out split, which is by id.
+                        if (g.soft && !flash_train_read_topk(g.corpus, o, music.size(), music_first, music_count, stop_id,
+                                                             &soft_k, &s)) {
+                            fprintf(stderr, "flash-lm-train: %s: topk_ids / topk_probs missing, unreadable, not C-order "
+                                            "[%zu, k] with one k for every song, or an id outside the music tokens\n",
+                                    s.id.c_str(), music.size());
+                            soft_bad++;
+                        } else {
+                            n_stopped += stop_id >= 0;
+                            n_unsure += stop_id == -2;
+                            songs.push_back(std::move(s));
+                        }
                     } else {
                         fprintf(stderr, "flash-lm-train: %s: a music token is outside the vocabulary, skipped\n",
                                 s.id.c_str());
@@ -336,6 +352,10 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
             }
         }
         fclose(f);
+    }
+    if (soft_bad) {
+        fprintf(stderr, "flash-lm-train: %d songs have no valid top-k labels; stopping\n", soft_bad);
+        return 1;
     }
     std::sort(songs.begin(), songs.end(), [](const FlashTrainSong & a, const FlashTrainSong & b) { return a.id < b.id; });
     if ((int) songs.size() <= g.holdout) {
