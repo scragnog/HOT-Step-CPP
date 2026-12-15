@@ -133,7 +133,7 @@ def predict_topk(model, feat, device, k, maxlen, rows, stride=384):
         lo = 0 if s0 == 0 else margin
         hi = e - s0 if e == T else maxlen - margin
         hard = lg[lo:hi].topk(5, dim=-1).indices[:, :1]
-        top = lg[lo:hi].topk(k + 1, dim=-1).indices
+        top = lg[lo:hi].topk(min(k + 1, lg.shape[-1]), dim=-1).indices
         # the other ids, in order, with predict's pick taken out wherever it appears
         rest = top.gather(-1, torch.sort((top == hard).to(torch.int8), dim=-1, stable=True).indices)
         top = torch.cat([hard, rest[:, :k - 1]], -1)

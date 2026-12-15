@@ -142,7 +142,7 @@ tools\detach.ps1 engine\tools\flash-encoder\album-latents.cmd   # refinement, be
 & $py "$scripts/prepare_album.py" manifest --manifest "$album/album.jsonl" --dir $album
 ```
 
-Tokens come from the token head, one per latent frame. Latents are the encoder's output as
+Tokens come from the token head, one per latent frame. `tokens` also writes the head's top `--topk` ids and probabilities per frame (`topk/<id>.ids.npy`, `.probs.npy`, default 8, `0` skips) for `flash-lm-train --soft`; column 0 is always the hard token. Latents are the encoder's output as
 a warm start, then refined song by song through the frozen decoder, never used as training
 targets: an ear test on 10 clips scored the encoder round trip well below the original and
 the refined round trip, which matched it. Refinement optimises the whole song at once on

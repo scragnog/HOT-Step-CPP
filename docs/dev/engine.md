@@ -132,7 +132,7 @@ Probes, each of which exits 1 when a gate misses or a graph node runs on the CPU
 ```
 ace-train flash-lm-train --lm lm.gguf --corpus DIR --out DIR [--match <caption text>]
     [--holdout 3] [--rank 16] [--alpha 16] [--lr 1e-4] [--steps 2000] [--save-every 250]
-    [--window 512] [--chunk 1024] [--depth 2]
+    [--window 512] [--chunk 1024] [--depth 2] [--soft]
 ```
 
 Each step trains one window of `--window` music tokens at a random offset in one
@@ -154,6 +154,15 @@ caption contains the text; the last `--holdout` of them by id stay out of
 training and are listed in `songs.json`. `--out` must not exist yet: the trainer
 claims it with one directory create, so two runs cannot share it, and writes `adapter-stepNNNNNN.safetensors` files and `train_log.jsonl` there.
 There is no resume.
+
+The held-out songs' cross-entropy prints before the first step and at every save,
+beside the training loss, and goes into `train_log.jsonl`: every music token once,
+forward only. `--soft` trains on soft labels: each manifest line names `topk_ids`
+and `topk_probs` (`[tokens, k]` NPY, C order, from `prepare_album.py tokens`), and a
+target's label row is those probabilities over their sum. The input tokens stay the
+hard ones and the stop row stays one-hot. A song the hard run would train on with a
+missing or malformed top-k pair stops the run before the split, so hard and soft
+runs hold out the same songs.
 
 `flash-corpus` takes an optional `lora` path and `lora_scale` per prompt line, so
 one prompt list renders the base model and every saved adapter with the same

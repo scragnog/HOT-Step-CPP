@@ -1392,7 +1392,9 @@ backend that passes its `supports_op` probe; there is no resume.
 | `--window`, `--chunk` | 512, 1024 | Trained tokens per step; prefix tokens per forward-only chunk |
 | `--depth` | 2 | Core loop visits, as the songs were rendered |
 | `--seed` | 1 | Song, offset and A-initialisation draws |
+| `--soft` | off | Labels from each line's `topk_ids`/`topk_probs` (`[tokens, k]` NPY, C order), normalised per row; inputs stay the hard tokens. A missing or malformed pair stops the run |
 
+Held-out cross-entropy prints at step 0 and every save and goes into `train_log.jsonl`.
 An adapter file holds `blk.<block>.<tensor>.lora_a` (r, in) and `.lora_b` (out, r)
 in F32 plus `lora.scale`. `flash-corpus` writes `music_end` (stop token, `length` or `context`) per manifest line, and its prompt lines take optional `lora` (path)
 and `lora_scale` (multiplier, default 1) fields to render with it.
