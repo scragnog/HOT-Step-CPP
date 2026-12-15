@@ -557,7 +557,7 @@
       "id": "flash-recommended",
       "family": "flash",
       "name": "ACE Music v1 Flash",
-      "description": "ACE Music v1 Flash, a generation backend of its own: a looped Qwen3.5 LM, a flow-matching DiT and a convolutional decoder, 48 kHz stereo from a caption and lyrics. BF16 LM and DiT plus the F16 decoder, ~10.4 GB total. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
+      "description": "ACE Music v1 Flash, a generation backend of its own: a looped Qwen3.5 LM, a flow-matching DiT and a convolutional decoder, 48 kHz stereo from a caption and lyrics. F16 LM, BF16 DiT plus the F16 decoder, ~10.4 GB total. Weights: ACE Music v1 Flash Community License (commercial use allowed under USD 500k annual revenue; the app shows the required \"ACE Music\" credit).",
       "fileIds": [
         "flash-lm-bf16",
         "flash-dit-bf16",
@@ -584,6 +584,17 @@
         "flash-lm-q4_k_m",
         "flash-dit-q4_k_m",
         "flash-decoder-f16"
+      ]
+    },
+    {
+      "id": "flash-lm-training",
+      "family": "flash",
+      "name": "Flash LM Training Pack",
+      "description": "The Flash token head and YuE2 MERT features turn dataset audio into music tokens. The F16 Flash LM is the base for adapter training. Requires a CUDA engine.",
+      "fileIds": [
+        "flash-token-head-f16",
+        "yue2-tok-f16",
+        "flash-lm-bf16"
       ]
     }
   ],
@@ -10977,14 +10988,31 @@
       ]
     },
     {
+      "id": "flash-token-head-f16",
+      "filename": "flash-token-head-f16.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "ACE Music Flash Token Head (F16)",
+      "variant": "tok",
+      "quant": "F16",
+      "sizeBytes": 86339776,
+      "sha256": "653503c5989602c916bb8ccff3a8826e685366b2bb35d4e0ade1836b1d49892e",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "Training only. Uses MERT features from the YuE2 semantic tokenizer to turn dataset audio into Flash music tokens for LM adapter training. The head is derived from YuE2-3B and licensed CC BY-NC 4.0, with the authors' clarification that individuals — creators, musicians, researchers — may use the model and its outputs freely, including commercially; only companies need a commercial license (gezhang@umich.edu).",
+      "tags": [
+        "required"
+      ]
+    },
+    {
       "id": "flash-lm-bf16",
       "filename": "flash-lm-bf16.gguf",
       "role": "flash",
       "family": "flash",
       "subdir": "flash",
-      "displayName": "ACE Music Flash LM (BF16)",
+      "displayName": "ACE Music Flash LM (F16)",
       "variant": "lm",
-      "quant": "BF16",
+      "quant": "F16",
       "sizeBytes": 4119343648,
       "sha256": "4b3ca74a262cc76c337c5b029f7aa22817dfac113ebf31b298a7927b5674ec64",
       "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
