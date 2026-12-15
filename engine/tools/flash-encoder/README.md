@@ -33,6 +33,9 @@ normalization, and uses the fixed corpus holdout (`id % 20 == 19`).
 `translator_stage.py` stages the selected real windows and checks their source
 identity on resume. `translator_refine_run.py` writes stereo-aware targets and
 records model and input hashes. Give each shard its own output directory;
+`translator_stream.py` can send windows to `translator_stream_worker.py` over
+SSH when the worker cannot mount the data drive. The worker keeps window data
+in memory; the controller verifies the transfer and writes the results locally.
 `translator_real_pairs.py` checks and combines their reports using the same
 holdout configuration. The E2 path is
 `translator_e2_stage.py`, YuE2 preprocess, `translator_eval_pairs.py`, then
