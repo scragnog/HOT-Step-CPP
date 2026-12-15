@@ -23,8 +23,9 @@ import { getDataset } from './datasetsRepo.js';
 import { buildSamples } from './datasetScan.js';
 import {
   buildFlashPrepareArgs, buildFlashTrainArgs, flashAdapterFile, flashCorpusDir, flashStateFile, missingFlashModels, nextFlashPause,
-  resolveFlashTrainModels, flashLatentEncoders, flashRegistryPath,
+  resolveFlashTrainModels, flashLatentEncoders, flashRegistryPath, flashDitRunDir, resolveFlashDitModel,
 } from './flashTrain.js';
+import { runFlashDitStage } from './flashDitRunner.js';
 import { writeFlashDatasetJson, writeFlashSource } from './flashPrepare.js';
 import {
   flashTakeDone, renderFlashTake, resolveFlashPreviewPrompt, saveFlashTake, type FlashTake,
@@ -224,6 +225,8 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
     log(job, 'info', `${opts.resume ? 'Resuming' : 'Starting'}: ${recipe.steps} steps at rank ${recipe.rank}, a save every ${recipe.saveEvery}`
       + `${prompt && mode !== 'off' ? `, a full-song preview at every save (${mode === 'parallel' ? 'beside training' : 'pausing training'}).` : ', no previews.'}`);
 
+    const lmAlreadyDone = opts.resume && Math.max(0, ...flashAdapterSteps(dir)) >= recipe.steps;
+    if (!lmAlreadyDone) {
     // The base model once, while the engine is up and before the trainer takes the card. Held in
     // memory: the run folder is the trainer's to create.
     if (!opts.resume && prompt && mode !== 'off' && preview.baseline) {
@@ -284,7 +287,25 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
     if (!st.doneSeen) throw new Error(st.fatalMessage || 'The trainer ended without finishing');
     // Pause mode: the last rung renders now that the engine is up (parallel mode queued it at its checkpoint).
     if (mode === 'pause') await renderRung(recipe.steps);
-    if (isCancelled(job)) { patchFlashManifest(dir, { outcome: 'finished' }); return; }
+    if (isCancelled(job)) { patchFlashManifest(dir, { outcome: opts.manifest.dit ? 'stopped' : 'finished' }); return; }
+    }
+    if (lmAlreadyDone && prompt && mode !== 'off') {
+      for (const step of flashAdapterSteps(dir)) await renderRung(step);
+      if (isCancelled(job)) { patchFlashManifest(dir, { outcome: 'stopped' }); return; }
+    }
+    if (opts.manifest.dit) {
+      const dit = resolveFlashDitModel();
+      if (!dit) throw new Error('The Flash DiT model is missing; install the Flash DiT Training Pack');
+      const lastLm = Math.max(0, ...flashAdapterSteps(dir));
+      if (!lastLm) throw new Error('The LM stage has no saved adapter for DiT previews');
+      const ditManifest = { ...opts.manifest.dit, state: 'running' as const };
+      patchFlashManifest(dir, { dit: ditManifest });
+      log(job, 'info', 'Starting the Flash DiT stage. Previews pause training at each checkpoint.');
+      const done = await runFlashDitStage(job, { out: flashDitRunDir(opts.run), corpus, dit, lm: models.lm,
+        lmAdapter: flashAdapterFile(dir, lastLm), prompt, preview, depth: recipe.depth, gpuUuid: opts.gpuUuid });
+      if (!done) { patchFlashManifest(dir, { outcome: 'stopped', dit: { ...ditManifest, state: 'pending' } }); return; }
+      patchFlashManifest(dir, { dit: { ...ditManifest, state: 'finished' } });
+    }
     patchFlashManifest(dir, { outcome: 'finished' });
     finishJob(job, 'done');
   } catch (err: any) {

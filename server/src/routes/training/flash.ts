@@ -20,7 +20,7 @@ import type { FlashPrepareJobOpts } from '../../services/training/flashRunner.js
 import type { FlashTrainJobOpts } from '../../services/training/flashRunner.js';
 import {
   flashPreviewMode, flashRunDir, missingFlashModels, newFlashRunName, resolveFlashPreview, resolveFlashRecipe, resumePreview, resumeRecipe,
-  resolveFlashTrainModels, flashLatentEncoders,
+  resolveFlashTrainModels, flashLatentEncoders, resolveFlashDitModel, flashDitRunDir,
 } from '../../services/training/flashTrain.js';
 import type { TrainingDatasetRow } from '../../services/training/types.js';
 
@@ -85,6 +85,12 @@ export function mountFlashTrainingRoutes(router: Router): void {
         const stored = typeof b.resumeRun === 'string' ? readFlashRun(b.resumeRun) : null;
         if (!stored || stored.manifest.datasetId !== ds.id) throw new TrainingOperationFailure(404, { error: 'No such run to resume for this dataset' });
         if (!stored.stateSteps.length) throw conflict('That run has no saved state to resume from');
+        if (stored.manifest.dit && (!prepared || prepared.stale || prepared.latentEncoderId !== stored.manifest.dit.encoderId)) throw conflict('The prepared DiT latents changed; restore the original corpus before resuming');
+        if (stored.manifest.dit && !resolveFlashDitModel()) throw conflict('Install the Flash DiT Training Pack first');
+        if (stored.manifest.dit && fs.existsSync(flashDitRunDir(stored.run))) {
+          const requested = object(b.recipe, 'recipe');
+          if (requested.steps !== undefined && requested.steps !== stored.manifest.recipe.steps) throw conflict('The LM step budget is pinned once the DiT stage has started');
+        }
         const preview = resumePreview(stored.manifest.preview, object(b.preview, 'preview'));
         const manifest = { ...stored.manifest, recipe: resumeRecipe(stored.manifest.recipe, object(b.recipe, 'recipe')), preview,
           previewMode: flashPreviewMode(preview, vramMb) };
@@ -93,15 +99,20 @@ export function mountFlashTrainingRoutes(router: Router): void {
       } else {
         if (!prepared) throw bad('Dataset has no prepared Flash tokens: run Prepare first');
         if (prepared.stale) throw bad('The dataset changed since it was prepared: run Prepare again');
+        if (b.trainDit !== undefined && typeof b.trainDit !== 'boolean') throw bad('trainDit must be true or false');
+        if (b.trainDit && !prepared.latentEncoderId) throw bad('Prepare all songs with a latent encoder before training DiT');
+        if (b.trainDit && !resolveFlashDitModel()) throw conflict('Install the Flash DiT Training Pack first');
         const recipe = resolveFlashRecipe(b.recipe, prepared);
         const preview = resolveFlashPreview(b.preview);
         run = newFlashRunName(ds.slug);
         if (fs.existsSync(flashRunDir(run))) throw conflict('A run with that name already exists; try again in a second');
+        if (b.trainDit && fs.existsSync(flashDitRunDir(run))) throw conflict('A DiT run with that name already exists; try again in a second');
         const models = resolveFlashTrainModels();
         opts = {
           run, runDir: flashRunDir(run), resume: false, previewMode: flashPreviewMode(preview, vramMb), gpuUuid,
           manifest: { version: 1, run, datasetId: ds.id, datasetSlug: ds.slug, datasetName: ds.name, createdAt: Date.now(), recipe, preview,
-            previewMode: flashPreviewMode(preview, vramMb), lm: path.basename(models.lm) },
+            previewMode: flashPreviewMode(preview, vramMb), lm: path.basename(models.lm),
+            ...(b.trainDit ? { dit: { encoderId: prepared.latentEncoderId!, state: 'pending' as const } } : {}) },
         };
       }
     } catch (err) {
@@ -138,7 +149,9 @@ export function mountFlashTrainingRoutes(router: Router): void {
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(run) || run.includes('..') || !/^[A-Za-z0-9._-]+\.wav$/.test(file) || file.includes('..')) {
       res.status(400).json({ error: 'bad preview reference' }); return;
     }
-    const full = path.join(flashRunDir(run), 'previews', file);
+    const stage = String(req.query.stage || 'lm');
+    if (stage !== 'lm' && stage !== 'dit') { res.status(400).json({ error: 'bad preview stage' }); return; }
+    const full = path.join(stage === 'dit' ? flashDitRunDir(run) : flashRunDir(run), 'previews', file);
     if (!fs.existsSync(full)) { res.status(404).json({ error: 'preview not found' }); return; }
     res.setHeader('Cache-Control', 'no-store');
     res.type('audio/wav').sendFile(full, { dotfiles: 'allow' });  // a data folder may sit under a dot directory

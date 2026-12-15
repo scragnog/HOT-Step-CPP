@@ -23,7 +23,7 @@ import { withReviewMutation } from './review/operations.js';
 import { acceptTrainingSnapshot, registerTrainingOperations, trainingOp, TrainingOperationFailure } from './operations.js';
 import { setYue2ReviewComplete, setYue2RunFinished, withYue2RunLock, yue2ReviewComplete, yue2RunFinished } from './yue2AitkRuns.js';
 import type { Yue2CleanupItem } from './yue2Cleanup.js';
-import { flashAdapterFile, flashAdapterRoot } from './flashTrain.js';
+import { flashAdapterFile, flashAdapterRoot, flashDitRunDir } from './flashTrain.js';
 import {
   flashBlindLabels, lossAt, listFlashRuns, patchFlashManifest, readFlashLog, readFlashRun, thin, type FlashRunInfo,
 } from './flashRuns.js';
@@ -179,7 +179,10 @@ async function removeRunFolder(run: string, guard: () => void): Promise<void> {
     if (!fs.existsSync(dir)) return;
     if (path.dirname(path.resolve(dir)) !== path.resolve(flashAdapterRoot()) || path.basename(dir) !== run) throw new Error(`Refusing to delete outside the Flash adapters folder: ${dir}`);
     if (fs.lstatSync(dir).isSymbolicLink()) throw new Error(`Refusing to delete a linked run folder: ${dir}`);
+    const ditDir = flashDitRunDir(run);
+    if (fs.existsSync(ditDir) && fs.lstatSync(ditDir).isSymbolicLink()) throw new Error(`Refusing to delete a linked DiT run folder: ${ditDir}`);
     removeSync(dir, { recursive: true, force: true });
+    if (fs.existsSync(ditDir)) removeSync(ditDir, { recursive: true, force: true });
   });
 }
 

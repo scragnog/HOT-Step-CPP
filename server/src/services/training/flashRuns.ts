@@ -11,7 +11,7 @@ import path from 'node:path';
 import type {
   FlashLossPoint, FlashPreviewOptions, FlashRecipe, FlashRunState, FlashRunSummary,
 } from '../../contracts/flashTraining.js';
-import { flashAdapterRoot, flashRunDir } from './flashTrain.js';
+import { flashAdapterRoot, flashRunDir, flashDitRunDir, flashAdapterFile } from './flashTrain.js';
 import { withBlindLabels } from './yue2AitkRuns.js';
 
 /** The prompt every take of a run sings, resolved once so Render more stays comparable. */
@@ -29,6 +29,7 @@ export interface FlashRunManifest {
   recipe: FlashRecipe;
   preview: FlashPreviewOptions;
   previewMode: 'parallel' | 'pause' | 'off';
+  dit?: { encoderId: string; state: 'pending' | 'running' | 'finished' };
   previewPrompt?: FlashPreviewPrompt;
   /** The LM file the run trained on. */
   lm: string;
@@ -168,7 +169,7 @@ export function flashRunState(r: FlashRunInfo, live: boolean): FlashRunState {
   if (live) return 'running';
   const last = r.steps[r.steps.length - 1] ?? 0;
   if (r.manifest.outcome === 'failed') return 'failed';
-  if (last >= r.manifest.recipe.steps) return 'finished';
+  if (last >= r.manifest.recipe.steps && (!r.manifest.dit || r.manifest.dit.state === 'finished')) return 'finished';
   return r.manifest.outcome === 'stopped' || last > 0 ? 'stopped' : 'failed';
 }
 
@@ -178,5 +179,11 @@ export function flashRunSummary(r: FlashRunInfo, live: boolean): FlashRunSummary
   return {
     run: r.run, state, startedAt: r.manifest.createdAt, updatedAt: r.updatedAt, steps: r.manifest.recipe.steps, step,
     resumable: !live && state !== 'finished' && r.stateSteps.length > 0, checkpoints: r.steps.length, recipe: r.manifest.recipe, preview: r.manifest.preview,
+    ...(r.manifest.dit ? { dit: { ...r.manifest.dit, checkpoints: flashAdapterSteps(flashDitRunDir(r.run)).map(step => {
+      const dir = flashDitRunDir(r.run);
+      const file = `step${String(step).padStart(6, '0')}.wav`;
+      return { step, ref: flashAdapterFile(dir, step), ...(fs.existsSync(path.join(dir, 'previews', file))
+        ? { previewUrl: `/api/training/flash/preview?run=${encodeURIComponent(r.run)}&file=${encodeURIComponent(file)}&stage=dit` } : {}) };
+    }) } } : {}),
   };
 }

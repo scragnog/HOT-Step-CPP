@@ -28,6 +28,7 @@ import { usePersistedState } from '@/hooks/usePersistedState';
 import { runQueries } from '@/queries/training-runs/queries';
 import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
 import { useTrainingStore } from '@/stores/trainingStore';
+import { setBackendParamFor } from '@/stores/globalParamsStore';
 import { TrainingRunPanel } from './Yue2StageCard';
 
 const INPUT = 'w-full px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 outline-none focus:border-amber-500/50 focus:ring-1 focus:ring-amber-500/20 disabled:opacity-50';
@@ -48,6 +49,8 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const [previewEdits, setPreviewEdits] = usePersistedState<PreviewEdits>(`hs-flash-preview-edits:${datasetId}`, {});
   const [gpuUuid, setGpuUuid] = usePersistedState<string>(`hs-flash-gpu:${datasetId}`, '');
   const [resumeRun, setResumeRun] = useState('');
+  const [trainDit, setTrainDit] = useState(false);
+  const [ditRun, setDitRun] = useState('');
   const job = useActiveTrainingJob();
   const trainStepSeries = useTrainingStore(s => s.trainStepSeries);
   const trainMilestones = useTrainingStore(s => s.trainMilestones);
@@ -79,7 +82,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const problem = flashRecipeError(recipe, preview);
   const ready = !!status.prepared && status.prepared.songs > 0 && !status.prepared.stale;
   const resumable = !resuming || (saved.resumable && saved.state !== 'running');
-  const canStart = !busy && !view.trainBlockedReason && ready && !problem && resumable;
+  const canStart = !busy && !view.trainBlockedReason && ready && !problem && resumable && (resuming || !trainDit || !!status.prepared?.latentEncoderId);
   const setEdit = <K extends keyof FlashRecipe>(key: K, value: FlashRecipe[K]) => setEdits(previous => ({ ...previous, [key]: value }));
   const resetEdit = (key: keyof FlashRecipe) => setEdits(previous => { const next = { ...previous }; delete next[key]; return next; });
   const setPreview = (patch: PreviewEdits) => setPreviewEdits(previous => ({ ...previous, ...patch }));
@@ -88,7 +91,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const activePreset = flashActivePreset(recipe, tokens);
   const passes = flashPassesForSteps(tokens, recipe.window, recipe.steps);
   const changed = flashChanged(recipe, defaults);
-  const start = () => view.onTrain(flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined, resumeRun: resumeRun || undefined }));
+  const start = () => view.onTrain({ ...flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined, resumeRun: resumeRun || undefined }), ...(!resuming && trainDit ? { trainDit: true } : {}) });
 
   const numberField = (key: FlashNumericKey) => {
     const f = FIELD[key];
@@ -109,6 +112,9 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const eta = live && last && msPerStep.length
     ? trainingRunEta({ step: last.step, totalSteps: recipe.steps, msPerStep: msPerStep.reduce((a, b) => a + b, 0) / msPerStep.length, everySteps: 0, previews: [] }) : null;
   const shownRun = status.activeRun ?? (resumeRun || null);
+  const ditRuns = status.runs.filter(r => !!r.dit);
+  const ditRunName = ditRuns.some(r => r.run === ditRun) ? ditRun : (ditRuns.find(r => r.run === shownRun)?.run ?? ditRuns[0]?.run ?? '');
+  const shownDit = ditRuns.find(r => r.run === ditRunName)?.dit;
 
   return <div className="flex flex-col gap-4">
     <TrainingRunPanel title={t('trainingStudio.flash.selected', 'Flash LM LoRA training is selected')}
@@ -176,6 +182,14 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
           </PreviewField>
         </div>
       </details>
+
+      <div className="mt-4 space-y-1">
+        <Toggle accent="amber" disabled={busy || resuming} checked={resuming ? !!saved.dit : trainDit} defaultValue={false} onChange={setTrainDit}
+          label={t('trainingStudio.flash.trainDit', 'Train DiT after the LM')}
+          info={t('trainingStudio.flash.trainDitInfo', 'Train a second adapter on the prepared latents.')} />
+        <p className="text-xs text-zinc-500">{t('trainingStudio.flash.ditListeningNote', 'The DiT adapter added no likeness on Sheet B so far.')}</p>
+        {trainDit && !resuming && !status.prepared?.latentEncoderId && <p className="text-xs text-amber-600">{t('trainingStudio.flash.ditNeedsLatents', 'Prepare DiT latents for every song first.')}</p>}
+      </div>
 
       <TrainingPreviewSettings title={t('trainingStudio.yue2.method.previewTitle', 'Checkpoint previews (optional)')}
         enabled={preview.enabled} disabled={locked} onEnabledChange={enabled => setPreview({ enabled })}
@@ -245,6 +259,17 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
         <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-zinc-950 p-2 text-[10px] leading-4 text-zinc-300 whitespace-pre-wrap">{jobLog.slice(-100).map(line => line.message).join('\n')}</pre>
       </details>}
       {shownRun && <FlashCheckpointLadder datasetId={datasetId} run={shownRun} reloadKey={`${trainMilestones.length}:${job?.status ?? ''}`} />}
+      {shownDit && <div className="mt-3 space-y-2">
+        <p className="text-xs font-semibold">{t('trainingStudio.flash.ditCheckpoints', 'DiT checkpoints')} · {shownDit.state}</p>
+        <StyledSelect accent="amber" value={ditRunName} onChange={setDitRun} options={ditRuns.map(r => ({ value: r.run, label: r.run }))} />
+        {shownDit.checkpoints.map(c => <div key={c.step} className="flex flex-wrap gap-2 items-center text-xs">
+          <span>{t('trainingStudio.flash.ditStep', 'Step {{step}}', { step: c.step })}</span>
+          {c.previewUrl && <audio controls preload="none" src={c.previewUrl} />}
+          <button type="button" className="text-amber-600 underline" disabled={busy} onClick={() => setBackendParamFor('flash', 'flashDitAdapter', c.ref)}>
+            {t('trainingStudio.flash.useDit', 'Use DiT adapter')}
+          </button>
+        </div>)}
+      </div>}
     </TrainingRunPanel>
   </div>;
 }

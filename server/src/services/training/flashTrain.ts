@@ -70,6 +70,11 @@ export function flashRunDir(run: string): string {
   return path.join(flashAdapterRoot(), run);
 }
 
+export function flashDitRunDir(run: string): string {
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(run) || run === '.' || run === '..') throw new Error('Bad run name');
+  return path.join(config.aceServer.adapters, 'flash-dit-adapters', run);
+}
+
 export function newFlashRunName(slug: string, now = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${slug.slice(0, 48)}-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
@@ -189,4 +194,19 @@ export function buildFlashTrainArgs(o: {
   if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));
   return args;
 }
+
+export const FLASH_DIT_RECIPE = { rank: 16, alpha: 16, learningRate: 0.0001, weightDecay: 0, warmup: 50, steps: 2000, saveEvery: 250, window: 768, accum: 1, seed: 1 } as const;
+
+export function buildFlashDitTrainArgs(o: { dit: string; lm: string; corpus: string; out: string; resumeState?: string; pauseAt?: number }): string[] {
+  const r = FLASH_DIT_RECIPE;
+  const args = ['flash-dit-train', '--dit', o.dit, '--lm', o.lm, '--corpus', o.corpus, '--out', o.out,
+    '--rank', String(r.rank), '--alpha', String(r.alpha), '--lr', String(r.learningRate), '--wd', String(r.weightDecay),
+    '--warmup', String(r.warmup), '--steps', String(r.steps), '--save-every', String(r.saveEvery), '--window', String(r.window),
+    '--accum', String(r.accum), '--seed', String(r.seed)];
+  if (o.resumeState) args.push('--resume', o.resumeState);
+  if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));
+  return args;
+}
+
+export const resolveFlashDitModel = () => findFile('flash-dit-bf16.gguf');
 

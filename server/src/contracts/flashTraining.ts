@@ -122,6 +122,7 @@ export interface FlashPrepareRequest {
 
 export interface FlashTrainRequest {
   recipe: Partial<FlashRecipe>;
+  trainDit?: boolean;
   preview?: Partial<FlashPreviewOptions>;
   gpuUuid?: string;
   /** Continue a stopped run from its newest saved state (same recipe identity; steps may rise). */
@@ -165,6 +166,7 @@ export interface FlashRunSummary {
   checkpoints: number;
   recipe: FlashRecipe;
   preview: FlashPreviewOptions;
+  dit?: { encoderId: string; state: 'pending' | 'running' | 'finished'; checkpoints: Array<{ step: number; ref: string; previewUrl?: string }> };
 }
 
 export interface FlashStatusResponse {

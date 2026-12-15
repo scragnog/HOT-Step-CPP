@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, FLASH_RECIPE_DEFAULTS, flashPassesForSteps, flashSaveEveryFor, flashStepsForPasses } from '../../contracts/flashTraining.js';
 import {
-  buildFlashPrepareArgs, buildFlashTrainArgs, flashPreviewMode, nextFlashPause, resolveFlashPreview, resolveFlashRecipe, resumePreview, resumeRecipe,
+  buildFlashDitTrainArgs, buildFlashPrepareArgs, buildFlashTrainArgs, flashPreviewMode, nextFlashPause, resolveFlashPreview, resolveFlashRecipe, resumePreview, resumeRecipe,
 } from './flashTrain.js';
 
 test('the T2 recipe is the default, and steps follow ten passes over the prepared tokens', () => {
@@ -98,4 +98,12 @@ test('a resume pins the previews to the run: only on/off and beside-or-pause can
   assert.equal(resumed.baseline, false);
   assert.deepEqual(resumePreview(stored, undefined), stored);
   assert.throws(() => resumePreview(stored, { enabled: 'yes' }), /enabled/);
+});
+
+test('DiT trainer receives its models, recipe and resume boundary', () => {
+  const args = buildFlashDitTrainArgs({ dit: 'dit.gguf', lm: 'lm.gguf', corpus: 'corpus', out: 'out', resumeState: 'out/state-step000250.bin', pauseAt: 500 });
+  const value = (flag: string) => args[args.indexOf(flag) + 1];
+  assert.equal(args[0], 'flash-dit-train');
+  assert.deepEqual(['--dit', '--lm', '--corpus', '--out', '--rank', '--steps', '--save-every', '--resume', '--pause-at'].map(value),
+    ['dit.gguf', 'lm.gguf', 'corpus', 'out', '16', '2000', '250', 'out/state-step000250.bin', '500']);
 });

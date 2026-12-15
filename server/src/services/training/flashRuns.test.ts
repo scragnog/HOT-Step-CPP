@@ -50,6 +50,18 @@ test('a run is its folder: state, log, blind letters, scores and cleanup', async
     runs.patchFlashManifest(dir, { outcome: undefined });
     write(train.flashAdapterFile(dir, 300), 'a');
     assert.equal(runs.flashRunState(runs.readFlashRun(run)!, false), 'finished', 'the last step saved is a finished run');
+    runs.patchFlashManifest(dir, { dit: { encoderId: 'encoder-v2', state: 'pending' } });
+    assert.equal(runs.flashRunState(runs.readFlashRun(run)!, false), 'stopped', 'a pending DiT stage remains resumable after the LM finishes');
+    const ditDir = train.flashDitRunDir(run);
+    write(train.flashAdapterFile(ditDir, 250));
+    write(path.join(ditDir, 'previews', 'step000250.wav'));
+    const dit = runs.flashRunSummary(runs.readFlashRun(run)!, false).dit!;
+    assert.equal(dit.encoderId, 'encoder-v2');
+    assert.equal(dit.checkpoints[0].ref, train.flashAdapterFile(ditDir, 250));
+    assert.match(dit.checkpoints[0].previewUrl!, /stage=dit/);
+    runs.patchFlashManifest(dir, { dit: { encoderId: 'encoder-v2', state: 'finished' } });
+    assert.equal(runs.flashRunState(runs.readFlashRun(run)!, false), 'finished');
+    runs.patchFlashManifest(dir, { dit: undefined });
     fs.rmSync(train.flashAdapterFile(dir, 300));
 
     // The trainer's log: the later line wins, the loss at a rung is a window mean, never a single noisy step.

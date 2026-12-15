@@ -34,8 +34,14 @@ Each dataset card shows two chips: **Tokens** (prepared songs) and **LM adapter*
 - To prepare latents for DiT training, install the **Flash DiT Training Pack** and
   enable **Also prepare DiT latents**. Pick an installed encoder from the registry;
   the default is the stereo latent encoder V2. This preparation replaces the prior
-  token corpus and records the encoder used. DiT training in the Studio is still
-  being wired; preparing latents does not start it.
+  token corpus and records the encoder used. Preparing latents does not start training.
+
+On the Train card, **Train DiT after the LM** is off by default. When enabled, a
+second adapter trains after the LM finishes. The DiT adapter added no likeness
+on Sheet B so far. Its checkpoints appear beneath the LM ladder; previews use
+the last LM checkpoint with each DiT checkpoint, and training pauses for each
+preview. A stopped run can be resumed from the saved stage. DiT adapters are
+stored under `flash-dit-adapters/`, separately from the LM run folder.
 - Labelled tracks: each song needs its caption and lyrics. A track marked
   excluded is skipped.
 - About 8 GB of video memory to train, plus 6 GB if previews render beside

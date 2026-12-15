@@ -54,6 +54,8 @@ export interface FlashRenderInput {
   prompt: FlashPreviewPrompt;
   /** Rung adapter file; absent renders the base model. */
   adapter?: string;
+  /** DiT rung used together with the fixed LM adapter. */
+  ditAdapter?: string;
   step: number;
   seed: number;
   scale: number;
@@ -74,6 +76,7 @@ export async function renderFlashTake(input: FlashRenderInput): Promise<FlashTak
     body: JSON.stringify({
       caption: input.prompt.caption, lyrics: input.prompt.lyrics, seed: input.seed, depth: input.depth, stream: false,
       lm, dit, decoder, ...(input.adapter ? { lora: input.adapter, lora_scale: input.scale } : {}),
+      ...(input.ditAdapter ? { dit_lora: input.ditAdapter, dit_lora_scale: input.scale } : {}),
     }),
     signal: AbortSignal.timeout(10_000),
   });
@@ -98,7 +101,7 @@ export async function renderFlashTake(input: FlashRenderInput): Promise<FlashTak
     return {
       wav,
       record: {
-        id: `${input.step}-${input.seed}-${t0}`, step: input.step, base: !input.adapter, file: '', seconds: wavSeconds(wav),
+        id: `${input.step}-${input.seed}-${t0}`, step: input.step, base: !input.adapter && !input.ditAdapter, file: '', seconds: wavSeconds(wav),
         seed: input.seed, caption: input.prompt.caption, renderBase: lm || undefined, loss: input.loss,
         ms: Date.now() - t0, ts: Date.now(), extra: input.extra, endedOnItsOwn: isEndedOnItsOwn(musicEnd),
       },
