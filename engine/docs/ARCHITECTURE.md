@@ -1376,6 +1376,18 @@ A run paused and resumed at any window matches the uninterrupted run step for st
 (losses, gradient norms, learning rates and the final adapter bytes) for LoRA and
 LoKr under AdamW, Muon and Prodigy.
 
+`ace-train flash-prepare` turns a labelled album folder into songs `flash-lm-train` reads
+(`manifest.jsonl` plus `tokens/<id>.npy`), with music tokens from MERT and the Flash token head.
+CUDA or any backend the head and MERT run on; TF32 is turned off before the first context.
+
+| Flag | Default | Effect |
+|---|---|---|
+| `--dataset <path>` | required | A `dataset.json` with a `samples` array (`audio_path`, `caption`, `lyrics`, `bpm`, `keyscale`, `timesignature`, `duration`, `language`, `excluded`), or the folder holding it. A relative `audio_path` is resolved against that folder |
+| `--out <dir>` | required | Gets `tokens/<id>.npy` (int32, one per 1920-sample frame) and `manifest.jsonl`; ids are `a01`, `a02`, ... in sample order |
+| `--mert <file>` | required | `yue2-tok-*.gguf`, for its MERT blocks |
+| `--head <file>` | required | `flash-token-head-*.gguf` from `tools/flash-head/convert_head.py` |
+| `--ffmpeg <path>` | `ffmpeg` | Decoder for anything but WAV and MP3 |
+
 `ace-train flash-lm-train` trains an ACE Music Flash LM LoRA on songs rendered by
 `flash-corpus` (`manifest.jsonl` plus `tokens/<id>.npy`). CLI only, CUDA or any
 backend that passes its `supports_op` probe; there is no resume.

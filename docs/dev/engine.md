@@ -84,6 +84,8 @@ at `dd00bae` (Apache-2.0); each header names its reference file.
 | `flash-lm-train-graph.h` | LoRA training graph for one LM layer, the loop boundary and the head, built only from ops with a backward pass: the causal conv as shifted views, exact attention with the KV heads expanded, `GATED_DELTA_NET_BACK` for the delta rule |
 | `flash-lm-train-stack.h` | The stack walker: per-layer recompute, LoRA gradients summed over both core visits, the prelude's gradient through the loop write only, a detached prefix that leaves conv and delta state and K/V for the window, and a `supports_op` probe that fails before a step if any node cannot run on the backend |
 | `flash-dit-train-graph.h` | DiT LoRA training: the 24 backbone layers from ops with a backward pass (the conv's padding and the refiner's concat become ACC, exact unmasked attention, reversed delta layers as GET_ROWS around the causal scan), the refiner read with its gradient into the query, the flow loss, the per-layer walker and its `supports_op` probe. Text towers and the backbone input stay frozen. Matmuls run strict F32: F16 compute underflows the flow loss's gradients |
+| `flash-token-head.h` | The Flash token head: MERT features to music tokens. `yue2-tok-head.h`'s graph and loader with the exact GELU, a learned softmax mix over several MERT blocks (done on the host) and `train_head.py`'s windows (stride 384, each window's middle kept, no padding). Weights from `tools/flash-head/convert_head.py` |
+| `flash-prepare-run.h` | `ace-train flash-prepare`, below |
 | `train/flash-dit-train-run.h` | `ace-train flash-dit-train`: one song window, flow time and noise per accumulated step, AdamW, adapters saved every `--save-every` steps ([Flash DiT LoRA training](#flash-dit-lora-training)) |
 
 Streaming (`stream: true` on `/flash/synth`, the "Play While Rendering" toggle in
@@ -124,6 +126,31 @@ Probes, each of which exits 1 when a gate misses or a graph node runs on the CPU
   inference DiT (`dit.h`) after the trainer has written and re-read it, and checks the
   velocity against the training graph's: a gap of at most a tenth of the adapter's own
   effect, so a rendered adapter does what the trainer trained.
+
+### Flash album preparation
+
+`ace-train flash-prepare` turns a labelled album folder (a Training Studio dataset: `dataset.json`
+and its audio) into songs `flash-lm-train` reads, with the token head instead of exact tokens:
+
+```
+ace-train flash-prepare --dataset <dataset.json or its folder> --out DIR
+    --mert <yue2-tok-*.gguf> --head <flash-token-head-*.gguf> [--ffmpeg <path>]
+```
+
+Samples are taken in order, skipping excluded ones and ones with no caption; ids are `a01`, `a02`,
+and so on. Each song is decoded to 48 kHz stereo (WAV and MP3 natively, the rest through ffmpeg),
+cut to whole 1920-sample frames and rounded to 16 bits, then mixed to mono at 24 kHz for MERT, whose
+blocks the head reads are tapped as `yue2-tokenize --dump-mert-blocks` taps them. The head writes one
+token per latent frame to `tokens/<id>.npy`; `manifest.jsonl` carries the caption, lyrics and plan
+fields the trainer rebuilds the prompt from. A missing or undecodable file stops the run, since a
+skipped song would move the held-out split. There is no cache: an album of 40 minutes takes under a
+minute on an RTX 4090.
+
+It replaces `engine/tools/flash-encoder/prepare_album.py` for the LM. On two albums its manifests
+match the script's field for field and 97.7% of its tokens equal the script's. The rest are near
+ties: the script runs the head in bf16 autocast, whose logits tie often enough that re-running the
+script agrees with its own output on 96.6% of tokens, while this port agrees with the PyTorch head
+run in FP32 on 99.95%. On the corpus hold-out, from audio, its top-1 is the script's 19.7%.
 
 ### Flash LM LoRA training
 
@@ -2113,6 +2140,7 @@ for the tensor format, generation warning and CPU regression check.
 | `yue2-optim-check` | Optimizer self-check |
 | `yue2-batch-check` | CPU self-check of the AR sequence layouts the joint trainer builds, no model needed |
 | `heartmula-prepare` | Sample list (audio, tags, lyrics) to HeartCodec codes and prompt ids, one sample per track, none cut ([HeartMuLa training](#heartmula-training)) |
+| `flash-prepare` | Labelled album folder to Flash LM training songs through MERT and the Flash token head ([Flash album preparation](#flash-album-preparation); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `flash-lm-train` | Train an ACE Music Flash LM LoRA on `flash-corpus` songs ([Flash LM LoRA training](#flash-lm-lora-training); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `flash-dit-train` | Train an ACE Music Flash DiT LoRA on songs with exact tokens and latents ([Flash DiT LoRA training](#flash-dit-lora-training); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `heartmula-train` | Train a HeartMuLa backbone LoRA from a prepared cache; `--stop-after` and `--resume` drive checkpoint previews; `--eval` scores the base or adapters on held-out samples instead ([HeartMuLa training](#heartmula-training)) |
