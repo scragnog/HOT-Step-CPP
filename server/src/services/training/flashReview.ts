@@ -60,12 +60,6 @@ export function scoreFlashRung(ds: Ds, run: FlashRunInfo,
   return rungRow(db.prepare('SELECT * FROM flash_rung_scores WHERE checkpoint_dir = ?').get(key) as Record<string, unknown>);
 }
 
-export function deleteFlashRunScores(datasetId: string, runName: string): void {
-  const db = getDb();
-  db.prepare('DELETE FROM flash_rung_scores WHERE dataset_id = ? AND run = ?').run(datasetId, runName);
-  db.prepare('DELETE FROM flash_album_scores WHERE run = ?').run(runName);
-}
-
 export function getFlashAlbumScore(runName: string): FlashAlbumScore | null {
   const r = getDb().prepare('SELECT * FROM flash_album_scores WHERE run = ?').get(runName) as Record<string, unknown> | undefined;
   return r ? { run: r.run as string, score: r.score as number | null, instruments: direction(r.instruments), vocals: direction(r.vocals),

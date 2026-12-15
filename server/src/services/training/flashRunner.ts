@@ -208,7 +208,12 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
       const stored = readFlashManifest(dir);
       if (!stored) throw new Error('The run to resume has no record');
       prompt ??= stored.previewPrompt;
-      patchFlashManifest(dir, { recipe, outcome: undefined, error: undefined });
+      // A run started without previews has no prompt yet: resolve it now, from the saved track choice, and record it.
+      if (!prompt && mode !== 'off') {
+        try { prompt = resolveFlashPreviewPrompt(await buildSamples(ds), preview.songId); }
+        catch (err: any) { log(job, 'warn', `No checkpoint previews: ${err?.message || err}`); }
+      }
+      patchFlashManifest(dir, { recipe, preview, previewMode: mode, ...(prompt ? { previewPrompt: prompt } : {}), outcome: undefined, error: undefined });
     } else if (mode !== 'off' && !prompt) {
       try { prompt = resolveFlashPreviewPrompt(await buildSamples(ds), preview.songId); }
       catch (err: any) { log(job, 'warn', `No checkpoint previews: ${err?.message || err}`); }
@@ -281,6 +286,9 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
     finishJob(job, 'done');
   } catch (err: any) {
     const message = err?.message || String(err);
+    // Renders queued beside training are still writing into the run: let them land before the job is released,
+    // or a late save could outlive a delete of the run.
+    await previewChain.catch(() => undefined);
     if (fs.existsSync(dir)) patchFlashManifest(dir, { outcome: isCancelled(job) ? 'stopped' : 'failed', ...(isCancelled(job) ? {} : { error: message }) });
     if (!isCancelled(job)) finishJob(job, 'failed', message);
   } finally {

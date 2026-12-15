@@ -133,6 +133,8 @@ export function flashPreviewFile(step: number, base: boolean, seed: number, extr
 /** Write a take; the WAV lands before its record, so a listed take always plays. */
 export function saveFlashTake(runDir: string, take: FlashTake): FlashLadderPreview {
   const dir = flashPreviewDir(runDir);
+  // The run folder is the trainer's to create and the user's to delete: never bring it back for a late take.
+  if (!fs.existsSync(runDir)) throw new Error('The run folder is gone; the take was not saved');
   fs.mkdirSync(dir, { recursive: true });
   const file = flashPreviewFile(take.record.step, take.record.base, take.record.seed, take.record.extra);
   fs.writeFileSync(path.join(dir, file), take.wav);

@@ -138,6 +138,13 @@ export function resumeRecipe(stored: FlashRecipe, asked: Partial<FlashRecipe> | 
   return { ...stored, steps, saveEvery };
 }
 
+/** On a resume only whether previews run, and whether beside training, may change. The seed, strength, track and
+ *  baseline are what the run's earlier takes were rendered with, so every rung stays comparable. */
+export function resumePreview(stored: FlashPreviewOptions, asked: unknown): FlashPreviewOptions {
+  const merged = resolveFlashPreview({ ...stored, ...(asked && typeof asked === 'object' && !Array.isArray(asked) ? asked : {}) });
+  return { ...stored, enabled: merged.enabled, parallel: merged.parallel };
+}
+
 // ── preview mode ─────────────────────────────────────────────────────────
 
 /** Previews render beside training when the card holds both (measured peaks, contracts/flashTraining.ts), else they pause it. */

@@ -102,8 +102,6 @@ test('a run is its folder: state, log, blind letters, scores and cleanup', async
     assert.equal(after.find(t => t.file === 'base.wav')!.pruned, undefined);
     assert.equal(after.find(t => t.file === 'step000100.wav')!.pruned, true);
     assert.equal(after.find(t => t.file === 'step000200.wav')!.pruned, undefined);
-    review.deleteFlashRunScores('ds1', run);
-    assert.equal(review.listFlashRungScores('ds1', run).length, 0);
   } finally {
     closeDb();
     fs.rmSync(root, { recursive: true, force: true });

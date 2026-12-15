@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, FLASH_RECIPE_DEFAULTS, flashPassesForSteps, flashSaveEveryFor, flashStepsForPasses } from '../../contracts/flashTraining.js';
 import {
-  buildFlashPrepareArgs, buildFlashTrainArgs, flashPreviewMode, nextFlashPause, resolveFlashPreview, resolveFlashRecipe, resumeRecipe,
+  buildFlashPrepareArgs, buildFlashTrainArgs, flashPreviewMode, nextFlashPause, resolveFlashPreview, resolveFlashRecipe, resumePreview, resumeRecipe,
 } from './flashTrain.js';
 
 test('the T2 recipe is the default, and steps follow ten passes over the prepared tokens', () => {
@@ -83,4 +83,17 @@ test('argv carries every recipe flag, soft targets, the resume state and the pau
   assert.ok(!plain.includes('--soft') && !plain.includes('--resume') && !plain.includes('--pause-at'));
   assert.deepEqual(buildFlashPrepareArgs({ dataset: 'd', out: 'o', mert: 'm', head: 'h' }),
     ['flash-prepare', '--dataset', 'd', '--out', 'o', '--mert', 'm', '--head', 'h']);
+});
+
+test('a resume pins the previews to the run: only on/off and beside-or-pause can change', () => {
+  const stored = resolveFlashPreview({ enabled: false, seed: 77, adapterScale: 0.8, songId: 'abc', baseline: false });
+  const resumed = resumePreview(stored, { enabled: true, parallel: false, seed: 5, adapterScale: 2, songId: 'zzz', baseline: true });
+  assert.equal(resumed.enabled, true);
+  assert.equal(resumed.parallel, false);
+  assert.equal(resumed.seed, 77);
+  assert.equal(resumed.adapterScale, 0.8);
+  assert.equal(resumed.songId, 'abc');
+  assert.equal(resumed.baseline, false);
+  assert.deepEqual(resumePreview(stored, undefined), stored);
+  assert.throws(() => resumePreview(stored, { enabled: 'yes' }), /enabled/);
 });

@@ -31,7 +31,7 @@ import {
   extraSeed, flashPreviewDir, flashTakeDone, listFlashPreviews, renderFlashTake, resolveFlashPreviewPrompt, saveFlashTake,
 } from './flashPreview.js';
 import {
-  deleteFlashRunScores, flashRunBytes, getFlashAlbumScore, listFlashRungScores, planFlashCleanup, runFlashCleanup, scoreFlashAlbum, scoreFlashRung,
+  flashRunBytes, getFlashAlbumScore, listFlashRungScores, planFlashCleanup, runFlashCleanup, scoreFlashAlbum, scoreFlashRung,
 } from './flashReview.js';
 import { removeSync } from '../fsRemove.js';
 
@@ -188,14 +188,13 @@ function assertRemovable(dsId: string, runName: string): void {
   if (liveFlashRun(dsId) === runName) throw fail(409, 'That run is still training; stop it first');
 }
 
-/** DELETE /datasets/:id/flash-runs/:run — the run folder, its scores and, if it held the dataset's rung, that choice. */
+/** DELETE /datasets/:id/flash-runs/:run — the run folder (its rung and album scores stay, as the UI says) and, if it held the dataset's rung, that choice. */
 export function deleteFlashRun(datasetId: string, runName: string): Promise<{ run: string; unlinked: boolean }> {
   return withReviewMutation(datasetId, async () => {
     const { run } = runOf(datasetId, runName);
     const linked = flashLinkedRef(datasetId);
     const unlinked = !!linked && run.steps.some(s => sameRef(linked, flashAdapterFile(run.dir, s)));
     await removeRunFolder(run.run, () => assertRemovable(datasetId, run.run));
-    deleteFlashRunScores(datasetId, run.run);
     if (unlinked) setLink(datasetId, null);
     return { run: run.run, unlinked };
   });
@@ -257,7 +256,7 @@ registerTrainingOperations('flash', (router, deps) => {
       for (const r of candidates) {
         try {
           await removeRunFolder(r.run, () => { assertRemovable(ds.id, r.run); if (!otherRuns(ds.id, run.run).some(o => o.run === r.run)) throw fail(409, 'it changed since the plan'); });
-          deleteFlashRunScores(ds.id, r.run); removed++; result.freedBytes += bytes.get(r.run) ?? 0;
+          removed++; result.freedBytes += bytes.get(r.run) ?? 0;
         } catch (err) { result.done.push(`kept ${r.run} (${err instanceof TrainingOperationFailure ? (err.body as { error?: string }).error : err instanceof Error ? err.message : String(err)})`); }
       }
       if (removed) result.done.push(`${removed} other run(s)`);

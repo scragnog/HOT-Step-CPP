@@ -186,26 +186,27 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
               why: preview.parallel ? t('trainingStudio.flash.modeNoRoom', 'This card has {{have}} of the {{need}} GB needed to render beside training.', {
                 have: status.parallel.vramMb === null ? '?' : Math.round(status.parallel.vramMb / 1024), need: flashParallelNeedGb }) : '' })
             : t('trainingStudio.flash.modeOff', 'No previews: rungs are saved and can be rendered from the ladder afterwards.')}</p>}>
+        {resuming && <p className="text-[11px] text-zinc-500 col-span-full">{t('trainingStudio.flash.resumePinned', 'A resumed run keeps the preview seed, strength, track and base take it started with, so its rungs stay comparable. Only whether previews run, and whether they run beside training, can change.')}</p>}
         <PreviewField label={t('trainingStudio.flash.previewStrength', 'Adapter strength')}
           info={t('trainingStudio.flash.previewStrengthInfo', 'How strongly the adapter is applied in previews, 0 to 2. 1 is the strength the recipe was heard at.')}
           meta={t('trainingStudio.flash.previewStrengthMeta', 'default 1')} onReset={previewEdited('adapterScale') ? resetPreview('adapterScale') : undefined}>
-          <input className={INPUT} type="number" min={0} max={2} step={0.05} disabled={locked} value={Number.isFinite(preview.adapterScale) ? preview.adapterScale : ''}
+          <input className={INPUT} type="number" min={0} max={2} step={0.05} disabled={locked || resuming} value={Number.isFinite(preview.adapterScale) ? preview.adapterScale : ''}
             onChange={event => setPreview({ adapterScale: event.target.valueAsNumber })} />
         </PreviewField>
         <PreviewField label={t('trainingStudio.flash.previewSeed', 'Preview seed')}
           info={t('trainingStudio.flash.previewSeedInfo', 'The seed of the first take at every rung, so rungs compare like with like rather than each landing on a different song.')}
           meta={t('trainingStudio.flash.previewSeedMeta', 'default {{seed}}', { seed: FLASH_PREVIEW_DEFAULTS.seed })} onReset={previewEdited('seed') ? resetPreview('seed') : undefined}>
-          <input className={INPUT} type="number" min={0} step={1} disabled={locked} value={Number.isFinite(preview.seed) ? preview.seed : ''}
+          <input className={INPUT} type="number" min={0} step={1} disabled={locked || resuming} value={Number.isFinite(preview.seed) ? preview.seed : ''}
             onChange={event => setPreview({ seed: event.target.valueAsNumber })} />
         </PreviewField>
         <PreviewField wide label={t('trainingStudio.flash.previewSong', 'Preview track')}
           info={t('trainingStudio.flash.previewSongInfo', "The dataset track whose caption and lyrics every preview uses. Automatic picks the first sung track.")}
           onReset={previewEdited('songId') ? resetPreview('songId') : undefined}>
-          <StyledSelect accent="amber" className="w-full" disabled={locked} value={preview.songId ?? ''} onChange={value => setPreview({ songId: value || undefined })}
+          <StyledSelect accent="amber" className="w-full" disabled={locked || resuming} value={preview.songId ?? ''} onChange={value => setPreview({ songId: value || undefined })}
             options={[{ value: '', label: t('trainingStudio.flash.previewSongAuto', 'Automatic: the first sung track') },
               ...status.previewSongs.map(s => ({ value: s.id, label: s.title }))]} />
         </PreviewField>
-        <Toggle accent="amber" disabled={locked} checked={preview.baseline} defaultValue={FLASH_PREVIEW_DEFAULTS.baseline} onChange={baseline => setPreview({ baseline })}
+        <Toggle accent="amber" disabled={locked || resuming} checked={preview.baseline} defaultValue={FLASH_PREVIEW_DEFAULTS.baseline} onChange={baseline => setPreview({ baseline })}
           label={t('trainingStudio.flash.previewBaseline', 'Render the base model first')}
           info={t('trainingStudio.flash.previewBaselineInfo', 'One take with no adapter at the same seed, so every rung has something to be compared with. Every score so far was relative to the base.')} />
         <Toggle accent="amber" disabled={locked} checked={preview.parallel} defaultValue={FLASH_PREVIEW_DEFAULTS.parallel} onChange={parallel => setPreview({ parallel })}

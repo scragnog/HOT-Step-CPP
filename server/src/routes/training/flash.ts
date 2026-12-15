@@ -19,7 +19,7 @@ import { flashStatus, flashTrainability } from '../../services/training/flashSta
 import type { FlashPrepareJobOpts } from '../../services/training/flashRunner.js';
 import type { FlashTrainJobOpts } from '../../services/training/flashRunner.js';
 import {
-  flashPreviewMode, flashRunDir, missingFlashModels, newFlashRunName, resolveFlashPreview, resolveFlashRecipe, resumeRecipe,
+  flashPreviewMode, flashRunDir, missingFlashModels, newFlashRunName, resolveFlashPreview, resolveFlashRecipe, resumePreview, resumeRecipe,
   resolveFlashTrainModels,
 } from '../../services/training/flashTrain.js';
 import type { TrainingDatasetRow } from '../../services/training/types.js';
@@ -84,8 +84,9 @@ export function mountFlashTrainingRoutes(router: Router): void {
         const stored = typeof b.resumeRun === 'string' ? readFlashRun(b.resumeRun) : null;
         if (!stored || stored.manifest.datasetId !== ds.id) throw new TrainingOperationFailure(404, { error: 'No such run to resume for this dataset' });
         if (!stored.stateSteps.length) throw conflict('That run has no saved state to resume from');
-        const preview = resolveFlashPreview({ ...stored.manifest.preview, ...object(b.preview, 'preview') });
-        const manifest = { ...stored.manifest, recipe: resumeRecipe(stored.manifest.recipe, object(b.recipe, 'recipe')), preview };
+        const preview = resumePreview(stored.manifest.preview, object(b.preview, 'preview'));
+        const manifest = { ...stored.manifest, recipe: resumeRecipe(stored.manifest.recipe, object(b.recipe, 'recipe')), preview,
+          previewMode: flashPreviewMode(preview, vramMb) };
         run = stored.run;
         opts = { run, runDir: stored.dir, manifest, resume: true, previewMode: flashPreviewMode(preview, vramMb), gpuUuid };
       } else {
