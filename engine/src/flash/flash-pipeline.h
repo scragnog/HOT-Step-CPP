@@ -90,6 +90,45 @@ public:
         return result;
     }
 
+    // The plan stage's sampling: any text, no music tokens, ending at </think>.
+    FlashRecipe plan_recipe(const StageSampling & s) const {
+        return FlashRecipe{s.top_k, s.window, s.temperature, s.top_p, s.penalty, -1, -1,
+                           token_id("<|00000|>"), token_id("<|32767|>"),
+                           {token_id("<|endoftext|>"), token_id("<|im_end|>"), token_id("</think>")}};
+    }
+
+    // The plan, from <think> through </think>, in up to five attempts. `given` maps plan fields to
+    // the text they must read, as upstream's (acemusic/lm/stages.py): bpm is written before the
+    // model starts, and each other given field it leaves out or writes otherwise is cut there and
+    // written as given, in field order, for the model to go on from (given_plan_prefix).
+    // Generation gives only the duration; flash-prepare --plan-lm gives the dataset's values.
+    std::string write_plan(FlashLM & lm, const std::string & chat, const FlashRecipe & planner,
+                           const std::map<std::string, std::string> & given, uint64_t seed,
+                           std::map<std::string, PlanField> & fields, Plan & parsed) {
+        const auto bpm = given.find("bpm");
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            const uint64_t s = seed + attempt * uint64_t(1000003);
+            std::string plan = bpm == given.end() ? "" : "<think>\nbpm: " + bpm->second + "\n";
+            sample(lm, chat + plan, planner, Stage::Plan, &plan, "</think>", plan_limit, s);
+            bool complete = false;
+            // Each round settles one more field in order, so a plan that still needs one after
+            // every given field has had its turn is rewriting the fields before it.
+            for (size_t round = 0; round <= given.size(); ++round) {
+                fields.clear();
+                if (!plan_fields(plan, fields)) break;
+                std::string forced = given_plan_prefix(plan, fields, given);
+                if (forced.empty()) {
+                    complete = true;
+                    break;
+                }
+                plan = std::move(forced);
+                sample(lm, chat + plan, planner, Stage::Plan, &plan, "</think>", plan_limit, s);
+            }
+            if (complete && !text_has_invalid_utf8(plan) && parse_plan(fields, parsed)) return plan;
+        }
+        throw std::runtime_error("Flash could not write a complete plan in five attempts");
+    }
+
 private:
     const FlashTokenizer & tokenizer;
     const std::atomic<bool> & cancel;
@@ -204,47 +243,23 @@ private:
             return FlashRecipe{s.top_k, s.window, s.temperature, s.top_p, s.penalty,
                                allow_first, allow_last, block_first, block_last, std::move(stops)};
         };
-        const FlashRecipe planner = recipe(req.plan_sampling, -1, -1, first, last, {eos, im_end, token_id("</think>")});
+        const FlashRecipe planner = plan_recipe(req.plan_sampling);
         const FlashRecipe scorer = recipe(req.abc_sampling, -1, -1, eos, last, {eos, im_end});
         const FlashRecipe musician = recipe(req.music_sampling, first, last, -1, -1, {eos, im_end});
 
         // Without a score the whole conversation says use_abc: false, as upstream's does.
         const std::string chat = chat_prompt(req.caption, req.lyrics, req.abc);
-        const std::string desired = req.duration ? duration_text(req.duration) : std::string{};
-        std::string plan;
-        bool planned = false;
-        for (int attempt = 0; attempt < 5 && !planned; ++attempt) {
-            const uint64_t seed = req.seed + attempt * uint64_t(1000003);
-            plan.clear();
-            sample(*lm, chat, planner, Stage::Plan, &plan, "</think>", plan_limit, seed);
-            std::map<std::string, PlanField> fields;
-            if (!plan_fields(plan, fields)) continue;
-            if (!desired.empty() && metadata_value(fields, "duration") != desired) {
-                size_t cut = plan.find("</think>");
-                for (const char * field : {"duration", "keyscale", "language", "timesignature"}) {
-                    const auto found = fields.find(field);
-                    if (found == fields.end()) continue;
-                    cut = plan.rfind('\n', found->second.offset) + 1;
-                    break;
-                }
-                plan = plan.substr(0, cut);
-                if (plan.empty() || plan.back() != '\n') plan += '\n';
-                plan += "duration: " + desired + "\n";
-                sample(*lm, chat + plan, planner, Stage::Plan, &plan, "</think>", plan_limit, seed);
-                fields.clear();
-                if (!plan_fields(plan, fields)) continue;
-            }
-            if (text_has_invalid_utf8(plan) || !parse_plan(fields, result.plan)) continue;
-            const double seconds = req.duration ? req.duration : std::clamp(result.plan.duration, 30.0, (double) max_duration);
-            if (seconds != result.plan.duration) {
-                const auto & duration = fields.at("duration");
-                plan.replace(duration.offset, duration.length, duration_text(seconds));
-            }
-            result.plan.duration = seconds;
-            if (result.plan.caption.empty()) result.plan.caption = trim(req.caption);
-            planned = true;
+        std::map<std::string, std::string> given;
+        if (req.duration) given["duration"] = duration_text(req.duration);
+        std::map<std::string, PlanField> fields;
+        std::string plan = write_plan(*lm, chat, planner, given, req.seed, fields, result.plan);
+        const double seconds = req.duration ? req.duration : std::clamp(result.plan.duration, 30.0, (double) max_duration);
+        if (seconds != result.plan.duration) {
+            const auto & duration = fields.at("duration");
+            plan.replace(duration.offset, duration.length, duration_text(seconds));
         }
-        if (!planned) throw std::runtime_error("Flash could not write a complete plan in five attempts");
+        result.plan.duration = seconds;
+        if (result.plan.caption.empty()) result.plan.caption = trim(req.caption);
 
         std::string score;
         size_t end = std::string::npos;

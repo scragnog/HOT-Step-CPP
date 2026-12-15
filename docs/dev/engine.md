@@ -137,6 +137,7 @@ and its audio) into songs `flash-lm-train` reads, with the token head instead of
 ace-train flash-prepare --dataset <dataset.json or its folder> --out DIR
     --mert <yue2-tok-*.gguf> --head <flash-token-head-*.gguf> [--ffmpeg <path>]
     [--latent-encoder <registry-id> --model-registry <registry.json> --models <models-dir>]
+    [--plan-lm <flash-lm.gguf> [--plan-depth 2]]
 ```
 
 Samples are taken in order, skipping excluded ones and ones with no caption; ids are `a01`, `a02`,
@@ -150,6 +151,19 @@ trainer rebuilds the prompt from. A missing or undecodable file stops the run, s
 skipped song would move the held-out split. A relative `audio_path` is resolved against the
 dataset's folder, `--out` must not exist yet, and ffmpeg is started without a shell. There is no cache: an album of 40 minutes takes under a
 minute on an RTX 4090.
+
+`--plan-lm` has the base Flash LM write each song's plan, so the adapter trains under the kind of
+plan it meets at generation (the model's own paragraph caption, yaml-style wrapping) instead of the
+dataset caption on one line. It runs the planner generation uses (`SongPipeline::write_plan` in
+`flash-pipeline.h`) under the chat prompt the trainer rebuilds (`use_abc: false`), with plan
+sampling at generation's defaults, no adapter and the song's manifest seed. The dataset's bpm,
+duration, key and time signature are given as upstream's `given_plan_prefix` gives them: bpm is
+written before the model starts, and each other given field it leaves out or writes otherwise is cut
+there and written as given, in field order. A blank one is not given. Caption and language are the
+model's. The manifest keeps the plan verbatim as `plan_text`, which `flash-lm-train` puts in front
+of the music, and its parsed fields as `plan_*` (the DiT trainer reads `plan_caption`). All plans
+are written and the LM freed before MERT and the head load; a song with no complete plan in five
+attempts stops the run. Off by default until a listening test settles it.
 
 For DiT training, pass all three encoder flags. The registry selects the installed encoder by ID.
 `flash-latent-encoder-roman-v2-f16` is the AceSpecEncoder V2 port. It runs one forward pass per

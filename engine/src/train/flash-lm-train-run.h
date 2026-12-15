@@ -20,8 +20,9 @@
 // labels as training (soft with --soft). Printed and logged beside the training loss.
 //
 // The music prefix is rebuilt from the manifest as compose() in flash-pipeline.h lays it out:
-// chat prompt, plan, "\n<abc>\n", score, "</abc>\n\n". The corpus keeps the plan's fields, not
-// its text, so the plan is written back in the model's field order, one line per field; the
+// chat prompt, plan, "\n<abc>\n", score, "</abc>\n\n". A manifest line with plan_text
+// (flash-prepare --plan-lm: the plan the base LM wrote, verbatim) uses it as it is. Otherwise
+// the plan is written back from its fields in the model's field order, one line per field; the
 // model's own wrapping or quoting of a long caption may differ.
 //
 // Adapter files: blk.<block>.<tensor>.lora_a (r, in) and .lora_b (out, r), F32, plus
@@ -177,19 +178,22 @@ static bool flash_train_read_topk(const std::string & corpus, yyjson_val * o, si
 static std::string flash_train_music_prefix(yyjson_val * o) {
     const std::string caption = flash_train_str(o, "caption"), lyrics = flash_train_str(o, "lyrics");
     const std::string abc     = flash_train_str(o, "abc");
-    std::string       plan    = "<think>\n";
+    std::string       plan    = flash_train_str(o, "plan_text");
     auto              field   = [&](const char * k, const std::string & v) {
         if (!v.empty()) {
             plan += std::string(k) + ": " + v + "\n";
         }
     };
-    field("bpm", flash_train_str(o, "plan_bpm"));
-    field("caption", flash_train_str(o, "plan_caption"));
-    field("duration", flash::duration_text(yyjson_get_num(yyjson_obj_get(o, "plan_duration"))));
-    field("keyscale", flash_train_str(o, "plan_key"));
-    field("language", flash_train_str(o, "plan_language"));
-    field("timesignature", flash_train_str(o, "plan_timesig"));
-    plan += "</think>";
+    if (plan.empty()) {
+        plan = "<think>\n";
+        field("bpm", flash_train_str(o, "plan_bpm"));
+        field("caption", flash_train_str(o, "plan_caption"));
+        field("duration", flash::duration_text(yyjson_get_num(yyjson_obj_get(o, "plan_duration"))));
+        field("keyscale", flash_train_str(o, "plan_key"));
+        field("language", flash_train_str(o, "plan_language"));
+        field("timesignature", flash_train_str(o, "plan_timesig"));
+        plan += "</think>";
+    }
     if (abc.empty()) {
         return flash::chat_prompt(caption, lyrics, false) + plan + "\n\n";
     }

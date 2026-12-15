@@ -7,6 +7,7 @@
 //   ace-train flash-prepare --dataset <dataset.json or its folder> --out <dir>
 //                           --mert <yue2-tok-*.gguf> --head <flash-token-head-*.gguf> [--ffmpeg <path>]
 //                           [--latent-encoder <id> --model-registry <json> --models <dir>]
+//                           [--plan-lm <flash-lm.gguf> [--plan-depth 2]]
 //
 // The native port of prepare_album.py's select, stage, tokens and manifest steps (engine/tools/
 // flash-encoder). Per song:
@@ -22,6 +23,15 @@
 // prompt from them. A missing or undecodable audio file stops the run: a skipped song would move
 // the held-out split, which is by id. A relative audio_path is the dataset folder's. --out must not
 // exist yet. ffmpeg runs from an argument vector, never through a shell.
+//
+// --plan-lm: the base Flash LM writes each song's plan with the code generation runs
+// (SongPipeline::write_plan), under the chat prompt the trainer rebuilds (use_abc: false), with
+// the dataset's bpm, duration, key and time signature given (a blank one is not) and its own
+// caption and language. Plan sampling as generation's defaults, no adapter, the song's manifest
+// seed. The manifest keeps the plan verbatim in plan_text, which flash-lm-train puts in front of
+// the music, and its parsed fields in plan_*; the DiT trainer reads plan_caption. All plans are
+// written and the LM freed before MERT and the head load. A song the LM cannot plan in five
+// attempts stops the run, as a missing audio file does.
 
 #include "audio-resample.h"
 #include "hot-step-fsutf8.h"
@@ -30,6 +40,7 @@
 #include "yue2/yue2-mert.h"
 #include "flash/flash-token-head.h"
 #include "flash/flash-spec-encoder.h"
+#include "flash/flash-pipeline.h"
 #include "yyjson.h"
 
 #include <chrono>
@@ -48,6 +59,8 @@ extern char ** environ;
 struct FlashPrepareArgs {
     std::string dataset, out, mert, head, ffmpeg = "ffmpeg";
     std::string latent_encoder, model_registry, models;
+    std::string plan_lm;
+    int         plan_depth = 2;
     int         seed = 1528;
 };
 
@@ -223,6 +236,7 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
     const std::string base = dataset.substr(0, dataset.find_last_of("/\\") == std::string::npos ? 0 : dataset.find_last_of("/\\"));
 
     struct Song { std::string id, audio; yyjson_val * s; };
+    int rc = 0;
     std::vector<Song> songs;
     size_t            i, n;
     yyjson_val *      s;
@@ -265,6 +279,61 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         }
     }
 
+    // --plan-lm: every plan first, then the LM goes before MERT and the head load.
+    std::vector<std::string> plan_texts(songs.size());
+    std::vector<flash::Plan> plans(songs.size());
+    if (!a.plan_lm.empty()) {
+        FlashTokenizer tokenizer;
+        if (!flash_tokenizer_load(&tokenizer, a.plan_lm.c_str())) {
+            fprintf(stderr, "[flash-prepare] cannot read the tokenizer of %s\n", a.plan_lm.c_str());
+            yyjson_doc_free(doc);
+            return 1;
+        }
+        std::atomic<bool>   cancel{ false };
+        flash::SongPipeline pipeline(tokenizer, cancel, [](flash::Stage, int, int) {});
+        FlashLM             lm{};
+        // The chat prompt is cut at 4,096 code points; generation reserves the same for it.
+        if (!flash_lm_load(&lm, a.plan_lm.c_str(), (int) GGML_PAD(flash::plan_limit + 4608, 256), a.plan_depth)) {
+            fprintf(stderr, "[flash-prepare] cannot load the plan LM %s\n", a.plan_lm.c_str());
+            yyjson_doc_free(doc);
+            return 1;
+        }
+        const auto planner = pipeline.plan_recipe(flash::Request{}.plan_sampling);
+        for (size_t k = 0; k < songs.size() && !rc; k++) {
+            yyjson_val * row = songs[k].s;
+            std::map<std::string, std::string> given;
+            const auto give = [&](const char * field, const std::string & v) {
+                if (!v.empty()) given[field] = v;
+            };
+            const char * key = yyjson_get_str(yyjson_obj_get(row, "keyscale"));
+            const double seconds = yyjson_get_num(yyjson_obj_get(row, "duration"));
+            give("bpm", flash_prepare_pystr(yyjson_obj_get(row, "bpm")));
+            give("duration", seconds > 0 ? flash::duration_text(seconds) : "");
+            give("keyscale", key ? key : "");
+            give("timesignature", flash_prepare_pystr(yyjson_obj_get(row, "timesignature")));
+            const char * lyr = yyjson_get_str(yyjson_obj_get(row, "lyrics"));
+            const auto   t0  = std::chrono::steady_clock::now();
+            try {
+                std::map<std::string, flash::PlanField> fields;
+                plan_texts[k] = pipeline.write_plan(
+                    lm, flash::chat_prompt(yyjson_get_str(yyjson_obj_get(row, "caption")), lyr ? lyr : "", false), planner,
+                    given, (uint64_t) (a.seed + (int) k), fields, plans[k]);
+            } catch (const std::exception & e) {
+                fprintf(stderr, "[flash-prepare] %s: plan failed: %s\n", songs[k].id.c_str(), e.what());
+                rc = 1;
+                break;
+            }
+            fprintf(stderr, "[flash-prepare] plan %s: %zu-char caption, language \"%s\", %d given, %.1f s\n",
+                    songs[k].id.c_str(), plans[k].caption.size(), plans[k].language.c_str(), (int) given.size(),
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        }
+        flash_lm_free(&lm);
+        if (rc) {
+            yyjson_doc_free(doc);
+            return rc;
+        }
+    }
+
     static Yue2MertModel m;
     static FlashTokHead  head;
     flash::SpecEncoder   encoder;
@@ -299,7 +368,6 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
     std::string       manifest;
     const auto        t_run = std::chrono::steady_clock::now();
     double            audio_s = 0;
-    int               rc = 0;
     for (const Song & song : songs) {
         const auto t0  = std::chrono::steady_clock::now();
         const std::string ext = pm_ext_of(song.audio);
@@ -391,12 +459,24 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         yyjson_mut_obj_add_strcpy(md, o, "id", song.id.c_str());
         yyjson_mut_obj_add_strcpy(md, o, "caption", caption.c_str());
         yyjson_mut_obj_add_strcpy(md, o, "lyrics", lyr ? lyr : "");
-        yyjson_mut_obj_add_strcpy(md, o, "plan_caption", caption.c_str());
-        yyjson_mut_obj_add_strcpy(md, o, "plan_language", language.c_str());
-        yyjson_mut_obj_add_strcpy(md, o, "plan_bpm", flash_prepare_pystr(yyjson_obj_get(song.s, "bpm")).c_str());
-        yyjson_mut_obj_add_strcpy(md, o, "plan_key", key ? key : "");
-        yyjson_mut_obj_add_strcpy(md, o, "plan_timesig", flash_prepare_pystr(yyjson_obj_get(song.s, "timesignature")).c_str());
-        yyjson_mut_obj_add_real(md, o, "plan_duration", yyjson_get_num(yyjson_obj_get(song.s, "duration")));
+        const size_t k = (size_t) (&song - songs.data());
+        if (!plan_texts[k].empty()) {
+            const flash::Plan & p = plans[k];
+            yyjson_mut_obj_add_strcpy(md, o, "plan_text", plan_texts[k].c_str());
+            yyjson_mut_obj_add_strcpy(md, o, "plan_caption", p.caption.c_str());
+            yyjson_mut_obj_add_strcpy(md, o, "plan_language", p.language.c_str());
+            yyjson_mut_obj_add_strcpy(md, o, "plan_bpm", p.bpm.c_str());
+            yyjson_mut_obj_add_strcpy(md, o, "plan_key", p.key.c_str());
+            yyjson_mut_obj_add_strcpy(md, o, "plan_timesig", p.metre.c_str());
+            yyjson_mut_obj_add_real(md, o, "plan_duration", p.duration);
+        } else {
+            yyjson_mut_obj_add_strcpy(md, o, "plan_caption", caption.c_str());
+            yyjson_mut_obj_add_strcpy(md, o, "plan_language", language.c_str());
+            yyjson_mut_obj_add_strcpy(md, o, "plan_bpm", flash_prepare_pystr(yyjson_obj_get(song.s, "bpm")).c_str());
+            yyjson_mut_obj_add_strcpy(md, o, "plan_key", key ? key : "");
+            yyjson_mut_obj_add_strcpy(md, o, "plan_timesig", flash_prepare_pystr(yyjson_obj_get(song.s, "timesignature")).c_str());
+            yyjson_mut_obj_add_real(md, o, "plan_duration", yyjson_get_num(yyjson_obj_get(song.s, "duration")));
+        }
         yyjson_mut_obj_add_strcpy(md, o, "audio", song.audio.c_str());
         yyjson_mut_obj_add_strcpy(md, o, "tokens", ("tokens/" + song.id + ".npy").c_str());
         yyjson_mut_obj_add_int(md, o, "n_tokens", frames);
@@ -406,7 +486,7 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
             yyjson_mut_obj_add_strcpy(md, o, "latents", latent_file.c_str());
             yyjson_mut_obj_add_strcpy(md, o, "latent_encoder", a.latent_encoder.c_str());
         }
-        yyjson_mut_obj_add_int(md, o, "seed", a.seed + (int) (&song - songs.data()));
+        yyjson_mut_obj_add_int(md, o, "seed", a.seed + (int) k);
         char * line = yyjson_mut_write(md, 0, nullptr);
         manifest += std::string(line) + "\n";
         free(line);

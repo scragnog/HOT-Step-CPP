@@ -8,6 +8,7 @@
 
 #include <yyjson.h>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -137,6 +138,36 @@ static std::string metadata_value(const std::map<std::string, PlanField> & field
     for (auto & ch : lower) ch = (char) std::tolower((unsigned char) ch);
     if (lower == "n/a" || lower == "none" || lower == "null" || lower == "~" || lower == "-1") return {};
     return value;
+}
+
+// Upstream given_plan_prefix (acemusic/lm/stages.py): the plan cut at the first given field, in
+// PLAN_FIELDS order, that is missing or written otherwise, with that field written as given, for
+// the model to go on from. Empty when every given field reads as given. A missing field goes
+// before the earliest later field the plan has, else before </think>.
+static std::string given_plan_prefix(const std::string & plan, const std::map<std::string, PlanField> & fields,
+                                     const std::map<std::string, std::string> & given) {
+    static const char * order[] = { "bpm", "caption", "duration", "keyscale", "language", "timesignature" };
+    const auto line_start = [&](const PlanField & f) { return plan.rfind('\n', f.offset - 1) + 1; };
+    for (size_t k = 0; k < 6; ++k) {
+        const auto value = given.find(order[k]);
+        if (value == given.end()) continue;
+        const auto written = fields.find(order[k]);
+        size_t cut = plan.find("</think>");
+        if (written != fields.end()) {
+            const std::string raw = plan.substr(written->second.offset, written->second.length);
+            if (trim(raw.substr(0, raw.find('\n'))) == value->second) continue;
+            cut = line_start(written->second);
+        } else {
+            for (size_t later = k + 1; later < 6; ++later) {
+                const auto f = fields.find(order[later]);
+                if (f != fields.end()) cut = std::min(cut, line_start(f->second));
+            }
+        }
+        std::string out = plan.substr(0, cut);
+        if (out.empty() || out.back() != '\n') out += '\n';
+        return out + order[k] + ": " + value->second + "\n";
+    }
+    return {};
 }
 
 static bool parse_plan(const std::map<std::string, PlanField> & fields, Plan & plan) {

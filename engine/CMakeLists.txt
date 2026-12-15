@@ -1150,6 +1150,12 @@ if(BUILD_TESTING)
     add_executable(yue2-arabic-align-test tests/test-yue2-arabic-align.cpp)
     add_test(NAME yue2-arabic-align COMMAND yue2-arabic-align-test)
 
+    # Flash plan given fields (flash-contract.h given_plan_prefix): no models.
+    add_executable(flash-given-plan-test tests/test-flash-given-plan.cpp)
+    link_ggml_backends(flash-given-plan-test)
+    target_link_libraries(flash-given-plan-test PRIVATE yyjson)
+    add_test(NAME flash-given-plan COMMAND flash-given-plan-test)
+
     # MM3 planning-stage VRAM ladder (mm3-vram-fit.h): pure arithmetic.
     add_executable(mm3-vram-fit-test tests/test-mm3-vram-fit.cpp)
     add_test(NAME mm3-vram-fit COMMAND mm3-vram-fit-test)

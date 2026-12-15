@@ -1391,6 +1391,8 @@ CUDA or any backend the head and MERT run on; TF32 is turned off before the firs
 | `--latent-encoder <id>` | off | Flash latent encoder registry ID. Writes `latents/<id>.npy` (float32 `[frames, 128]`) and adds `latents` and `latent_encoder` to each manifest row for `flash-dit-train` |
 | `--model-registry <json>` | required with encoder | Model catalogue. The selected file must have role `flash` and variant `latent-encoder` |
 | `--models <dir>` | required with encoder | Installed models root. The registry supplies the encoder's subdirectory and filename |
+| `--plan-lm <file>` | off | Flash LM GGUF that writes each song's plan (no adapter, the dataset's bpm, duration, key and time signature given, its own caption and language). Adds `plan_text`, the plan verbatim, to each manifest row (`flash-lm-train` then uses it as the plan) and fills `plan_*` from it. Plans are written and the LM freed before MERT loads |
+| `--plan-depth <n>` | 2 | Core loop visits for `--plan-lm` |
 
 `ace-train flash-lm-train` trains an ACE Music Flash LM LoRA on songs rendered by
 `flash-corpus` (`manifest.jsonl` plus `tokens/<id>.npy`). CLI only, CUDA or any
