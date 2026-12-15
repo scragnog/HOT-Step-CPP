@@ -1,6 +1,7 @@
 #pragma once
 // flash/flash-prepare-run.h — `ace-train flash-prepare`: a labelled album folder -> Flash LM training
-// songs in the corpus layout `flash-lm-train` reads (manifest.jsonl + tokens/<id>.npy).
+// songs in the corpus layout `flash-lm-train` reads (manifest.jsonl + tokens/<id>.npy, and the head's
+// top 8 per frame in topk/<id>.ids.npy and topk/<id>.probs.npy for --soft).
 //
 //   ace-train flash-prepare --dataset <dataset.json or its folder> --out <dir>
 //                           --mert <yue2-tok-*.gguf> --head <flash-token-head-*.gguf> [--ffmpeg <path>]
@@ -63,15 +64,17 @@ static std::string flash_prepare_pystr(yyjson_val * v) {
     return "";
 }
 
-static bool flash_prepare_write_npy_i32(const std::string & path, const std::vector<int32_t> & v) {
-    std::string h = "{'descr': '<i4', 'fortran_order': False, 'shape': (" + std::to_string(v.size()) + ",), }";
+// A C-order .npy of `rows` x `cols` (cols 0: one dimension) 4-byte values, dtype "<i4" or "<f4".
+static bool flash_prepare_write_npy(const std::string & path, const char * descr, size_t rows, size_t cols, const void * data) {
+    std::string h = std::string("{'descr': '") + descr + "', 'fortran_order': False, 'shape': (" + std::to_string(rows) +
+                    (cols ? ", " + std::to_string(cols) + ")" : ",)") + ", }";
     while ((10 + h.size() + 1) % 64) h += ' ';
     h += '\n';
     std::string bytes = std::string("\x93NUMPY\x01\x00", 8);
     bytes += (char) (h.size() & 255);
     bytes += (char) (h.size() >> 8);
     bytes += h;
-    bytes.append((const char *) v.data(), v.size() * 4);
+    bytes.append((const char *) data, rows * std::max<size_t>(cols, 1) * 4);
     return pm_write_atomic(path, bytes);
 }
 
@@ -140,6 +143,7 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         if (b != 20) opt.tap_blocks.push_back(b);  // block 20 is the head-input features themselves
     }
     pm_mkdir_p(a.out + "/tokens");
+    pm_mkdir_p(a.out + "/topk");
     const std::string tmp_wav = a.out + "/.decode.wav";
     Yue2MertEncGraph  g;
     std::string       manifest;
@@ -183,15 +187,27 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         for (size_t b = 0, t = 0; b < head.blocks.size(); b++) {
             feats.push_back(head.blocks[b] == 20 ? res.feat.data() : res.taps[t++].data());
         }
-        std::vector<int32_t> tok;
-        if (!flash_tok_head_predict(&head, feats, res.T25, &tok, &err)) {
+        constexpr int64_t    K = 8;  // top-k for flash-lm-train --soft, as prepare_album.py tokens --topk 8
+        std::vector<int32_t> ids;
+        std::vector<float>   probs;
+        if (!flash_tok_head_predict(&head, feats, res.T25, K, &ids, &probs, &err)) {
             fprintf(stderr, "[flash-prepare] %s: head: %s\n", song.id.c_str(), err.c_str());
             rc = 1;
             break;
         }
-        tok.resize((size_t) frames, tok.back());  // one per latent frame (prepare_album.tokens)
-        if (!flash_prepare_write_npy_i32(a.out + "/tokens/" + song.id + ".npy", tok)) {
-            fprintf(stderr, "[flash-prepare] cannot write %s/tokens/%s.npy\n", a.out.c_str(), song.id.c_str());
+        // One row per latent frame, the last repeated or the tail cut (prepare_album.tokens).
+        ids.resize((size_t) (frames * K), 0);
+        probs.resize((size_t) (frames * K), 0.0f);
+        for (int64_t t = res.T25; t < frames; t++) {
+            std::copy_n(ids.begin() + (res.T25 - 1) * K, K, ids.begin() + t * K);
+            std::copy_n(probs.begin() + (res.T25 - 1) * K, K, probs.begin() + t * K);
+        }
+        std::vector<int32_t> tok((size_t) frames);
+        for (int64_t t = 0; t < frames; t++) tok[(size_t) t] = ids[(size_t) (t * K)];
+        if (!flash_prepare_write_npy(a.out + "/tokens/" + song.id + ".npy", "<i4", tok.size(), 0, tok.data()) ||
+            !flash_prepare_write_npy(a.out + "/topk/" + song.id + ".ids.npy", "<i4", (size_t) frames, K, ids.data()) ||
+            !flash_prepare_write_npy(a.out + "/topk/" + song.id + ".probs.npy", "<f4", (size_t) frames, K, probs.data())) {
+            fprintf(stderr, "[flash-prepare] cannot write the token files of %s under %s\n", song.id.c_str(), a.out.c_str());
             rc = 1;
             break;
         }
@@ -218,6 +234,8 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         yyjson_mut_obj_add_strcpy(md, o, "audio", song.audio.c_str());
         yyjson_mut_obj_add_strcpy(md, o, "tokens", ("tokens/" + song.id + ".npy").c_str());
         yyjson_mut_obj_add_int(md, o, "n_tokens", frames);
+        yyjson_mut_obj_add_strcpy(md, o, "topk_ids", ("topk/" + song.id + ".ids.npy").c_str());
+        yyjson_mut_obj_add_strcpy(md, o, "topk_probs", ("topk/" + song.id + ".probs.npy").c_str());
         yyjson_mut_obj_add_int(md, o, "seed", a.seed + (int) (&song - songs.data()));
         char * line = yyjson_mut_write(md, 0, nullptr);
         manifest += std::string(line) + "\n";

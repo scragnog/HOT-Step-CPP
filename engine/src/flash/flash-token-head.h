@@ -22,7 +22,9 @@
 
 #include "yue2/yue2-tok-head.h"
 
+#include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -111,29 +113,44 @@ static bool flash_tok_head_load(const std::string & path, FlashTokHead * f, std:
     return true;
 }
 
-// feats: one [T, 1024] row-major array per block, in f->blocks order. Writes T tokens.
-static bool flash_tok_head_predict(FlashTokHead * f, const std::vector<const float *> & feats, int64_t T,
-                                   std::vector<int32_t> * tokens, std::string * err) {
-    if (feats.size() != f->blocks.size() || T <= 0) {
-        if (err) *err = "flash token head: wrong block count or no frames";
+// feats: one [T, 1024] row-major array per block, in f->blocks order. Writes the K best tokens per
+// frame, best first, to ids [T, K] and their softmax probabilities over the whole vocabulary to probs
+// [T, K] (prepare_album.py's topk files). Column 0 is the hard token; ties go to the lower id.
+static bool flash_tok_head_predict(FlashTokHead * f, const std::vector<const float *> & feats, int64_t T, int64_t K,
+                                   std::vector<int32_t> * ids, std::vector<float> * probs, std::string * err) {
+    const int64_t DIN = f->h.cfg.din, WIN = f->h.cfg.win, V = f->h.cfg.vocab, margin = (WIN - f->stride) / 2;
+    if (feats.size() != f->blocks.size() || T <= 0 || K < 1 || K > V) {
+        if (err) *err = "flash token head: wrong block count, no frames or K outside 1..vocab";
         return false;
     }
-    const int64_t DIN = f->h.cfg.din, WIN = f->h.cfg.win, margin = (WIN - f->stride) / 2;
     std::vector<float> x((size_t) (T * DIN), 0.0f);
     for (size_t b = 0; b < feats.size(); b++) {
         for (int64_t i = 0; i < T * DIN; i++) {
             x[(size_t) i] += f->mix[b] * ggml_fp16_to_fp32(ggml_fp32_to_fp16(feats[b][i]));
         }
     }
-    tokens->assign((size_t) T, 0);
-    std::vector<int32_t> pred;
+    ids->assign((size_t) (T * K), 0);
+    probs->assign((size_t) (T * K), 0.0f);
+    std::vector<float>   logits;
+    std::vector<int32_t> order((size_t) V);
     for (int64_t s = 0;;) {
         const int64_t e = std::min(s + WIN, T), s0 = std::max<int64_t>(0, e - WIN);
-        if (!yue2_tok_head_forward(&f->h, x.data() + s0 * DIN, e - s0, nullptr, &pred, err)) {
+        if (!yue2_tok_head_forward(&f->h, x.data() + s0 * DIN, e - s0, &logits, nullptr, err)) {
             return false;
         }
         const int64_t lo = s0 == 0 ? 0 : margin, hi = e == T ? e - s0 : WIN - margin;
-        std::copy(pred.begin() + lo, pred.begin() + hi, tokens->begin() + s0 + lo);
+        for (int64_t i = lo; i < hi; i++) {
+            const float * row = logits.data() + i * V;
+            std::iota(order.begin(), order.end(), 0);
+            std::partial_sort(order.begin(), order.begin() + K, order.end(),
+                              [&](int32_t a, int32_t b) { return row[a] > row[b] || (row[a] == row[b] && a < b); });
+            double z = 0.0;
+            for (int64_t v = 0; v < V; v++) z += std::exp((double) (row[v] - row[order[0]]));
+            for (int64_t j = 0; j < K; j++) {
+                (*ids)[(size_t) ((s0 + i) * K + j)]   = order[(size_t) j];
+                (*probs)[(size_t) ((s0 + i) * K + j)] = (float) (std::exp((double) (row[order[(size_t) j]] - row[order[0]])) / z);
+            }
+        }
         if (e == T) {
             return true;
         }
