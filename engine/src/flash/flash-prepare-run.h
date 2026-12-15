@@ -20,8 +20,9 @@
 // Songs come from the dataset's samples, in order, skipping excluded ones and ones with no caption;
 // ids are a01, a02, ... Each manifest line carries the caption, lyrics and plan fields as select
 // wrote them (bpm and time signature in Python's str() form), because the trainer rebuilds the
-// prompt from them. A missing or undecodable audio file stops the run: a skipped song would move
-// the held-out split, which is by id. A relative audio_path is the dataset folder's. --out must not
+// prompt from them. A row's `abc` score (the server writes the song's ABC sidecar there) is copied
+// as it is, and flash-lm-train trains with and on it. A missing or undecodable audio file stops
+// the run: a skipped song would move the held-out split, which is by id. A relative audio_path is the dataset folder's. --out must not
 // exist yet. ffmpeg runs from an argument vector, never through a shell.
 //
 // --plan-lm: the base Flash LM writes each song's plan with the code generation runs
@@ -477,6 +478,9 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
             yyjson_mut_obj_add_strcpy(md, o, "plan_timesig", flash_prepare_pystr(yyjson_obj_get(song.s, "timesignature")).c_str());
             yyjson_mut_obj_add_real(md, o, "plan_duration", yyjson_get_num(yyjson_obj_get(song.s, "duration")));
         }
+        // The dataset's score, as the trainer puts it between <abc> and </abc>; none, none.
+        const char * abc = yyjson_get_str(yyjson_obj_get(song.s, "abc"));
+        if (abc && *abc) yyjson_mut_obj_add_strcpy(md, o, "abc", abc);
         yyjson_mut_obj_add_strcpy(md, o, "audio", song.audio.c_str());
         yyjson_mut_obj_add_strcpy(md, o, "tokens", ("tokens/" + song.id + ".npy").c_str());
         yyjson_mut_obj_add_int(md, o, "n_tokens", frames);

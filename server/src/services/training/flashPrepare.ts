@@ -9,6 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FlashPreparedCorpus } from '../../contracts/flashTraining.js';
+import crypto from 'node:crypto';
+import { readAbcSidecar, withAbcTempo } from './abcSidecar.js';
 import { normalizeKeyscale, normalizeTimeSignature } from './metadataVocab.js';
 import { datasetDir } from './paths.js';
 import { flashCorpusDir } from './flashTrain.js';
@@ -39,16 +41,27 @@ function flashKeyscale(raw: string): string {
   return `${FLASH_ENHARMONICS[note] ?? note} ${mode}`;
 }
 
-/** The dataset.json flash-prepare reads, in the built dataset's field names. */
+/** The song's ABC sidecar as Flash training puts it between `<abc>` and `</abc>`, '' without one:
+ *  its tempo set to the plan's bpm, and ending in a blank line as every score the base model closes does. */
+export function flashScore(s: Pick<TrainingSample, 'audioPath' | 'bpm'>): string {
+  const abc = readAbcSidecar(s.audioPath);
+  if (!abc) return '';
+  return `${s.bpm === null ? abc : withAbcTempo(abc, Math.round(s.bpm))}\n\n`;
+}
+
+/** The dataset.json flash-prepare reads, in the built dataset's field names, plus each song's score. */
 export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): { file: string; count: number } {
   const dir = path.join(datasetDir(slug), 'flash-input');
   fs.mkdirSync(dir, { recursive: true });
-  const rows = flashUsableSamples(samples).map(s => ({
-    id: s.sampleId, audio_path: s.audioPath, caption: flashCaption(s), lyrics: flashLyrics(s),
-    bpm: s.bpm === null ? null : Math.round(s.bpm),
-    keyscale: flashKeyscale(s.key), timesignature: normalizeTimeSignature(s.signature),
-    duration: Math.round(s.duration), language: s.language, excluded: false,
-  }));
+  const rows = flashUsableSamples(samples).map(s => {
+    const abc = flashScore(s);
+    return {
+      id: s.sampleId, audio_path: s.audioPath, caption: flashCaption(s), lyrics: flashLyrics(s),
+      bpm: s.bpm === null ? null : Math.round(s.bpm),
+      keyscale: flashKeyscale(s.key), timesignature: normalizeTimeSignature(s.signature),
+      duration: Math.round(s.duration), language: s.language, excluded: false, ...(abc ? { abc } : {}),
+    };
+  });
   const file = path.join(dir, 'dataset.json');
   fs.writeFileSync(`${file}.part`, JSON.stringify({ samples: rows }), 'utf8');
   fs.renameSync(`${file}.part`, file);
@@ -57,14 +70,19 @@ export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): 
 
 // ── what the corpus was made from ────────────────────────────────────────
 
-interface SourceRow { id: string; bytes: number; mtimeS: number; caption: string; lyrics: string }
+/** `abc`: a hash of the song's score, absent without one, so a score added or changed later marks the corpus stale. */
+interface SourceRow { id: string; bytes: number; mtimeS: number; caption: string; lyrics: string; abc?: string }
 interface Source { version: 1; preparedAt: string; samples: SourceRow[] }
 
 function sourceRows(samples: TrainingSample[]): SourceRow[] {
   return flashUsableSamples(samples).flatMap(s => {
     try {
       const st = fs.statSync(s.audioPath);
-      return [{ id: s.sampleId, bytes: st.size, mtimeS: Math.floor(st.mtimeMs / 1000), caption: flashCaption(s), lyrics: flashLyrics(s) }];
+      const abc = flashScore(s);
+      return [{
+        id: s.sampleId, bytes: st.size, mtimeS: Math.floor(st.mtimeMs / 1000), caption: flashCaption(s), lyrics: flashLyrics(s),
+        ...(abc ? { abc: crypto.createHash('sha1').update(abc).digest('hex') } : {}),
+      }];
     } catch { return []; }
   });
 }
@@ -111,6 +129,6 @@ export function flashPrepared(slug: string, samples: TrainingSample[]): FlashPre
   const was = readSource(slug)?.samples;
   const now = sourceRows(samples);
   const stale = !was || was.length !== now.length
-    || now.some((n, i) => { const w = was[i]; return w.id !== n.id || w.bytes !== n.bytes || w.mtimeS !== n.mtimeS || w.caption !== n.caption || w.lyrics !== n.lyrics; });
+    || now.some((n, i) => { const w = was[i]; return w.id !== n.id || w.bytes !== n.bytes || w.mtimeS !== n.mtimeS || w.caption !== n.caption || w.lyrics !== n.lyrics || w.abc !== n.abc; });
   return { ...corpus, stale };
 }

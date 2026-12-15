@@ -53,9 +53,11 @@ stored under `flash-dit-adapters/`, separately from the LM run folder.
 
 Prepare listens to every labelled track with MERT and turns it into music tokens
 with the Flash token head, one token per 40 ms. It also saves the head's eight
-best guesses per frame, which soft targets use. The card shows the songs and
+best guesses per frame, which soft targets use. A track with an ABC score (the
+lead sheet YuE2's Prepare transcribes) takes it along, with its tempo set to the
+track's bpm, and training then uses it (see ABC dropout below). The card shows the songs and
 tokens prepared, and says when the dataset changed since: prepare again after any
-edit to the audio, captions or lyrics. Preparing again replaces the earlier
+edit to the audio, captions, lyrics or scores. Preparing again replaces the earlier
 tokens.
 
 ## Train
@@ -82,6 +84,14 @@ that passed) or **soft** (its top eight guesses, which lost the listening test).
 Hold-out is 0 by default: on two real albums the held-out loss ranked rungs the
 opposite way to the ear, and each held-out song is one fewer to learn from. You can
 save your own presets and share them as files.
+
+Two settings act only on tracks prepared with an ABC score. **ABC dropout** (0.5,
+as in YuE2) is the chance a step trains such a track without its score, so the
+adapter works with and without one; a track with no score always trains without.
+**Score step every** (5) makes every fifth step train a track's score text instead
+of its music, so a score the model writes for itself follows the album; 0 turns it
+off. Neither has been through a listening test yet. Score steps add about 2.6 GB of
+video memory.
 
 **Stop and save** finishes the step in flight, saves a resume state and stops. Pick
 the run under **Resume a previous run** to continue it with the same recipe and the

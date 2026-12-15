@@ -31,6 +31,10 @@ export const FLASH_FIELDS: ReadonlyArray<{ key: FlashNumericKey; label: string; 
     info: 'Seed for which songs and offsets each step draws, and the adapter start. Keep it fixed when comparing recipes.' },
   { key: 'holdout', label: 'Hold-out songs', min: 0, max: 100, step: 1,
     info: 'Songs kept out of training to read a held-out loss. 0 trains on every song. On two real albums the held-out loss ranked rungs the opposite way to the ear, and each held-out song is one fewer to learn from.' },
+  { key: 'abcDropout', label: 'ABC dropout', min: 0, max: 1, step: 0.05,
+    info: "Chance a song with an ABC score trains without it on a music step. A song with no score always trains without one. 0.5 is upstream's own split; raising it trains more like a song with no score, lowering it leans more on the score. Only a dataset prepared with ABC sidecars has scores." },
+  { key: 'scoreEvery', label: 'Score step every', min: 0, max: 1000, step: 1,
+    info: "Every this many steps, train a song's ABC score instead of its music, so a score the model writes itself follows the album. 0 is off; otherwise at least 2. Not yet confirmed by a listening test." },
 ];
 
 export type FlashEdits = Partial<FlashRecipe>;
@@ -73,8 +77,9 @@ export function flashChanged(recipe: FlashRecipe, defaults: FlashRecipe): Array<
 export function flashRecipeError(recipe: FlashRecipe, preview: FlashPreviewOptions): string | null {
   for (const f of FLASH_FIELDS) {
     const v = recipe[f.key];
-    if (!Number.isFinite(v) || v < f.min || v > f.max || (f.step === 1 && !Number.isInteger(v))) return `${f.label}`;
+    if (v === undefined || !Number.isFinite(v) || v < f.min || v > f.max || (f.step === 1 && !Number.isInteger(v))) return `${f.label}`;
   }
+  if (recipe.scoreEvery === 1) return 'Score step every';
   if (![1, 2, 3].includes(recipe.depth)) return 'Depth';
   if (recipe.saveEvery > recipe.steps) return 'Save every';
   if (!Number.isFinite(preview.adapterScale) || preview.adapterScale < 0 || preview.adapterScale > 2) return 'Adapter strength';

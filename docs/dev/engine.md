@@ -147,7 +147,7 @@ blocks the head reads are tapped as `yue2-tokenize --dump-mert-blocks` taps them
 token per latent frame to `tokens/<id>.npy`, and its 8 best tokens per frame with their
 probabilities to `topk/<id>.ids.npy` and `topk/<id>.probs.npy` for `flash-lm-train --soft` (column 0
 is the hard token). `manifest.jsonl` names both and carries the caption, lyrics and plan fields the
-trainer rebuilds the prompt from. A missing or undecodable file stops the run, since a
+trainer rebuilds the prompt from, and the row's `abc` score when the dataset gives one. A missing or undecodable file stops the run, since a
 skipped song would move the held-out split. A relative `audio_path` is resolved against the
 dataset's folder, `--out` must not exist yet, and ffmpeg is started without a shell. There is no cache: an album of 40 minutes takes under a
 minute on an RTX 4090.
@@ -186,8 +186,8 @@ corpus hold-out, from audio, its top-1 is the script's 19.7%.
 ```
 ace-train flash-lm-train --lm lm.gguf --corpus DIR --out DIR [--match <caption text>]
     [--holdout 3] [--rank 16] [--alpha 16] [--lr 1e-4] [--steps 2000] [--save-every 250]
-    [--window 512] [--chunk 1024] [--depth 2] [--soft] [--device CUDA0]
-    [--pause-at N] [--resume DIR/state-stepNNNNNN.bin]
+    [--window 512] [--chunk 1024] [--depth 2] [--soft] [--abc-dropout 0.5]
+    [--score-every 5] [--score-window 256] [--device CUDA0] [--pause-at N] [--resume DIR/state-stepNNNNNN.bin]
 ```
 
 Each step trains one window of `--window` music tokens at a random offset in one
@@ -222,6 +222,20 @@ target's label row is those probabilities over their sum. The input tokens stay 
 hard ones and the stop row stays one-hot. A song the hard run would train on with a
 missing or malformed top-k pair stops the run before the split, so hard and soft
 runs hold out the same songs.
+
+A manifest line with an `abc` score (`flash-corpus` writes the model's own; `flash-prepare`
+copies the dataset's ABC sidecar) trains both ways, as YuE2's `--abc-dropout` does. On a music
+step such a song goes without its score with `--abc-dropout`'s chance (default 0.5), otherwise
+the score sits in its prefix as compose() lays it out; a song without one always goes without.
+Every `--score-every`-th step (default 5, 0 is off) trains a score instead: `--score-window`
+tokens of one song's score at a random offset, after the prefix through `<abc>` and its newline, which is
+tokenised apart from the score as the score stage samples it. The targets run through the last
+token of `</abc>`, never into the music, and the loss covers the whole vocabulary. A score over
+the score stage's 8,192 tokens, or one that takes the song past the context, is dropped and the
+song trains without it. Score steps print and log as their own event (`score`, `score_loss`), so
+the loss average stays music only. Held-out songs with a score also print their music
+cross-entropy without and with it, and their score's own. A corpus with no scores draws and
+trains as before, byte for byte, and its older states still resume.
 
 `flash-corpus` takes an optional `lora` path and `lora_scale` per prompt line, so
 one prompt list renders the base model and every saved adapter with the same

@@ -4,11 +4,13 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TrainingSample } from './types.js';
 
-test('Flash prepare writes the base LM key spellings and whole plan numbers', async t => {
-  const root = fs.mkdtempSync(path.resolve('.test-flash-prepare-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  process.env.DATA_DIR = path.join(root, 'data');
-  process.env.TRAINING_DIR = path.join(root, 'training');
+// One root for the file: the training paths are read once, at the module's first import.
+const root = fs.mkdtempSync(path.resolve('.test-flash-prepare-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+process.env.DATA_DIR = path.join(root, 'data');
+process.env.TRAINING_DIR = path.join(root, 'training');
+
+test('Flash prepare writes the base LM key spellings and whole plan numbers', async () => {
   const { writeFlashDatasetJson } = await import('./flashPrepare.js');
 
   const keys = [
@@ -49,4 +51,31 @@ test('Flash prepare writes the base LM key spellings and whole plan numbers', as
   assert.equal(rows.at(-1).bpm, null);
   assert.equal(rows.at(-1).duration, 0);
   assert.equal(rows.at(-1).language, 'fr');
+});
+
+test('Flash prepare hands each song its ABC sidecar at the plan tempo, ending in a blank line', async () => {
+  const { writeFlashDatasetJson } = await import('./flashPrepare.js');
+
+  const sample: TrainingSample = {
+    sampleId: 'scored', relPath: 'scored.flac', audioPath: path.join(root, 'scored.flac'),
+    filename: 'scored.flac', sidecarPath: path.join(root, 'scored.txt'), sidecarExists: false,
+    fileMissing: false, caption: 'Test caption', genre: '', bpm: 157.2, key: '',
+    signature: '4/4', language: '', isInstrumental: true, lyrics: '', customTag: '',
+    repeat: 1, promptOverride: null, excluded: false, labelStatus: 'unlabeled',
+    error: null, hasAudioCodes: false, sources: {}, duration: 100, sizeBytes: 0,
+    tagArtist: '', tagTitle: '', tagAlbum: '', labeledAt: '',
+  };
+  fs.writeFileSync(path.join(root, 'scored.abc'), 'X:1\nL:1/16\nQ:1/4=80\nK:C\n"C"C4|\n', 'utf8');
+  fs.writeFileSync(path.join(root, 'no-bpm.abc'), 'X:1\nQ:1/4=80\nK:C\nC4|\n', 'utf8');
+  const samples = [
+    sample,
+    { ...sample, sampleId: 'no-bpm', audioPath: path.join(root, 'no-bpm.flac'), bpm: null },
+    { ...sample, sampleId: 'unscored', audioPath: path.join(root, 'unscored.flac') },
+  ];
+  const { file } = writeFlashDatasetJson('fixture-abc', samples);
+  const { samples: rows } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  // 157 counts the same song as 80 at half the beat: the score keeps its own beat level.
+  assert.equal(rows[0].abc, 'X:1\nL:1/16\nQ:1/4=79\nK:C\n"C"C4|\n\n');
+  assert.equal(rows[1].abc, 'X:1\nQ:1/4=80\nK:C\nC4|\n\n');
+  assert.equal('abc' in rows[2], false);
 });

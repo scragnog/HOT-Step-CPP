@@ -36,7 +36,7 @@ const BUTTON = 'px-4 py-2 rounded-lg text-xs font-semibold bg-amber-500 text-bla
 const FIELD = Object.fromEntries(FLASH_FIELDS.map(f => [f.key, f])) as Record<FlashNumericKey, typeof FLASH_FIELDS[number]>;
 /** Shown first; the rest sit under Advanced. */
 const MAIN: FlashNumericKey[] = ['steps', 'saveEvery', 'rank', 'learningRate'];
-const ADVANCED: FlashNumericKey[] = ['alpha', 'weightDecay', 'warmup', 'window', 'seed', 'holdout'];
+const ADVANCED: FlashNumericKey[] = ['alpha', 'weightDecay', 'warmup', 'window', 'seed', 'holdout', 'abcDropout', 'scoreEvery'];
 /** What a saved preset must not carry over: nothing is per machine in this form. */
 const NO_EXCLUDED: ReadonlySet<string> = new Set();
 

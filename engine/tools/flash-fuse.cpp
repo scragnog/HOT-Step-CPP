@@ -141,7 +141,7 @@ int main(int argc, char ** argv) {
                     return 1;
                 }
             }
-            s.prefix = flash_tokenizer_encode(&tok, flash_train_music_prefix(o));
+            s.prefix = flash_tokenizer_encode(&tok, flash_train_music_prefix(o, true));  // the score in, as the corpus was made
             longest  = std::max(longest, s.prefix.size() + s.ref.size());
             yyjson_doc_free(doc);
             songs.push_back(std::move(s));

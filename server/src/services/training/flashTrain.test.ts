@@ -26,6 +26,9 @@ test('every field is range checked; soft targets need the top-8 files; a hold-ou
   assert.throws(() => resolveFlashRecipe({ steps: 100, saveEvery: 200 }), /saveEvery/);
   assert.throws(() => resolveFlashRecipe({ depth: 4 }), /depth/);
   assert.throws(() => resolveFlashRecipe({ targets: 'medium' }), /targets/);
+  assert.throws(() => resolveFlashRecipe({ abcDropout: 1.5 }), /abcDropout/);
+  assert.throws(() => resolveFlashRecipe({ scoreEvery: 1 }), /scoreEvery/);
+  assert.equal(resolveFlashRecipe({ scoreEvery: 0 }).scoreEvery, 0, 'score steps can be off');
   assert.throws(() => resolveFlashRecipe({ targets: 'soft' }, { tokens: 1, hasTopK: false, songs: 3 }), /top-8/);
   assert.throws(() => resolveFlashRecipe({ holdout: 3 }, { tokens: 1, hasTopK: true, songs: 3 }), /holdout/);
   assert.equal(resolveFlashRecipe({ holdout: 2 }, { tokens: 1000, hasTopK: true, songs: 3 }).holdout, 2);
@@ -81,6 +84,12 @@ test('argv carries every recipe flag, soft targets, the resume state and the pau
   assert.ok(args.includes('--soft'));
   const plain = buildFlashTrainArgs({ lm: 'l', corpus: 'c', out: 'o', recipe: FLASH_RECIPE_DEFAULTS });
   assert.ok(!plain.includes('--soft') && !plain.includes('--resume') && !plain.includes('--pause-at'));
+  const scored = buildFlashTrainArgs({ lm: 'l', corpus: 'c', out: 'o', recipe: { ...FLASH_RECIPE_DEFAULTS, abcDropout: 0.25, scoreEvery: 0 } });
+  assert.deepEqual(['--abc-dropout', '--score-every'].map(f => scored[scored.indexOf(f) + 1]), ['0.25', '0']);
+  // A run stored before scores existed resumes with the trainer's own defaults.
+  const { abcDropout: _a, scoreEvery: _s, ...old } = FLASH_RECIPE_DEFAULTS;
+  const resumed = buildFlashTrainArgs({ lm: 'l', corpus: 'c', out: 'o', recipe: old });
+  assert.deepEqual(['--abc-dropout', '--score-every'].map(f => resumed[resumed.indexOf(f) + 1]), ['0.5', '5']);
   assert.deepEqual(buildFlashPrepareArgs({ dataset: 'd', out: 'o', mert: 'm', head: 'h' }),
     ['flash-prepare', '--dataset', 'd', '--out', 'o', '--mert', 'm', '--head', 'h']);
   assert.deepEqual(buildFlashPrepareArgs({ dataset: 'd', out: 'o', mert: 'm', head: 'h', latent: { encoderId: 'encoder-v2', registry: 'registry.json', models: 'models' } }).slice(-6),

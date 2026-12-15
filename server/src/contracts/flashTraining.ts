@@ -61,11 +61,17 @@ export interface FlashRecipe {
   holdout: number;
   /** `soft` passes `--soft` and needs the head's top-8 files from flash-prepare. */
   targets: FlashTargets;
+  /** Chance a music step trains a song that has an ABC score without it, as YuE2's ABC dropout.
+   *  A song without a score always trains without one. Absent on runs from before scores (0.5). */
+  abcDropout?: number;
+  /** Every n-th step trains a song's score text instead of its music; 0 = never. Absent on runs
+   *  from before scores (5). Both only act on a corpus prepared with scores. */
+  scoreEvery?: number;
 }
 
-export const FLASH_RECIPE_DEFAULTS: FlashRecipe = {
+export const FLASH_RECIPE_DEFAULTS: Required<FlashRecipe> = {
   steps: 1000, saveEvery: 250, rank: 32, alpha: 32, learningRate: 8e-5, weightDecay: 0,
-  warmup: 25, window: 512, depth: 2, seed: 1, holdout: 0, targets: 'hard',
+  warmup: 25, window: 512, depth: 2, seed: 1, holdout: 0, targets: 'hard', abcDropout: 0.5, scoreEvery: 5,
 };
 
 /** Steps are derived from passes over the prepared tokens: steps = passes * tokens / window,

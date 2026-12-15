@@ -89,7 +89,7 @@ export const flashStateFile = (dir: string, step: number) => path.join(dir, `sta
 const RANGES = {
   steps: [1, 20_000, true], saveEvery: [1, 20_000, true], rank: [1, 256, true], alpha: [0.001, 1024, false],
   learningRate: [1e-7, 1e-2, false], weightDecay: [0, 1, false], warmup: [0, 10_000, true], window: [2, 2048, true],
-  seed: [0, 2 ** 31 - 1, true], holdout: [0, 50, true],
+  seed: [0, 2 ** 31 - 1, true], holdout: [0, 50, true], abcDropout: [0, 1, false], scoreEvery: [0, 1000, true],
 } as const satisfies Record<string, readonly [number, number, boolean]>;
 
 function num(input: Record<string, unknown>, key: keyof typeof RANGES, fallback: number): number {
@@ -118,10 +118,13 @@ export function resolveFlashRecipe(input: unknown, prepared?: { tokens: number; 
   if (targets === 'soft' && prepared && !prepared.hasTopK) throw new Error('Soft targets need the head\'s top-8 files; prepare the dataset again');
   const holdout = num(b, 'holdout', FLASH_RECIPE_DEFAULTS.holdout);
   if (prepared && prepared.songs > 0 && holdout >= prepared.songs) throw new Error(`holdout must leave at least one of the ${prepared.songs} songs to train on`);
+  const scoreEvery = num(b, 'scoreEvery', FLASH_RECIPE_DEFAULTS.scoreEvery);
+  if (scoreEvery === 1) throw new Error('scoreEvery must be 0 (off) or at least 2, so music steps remain');
   return {
     steps, saveEvery, rank: num(b, 'rank', FLASH_RECIPE_DEFAULTS.rank), alpha: num(b, 'alpha', FLASH_RECIPE_DEFAULTS.alpha),
     learningRate: num(b, 'learningRate', FLASH_RECIPE_DEFAULTS.learningRate), weightDecay: num(b, 'weightDecay', FLASH_RECIPE_DEFAULTS.weightDecay),
     warmup: num(b, 'warmup', FLASH_RECIPE_DEFAULTS.warmup), window, depth, seed: num(b, 'seed', FLASH_RECIPE_DEFAULTS.seed), holdout, targets,
+    abcDropout: num(b, 'abcDropout', FLASH_RECIPE_DEFAULTS.abcDropout), scoreEvery,
   };
 }
 
@@ -188,7 +191,8 @@ export function buildFlashTrainArgs(o: {
     '--holdout', String(r.holdout), '--rank', String(r.rank), '--alpha', String(r.alpha),
     '--lr', String(r.learningRate), '--wd', String(r.weightDecay), '--warmup', String(r.warmup),
     '--steps', String(r.steps), '--save-every', String(r.saveEvery), '--window', String(r.window),
-    '--depth', String(r.depth), '--seed', String(r.seed)];
+    '--depth', String(r.depth), '--seed', String(r.seed),
+    '--abc-dropout', String(r.abcDropout ?? FLASH_RECIPE_DEFAULTS.abcDropout), '--score-every', String(r.scoreEvery ?? FLASH_RECIPE_DEFAULTS.scoreEvery)];
   if (r.targets === 'soft') args.push('--soft');
   if (o.resumeState) args.push('--resume', o.resumeState);
   if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));

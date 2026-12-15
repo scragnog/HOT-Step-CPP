@@ -912,6 +912,11 @@ render, a 239-second song at seed 42 with the step-40 adapter, `nvidia-smi` samp
 | One Flash render alone | 6.0 GB | 5.4 GB |
 | Training plus the render at once | 13.1 GB | 12.5 GB |
 
+Score steps (`--score-every`) add about 2.6 GB to training: the whole-vocabulary head at a
+256-token window, against 7.9 GB for music steps (RTX 5090, sampled beside another GPU job, so
+approximate). Training with score steps plus one render stays under the 20 GB parallel-preview
+threshold.
+
 Side by side, both slow down: the render took 260 s against 99 s alone, and the median
 training step went from 1.7 s to 4.1 s. The Flash pipeline frees each stage's weights
 before the next, so the render's peak is one stage's, not the three together. A Q8_0
@@ -927,12 +932,14 @@ contract is `server/src/contracts/flashTraining.ts`, the routes are `routes/trai
   `<dataset folder>/flash-input/dataset.json` from the dataset's samples (not excluded, audio on
   disk, a caption; `caption` falls back to the genre tags; an instrumental trains on
   `[Instrumental]`; key and metre go through `metadataVocab.ts`, as a built dataset's do; the
-  duration is read from the audio, since the plan's duration field trains from it). The
+  duration is read from the audio, since the plan's duration field trains from it; `abc` is the
+  song's ABC sidecar with its `Q:` tempo set to the plan's bpm at the score's own beat level and a
+  blank line at the end, as the base model closes its scores, and is absent without one). The
   corpus is `<dataset folder>/flash-corpus`. The tool claims its `--out` with one directory
   create, so the runner removes the old corpus first and passes no log sinks to
   `runYue2AceTrain` (its `logSinks` flag): a folder made by the server would stop the tool.
   `source.json` beside the manifest fingerprints the samples (audio size and mtime, caption,
-  lyrics); `stale` is any difference from it. Tokens come from the manifest's `n_tokens`.
+  lyrics, a hash of the score); `stale` is any difference from it. Tokens come from the manifest's `n_tokens`.
   Models: `flash-lm-bf16.gguf`, `flash-token-head-f16.gguf` (registry pack `flash-lm-training`,
   under `<models>/flash` or `<models>`) and the YuE2 tokenizer (`resolveYue2TokenizerModel`).
 - **Train** (`flash-train`). One run is one folder, `<adapters>/flash-lm-adapters/<run>/`, named

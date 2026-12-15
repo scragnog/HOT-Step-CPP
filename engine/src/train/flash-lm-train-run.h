@@ -15,9 +15,21 @@
 // a target's label row is those probabilities over their sum. The window's input tokens stay
 // the hard tokens (the head's top pick) either way; the stop token's row stays one-hot.
 //
+// Scores: a manifest line with an `abc` score (flash-prepare copies the dataset's sidecar) trains
+// both ways, as YuE2's --abc-dropout does. On a music step such a song goes without its score
+// with --abc-dropout's chance, else with it in the prefix; a song without one always goes
+// without. Every --score-every-th step is a score step instead: a song with a score, a window of
+// --score-window score tokens at a random offset after the prefix through "<abc>\n" (tokenised
+// apart from the score, as the score stage samples it), targets through the last token of
+// </abc>, cross-entropy over the whole vocabulary. A score over the score stage's 8,192 tokens,
+// or one that takes the sequence past the context, is dropped and the song trains without it.
+// A corpus without scores draws and trains exactly as before, and its states stay resumable.
+//
 // Held-out loss: before the first step and at every save, the held-out songs run forward
-// only, every music token once in --window windows after their prefix, against the same
-// labels as training (soft with --soft). Printed and logged beside the training loss.
+// only, every music token once in --window windows after their prefix without a score,
+// against the same labels as training (soft with --soft). Printed and logged beside the
+// training loss. Held-out songs with a score also print their music without and with it, and
+// their score's own cross-entropy.
 //
 // The music prefix is rebuilt from the manifest as compose() in flash-pipeline.h lays it out:
 // chat prompt, plan, "\n<abc>\n", score, "</abc>\n\n". A manifest line with plan_text
@@ -39,7 +51,8 @@
 // so two segments never share a folder. stdout carries one JSON object per event, beside the human lines:
 //   {"stage":"load","step":start,"total":steps,"device":...,"songs":n,"holdout":n}
 //   {"stage":"lm","step":n,"total":steps,"loss":l,"avg":ema,"lr":lr,"step_ms":ms}
-//   {"stage":"holdout","step":n,"ce":ce,"tokens":n}
+//   {"stage":"score","step":n,"total":steps,"loss":l,"lr":lr,"step_ms":ms}   a score step
+//   {"stage":"holdout","step":n,"ce":ce,"tokens":n[,"ce_abc_off","ce_abc_on","score_ce","score_tokens"]}
 //   {"stage":"checkpoint","step":n,"adapter":path,"state":path}
 //   {"stage":"paused","step":n,"resume":state path}     exit 0
 //   {"stage":"cancelled","step":n,"resume":state path or null before any step}  exit 130
@@ -77,10 +90,15 @@ static volatile std::sig_atomic_t g_flash_train_stop = 0;
 
 struct FlashTrainSong {
     std::string          id;
-    std::vector<int32_t> seq;      // music prefix then music ids
+    std::vector<int32_t> seq;      // music prefix without a score, then music ids
     int                  n_prefix = 0;  // music starts here
     std::vector<int32_t> soft_id;  // --soft: k vocabulary ids per music token and stop, [M, k]
     std::vector<float>   soft_p;
+    // A song with a score: the music prefix with the score in it, then the same music ids; and the
+    // score stage's sequence, the prompt and plan through "<abc>\n", then the score through
+    // </abc>. Both empty for a song without one.
+    std::vector<int32_t> seq_abc, score;
+    int                  n_prefix_abc = 0, n_score_prefix = 0;
 };
 
 // The data bytes of a .npy file whose dtype is `descr` ("'<i4'" or "'<f4'"), as flash-corpus
@@ -174,12 +192,10 @@ static bool flash_train_read_topk(const std::string & corpus, yyjson_val * o, si
     return true;
 }
 
-// The text the music stage continued from, rebuilt from one manifest line.
-static std::string flash_train_music_prefix(yyjson_val * o) {
-    const std::string caption = flash_train_str(o, "caption"), lyrics = flash_train_str(o, "lyrics");
-    const std::string abc     = flash_train_str(o, "abc");
-    std::string       plan    = flash_train_str(o, "plan_text");
-    auto              field   = [&](const char * k, const std::string & v) {
+// One manifest line's plan: plan_text as the model wrote it, else written back from its fields.
+static std::string flash_train_plan(yyjson_val * o) {
+    std::string plan  = flash_train_str(o, "plan_text");
+    auto        field = [&](const char * k, const std::string & v) {
         if (!v.empty()) {
             plan += std::string(k) + ": " + v + "\n";
         }
@@ -194,14 +210,31 @@ static std::string flash_train_music_prefix(yyjson_val * o) {
         field("timesignature", flash_train_str(o, "plan_timesig"));
         plan += "</think>";
     }
-    if (abc.empty()) {
-        return flash::chat_prompt(caption, lyrics, false) + plan + "\n\n";
+    return plan;
+}
+
+// The score stage's prefix: what compose() samples the score after.
+static std::string flash_train_score_prefix(yyjson_val * o) {
+    return flash::chat_prompt(flash_train_str(o, "caption"), flash_train_str(o, "lyrics"), true) + flash_train_plan(o) +
+           "\n<abc>\n";
+}
+
+// A score through its closing tag. A score the model closed itself ends in a newline before
+// </abc> (every corpus song so far, and every prepared sidecar); one recover_score() cut at a bar
+// line does not, and compose() closed it with "\n</abc>".
+static std::string flash_train_score_text(const std::string & abc) {
+    return abc + (abc.back() == '\n' ? "</abc>" : "\n</abc>");
+}
+
+// The text the music stage continued from, rebuilt from one manifest line: with the line's score
+// (abc) when it has one and `with_score`, else the conversation without one (use_abc: false).
+static std::string flash_train_music_prefix(yyjson_val * o, bool with_score) {
+    const std::string abc = flash_train_str(o, "abc");
+    if (abc.empty() || !with_score) {
+        return flash::chat_prompt(flash_train_str(o, "caption"), flash_train_str(o, "lyrics"), false) +
+               flash_train_plan(o) + "\n\n";
     }
-    // A score the model closed itself ends in a newline before </abc> (every corpus song so
-    // far); one recover_score() cut at a bar line does not, and compose() closed it with
-    // "\n</abc>".
-    return flash::chat_prompt(caption, lyrics, true) + plan + "\n<abc>\n" + abc +
-           (abc.back() == '\n' ? "</abc>\n\n" : "\n</abc>\n\n");
+    return flash_train_score_prefix(o) + flash_train_score_text(abc) + "\n\n";
 }
 
 static std::string flash_train_json_str(const std::string & v) {
@@ -366,9 +399,9 @@ static bool flash_train_state_load(const std::string & path, const std::string &
 struct FlashTrainArgs {
     std::string lm, corpus, out, match, resume, device;
     int         holdout = 3, rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 512, chunk = 1024;
-    int         depth = 2, pause_at = 0;
+    int         depth = 2, pause_at = 0, score_every = 5, score_window = 256;
     bool        soft  = false;
-    float       alpha = 16.0f, lr = 1e-4f, wd = 0.0f;
+    float       alpha = 16.0f, lr = 1e-4f, wd = 0.0f, abc_dropout = 0.5f;
     uint64_t    seed  = 1;
 };
 
@@ -377,11 +410,16 @@ static void flash_train_usage() {
             "usage: ace-train flash-lm-train --lm <lm.gguf> --corpus <dir> --out <dir> [--match <text>]\n"
             "         [--holdout 3] [--rank 16] [--alpha 16] [--lr 1e-4] [--wd 0] [--steps 2000]\n"
             "         [--save-every 250] [--warmup 50] [--window 512] [--chunk 1024] [--depth 2] [--seed 1]\n"
-            "         [--soft] [--device <name>] [--pause-at N] [--resume <state-stepN.bin>]\n"
+            "         [--soft] [--abc-dropout 0.5] [--score-every 5] [--score-window 256]\n"
+            "         [--device <name>] [--pause-at N] [--resume <state-stepN.bin>]\n"
             "  --match keeps the songs whose caption contains the text; the last --holdout of them\n"
             "  by id stay out of training and are listed in <out>/songs.json for the listening test;\n"
             "  their cross-entropy prints at the start and at every save.\n"
             "  --soft trains on the manifest's topk_ids / topk_probs (the token head's top-k) as labels.\n"
+            "  Songs whose manifest line has a score (abc): --abc-dropout is the chance a music step\n"
+            "  trains such a song without it (a song without one always does). Every --score-every-th\n"
+            "  step (0 = never, else at least 2) trains the score instead: --score-window tokens of it over the whole\n"
+            "  vocabulary, as the score stage samples it.\n"
             "  --device picks a ggml device (CUDA0, Vulkan0, MTL0, CPU); default the best one.\n"
             "  --pause-at N saves at step N and exits 0. --resume continues from a saved state with the\n"
             "  same recipe and songs; --out defaults to the state's folder. <out>/STOP or Ctrl+C saves\n"
@@ -416,6 +454,9 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         else if (!strcmp(k, "--depth")) g.depth = atoi(next(k));
         else if (!strcmp(k, "--seed")) g.seed = strtoull(next(k), nullptr, 10);
         else if (!strcmp(k, "--soft")) g.soft = true;
+        else if (!strcmp(k, "--abc-dropout")) g.abc_dropout = (float) atof(next(k));
+        else if (!strcmp(k, "--score-every")) g.score_every = atoi(next(k));
+        else if (!strcmp(k, "--score-window")) g.score_window = atoi(next(k));
         else if (!strcmp(k, "--device")) g.device = next(k);
         else if (!strcmp(k, "--pause-at")) g.pause_at = atoi(next(k));
         else if (!strcmp(k, "--resume")) g.resume = next(k);
@@ -432,7 +473,8 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         }
     }
     if (g.lm.empty() || g.corpus.empty() || g.out.empty() || g.rank < 1 || g.steps < 1 || g.save_every < 1 ||
-        g.window < 2 || g.chunk < 1 || g.holdout < 0 || g.pause_at < 0) {
+        g.window < 2 || g.chunk < 1 || g.holdout < 0 || g.pause_at < 0 || !(g.abc_dropout >= 0.0f && g.abc_dropout <= 1.0f) ||
+        g.score_every < 0 || g.score_every == 1 || g.score_window < 2) {
         flash_train_usage();
         return 2;
     }
@@ -487,7 +529,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         return 1;
     }
     const int im_end = end_it->second;
-    int       n_stopped = 0, n_unsure = 0, soft_k = 0, soft_bad = 0;
+    int       n_stopped = 0, n_unsure = 0, soft_k = 0, soft_bad = 0, n_score_long = 0;
 
     std::vector<FlashTrainSong> songs;
     {
@@ -522,17 +564,26 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                 const int         limit    = secs > 0 ? (int) std::floor(secs * flash::token_rate) : flash::max_music_tokens;
                 const int         capacity = std::min((int) GGML_PAD(limit + flash::plan_limit + flash::score_limit + 4608, 256), 24576);
                 const std::string ended    = flash_train_str(o, "music_end");
+                const std::string abc      = flash_train_str(o, "abc");
                 int               stop_id  = -1;  // -1: no stop, -2: unknown, so no label
                 if (!flash_train_read_npy_i32(g.corpus + "/" + flash_train_str(o, "tokens"), &music) ||
                     (int) music.size() + 1 < g.window) {
                     fprintf(stderr, "flash-lm-train: %s: tokens unreadable or shorter than the window, skipped\n",
                             s.id.c_str());
                 } else {
-                    for (int id : flash_tokenizer_encode(&tok, flash_train_music_prefix(o))) {
+                    for (int id : flash_tokenizer_encode(&tok, flash_train_music_prefix(o, false))) {
                         s.seq.push_back(id);
                     }
                     s.n_prefix = (int) s.seq.size();
-                    bool ok    = true;
+                    std::vector<int32_t> pre_abc;
+                    if (!abc.empty()) {
+                        for (int id : flash_tokenizer_encode(&tok, flash_train_music_prefix(o, true))) {
+                            pre_abc.push_back(id);
+                        }
+                    }
+                    // The prefix the music was made after: with its score when the line has one.
+                    const int n_made = abc.empty() ? s.n_prefix : (int) pre_abc.size();
+                    bool      ok     = true;
                     for (int32_t t : music) {
                         ok = ok && t >= 0 && t < music_count;
                         s.seq.push_back(music_first + t);
@@ -542,7 +593,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                         stop_id       = ended == "length" || ended == "context" ? -1 :
                                         it != tok.bpe.vocab.end() && (it->second == im_end || it->second == eos_it->second) ? it->second : -2;
                     } else if ((int) music.size() < limit) {
-                        stop_id = (int) music.size() + 512 < capacity - s.n_prefix ? im_end : -2;
+                        stop_id = (int) music.size() + 512 < capacity - n_made ? im_end : -2;
                     }
                     if (stop_id >= 0) {
                         s.seq.push_back(stop_id);
@@ -559,6 +610,21 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                         } else {
                             n_stopped += stop_id >= 0;
                             n_unsure += stop_id == -2;
+                            if (!abc.empty()) {
+                                // The score stage tokenises its prefix, then samples the score.
+                                const std::vector<int> pre = flash_tokenizer_encode(&tok, flash_train_score_prefix(o));
+                                const std::vector<int> txt = flash_tokenizer_encode(&tok, flash_train_score_text(abc));
+                                if ((int) txt.size() > flash::score_limit) {
+                                    n_score_long++;  // longer than the score stage samples: no score
+                                } else {
+                                    s.seq_abc = std::move(pre_abc);
+                                    s.n_prefix_abc = (int) s.seq_abc.size();
+                                    s.seq_abc.insert(s.seq_abc.end(), s.seq.begin() + s.n_prefix, s.seq.end());
+                                    s.score.assign(pre.begin(), pre.end());
+                                    s.n_score_prefix = (int) s.score.size();
+                                    s.score.insert(s.score.end(), txt.begin(), txt.end());
+                                }
+                            }
                             songs.push_back(std::move(s));
                         }
                     } else {
@@ -624,6 +690,36 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
     if ((int) longest > m.n_ctx_train) {
         fprintf(stderr, "flash-lm-train: a song is longer than the model's %d-token context\n", m.n_ctx_train);
         return 1;
+    }
+    // Scores: a song whose sequence with its score passes the context trains without it. The
+    // train songs with one are what score steps and the coin on music steps draw from.
+    int              n_abc_any = 0, n_abc_holdout = 0;
+    size_t           score_tokens = 0;
+    std::vector<int> scored;
+    for (int i = 0; i < (int) songs.size(); i++) {
+        FlashTrainSong & s = songs[i];
+        if (!s.seq_abc.empty() && (int) s.seq_abc.size() > m.n_ctx_train) {
+            s.seq_abc.clear();
+            s.score.clear();
+            s.n_prefix_abc = s.n_score_prefix = 0;
+            n_score_long++;
+        }
+        if (s.seq_abc.empty()) {
+            continue;
+        }
+        n_abc_any++;
+        if (i < n_train) {
+            scored.push_back(i);
+            score_tokens += s.score.size() - s.n_score_prefix;
+        } else {
+            n_abc_holdout++;
+        }
+    }
+    if (n_abc_any || n_score_long) {
+        printf("flash-lm-train: %zu of %d training songs have a score (%zu score tokens), %d held out; %d train without "
+               "theirs (over %d tokens, or past the context with it); abc dropout %g, a score step every %d (0 = none) of "
+               "%d tokens\n", scored.size(), n_train, score_tokens, n_abc_holdout, n_score_long, flash::score_limit,
+               g.abc_dropout, g.score_every, g.score_window);
     }
     std::string err;
     if (!flash_train_probe(&m, &a, be, &err)) {
@@ -695,6 +791,12 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
             hash(&s.n_prefix, 4);
             hash(s.soft_id.data(), s.soft_id.size() * 4);
             hash(s.soft_p.data(), s.soft_p.size() * 4);
+            if (!s.seq_abc.empty()) {
+                hash(s.seq_abc.data(), s.seq_abc.size() * 4);
+                hash(&s.n_prefix_abc, 4);
+                hash(s.score.data(), s.score.size() * 4);
+                hash(&s.n_score_prefix, 4);
+            }
         }
         Timer    t;
         uint64_t lm_digest = 0;
@@ -712,6 +814,12 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                  (double) g.alpha, (double) g.lr, (double) g.wd, g.warmup, g.window, g.chunk, g.depth, (int) g.soft,
                  (unsigned long long) g.seed);
         ident = b;
+        // Only a corpus with scores reads these, so one without keeps its older states resumable.
+        if (n_abc_any) {
+            snprintf(b, sizeof(b), " abc_dropout=%a score_every=%d score_window=%d", (double) g.abc_dropout, g.score_every,
+                     g.score_window);
+            ident += b;
+        }
     }
     std::vector<ggml_tensor *> state_ts = params;
     state_ts.insert(state_ts.end(), mom_m.begin(), mom_m.end());
@@ -764,16 +872,17 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         fprintf(stderr, "flash-lm-train: %s: %s\n", what, x.error.c_str());
         return 1;
     };
-    // A window's labels: music token o onwards, hard or soft.
-    auto set_window = [&](FlashTrainWindow * w, const FlashTrainSong & s, int o) {
-        const int P = s.n_prefix - 1 + o;  // the window's first input predicts music token o
-        return flash_train_window_set(w, &m, s.seq.data() + P, s.seq.data() + P + 1,
-                                      g.soft ? s.soft_id.data() + (size_t) o * soft_k : nullptr,
-                                      g.soft ? s.soft_p.data() + (size_t) o * soft_k : nullptr, soft_k);
+    // A window's labels: token n_pre + o of seq onwards (music token o, or score token o), hard,
+    // or soft from the song's music labels.
+    auto set_window = [&](FlashTrainWindow * w, const FlashTrainSong & s, const int32_t * seq, int n_pre, int o,
+                          bool soft) {
+        const int P = n_pre - 1 + o;  // the window's first input predicts token o
+        return flash_train_window_set(w, &m, seq + P, seq + P + 1, soft ? s.soft_id.data() + (size_t) o * soft_k : nullptr,
+                                      soft ? s.soft_p.data() + (size_t) o * soft_k : nullptr, soft_k);
     };
     // The detached prefix seq[0, P), chunk by chunk; each chunk leaves its state in the next
     // one's canvases and the last in win's.
-    auto run_prefix = [&](const FlashTrainSong & s, int P, FlashTrainWindow * win) {
+    auto run_prefix = [&](const int32_t * seq, int P, FlashTrainWindow * win) {
         FlashTrainWindow cur;
         bool             ok = P == 0 || flash_train_window_init(&cur, &m, be, std::min(g.chunk, P), 0, false, false);
         for (int pos = 0; ok && P > 0;) {
@@ -781,7 +890,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
             FlashTrainWindow nw;
             const bool       last = pos + c >= P;
             ok = (last || flash_train_window_init(&nw, &m, be, std::min(g.chunk, P - pos - c), pos + c, false, false)) &&
-                 flash_train_window_set(&cur, &m, s.seq.data() + pos, nullptr) &&
+                 flash_train_window_set(&cur, &m, seq + pos, nullptr) &&
                  flash_train_forward(&x, &m, &a, &cur, last ? win : &nw);
             flash_train_window_free(&cur);
             pos += c;
@@ -796,54 +905,83 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         }
         return ok;
     };
-    // Mean cross-entropy over every music token of the held-out songs, forward only: each song's
-    // prefix once, then its music in --window windows, each window's state the next one's prefix.
+    // Cross-entropy summed over tokens [n_pre, n_pre + M) of seq, forward only: the prefix once,
+    // then windows of `window` tokens, each window's state the next one's prefix. A music pass
+    // scores the head's rows (soft labels with --soft); a score pass (hd null) every row, and its
+    // windows need gradient buffers to get labels.
+    auto pass_ce = [&](const FlashTrainSong & s, const int32_t * seq, int n_pre, int M, int window,
+                       const FlashTrainHead * hd, double * sum, size_t * n) {
+        FlashTrainWindow cur;
+        bool ok = flash_train_window_init(&cur, &m, be, std::min(window, M), n_pre - 1, false, !hd, hd) &&
+                  run_prefix(seq, n_pre - 1, &cur);
+        for (int o = 0; ok && o < M;) {
+            const int        c = cur.n;
+            FlashTrainWindow nw;
+            const bool       last = o + c >= M;
+            float            l    = 0;
+            ok = (last || flash_train_window_init(&nw, &m, be, std::min(window, M - o - c), n_pre - 1 + o + c, false, !hd,
+                                                  hd)) &&
+                 set_window(&cur, s, seq, n_pre, o, hd && g.soft) &&
+                 flash_train_forward(&x, &m, &a, &cur, last ? nullptr : &nw) && flash_train_window_loss(&x, &m, &cur, &l);
+            flash_train_window_free(&cur);
+            if (!ok) {
+                flash_train_window_free(&nw);
+                break;
+            }
+            *sum += (double) l * c;
+            *n += c;
+            o += c;
+            cur = nw;  // takes ownership (empty after the last window)
+        }
+        flash_train_window_free(&cur);
+        if (!ok) {
+            fprintf(stderr, "flash-lm-train: held-out song %s: %s\n", s.id.c_str(), x.error.c_str());
+        }
+        return ok;
+    };
+    // Mean cross-entropy over every music token of the held-out songs without a score in the
+    // prefix (comparable with runs before scores). For the held-out songs with a score, also
+    // their music without and with it, and their score's tokens.
     auto holdout_loss = [&](int step, double train_avg) {
         if (g.holdout == 0) {
             return true;
         }
         Timer  t;
-        double sum = 0;
-        size_t n   = 0;
+        double sum = 0, off = 0, on = 0, sc = 0;
+        size_t n = 0, n_off = 0, n_on = 0, n_sc = 0;
         for (int i = n_train; i < (int) songs.size(); i++) {
             const FlashTrainSong & s = songs[i];
             const int              M = (int) s.seq.size() - s.n_prefix;
-            FlashTrainWindow       cur;
-            bool ok = flash_train_window_init(&cur, &m, be, std::min(g.window, M), s.n_prefix - 1, false, false, &head) &&
-                      run_prefix(s, s.n_prefix - 1, &cur);
-            for (int o = 0; ok && o < M;) {
-                const int        c = cur.n;
-                FlashTrainWindow nw;
-                const bool       last = o + c >= M;
-                float            l    = 0;
-                ok = (last || flash_train_window_init(&nw, &m, be, std::min(g.window, M - o - c), s.n_prefix - 1 + o + c,
-                                                      false, false, &head)) &&
-                     set_window(&cur, s, o) && flash_train_forward(&x, &m, &a, &cur, last ? nullptr : &nw) &&
-                     flash_train_window_loss(&x, &m, &cur, &l);
-                flash_train_window_free(&cur);
-                if (!ok) {
-                    flash_train_window_free(&nw);
-                    break;
-                }
-                sum += (double) l * c;
-                n += c;
-                o += c;
-                cur = nw;  // takes ownership (empty after the last window)
-            }
-            flash_train_window_free(&cur);
-            if (!ok) {
-                fprintf(stderr, "flash-lm-train: held-out song %s: %s\n", s.id.c_str(), x.error.c_str());
+            const double           before = sum;
+            const size_t           n_before = n;
+            if (!pass_ce(s, s.seq.data(), s.n_prefix, M, g.window, &head, &sum, &n)) {
                 return false;
+            }
+            if (!s.seq_abc.empty()) {
+                off += sum - before;
+                n_off += n - n_before;
+                if (!pass_ce(s, s.seq_abc.data(), s.n_prefix_abc, M, g.window, &head, &on, &n_on) ||
+                    !pass_ce(s, s.score.data(), s.n_score_prefix, (int) s.score.size() - s.n_score_prefix,
+                             g.score_window, nullptr, &sc, &n_sc)) {
+                    return false;
+                }
             }
         }
         const double ce = sum / (double) n;
         printf("holdout step %d: cross-entropy %.4f over %zu tokens of %d songs (train avg %.4f) %.0f ms\n", step, ce, n,
                g.holdout, train_avg, t.ms());
-        printf("{\"stage\":\"holdout\",\"step\":%d,\"ce\":%.6f,\"tokens\":%zu}\n", step, ce, n);
+        char extra[160] = "";
+        if (n_abc_holdout) {
+            printf("holdout step %d: the %d with a score: music %.4f without it, %.4f with it; score %.4f over %zu tokens\n",
+                   step, n_abc_holdout, off / (double) n_off, on / (double) n_on, sc / (double) n_sc, n_sc);
+            snprintf(extra, sizeof(extra), ",\"ce_abc_off\":%.6f,\"ce_abc_on\":%.6f,\"score_ce\":%.6f,\"score_tokens\":%zu",
+                     off / (double) n_off, on / (double) n_on, sc / (double) n_sc, n_sc);
+        }
+        printf("{\"stage\":\"holdout\",\"step\":%d,\"ce\":%.6f,\"tokens\":%zu%s}\n", step, ce, n, extra);
         fflush(stdout);
         if (logf) {
-            fprintf(logf, "{\"step\": %d, \"holdout_loss\": %.6f, \"holdout_tokens\": %zu, \"train_avg\": %.6f}\n", step, ce, n,
-                    train_avg);
+            fprintf(logf, "{\"step\": %d, \"holdout_loss\": %.6f, \"holdout_tokens\": %zu, \"train_avg\": %.6f%s}\n", step, ce,
+                    n, train_avg, extra);
             fflush(logf);
         }
         return true;
@@ -908,19 +1046,27 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         if (stop_requested()) {
             return cancel(step - 1);
         }
-        Timer                  t;
-        const FlashTrainSong & s = songs[rng() % n_train];
-        const int              M = (int) s.seq.size() - s.n_prefix;
-        const int              W = std::min(g.window, M);
-        const int              o = (int) (rng() % (uint64_t) (M - W + 1));
-        const int              P = s.n_prefix - 1 + o;  // the window's first input predicts music token o
+        Timer t;
+        // A score step trains a window of a song's score over every row, as the score stage
+        // samples it; a music step a window of its music, after the score on the coin's say.
+        // Neither draws more than before from a corpus without scores.
+        const bool             score_step = g.score_every > 0 && !scored.empty() && step % g.score_every == 0;
+        const FlashTrainSong & s          = score_step ? songs[scored[rng() % scored.size()]] : songs[rng() % n_train];
+        const bool with_abc = !score_step && !s.seq_abc.empty() && (double) (rng() >> 11) * 0x1.0p-53 >= g.abc_dropout;
+        const int32_t * seq   = score_step ? s.score.data() : with_abc ? s.seq_abc.data() : s.seq.data();
+        const int       n_pre = score_step ? s.n_score_prefix : with_abc ? s.n_prefix_abc : s.n_prefix;
+        const int       M     = score_step ? (int) s.score.size() - n_pre : (int) s.seq.size() - s.n_prefix;
+        const int       W     = std::min(score_step ? g.score_window : g.window, M);
+        const int       o     = (int) (rng() % (uint64_t) (M - W + 1));
+        const int       P     = n_pre - 1 + o;  // the window's first input predicts token o
 
         FlashTrainWindow win;
-        if (!flash_train_window_init(&win, &m, be, W, P, true, true, &head) || !set_window(&win, s, o)) {
+        if (!flash_train_window_init(&win, &m, be, W, P, true, true, score_step ? nullptr : &head) ||
+            !set_window(&win, s, seq, n_pre, o, !score_step && g.soft)) {
             return 1;
         }
         float loss = 0;
-        if (!run_prefix(s, P, &win)) {
+        if (!run_prefix(seq, P, &win)) {
             return fail("prefix forward");
         }
         flash_train_adapter_zero_grad(&a);
@@ -949,16 +1095,31 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
             }
         }
         ggml_backend_synchronize(be);
-        ema = step == 1 ? loss : 0.98 * ema + 0.02 * loss;
         const double ms = t.ms();
-        printf("step %d/%d loss %.4f (avg %.4f) lr %.2e song %s prefix %d %.0f ms\n", step, g.steps, loss, ema, lr,
-               s.id.c_str(), P, ms);
-        printf("{\"stage\":\"lm\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"avg\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f}\n", step,
-               g.steps, loss, ema, lr, ms);
+        if (score_step) {
+            // Its own event and log key: the loss average and the app's loss chart stay music only.
+            printf("score step %d/%d loss %.4f lr %.2e song %s prefix %d %.0f ms\n", step, g.steps, loss, lr, s.id.c_str(), P,
+                   ms);
+            printf("{\"stage\":\"score\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f}\n", step,
+                   g.steps, loss, lr, ms);
+            if (logf) {
+                fprintf(logf, "{\"step\": %d, \"score_loss\": %.6f, \"lr\": %.3e, \"song\": \"%s\", \"prefix\": %d, \"ms\": %.0f}\n",
+                        step, loss, lr, s.id.c_str(), P, ms);
+            }
+        } else {
+            // Step 1 is always a music step (--score-every is 0 or at least 2).
+            ema = step == 1 ? loss : 0.98 * ema + 0.02 * loss;
+            printf("step %d/%d loss %.4f (avg %.4f) lr %.2e song %s%s prefix %d %.0f ms\n", step, g.steps, loss, ema, lr,
+                   s.id.c_str(), with_abc ? " with its score" : "", P, ms);
+            printf("{\"stage\":\"lm\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"avg\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f}\n",
+                   step, g.steps, loss, ema, lr, ms);
+            if (logf) {
+                fprintf(logf, "{\"step\": %d, \"loss\": %.6f, \"lr\": %.3e, \"song\": \"%s\", \"prefix\": %d, \"ms\": %.0f%s}\n",
+                        step, loss, lr, s.id.c_str(), P, ms, with_abc ? ", \"abc\": true" : "");
+            }
+        }
         fflush(stdout);
         if (logf) {
-            fprintf(logf, "{\"step\": %d, \"loss\": %.6f, \"lr\": %.3e, \"song\": \"%s\", \"prefix\": %d, \"ms\": %.0f}\n",
-                    step, loss, lr, s.id.c_str(), P, ms);
             fflush(logf);
         }
         const bool cadence = step % g.save_every == 0 || step == g.steps;

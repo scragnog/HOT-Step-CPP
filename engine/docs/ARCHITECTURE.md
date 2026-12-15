@@ -1383,7 +1383,7 @@ CUDA or any backend the head and MERT run on; TF32 is turned off before the firs
 
 | Flag | Default | Effect |
 |---|---|---|
-| `--dataset <path>` | required | A `dataset.json` with a `samples` array (`audio_path`, `caption`, `lyrics`, `bpm`, `keyscale`, `timesignature`, `duration`, `language`, `excluded`), or the folder holding it. A relative `audio_path` is resolved against that folder |
+| `--dataset <path>` | required | A `dataset.json` with a `samples` array (`audio_path`, `caption`, `lyrics`, `bpm`, `keyscale`, `timesignature`, `duration`, `language`, `excluded`, optional `abc`: the song's score, copied to its manifest row for `flash-lm-train`), or the folder holding it. A relative `audio_path` is resolved against that folder |
 | `--out <dir>` | required | Must not exist yet (claimed with one directory create). Gets `tokens/<id>.npy` (int32, one per 1920-sample frame), `topk/<id>.ids.npy` and `topk/<id>.probs.npy` (the head's 8 best tokens per frame and their probabilities, `[frames, 8]` int32 and float32, column 0 the hard token, for `flash-lm-train --soft`) and `manifest.jsonl`; ids are `a01`, `a02`, ... in sample order |
 | `--mert <file>` | required | `yue2-tok-*.gguf`, for its MERT blocks |
 | `--head <file>` | required | `flash-token-head-*.gguf` from `tools/flash-head/convert_head.py` |
@@ -1415,6 +1415,9 @@ backend that passes its `supports_op` probe.
 | `--depth` | 2 | Core loop visits, as the songs were rendered |
 | `--seed` | 1 | Song, offset and A-initialisation draws |
 | `--soft` | off | Labels from each line's `topk_ids`/`topk_probs` (`[tokens, k]` NPY, C order), normalised per row; inputs stay the hard tokens. A missing or malformed pair stops the run |
+| `--abc-dropout <p>` | 0.5 | Songs whose line has an `abc` score: the chance a music step trains one without it in the prefix. A song without a score always trains without |
+| `--score-every <n>` | 5 | Every nth step trains a window of a song's score (through `</abc>`, whole-vocabulary cross-entropy) instead of its music; 0 is off, 1 is refused. Needs songs with a score |
+| `--score-window <n>` | 256 | Score tokens per score step |
 
 Held-out cross-entropy prints at step 0 and every save and goes into `train_log.jsonl`.
 Every save also writes `state-stepNNNNNN.bin` (about 375 MB at rank 32): the adapter, both
@@ -1424,8 +1427,9 @@ one. A file named `STOP` in `--out`, or Ctrl+C, finishes the step in flight, sav
 the save just made), and exits 130 with a `cancelled` event. A process holds `run.lock` in
 `--out` while it runs, so a second run or resume on the same folder exits 1 at once. stdout carries one JSON object per event beside the
 human lines, with the YuE2 joint trainer's stage names: `load` (`step`, `total`, `device`,
-`songs`, `holdout`), `lm` per step (`loss`, `avg`, `lr`, `step_ms`), `holdout` (`ce`,
-`tokens`), `checkpoint` (`adapter`, `state`), `paused` and `cancelled` (`resume`: the state
+`songs`, `holdout`), `lm` per music step (`loss`, `avg`, `lr`, `step_ms`), `score` per score
+step (`loss`, `lr`, `step_ms`), `holdout` (`ce`, `tokens`, and with held-out scores
+`ce_abc_off`, `ce_abc_on`, `score_ce`, `score_tokens`), `checkpoint` (`adapter`, `state`), `paused` and `cancelled` (`resume`: the state
 to continue from, `null` if no step ran) and `done`.
 An adapter file holds `blk.<block>.<tensor>.lora_a` (r, in) and `.lora_b` (out, r)
 in F32 plus `lora.scale`. `flash-corpus` writes `music_end` (stop token, `length` or `context`) per manifest line, and its prompt lines take optional `lora` (path)
