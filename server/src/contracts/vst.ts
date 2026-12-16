@@ -26,7 +26,8 @@ export interface ChainEntry {
 
 export interface ChainConfig { plugins: ChainEntry[] }
 
-export interface ScanPluginsResponse { plugins: VstPlugin[] }
+/** `failed` lists modules whose scan crashed, hung or exited non-zero; the rest still load. */
+export interface ScanPluginsResponse { plugins: VstPlugin[]; failed?: { path: string; error: string }[] }
 export type GetChainResponse = ChainConfig;
 export type UpdateChainResponse = ChainConfig;
 

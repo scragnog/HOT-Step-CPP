@@ -94,10 +94,27 @@ function statePathForPlugin(uid: string): string {
   return path.join(config.vst.statesDir, `${uid}.vststate`);
 }
 
-// Cached scan results (scanning 40 plugins takes ~2-3 seconds)
-let cachedPlugins: VstPlugin[] | null = null;
-
 // ── GET /scan — Scan for installed VST3 plugins ─────────────
+
+// maxBuffer counts stderr, and on macOS the objc duplicate-class lines alone can
+// pass 1 MB (#429).
+const SCAN_OPTS = { timeout: 60_000, maxBuffer: 256 * 1024 * 1024 };
+
+/** Scan one module in its own vst-host (#429): a plugin that crashes, hangs or
+ *  clashes with another bundle's objc classes fails alone. Plugins it printed
+ *  before dying (a crash on unload) still count. Returns the reason on failure. */
+async function scanModule(exe: string, modulePath: string): Promise<VstPlugin[] | string> {
+  const r: any = await execFileAsync(exe, ['--scan', '--plugin', modulePath], SCAN_OPTS)
+    .catch(err => ({ ...err, failed: true })); // keeps stdout, stderr, code, signal, killed
+  const lines = cleanStderr(r.stderr ?? '');
+  if (lines.length) vstLog(`[scan] ${modulePath}\n${lines.join('\n')}`);
+  let plugins: VstPlugin[] = [];
+  try { plugins = JSON.parse(r.stdout); } catch { /* died before printing */ }
+  if (plugins.length || !r.failed) return plugins;
+  if (r.killed) return `timed out after ${SCAN_OPTS.timeout / 1000} s`;
+  if (r.signal) return `crashed (${r.signal})`;
+  return lines.filter(l => !l.startsWith('[')).at(-1) ?? `exit code ${r.code}`;
+}
 
 router.get('/scan', async (_req, res) => {
   try {
@@ -111,30 +128,24 @@ router.get('/scan', async (_req, res) => {
     }
 
     console.log('[VST] Scanning for plugins...');
-    const { stdout, stderr } = await execFileAsync(exe, ['--scan'], {
-      // 100+ bundles scan slowly, and maxBuffer counts stderr: on macOS the objc
-      // duplicate-class lines alone can pass 1 MB and kill the child (#429).
-      timeout: 180_000,
-      maxBuffer: 256 * 1024 * 1024,
-    });
+    const { stdout } = await execFileAsync(exe, ['--list-modules'], SCAN_OPTS);
+    const paths: string[] = JSON.parse(stdout);
+    const results: (VstPlugin[] | string)[] = [];
+    let next = 0;
+    // ponytail: fixed 4-way fan-out; tune if big plugin folders scan slowly.
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (next < paths.length) { const i = next++; results[i] = await scanModule(exe, paths[i]); }
+    }));
 
-    const lines = cleanStderr(stderr ?? '');
-    for (const line of lines) console.log(`[VST] ${line}`);
-    if (lines.length) vstLog(`[scan] ${lines.join('\n')}`);
-
-    if (!stdout || stdout.trim().length === 0) {
-      cachedPlugins = [];
-      res.json({ plugins: [] } satisfies ScanPluginsResponse);
-      return;
-    }
-
-    const plugins: VstPlugin[] = JSON.parse(stdout);
-    cachedPlugins = plugins;
-    console.log(`[VST] Found ${plugins.length} plugin(s)`);
-    res.json({ plugins } satisfies ScanPluginsResponse);
+    const plugins = results.flatMap(r => typeof r === 'string' ? [] : r);
+    const failed = paths.flatMap((p, i) => typeof results[i] === 'string' ? [{ path: p, error: results[i] as string }] : []);
+    for (const f of failed) console.warn(`[VST] Scan failed for ${f.path}: ${f.error}`);
+    console.log(`[VST] Found ${plugins.length} plugin(s) in ${paths.length} module(s), ${failed.length} failed`);
+    res.json({ plugins, failed } satisfies ScanPluginsResponse);
   } catch (err: any) {
-    console.error('[VST] Scan failed:', err.message);
-    res.status(500).json({ error: err.message });
+    const error = cleanStderr(String(err.message)).join('\n');
+    console.error('[VST] Scan failed:', error);
+    res.status(500).json({ error });
   }
 });
 

@@ -117,6 +117,16 @@ const PluginSearch: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         )}
       </div>
 
+      {/* Modules whose scan crashed or hung; the rest still listed (#429) */}
+      {!scanning && !!scan.data?.failed?.length && (
+        <div
+          className="text-[10px] text-amber-500/80 truncate"
+          title={scan.data.failed.map(f => `${f.path}: ${f.error}`).join('\n')}
+        >
+          {scan.data.failed.length} {plural(scan.data.failed.length, 'module')} failed to scan: {scan.data.failed.map(f => f.path.split(/[\\/]/).pop()).join(', ')}
+        </div>
+      )}
+
       {/* Rescan + Done */}
       <div className="flex items-center justify-between pt-1">
         <button

@@ -1,6 +1,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 import { ApiClient } from '@/services/httpClient';
-import { adapterApi, vstApi, type VstPlugin, type VstChainEntry } from '@/services/api';
+import { SLOW_ROUTE_TIMEOUT_MS } from '@/services/axiosClient';
+import { adapterApi, vstApi, type VstChainEntry } from '@/services/api';
 import { serverKey, sharedKeys, scopeOf, resourceKey, type ServerKey } from '@/queries/keys';
 import { pollWhile } from '@/queries/contract';
 import { queryManager } from '@/queries/invalidation';
@@ -22,8 +23,11 @@ export const openGuisOptions = () => queryOptions({
   staleTime: 0,
 });
 
-/** The installed VST3 plugins, shared by the chain dropdown and its projection. */
-export const vstScanOptions = () => localOptions<{ plugins: VstPlugin[] }>('vst-scan', '/vst/scan');
+/** The installed VST3 plugins, shared by the chain dropdown and its projection.
+ *  A big plugin folder scans for minutes, past the default 60 s timeout (#429). */
+export const vstScanOptions = () => read<Awaited<ReturnType<typeof vstApi.scan>>>(
+  serverKey('global-models/vst-scan', { filters: {} }), '/vst/scan', SLOW_ROUTE_TIMEOUT_MS,
+);
 /** The persisted active VST chain. */
 export const vstChainOptions = () => localOptions<{ plugins: VstChainEntry[] }>('vst-chain', '/vst/chain');
 
@@ -35,10 +39,10 @@ export const lmAdaptersOptions = (folder = '') => read<Awaited<ReturnType<typeof
 );
 
 // Each request uses the API origin and backend captured in its key.
-function read<T>(key: ServerKey, path: string) {
+function read<T>(key: ServerKey, path: string, timeout?: number) {
   return queryOptions({
     queryKey: key,
-    queryFn: ({ queryKey, signal }) => new ApiClient({ baseUrl: scopeOf(queryKey)!.api }).get<T>(path, { signal }),
+    queryFn: ({ queryKey, signal }) => new ApiClient({ baseUrl: scopeOf(queryKey)!.api }).get<T>(path, { signal, timeout }),
   });
 }
 
