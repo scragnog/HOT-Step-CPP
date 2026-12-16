@@ -68,6 +68,8 @@ interface FlashStatus extends AceJobStatus {
   flash_plan?: FlashPlan;
   abc?: string;
   error?: string;
+  /** Repeat-guard recoveries, recorded on the engine job as they fire (also on failure). */
+  warnings?: string[];
 }
 
 async function props(): Promise<FlashProps | null> {
@@ -348,6 +350,7 @@ async function finishJob(
   } catch (error) {
     if (!ctx.signal.aborted) {
       const status = await aceClient.pollJob(engineJob).catch(() => null) as FlashStatus | null;
+      for (const warning of status?.warnings ?? []) logGeneration(job.id, 'WARNING', `Flash: ${warning}`);
       if (status?.error) throw new Error(status.error);
     }
     throw error;
@@ -355,6 +358,7 @@ async function finishJob(
     clearInterval(ticker);
   }
   const detail: FlashStatus = await aceClient.pollJob(engineJob);
+  for (const warning of detail.warnings ?? []) logGeneration(job.id, 'WARNING', `Flash: ${warning}`);
   if (!detail.flash_plan) throw new Error('Flash returned no plan');
   const response = await aceClient.getJobResult(engineJob);
   if (!response.ok) throw new Error('Could not download the Flash render');
@@ -372,7 +376,6 @@ async function finishJob(
   const id = randomUUID();
   // The engine reports the files that rendered the song, defaults resolved.
   const { flash_plan: { models, ...plan }, abc } = detail;
-  for (const warning of plan.warnings ?? []) logGeneration(job.id, 'WARNING', `Flash: ${warning}`);
   const bpm = Number(plan.bpm) || 0;
   let duration: number;
   try {

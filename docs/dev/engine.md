@@ -65,8 +65,10 @@ its trailing run of one token from the DiT and the song until a different token
 follows. A run of 16 (music penalty above 1 with a window), or 10 seconds of
 tokens without a penalty, is dropped: the stage goes on from the last released
 token with the next seed. Each recovery logs `[Flash] WARNING` and adds a line
-to the finished job's `flash_plan.warnings`, which the server writes to the
-generation log and keeps in the song's `flashPlan`. The fourth such run in one
+to the job's `warnings` in `/job` status as it fires, kept after a failure or
+cancel. A finished job also lists them in `flash_plan.warnings`. The server
+writes them to the generation log, whether the render succeeds or fails, and a
+saved song keeps them in its `flashPlan`. The fourth such run in one
 song fails the render. Lyric lines split as Python's `splitlines` does (bare CR,
 U+2028 and U+0085 included), and Unicode whitespace, byte-order, zero-width and
 BiDi marks at a line's ends no longer stop an empty-looking lyric from counting

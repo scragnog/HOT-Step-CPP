@@ -410,6 +410,10 @@ struct Job {
     // Why a FAILED job failed, for families that report it (the MM3 refiner).
     // Emitted as "error" in the status JSON; empty for every other family.
     std::string       result_error;
+    // Lines a family records while the job runs (Flash repeat-guard recoveries), emitted as
+    // "warnings" in the status JSON in every state, failed and cancelled included.
+    std::mutex               warnings_mtx;
+    std::vector<std::string> warnings;
     std::atomic<bool> cancel{ false };
 
     // Phase tracking (advisory, independent of `status`). phase_step/phase_total
@@ -3886,6 +3890,23 @@ int main(int argc, char ** argv) {
                 free(ejson);
             }
             yyjson_mut_doc_free(edoc);
+        }
+        {
+            std::lock_guard<std::mutex> lock(job->warnings_mtx);
+            if (!job->warnings.empty()) {
+                yyjson_mut_doc * wdoc  = yyjson_mut_doc_new(NULL);
+                yyjson_mut_val * wroot = yyjson_mut_obj(wdoc);
+                yyjson_mut_doc_set_root(wdoc, wroot);
+                yyjson_mut_val * list = yyjson_mut_obj_add_arr(wdoc, wroot, "warnings");
+                for (const auto & warning : job->warnings) yyjson_mut_arr_add_strcpy(wdoc, list, warning.c_str());
+                if (char * wjson = yyjson_mut_write(wdoc, 0, NULL)) {
+                    std::string frag = wjson;  // {"warnings":[...]}
+                    body.pop_back();
+                    body += "," + frag.substr(1, frag.size() - 2) + "}";
+                    free(wjson);
+                }
+                yyjson_mut_doc_free(wdoc);
+            }
         }
         res.set_content(body, "application/json");
     });

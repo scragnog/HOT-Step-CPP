@@ -237,6 +237,11 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
         SongPipeline pipeline(*tokenizer, job->cancel, [&](Stage stage, int step, int total) {
             job_set_phase(*job, phases[(size_t) stage], step, total);
         });
+        // On the job as they fire, so /job shows them while it runs and after a failure or cancel.
+        pipeline.on_warning = [&](const std::string & warning) {
+            std::lock_guard<std::mutex> lock(job->warnings_mtx);
+            job->warnings.push_back(warning);
+        };
         Chunk chunk = nullptr;
         if (queue) {
             chunk = [&](const std::vector<float> & samples) {

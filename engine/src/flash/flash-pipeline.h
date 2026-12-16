@@ -72,6 +72,9 @@ public:
         }
     }
 
+    // Called as each warning fires (a repeat-guard recovery), before the render ends either way.
+    std::function<void(const std::string &)> on_warning;
+
     // With req.stream, `chunk` receives the final audio in order as each window is decoded, and
     // the WAV holds the same samples.
     Result render(const Request & req, const char * lm_path, const char * dit_path, const char * decoder_path,
@@ -324,6 +327,7 @@ private:
             [&](const std::string & warning) {
                 fprintf(stderr, "[Flash] WARNING: %s\n", warning.c_str());
                 result.warnings.push_back(warning);
+                if (on_warning) on_warning(warning);
             });
         if (ids.empty()) throw std::runtime_error("Flash LM returned no music tokens");
         result.music_end = last_stop >= 0 ? tokenizer.bpe.id_to_str.at(last_stop) : last_limit < wanted ? "context" : "length";
