@@ -32,9 +32,9 @@ export const FLASH_FIELDS: ReadonlyArray<{ key: FlashNumericKey; label: string; 
   { key: 'holdout', label: 'Hold-out songs', min: 0, max: 100, step: 1,
     info: 'Songs kept out of training to read a held-out loss. 0 trains on every song. On two real albums the held-out loss ranked rungs the opposite way to the ear, and each held-out song is one fewer to learn from.' },
   { key: 'abcDropout', label: 'ABC dropout', min: 0, max: 1, step: 0.05,
-    info: "Chance a song with an ABC score trains without it on a music step. A song with no score always trains without one. 0.5 is upstream's own split; raising it trains more like a song with no score, lowering it leans more on the score. Only a dataset prepared with ABC sidecars has scores." },
+    info: "Chance a song with an ABC score trains without it on a music step. A song with no score always trains without one. The default 1 keeps scores out until a listening test settles it; 0.5 is upstream's and YuE2's split, and lowering it leans more on the score. Only a dataset prepared with ABC sidecars has scores." },
   { key: 'scoreEvery', label: 'Score step every', min: 0, max: 1000, step: 1,
-    info: "Every this many steps, train a song's ABC score instead of its music, so a score the model writes itself follows the album. 0 is off; otherwise at least 2. Not yet confirmed by a listening test." },
+    info: "Every this many steps, train a song's ABC score instead of its music, so a score the model writes itself follows the album. 0 is off (the default until a listening test); otherwise at least 2." },
 ];
 
 export type FlashEdits = Partial<FlashRecipe>;

@@ -85,12 +85,13 @@ Hold-out is 0 by default: on two real albums the held-out loss ranked rungs the
 opposite way to the ear, and each held-out song is one fewer to learn from. You can
 save your own presets and share them as files.
 
-Two settings act only on tracks prepared with an ABC score. **ABC dropout** (0.5,
-as in YuE2) is the chance a step trains such a track without its score, so the
-adapter works with and without one; a track with no score always trains without.
-**Score step every** (5) makes every fifth step train a track's score text instead
-of its music, so a score the model writes for itself follows the album; 0 turns it
-off. Neither has been through a listening test yet. Score steps add about 2.6 GB of
+Two settings act only on tracks prepared with an ABC score. **ABC dropout** is the chance
+a step trains such a track without its score; a track with no score always trains
+without. **Score step every** makes every nth step train a track's score text
+instead of its music, so a score the model writes for itself follows the album.
+Until a listening test settles them, the defaults (dropout 1, score steps 0) train
+exactly as before scores; YuE2 and upstream use a dropout of 0.5, and the test arm
+used 0.5 with a score step every 5. Score steps add about 2.6 GB of
 video memory.
 
 **Stop and save** finishes the step in flight, saves a resume state and stops. Pick

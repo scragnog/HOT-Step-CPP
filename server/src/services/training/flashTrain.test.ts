@@ -86,10 +86,11 @@ test('argv carries every recipe flag, soft targets, the resume state and the pau
   assert.ok(!plain.includes('--soft') && !plain.includes('--resume') && !plain.includes('--pause-at'));
   const scored = buildFlashTrainArgs({ lm: 'l', corpus: 'c', out: 'o', recipe: { ...FLASH_RECIPE_DEFAULTS, abcDropout: 0.25, scoreEvery: 0 } });
   assert.deepEqual(['--abc-dropout', '--score-every'].map(f => scored[scored.indexOf(f) + 1]), ['0.25', '0']);
-  // A run stored before scores existed resumes with the trainer's own defaults.
+  // Until a listening test, a new run trains as before scores; one stored before scores resumes the same way.
   const { abcDropout: _a, scoreEvery: _s, ...old } = FLASH_RECIPE_DEFAULTS;
   const resumed = buildFlashTrainArgs({ lm: 'l', corpus: 'c', out: 'o', recipe: old });
-  assert.deepEqual(['--abc-dropout', '--score-every'].map(f => resumed[resumed.indexOf(f) + 1]), ['0.5', '5']);
+  assert.deepEqual(['--abc-dropout', '--score-every'].map(f => resumed[resumed.indexOf(f) + 1]), ['1', '0']);
+  assert.deepEqual([FLASH_RECIPE_DEFAULTS.abcDropout, FLASH_RECIPE_DEFAULTS.scoreEvery], [1, 0]);
   assert.deepEqual(buildFlashPrepareArgs({ dataset: 'd', out: 'o', mert: 'm', head: 'h' }),
     ['flash-prepare', '--dataset', 'd', '--out', 'o', '--mert', 'm', '--head', 'h']);
   assert.deepEqual(buildFlashPrepareArgs({ dataset: 'd', out: 'o', mert: 'm', head: 'h', latent: { encoderId: 'encoder-v2', registry: 'registry.json', models: 'models' } }).slice(-6),

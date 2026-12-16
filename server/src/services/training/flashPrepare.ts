@@ -50,8 +50,9 @@ export function flashScore(s: Pick<TrainingSample, 'audioPath' | 'bpm'>): string
 }
 
 /** The dataset.json flash-prepare reads, in the built dataset's field names, plus each song's score. */
-/** `scores`: each song's score as written, by sample id; writeFlashSource fingerprints these, not the disk afterwards. */
-export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): { file: string; count: number; scores: Map<string, string> } {
+/** `source`: the fingerprint of what Prepare was handed (audio size and mtime, caption, lyrics, the score as written),
+ *  taken now; writeFlashSource stores it, so audio or a score changed while Prepare runs reads as stale. */
+export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): { file: string; count: number; source: SourceRow[] } {
   const dir = path.join(datasetDir(slug), 'flash-input');
   fs.mkdirSync(dir, { recursive: true });
   const scores = new Map<string, string>();
@@ -68,13 +69,13 @@ export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): 
   const file = path.join(dir, 'dataset.json');
   fs.writeFileSync(`${file}.part`, JSON.stringify({ samples: rows }), 'utf8');
   fs.renameSync(`${file}.part`, file);
-  return { file, count: rows.length, scores };
+  return { file, count: rows.length, source: sourceRows(samples, s => scores.get(s.sampleId) ?? '') };
 }
 
 // ── what the corpus was made from ────────────────────────────────────────
 
 /** `abc`: a hash of the song's score, absent without one, so a score added or changed later marks the corpus stale. */
-interface SourceRow { id: string; bytes: number; mtimeS: number; caption: string; lyrics: string; abc?: string }
+export interface SourceRow { id: string; bytes: number; mtimeS: number; caption: string; lyrics: string; abc?: string }
 interface Source { version: 1; preparedAt: string; samples: SourceRow[] }
 
 function sourceRows(samples: TrainingSample[], scoreOf: (s: TrainingSample) => string): SourceRow[] {
@@ -90,9 +91,9 @@ function sourceRows(samples: TrainingSample[], scoreOf: (s: TrainingSample) => s
   });
 }
 
-/** `scores` from writeFlashDatasetJson: a score edited while the prepare ran then reads as stale. */
-export function writeFlashSource(slug: string, samples: TrainingSample[], scores: ReadonlyMap<string, string>): void {
-  const source: Source = { version: 1, preparedAt: new Date().toISOString(), samples: sourceRows(samples, s => scores.get(s.sampleId) ?? '') };
+/** `rows`: writeFlashDatasetJson's `source`, the fingerprint from before the run. */
+export function writeFlashSource(slug: string, rows: SourceRow[]): void {
+  const source: Source = { version: 1, preparedAt: new Date().toISOString(), samples: rows };
   fs.writeFileSync(path.join(flashCorpusDir(slug), 'source.json'), JSON.stringify(source), 'utf8');
 }
 

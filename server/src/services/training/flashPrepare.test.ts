@@ -100,9 +100,14 @@ test('a score rewritten while the prepare runs leaves the corpus stale', async (
   fs.writeFileSync(path.join(root, 'racing.abc'), 'X:1\nK:C\nG4|\n', 'utf8');
   fs.mkdirSync(flashCorpusDir('fixture-race'), { recursive: true });
   fs.writeFileSync(path.join(flashCorpusDir('fixture-race'), 'manifest.jsonl'), '{"id":"a01","n_tokens":100}\n');
-  writeFlashSource('fixture-race', [sample], list.scores);
+  writeFlashSource('fixture-race', list.source);
   assert.equal(flashPrepared('fixture-race', [sample])?.stale, true);
   // And the score it was prepared with reads as current.
   fs.writeFileSync(path.join(root, 'racing.abc'), 'X:1\nK:C\nC4|\n', 'utf8');
   assert.equal(flashPrepared('fixture-race', [sample])?.stale, false);
+  // Audio replaced while Prepare runs reads as stale too.
+  const again = writeFlashDatasetJson('fixture-race', [sample]);
+  fs.writeFileSync(audio, 'other audio, a different size');
+  writeFlashSource('fixture-race', again.source);
+  assert.equal(flashPrepared('fixture-race', [sample])?.stale, true);
 });
