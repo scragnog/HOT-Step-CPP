@@ -1412,7 +1412,7 @@ CUDA or any backend the head and MERT run on; TF32 is turned off before the firs
 | `--plan-lm <file>` | off | Flash LM GGUF that writes each song's plan (no adapter, the dataset's bpm, duration, key and time signature given, its own caption and language). Adds `plan_text`, the plan verbatim, to each manifest row (`flash-lm-train` then uses it as the plan) and fills `plan_*` from it. Plans are written and the LM freed before MERT loads |
 | `--plan-depth <n>` | 2 | Core loop visits for `--plan-lm` |
 
-`ace-train flash-lm-train` trains an ACE Music Flash LM LoRA on songs rendered by
+`ace-train flash-lm-train` trains an ACE Music Flash LM adapter (LoRA, DoRA or LoKr) on songs rendered by
 `flash-corpus` (`manifest.jsonl` plus `tokens/<id>.npy`). CLI only, CUDA or any
 backend that passes its `supports_op` probe.
 
@@ -1428,6 +1428,8 @@ backend that passes its `supports_op` probe.
 | `--pause-at <n>` | off | Save at step n and exit 0 with a `paused` event; n must lie after the start step and before `--steps` |
 | `--stats-every <n>` | 0 (off) | Extra event fields, and nothing else changes (adapters and states are byte-identical). Every `lm` and `score` event gets `prefix` (tokens before the window), and every `lm` event `abc` (true when the step trained after its score). Every nth step also gets `grad_norm` (global L2 norm of the step's gradient) and `adapter_norm` (of every factor, after the update); the norms go to `train_log.jsonl` too |
 | `--rank`, `--alpha` | 16, 16 | LoRA rank and alpha; the adapter's scale is alpha / rank |
+| `--adapter-type <t>` | `lora` | `lora`; `dora`, LoRA plus a trained magnitude per output row over a detached norm, refreshed after every step; it adds about 80 ms to a 704 ms HOT-Approved LM step on an RTX 5090; `lokr`, Kronecker factors as LyCORIS splits them |
+| `--lokr-dim <n>`, `--lokr-factor <f>` | `--rank`, 8 | LoKr only: the factorized w2's inner size and the split cap (-1: none). Scale alpha / dim, 1 where w2 stays whole |
 | `--lr`, `--wd`, `--warmup` | 1e-4, 0, 50 | AdamW rate, weight decay, linear warm-up steps |
 | `--steps`, `--save-every` | 2000, 250 | Optimizer steps (one window each) and the adapter save interval |
 | `--window`, `--chunk` | 512, 1024 | Trained tokens per step; prefix tokens per forward-only chunk |
@@ -1451,10 +1453,15 @@ step (`loss`, `lr`, `step_ms`), `holdout` (`ce`, `tokens`, and with held-out sco
 `ce_abc_off`, `ce_abc_on`, `score_ce`, `score_tokens`), `checkpoint` (`adapter`, `state`), `paused` and `cancelled` (`resume`: the state
 to continue from, `null` if no step ran) and `done`.
 An adapter file holds `blk.<block>.<tensor>.lora_a` (r, in) and `.lora_b` (out, r)
-in F32 plus `lora.scale`. `flash-corpus` writes `music_end` (stop token, `length` or `context`) per manifest line, and its prompt lines take optional `lora` (path)
+in F32 plus `lora.scale`. DoRA adds `.lora_magnitude_vector` (out); LoKr has `.lokr_w1`
+(out_l, in_m), `.lokr_w2` (out_k, in_n) or `.lokr_w2_a` (out_k, dim) and `.lokr_w2_b`
+(dim, in_n), and `.lokr_scale` per tensor, with `lora.scale` 1 (layouts in
+`src/flash/flash-adapter-sites.h`). Generation loads all three; a DoRA adapter's norm is
+computed once at load. The strength dials scale each kind's change to the layer output
+linearly. A state saved with one `--adapter-type` resumes only with the same one. `flash-corpus` writes `music_end` (stop token, `length` or `context`) per manifest line, and its prompt lines take optional `lora` (path)
 and `lora_scale` (multiplier, default 1) fields to render with it.
 
-`ace-train flash-dit-train` trains an ACE Music Flash DiT LoRA on songs with exact
+`ace-train flash-dit-train` trains an ACE Music Flash DiT adapter (LoRA, DoRA or LoKr) on songs with exact
 music tokens and latents: `flash-corpus` renders, or an album prepared by
 `engine/tools/flash-encoder/prepare_album.py`. CLI only, CUDA or any backend that
 passes its `supports_op` probe. Run control, events and exit codes are `flash-lm-train`'s
@@ -1470,6 +1477,7 @@ there is no held-out pass. A stop during the last step or its save ends with
 | `--out <dir>` | required | Must not exist yet (claimed with one directory create), except with `--resume`. Gets `songs.json`, `train_log.jsonl`, `adapter-stepNNNNNN.safetensors` and `state-stepNNNNNN.bin` (adapter, AdamW moments, step, loss average and both generators) |
 | `--match <text>` | all songs | Keep songs whose caption contains the text |
 | `--rank`, `--alpha` | 16, 16 | LoRA rank and alpha; the adapter's scale is alpha / rank |
+| `--adapter-type <t>`, `--lokr-dim <n>`, `--lokr-factor <f>` | `lora`, `--rank`, 8 | As `flash-lm-train`. DoRA adds about 75 ms to a 687 ms rank-16 step on an RTX 5090 |
 | `--lr`, `--wd`, `--warmup` | 1e-4, 0, 50 | AdamW rate, weight decay, linear warm-up steps |
 | `--steps`, `--save-every` | 2000, 250 | Optimizer steps and the adapter save interval |
 | `--window`, `--accum` | 768, 1 | Frames per window; windows whose gradients add into one step |
@@ -1480,7 +1488,7 @@ there is no held-out pass. A stop during the last step or its save ends with
 | `--stats-every <n>` | 0 (off) | Extra event fields, and nothing else changes (adapters and states are byte-identical). Every `dit` event gets `t`, the flow time (the mean over `--accum` windows), and every nth step also `grad_norm` (global L2 norm of the step's summed gradient) and `adapter_norm` (of every factor, after the update); the norms go to `train_log.jsonl` too |
 
 An adapter file holds `backbone.layer.<i>.<tensor>.lora_a` (r, in) and `.lora_b`
-(out, r) in F32 plus `lora.scale`. `flash-corpus` prompt lines take optional
+(out, r) in F32 plus `lora.scale`, with DoRA's and LoKr's keys as `flash-lm-train` writes them. `flash-corpus` prompt lines take optional
 `dit_lora` (path) and `dit_lora_scale` (multiplier, default 1) fields to render with it.
 
 ## Flash DiT base loss

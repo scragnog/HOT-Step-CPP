@@ -1,5 +1,5 @@
 #pragma once
-// Flash DiT LoRA training: the backbone (dit.h) rebuilt from ops that have a backward pass,
+// Flash DiT adapter training (LoRA, DoRA, LoKr): the backbone (dit.h) rebuilt from ops that have a backward pass,
 // the flow loss, and the walker that runs it one layer per graph with recompute.
 //
 // Where the inference graph uses an op with no backward, this one differs:
@@ -19,8 +19,9 @@
 // The backbone input (projections of the noisy latent, source, mask, time marks, music
 // tokens, text and time rows) and the text towers are frozen. The walker computes the input
 // with a forward-only graph and keeps every layer input; the backward rebuilds one layer at
-// a time with its input as a parameter. LoRA: y = W x + scale * B (A x) on every backbone
-// matrix, the layout of the oracle's adapter (engine/tools/flash-train-oracle/README.md).
+// a time with its input as a parameter. Adapter: a site on every backbone matrix through
+// flash_lt_linear (flash-adapter-sites.h); LoRA is y = W x + scale * B (A x), the layout of the
+// oracle's adapter (engine/tools/flash-train-oracle/README.md).
 //
 // Flow matching (Architect, HOTSTEP-1510): x_t = (1 - t) x0 + t eps, target eps - x0,
 // loss = mean over frames and channels of (velocity - target)^2, one conditional evaluation.
@@ -191,11 +192,13 @@ static void flash_dit_train_unload(FlashDitTrain * m) {
 }
 
 // ---------------------------------------------------------------------------------------
-// Adapter: one pair per backbone matrix, plus a gradient sum of the same shape.
+// Adapter: one site per backbone matrix (flash-adapter-sites.h), plus a gradient sum of the
+// same shape. The walkers (lists, read, save, zero) are the LM trainer's.
 
 struct FlashDitAdapter {
-    int                   rank  = 0;
-    float                 scale = 0.0f;
+    int                   kind  = FLASH_ADAPTER_LORA;
+    int                   rank  = 0;     // LoRA rank, or LoKr dim
+    float                 scale = 0.0f;  // alpha / rank (LoKr: each site's lokr.scale)
     FlashLoraPair         w[FLASH_DIT_MAX_LAYERS][FLASH_DIT_LORA_SLOTS];
     FlashLoraPair         grad[FLASH_DIT_MAX_LAYERS][FLASH_DIT_LORA_SLOTS];
     ggml_context *        ctx = nullptr;
@@ -212,13 +215,27 @@ static void flash_dit_adapter_free(FlashDitAdapter * a) {
     *a = {};
 }
 
-// Every backbone matrix gets a pair, zero-filled, with zeroed gradient sums.
+static std::vector<FlashTrainSite> flash_dit_sites(FlashDitAdapter * a, const FlashDitTrain * m) {
+    std::vector<FlashTrainSite> out;
+    for (size_t i = 0; i < m->t.layers.size(); i++) {
+        for (int s = 0; s < FLASH_DIT_LORA_SLOTS; s++) {
+            if (flash_pair_on(a->w[i][s])) {
+                out.push_back({ flash::dit_lora_weight(m->t.layers[i], s), &a->w[i][s], &a->grad[i][s] });
+            }
+        }
+    }
+    return out;
+}
+
+// Every backbone matrix gets a site, zero-filled, with zeroed gradient sums. kind: LoRA, DoRA or
+// LoKr; rank is the LoKr dim for LoKr. A DoRA adapter needs flash_train_dora_init.
 static bool flash_dit_adapter_init(FlashDitAdapter * a, const FlashDitTrain * m, ggml_backend_t backend, int rank,
-                                   float alpha) {
+                                   float alpha, int kind = FLASH_ADAPTER_LORA, int lokr_factor = 8) {
     *a                  = {};
+    a->kind             = kind;
     a->rank             = rank;
     a->scale            = alpha / (float) rank;
-    ggml_init_params ip = { (size_t) 4 * FLASH_DIT_MAX_LAYERS * FLASH_DIT_LORA_SLOTS * ggml_tensor_overhead() + 1024,
+    ggml_init_params ip = { (size_t) 8 * FLASH_DIT_MAX_LAYERS * FLASH_DIT_LORA_SLOTS * ggml_tensor_overhead() + 1024,
                             nullptr, true };
     a->ctx              = ggml_init(ip);
     for (size_t i = 0; i < m->t.layers.size(); i++) {
@@ -227,19 +244,8 @@ static bool flash_dit_adapter_init(FlashDitAdapter * a, const FlashDitTrain * m,
             if (!W) {
                 continue;
             }
-            const std::string base = "backbone.layer." + std::to_string(i) + "." + flash_dit_lora_names[s];
-            FlashLoraPair &   p    = a->w[i][s];
-            FlashLoraPair &   g    = a->grad[i][s];
-            p.a                    = ggml_new_tensor_2d(a->ctx, GGML_TYPE_F32, W->ne[0], rank);
-            p.b                    = ggml_new_tensor_2d(a->ctx, GGML_TYPE_F32, rank, W->ne[1]);
-            g.a                    = ggml_new_tensor_2d(a->ctx, GGML_TYPE_F32, W->ne[0], rank);
-            g.b                    = ggml_new_tensor_2d(a->ctx, GGML_TYPE_F32, rank, W->ne[1]);
-            ggml_set_name(p.a, (base + ".lora_a").c_str());
-            ggml_set_name(p.b, (base + ".lora_b").c_str());
-            ggml_set_name(g.a, (base + ".lora_a.grad").c_str());
-            ggml_set_name(g.b, (base + ".lora_b.grad").c_str());
-            ggml_set_param(p.a);
-            ggml_set_param(p.b);
+            flash_site_new(a->ctx, "backbone.layer." + std::to_string(i) + "." + flash_dit_lora_names[s], kind, W->ne[0],
+                           W->ne[1], rank, alpha, lokr_factor, &a->w[i][s], &a->grad[i][s]);
         }
     }
     a->buf = ggml_backend_alloc_ctx_tensors(a->ctx, backend);
@@ -252,71 +258,22 @@ static bool flash_dit_adapter_init(FlashDitAdapter * a, const FlashDitTrain * m,
     return true;
 }
 
-// Fill the pairs from safetensors: backbone.layer.<i>.<tensor>.lora_a (r, in) and .lora_b
-// (out, r), F32. Every pair must be present.
-static bool flash_dit_adapter_read(FlashDitAdapter * a, const char * path) {
-    STFile st = {};
-    if (!st_open(&st, path)) {
-        fprintf(stderr, "[Flash-DiT-Train] cannot open adapter %s\n", path);
-        return false;
-    }
-    int bad = 0;
-    for (auto & layer : a->w) {
-        for (const FlashLoraPair & p : layer) {
-            for (ggml_tensor * t : { p.a, p.b }) {
-                if (!t) {
-                    continue;
-                }
-                const float * data = flash_st_f32(st, ggml_get_name(t), { t->ne[1], t->ne[0] });
-                if (!data) {
-                    fprintf(stderr, "[Flash-DiT-Train] adapter %s: %s missing, not F32 or the wrong size\n", path,
-                            ggml_get_name(t));
-                    bad++;
-                    continue;
-                }
-                ggml_backend_tensor_set(t, data, 0, ggml_nbytes(t));
-            }
-        }
-    }
-    st_close(&st);
-    return bad == 0;
+// Fill the sites from safetensors in the layout flash_dit_adapter_save writes (every factor,
+// except a DoRA m the file lacks, which stays as it is).
+static bool flash_dit_adapter_read(FlashDitAdapter * a, const FlashDitTrain * m, const char * path) {
+    return flash_train_sites_read(flash_dit_sites(a, m), path, "Flash-DiT-Train");
 }
 
-// Write the pairs in the layout flash_dit_adapter_read reads, plus lora.scale (alpha / rank).
-static bool flash_dit_adapter_save(const FlashDitAdapter * a, const char * path) {
-    std::vector<std::vector<float>> data;
-    std::vector<STWTensor>          ts;
-    data.reserve(2 * FLASH_DIT_MAX_LAYERS * FLASH_DIT_LORA_SLOTS + 1);
-    for (const auto & layer : a->w) {
-        for (const FlashLoraPair & p : layer) {
-            for (ggml_tensor * t : { p.a, p.b }) {
-                if (!t) {
-                    continue;
-                }
-                data.emplace_back(ggml_nelements(t));
-                ggml_backend_tensor_get(t, data.back().data(), 0, ggml_nbytes(t));
-                ts.push_back({ ggml_get_name(t), { t->ne[1], t->ne[0] }, data.back().data() });
-            }
-        }
-    }
-    data.push_back({ a->scale });
-    ts.push_back({ "lora.scale", { 1 }, data.back().data() });
-    const std::vector<std::pair<std::string, std::string>> meta = {
-        { "format", "flash-dit-lora-v1" }, { "rank", std::to_string(a->rank) },
-        { "alpha", std::to_string(a->scale * a->rank) } };
-    return st_write_file(path, ts, meta, STW_F32);
+// Write the sites in the layout flash_dit_adapter_read and flash::dit_load_lora read, plus
+// lora.scale (alpha / rank; 1 for LoKr).
+static bool flash_dit_adapter_save(FlashDitAdapter * a, const FlashDitTrain * m, const char * path) {
+    const char * format = a->kind == FLASH_ADAPTER_LOKR ? "flash-dit-lokr-v1" :
+                          a->kind == FLASH_ADAPTER_DORA ? "flash-dit-dora-v1" : "flash-dit-lora-v1";
+    return flash_train_sites_save(flash_dit_sites(a, m), a->kind, a->rank, a->scale, format, path);
 }
 
 static void flash_dit_adapter_zero_grad(FlashDitAdapter * a) {
-    FlashProfScope ps("zero grad");
-    for (auto & layer : a->grad) {
-        for (FlashLoraPair & p : layer) {
-            if (p.a) {
-                ggml_backend_tensor_memset(p.a, 0, 0, ggml_nbytes(p.a));
-                ggml_backend_tensor_memset(p.b, 0, 0, ggml_nbytes(p.b));
-            }
-        }
-    }
+    flash_train_pairs_zero_grad(&a->grad[0][0], sizeof(a->grad) / sizeof(FlashLoraPair));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -654,8 +611,9 @@ static bool flash_dit_forward(FlashTrainExec * x, const FlashDitTrain * m, const
 // writes the velocity into w->velocity and the flow loss into *loss.
 static bool flash_dit_backward(FlashTrainExec * x, const FlashDitTrain * m, FlashDitAdapter * a, FlashDitWindow * w,
                                float * loss) {
-    const int L   = (int) m->t.layers.size();
-    int       cur = 0;  // w->grad[cur] holds the gradient on the current layer's output
+    const int         L   = (int) m->t.layers.size();
+    int               cur = 0;  // w->grad[cur] holds the gradient on the current layer's output
+    FlashSiteBackward sb;
     {
         FlashTrainCtx   c;
         FlashParamGuard ph(w->h[L]);
@@ -693,13 +651,7 @@ static bool flash_dit_backward(FlashTrainExec * x, const FlashDitTrain * m, Flas
             ggml_build_forward_expand(gf, ggml_cpy(c.ctx, add ? ggml_add(c.ctx, dst, g) : g, dst));
             return true;
         };
-        bool ok = true;
-        for (int s = 0; s < FLASH_DIT_LORA_SLOTS; s++) {
-            const FlashLoraPair & p = a->w[i][s];
-            if (p.a) {
-                ok = ok && sink(p.a, a->grad[i][s].a, true) && sink(p.b, a->grad[i][s].b, true);
-            }
-        }
+        bool ok = flash_train_sink_sites(a->w[i], a->grad[i], FLASH_DIT_LORA_SLOTS, sink);
         if (i > 0) {
             ok = ok && sink(w->h[i], w->grad[cur ^ 1], false);
         }

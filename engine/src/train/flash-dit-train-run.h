@@ -1,5 +1,6 @@
 #pragma once
-// ace-train flash-dit-train: LoRA on the ACE Music v1 Flash DiT over songs that carry exact
+// ace-train flash-dit-train: an adapter (LoRA, DoRA or LoKr: --adapter-type, as flash-lm-train)
+// on the ACE Music v1 Flash DiT over songs that carry exact
 // music tokens and DiT latents: flash-corpus renders, or a real album prepared by
 // engine/tools/flash-encoder/prepare_album.py (same manifest.jsonl layout: tokens/<id>.npy,
 // latents/<id>.npy, caption, lyrics and the plan_* fields).
@@ -12,7 +13,8 @@
 // --accum windows add their gradients into one AdamW step (linear warm-up, then constant).
 //
 // Adapter files: backbone.layer.<i>.<tensor>.lora_a (r, in) and .lora_b (out, r), F32, plus
-// lora.scale (alpha / rank): flash::dit_load_lora (dit.h) reads them.
+// lora.scale (alpha / rank), with DoRA's and LoKr's keys as flash/flash-adapter-sites.h lists:
+// flash::dit_load_lora (dit.h) reads them.
 //
 // Run control is flash-lm-train's (flash-lm-train-run.h), with its helpers: every save also
 // writes state-stepNNNNNN.bin (adapter, AdamW moments, step, loss average, the song/offset/noise
@@ -62,7 +64,8 @@ struct FlashDitSong {
 struct FlashDitArgs {
     std::string dit, lm, corpus, out, match, device, resume;  // device empty: the best one
     int         rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 768, accum = 1, pause_at = 0;
-    int         stats_every = 0;
+    int         stats_every = 0, lokr_dim = 0, lokr_factor = 8;  // lokr_dim 0: --rank
+    std::string adapter_type = "lora";
     float       alpha = 16.0f, lr = 1e-4f, wd = 0.0f;
     uint64_t    seed = 1;
 };
@@ -73,13 +76,15 @@ static void flash_dit_usage() {
             "         [--rank 16] [--alpha 16] [--lr 1e-4] [--wd 0] [--steps 2000] [--save-every 250]\n"
             "         [--warmup 50] [--window 768] [--accum 1] [--seed 1]\n"
             "         [--device <name>] [--pause-at N] [--resume <state-stepN.bin>] [--stats-every N]\n"
+            "         [--adapter-type lora|lokr|dora] [--lokr-dim N] [--lokr-factor 8]\n"
             "  --lm gives the tokenizer. --match keeps the songs whose caption contains the text.\n"
             "  --device picks a ggml device (CUDA0, Vulkan0, MTL0, CPU; --backend is the old name);\n"
             "  default the best one. --pause-at N saves at step N and exits 0. --resume continues from a\n"
             "  saved state with the same recipe, weights and songs; --out defaults to the state's folder.\n"
             "  <out>/STOP or Ctrl+C saves after the current step and exits 130.\n"
             "  --stats-every N adds the flow time to every step event, and the gradient and adapter\n"
-            "  norms every N steps (0 = off).\n");
+            "  norms every N steps (0 = off).\n"
+            "  --adapter-type: lora (default), dora or lokr (--lokr-dim, default --rank; --lokr-factor).\n");
 }
 
 // Float32 [frames, 128] .npy in C order: a transposed or Fortran-order file of the same size
@@ -130,6 +135,9 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         else if (!strcmp(k, "--pause-at")) g.pause_at = atoi(next(k));
         else if (!strcmp(k, "--resume")) g.resume = next(k);
         else if (!strcmp(k, "--stats-every")) g.stats_every = atoi(next(k));
+        else if (!strcmp(k, "--adapter-type")) g.adapter_type = next(k);
+        else if (!strcmp(k, "--lokr-dim")) g.lokr_dim = atoi(next(k));
+        else if (!strcmp(k, "--lokr-factor")) g.lokr_factor = atoi(next(k));
         else {
             fprintf(stderr, "flash-dit-train: unknown argument %s\n", k);
             flash_dit_usage();
@@ -144,10 +152,13 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
     }
     if (g.dit.empty() || g.lm.empty() || g.corpus.empty() || g.out.empty() || g.rank < 1 || g.steps < 1 ||
         g.save_every < 1 || g.window < 8 || g.accum < 1 || g.alpha <= 0.0f || g.pause_at < 0 ||
-        g.stats_every < 0) {
+        g.stats_every < 0 || flash_train_adapter_kind(g.adapter_type) < 0 || g.lokr_dim < 0 || g.lokr_dim > 65536 ||
+        g.lokr_factor == 0 || g.lokr_factor < -1 || g.lokr_factor > 65536) {
         flash_dit_usage();
         return 2;
     }
+    const int kind = flash_train_adapter_kind(g.adapter_type);
+    const int dim  = kind == FLASH_ADAPTER_LOKR && g.lokr_dim > 0 ? g.lokr_dim : g.rank;  // rank, or the LoKr dim
     if (!g.resume.empty()) {
         // A resume continues in its folder (or a new one); nothing to claim.
         std::error_code ec;
@@ -303,7 +314,8 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
     // ── model, adapter, optimiser ──
     FlashDitTrain   m;
     FlashDitAdapter a;
-    if (!flash_dit_train_load(&m, g.dit.c_str(), be, false) || !flash_dit_adapter_init(&a, &m, be, g.rank, g.alpha)) {
+    if (!flash_dit_train_load(&m, g.dit.c_str(), be, false) ||
+        !flash_dit_adapter_init(&a, &m, be, dim, g.alpha, kind, g.lokr_factor)) {
         ggml_backend_free(be);
         return 1;
     }
@@ -312,27 +324,33 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         fprintf(stderr, "flash-dit-train: supports_op probe failed: %s\n", err.c_str());
         return 1;
     }
-    printf("flash-dit-train: %s, rank %d, alpha %g, window %d, accumulate %d; every node of a step runs on the backend\n",
-           ggml_backend_name(be), g.rank, g.alpha, g.window, g.accum);
+    printf("flash-dit-train: %s, %s %s %d%s, alpha %g, window %d, accumulate %d; every node of a step runs on the backend\n",
+           ggml_backend_name(be), flash_adapter_kind_name(kind), kind == FLASH_ADAPTER_LOKR ? "dim" : "rank", dim,
+           kind == FLASH_ADAPTER_LOKR ? (" factor " + std::to_string(g.lokr_factor)).c_str() : "", g.alpha, g.window, g.accum);
 
-    std::mt19937_64            rng(g.seed);
-    std::vector<ggml_tensor *> params, grads;
-    for (size_t il = 0; il < m.t.layers.size(); il++) {
-        for (int s = 0; s < FLASH_DIT_LORA_SLOTS; s++) {
-            const FlashLoraPair & p = a.w[il][s];
-            if (!p.a) {
-                continue;
-            }
-            params.insert(params.end(), { p.a, p.b });
-            grads.insert(grads.end(), { a.grad[il][s].a, a.grad[il][s].b });
-            // A: PEFT's Kaiming-uniform bound 1 / sqrt(in); B stays zero
-            std::uniform_real_distribution<float> u(-1.0f / sqrtf((float) p.a->ne[0]), 1.0f / sqrtf((float) p.a->ne[0]));
-            std::vector<float>                    init(ggml_nelements(p.a));
-            for (float & v : init) {
-                v = u(rng);
-            }
-            ggml_backend_tensor_set(p.a, init.data(), 0, ggml_nbytes(p.a));
+    std::mt19937_64                   rng(g.seed);
+    const std::vector<FlashTrainSite> sites = flash_dit_sites(&a, &m);
+    std::vector<ggml_tensor *>        params, grads;
+    std::vector<bool>                 kaiming;
+    flash_train_site_lists(sites, &params, &grads, &kaiming);
+    for (size_t i = 0; i < params.size(); i++) {
+        // A (LoKr: w1, w2_a): PEFT's Kaiming-uniform bound 1 / sqrt(fan in); B (w2, w2_b) stays zero
+        if (!kaiming[i]) {
+            continue;
         }
+        ggml_tensor *                         p = params[i];
+        std::uniform_real_distribution<float> u(-1.0f / sqrtf((float) p->ne[0]), 1.0f / sqrtf((float) p->ne[0]));
+        std::vector<float>                    init(ggml_nelements(p));
+        for (float & v : init) {
+            v = u(rng);
+        }
+        ggml_backend_tensor_set(p, init.data(), 0, ggml_nbytes(p));
+    }
+    FlashTrainExec x;
+    x.backend = be;
+    if (kind == FLASH_ADAPTER_DORA && !flash_train_dora_init(&x, sites, a.scale, flash_dit_strict_f32())) {
+        fprintf(stderr, "flash-dit-train: DoRA init: %s\n", x.error.c_str());
+        return 1;
     }
     ggml_init_params           oip  = { (2 * params.size() + 1) * ggml_tensor_overhead() + 1024, nullptr, true };
     ggml_context *             octx = ggml_init(oip);
@@ -387,6 +405,12 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
                  (unsigned long long) dit_digest, songs.size(), (unsigned long long) h, g.rank, (double) g.alpha,
                  (double) g.lr, (double) g.wd, g.warmup, g.window, g.accum, (unsigned long long) g.seed);
         ident = b;
+        // LoRA states keep their old identity line, so they stay resumable.
+        if (kind != FLASH_ADAPTER_LORA) {
+            snprintf(b, sizeof(b), " adapter=%s lokr_dim=%d lokr_factor=%d", flash_adapter_kind_name(kind),
+                     kind == FLASH_ADAPTER_LOKR ? dim : 0, kind == FLASH_ADAPTER_LOKR ? g.lokr_factor : 0);
+            ident += b;
+        }
     }
     std::vector<ggml_tensor *> state_ts = params;
     state_ts.insert(state_ts.end(), mom_m.begin(), mom_m.end());
@@ -395,6 +419,10 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
     double ema   = 0;
     if (!g.resume.empty()) {
         if (!flash_train_state_load(g.resume, ident, &start, &ema, &rng, state_ts, &time_rng, "flash-dit-train")) {
+            return 1;
+        }
+        if (kind == FLASH_ADAPTER_DORA && !flash_train_dora_refresh(&x, sites, a.scale, flash_dit_strict_f32())) {
+            fprintf(stderr, "flash-dit-train: DoRA refresh: %s\n", x.error.c_str());
             return 1;
         }
         printf("flash-dit-train: resumed %s at step %d\n", g.resume.c_str(), start);
@@ -431,10 +459,8 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
     fflush(stdout);
 
     // ── steps ──
-    FILE *         logf = fopen((g.out + "/train_log.jsonl").c_str(), "ab");
-    FlashTrainExec x;
-    x.backend = be;
-    auto fail = [&](const char * what) {
+    FILE * logf = fopen((g.out + "/train_log.jsonl").c_str(), "ab");
+    auto   fail = [&](const char * what) {
         fprintf(stderr, "flash-dit-train: %s: %s\n", what, x.error.c_str());
         return 1;
     };
@@ -458,7 +484,7 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         char name[64], sname[64];
         snprintf(name, sizeof(name), "/adapter-step%06d.safetensors", step);
         snprintf(sname, sizeof(sname), "/state-step%06d.bin", step);
-        if (!flash_dit_adapter_save(&a, (g.out + name).c_str()) ||
+        if (!flash_dit_adapter_save(&a, &m, (g.out + name).c_str()) ||
             !flash_train_state_save(g.out + sname, ident, step, ema, rng, state_ts, &time_rng)) {
             fprintf(stderr, "flash-dit-train: cannot write %s or %s\n", name + 1, sname + 1);
             return false;
@@ -551,6 +577,9 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
             if (!flash_train_compute(&x, gf, false, "AdamW")) {
                 return fail("optimiser");
             }
+        }
+        if (kind == FLASH_ADAPTER_DORA && !flash_train_dora_refresh(&x, sites, a.scale, flash_dit_strict_f32())) {
+            return fail("DoRA refresh");
         }
         ggml_backend_synchronize(be);
         ema = step == 1 ? loss : 0.98 * ema + 0.02 * loss;

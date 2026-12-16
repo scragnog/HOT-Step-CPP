@@ -2,7 +2,7 @@
 // oracle's fixtures (engine/tools/flash-train-oracle, README there for the layouts).
 //
 //   flash-lm-train-gate <lm.gguf> <fixtures dir> --gate 2|3|4 [--backend NAME] [--native]
-//                       [--fixture-prefix]
+//                       [--fixture-prefix] [--adapter-type lora|dora|lokr] [--lokr-dim 8]
 //
 // Gate 2: GGUF block 0 (delta net plus MLP) alone, 256 tokens from a cold state, loss
 //   sum(y * dY). Pass: y, dx and every factor gradient at cosine >= 0.9999, rel L2 <= 1e-3.
@@ -16,9 +16,20 @@
 //   of the adapter's effect. Always native weights, as inference runs.
 // Weights load as F32 unless --native (the GGUF's own types, as training runs).
 // --fixture-prefix starts the window from the oracle's prefix states instead of our own.
+//
+// --adapter-type dora|lokr (the oracle is LoRA only):
+//   DoRA reads the fixture's A and B and starts m at the norm, so m / nrm is exactly 1 and every
+//   gate compares against the oracle as LoRA does, and m's gradients must be finite and nonzero.
+//   LoKr fills every factor at random; gate 3 checks the loss is finite and every factor
+//   gradient finite and nonzero. --lokr-dim (factor 8) picks the dim; 128 keeps w2 whole on
+//   the sites LyCORIS's rule allows, 8 factorizes every one.
+//   Gate 2 adds a central-difference check of the gradients, one direction per factor kind (each
+//   kind's own gradient), DoRA with m moved off the norm: |fd - g.d| <= 1e-2 |g.d|.
+//   Gate 4 runs the same with m moved off the norm (DoRA) or random factors (LoKr).
 
 #include "../src/flash/flash-lm-train-stack.h"
 #include "../src/timer.h"
+#include "flash-gate-adapters.h"
 
 #include <cmath>
 #include <cstdio>
@@ -49,6 +60,8 @@ template <typename T> static std::vector<T> read_vec(const std::string & path) {
     memcpy(v.data(), raw.data(), v.size() * sizeof(T));
     return v;
 }
+
+static int g_kind = FLASH_ADAPTER_LORA, g_lokr_dim = 8;  // --lokr-dim: large enough keeps w2 whole
 
 static std::vector<float> get(ggml_tensor * t) {
     std::vector<float> v(ggml_nelements(t));
@@ -157,47 +170,83 @@ static bool gate2(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, c
     }
     ggml_backend_tensor_set(w.h[0], x.data(), 0, sz * sizeof(float));
     ggml_backend_tensor_set(w.h[2], dY.data(), 0, sz * sizeof(float));
+    std::vector<FlashTrainSite> sites;  // block 0's
+    for (int s = 0; s < FLASH_LORA_SLOTS; s++) {
+        if (flash_pair_on(a->w[0].f[s])) {
+            sites.push_back({ flash_lm_lora_base(m->layers[0], s), &a->w[0].f[s], &a->grad[0].f[s] });
+        }
+    }
 
     FlashTrainExec x_;
     x_.backend = be;
-    Timer           t;
-    FlashTrainCtx   c;
     // A plain set, not a FlashParamGuard: a guard's destructor would run after the
     // window_free below and write into the freed context (a segfault on macOS).
     ggml_set_param(w.h[0]);
-    ggml_tensor *   out = flash_lt_layer(m, c.ctx, 0, a->w[0], a->scale, w.h[0], w.in, w.pre[0], nullptr);
-    ggml_tensor *   l   = ggml_sum(c.ctx, ggml_mul(c.ctx, out, w.h[2]));
-    ggml_cgraph *   gf  = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, true);
-    ggml_set_loss(l);
-    ggml_build_forward_expand(gf, l);
-    ggml_build_backward_expand(c.ctx, gf, nullptr);
-    ggml_build_forward_expand(gf, ggml_cpy(c.ctx, out, w.h[1]));
-    ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, w.h[0]), w.h[3]));
-    for (int s = 0; s < FLASH_LORA_SLOTS; s++) {
-        const FlashLoraPair & p = a->w[0].f[s];
-        if (p.a) {
-            ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, p.a), a->grad[0].f[s].a));
-            ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, p.b), a->grad[0].f[s].b));
+    // The layer's loss sum(y * dY); backward: y, dx and every factor gradient as well.
+    auto run = [&](bool backward, float * loss) {
+        FlashTrainCtx c;
+        flash_site_backward() = backward;  // DoRA's rescale form; same bits either way
+        ggml_tensor * out = flash_lt_layer(m, c.ctx, 0, a->w[0], a->scale, w.h[0], w.in, w.pre[0], nullptr);
+        ggml_tensor * l   = ggml_sum(c.ctx, ggml_mul(c.ctx, out, w.h[2]));
+        ggml_cgraph * gf  = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, backward);
+        ggml_set_output(l);
+        ggml_build_forward_expand(gf, l);
+        if (backward) {
+            ggml_set_loss(l);
+            ggml_build_backward_expand(c.ctx, gf, nullptr);
+            ggml_build_forward_expand(gf, ggml_cpy(c.ctx, out, w.h[1]));
+            ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, w.h[0]), w.h[3]));
+            for (const FlashTrainSite & t : sites) {
+                std::vector<FlashSiteParam> ps, gs;
+                flash_site_params(*t.p, &ps);
+                flash_site_params(*t.g, &gs);
+                for (size_t i = 0; i < ps.size(); i++) {
+                    ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, ps[i].t), gs[i].t));
+                }
+            }
         }
+        if (!flash_train_compute(&x_, gf, backward, backward ? "gate 2 layer" : "gate 2 forward")) {
+            fprintf(stderr, "%s\n", x_.error.c_str());
+            return false;
+        }
+        ggml_backend_tensor_get(l, loss, 0, sizeof(float));
+        return true;
+    };
+    bool ok = true;
+    if (g_kind == FLASH_ADAPTER_DORA) {
+        ok = flash_train_dora_init(&x_, sites, a->scale);
+    } else if (g_kind == FLASH_ADAPTER_LOKR) {
+        perturb(sites, 2);
     }
-    if (!flash_train_compute(&x_, gf, true, "gate 2 layer")) {
-        fprintf(stderr, "%s\n", x_.error.c_str());
-        flash_train_exec_free(&x_);
-        flash_train_window_free(&w);
-        return false;
-    }
+    Timer t;
     float loss = 0;
-    ggml_backend_tensor_get(l, &loss, 0, sizeof(float));
-    printf("gate 2 on %s: forward + backward %.0f ms, loss %.6f\n", ggml_backend_name(be), t.ms(), loss);
-    std::vector<float> y_ours = get(w.h[1]), dx_ours = get(w.h[3]);
-    Cmp                cy = compare(y_ours.data(), y.data(), sz), cdx = compare(dx_ours.data(), dx.data(), sz);
-    const bool         ok_y = cy.cos >= 0.9999 && cy.rel <= 1e-3, ok_dx = cdx.cos >= 0.9999 && cdx.rel <= 1e-3;
-    printf("y:  cosine %.9f rel L2 %.3e -> %s\n", cy.cos, cy.rel, ok_y ? "pass" : "FAIL");
-    printf("dx: cosine %.9f rel L2 %.3e -> %s\n", cdx.cos, cdx.rel, ok_dx ? "pass" : "FAIL");
-    const bool ok_g = compare_grads(m, a, dir + "/gate2/grads.safetensors", 0, 0.9999, 1e-3);
+    ok         = ok && run(true, &loss);
+    if (ok) {
+        printf("gate 2 on %s: forward + backward %.0f ms, loss %.6f\n", ggml_backend_name(be), t.ms(), loss);
+    }
+    if (ok && g_kind != FLASH_ADAPTER_LOKR) {
+        std::vector<float> y_ours = get(w.h[1]), dx_ours = get(w.h[3]);
+        Cmp                cy = compare(y_ours.data(), y.data(), sz), cdx = compare(dx_ours.data(), dx.data(), sz);
+        const bool         ok_y = cy.cos >= 0.9999 && cy.rel <= 1e-3, ok_dx = cdx.cos >= 0.9999 && cdx.rel <= 1e-3;
+        printf("y:  cosine %.9f rel L2 %.3e -> %s\n", cy.cos, cy.rel, ok_y ? "pass" : "FAIL");
+        printf("dx: cosine %.9f rel L2 %.3e -> %s\n", cdx.cos, cdx.rel, ok_dx ? "pass" : "FAIL");
+        const bool ok_g = compare_grads(m, a, dir + "/gate2/grads.safetensors", 0, 0.9999, 1e-3);
+        ok              = ok_y && ok_dx && ok_g;
+    }
+    if (ok && g_kind != FLASH_ADAPTER_LORA) {
+        ok = grads_live(sites, g_kind == FLASH_ADAPTER_LOKR);
+        if (g_kind == FLASH_ADAPTER_DORA) {  // off the identity, so A, B and m all matter
+            perturb(sites, 2);
+            ok = run(true, &loss) && ok;
+        }
+        ok = ok && fd_check(sites, [&] {
+                 float l = 0;
+                 return run(false, &l) ? (double) l : NAN;
+             });
+    }
     flash_train_exec_free(&x_);
     flash_train_window_free(&w);
-    return ok_y && ok_dx && ok_g;
+    return ok;
 }
 
 // The oracle's prefix states in our layouts (README, gate 3).
@@ -291,9 +340,17 @@ static bool gate3(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, c
     }
     printf("supports_op probe: every node of a step runs on %s\n", ggml_backend_name(be));
 
-    FlashTrainWindow pre, win;
-    FlashTrainExec   x;
+    FlashTrainWindow                  pre, win;
+    FlashTrainExec                    x;
+    const std::vector<FlashTrainSite> sites = flash_train_sites(a, m);
     x.backend = be;
+    if (g_kind == FLASH_ADAPTER_DORA && !flash_train_dora_init(&x, sites, a->scale)) {
+        fprintf(stderr, "DoRA init: %s\n", x.error.c_str());
+        return false;
+    }
+    if (g_kind == FLASH_ADAPTER_LOKR) {
+        perturb(sites, 3);
+    }
     bool ok   = flash_train_window_init(&pre, m, be, P, 0, false, false) &&
               flash_train_window_init(&win, m, be, n, P, true, true) &&
               flash_train_window_set(&pre, m, tok.data(), nullptr) &&
@@ -348,20 +405,25 @@ static bool gate3(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, c
         flash_train_window_free(&win);
         return false;
     }
-    const double ref     = 3.4285550117492676;
-    const bool   ok_loss = fabs(loss - ref) <= 1e-3;
-    printf("loss %.6f, oracle %.6f, |diff| %.3e -> %s\n", loss, ref, fabs(loss - ref), ok_loss ? "pass" : "FAIL");
-    const bool ok_g = compare_grads(m, a, dir + "/gate3/grads.safetensors", -1, 0.999, 1e30);
+    const double ref = 3.4285550117492676;
+    bool         ok_loss, ok_g;
+    if (g_kind == FLASH_ADAPTER_LOKR) {  // no oracle: a finite loss and live gradients
+        ok_loss = std::isfinite(loss);
+        printf("loss %.6f (LoKr, no oracle) -> %s\n", loss, ok_loss ? "pass" : "FAIL");
+        ok_g = grads_live(sites, true);
+    } else {
+        ok_loss = fabs(loss - ref) <= 1e-3;
+        printf("loss %.6f, oracle %.6f, |diff| %.3e -> %s\n", loss, ref, fabs(loss - ref), ok_loss ? "pass" : "FAIL");
+        ok_g = compare_grads(m, a, dir + "/gate3/grads.safetensors", -1, 0.999, 1e30);
+        ok_g = (g_kind != FLASH_ADAPTER_DORA || grads_live(sites, false)) && ok_g;
+    }
 
     // soft labels with one-hot rows against the hard run
+    std::vector<ggml_tensor *>      params, grads;
     std::vector<std::vector<float>> hard;
-    for (const auto & L : a->grad) {
-        for (const auto & p : L.f) {
-            if (p.a) {
-                hard.push_back(get(p.a));
-                hard.push_back(get(p.b));
-            }
-        }
+    flash_train_site_lists(sites, &params, &grads);
+    for (ggml_tensor * g : grads) {
+        hard.push_back(get(g));
     }
     const int            k = 8;
     std::vector<int32_t> ids((size_t) n * k);
@@ -379,15 +441,9 @@ static bool gate3(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, c
     if (!ok) {
         fprintf(stderr, "%s\n", x.error.c_str());
     }
-    size_t differ = 0, i = 0;
-    for (const auto & L : a->grad) {
-        for (const auto & p : L.f) {
-            for (ggml_tensor * g : { p.a, p.b }) {
-                if (ok && g) {
-                    differ += memcmp(get(g).data(), hard[i++].data(), ggml_nbytes(g)) != 0;
-                }
-            }
-        }
+    size_t differ = 0;
+    for (size_t i = 0; ok && i < grads.size(); i++) {
+        differ += memcmp(get(grads[i]).data(), hard[i].data(), ggml_nbytes(grads[i])) != 0;
     }
     flash_train_exec_free(&x);
     const bool ok_soft = ok && soft_loss == loss && differ == 0;
@@ -424,15 +480,23 @@ static bool gate4(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, c
         fprintf(stderr, "gate 3 tokens missing in %s/gate3\n", dir.c_str());
         return false;
     }
+    const std::vector<FlashTrainSite> sites = flash_train_sites(a, m);
+    FlashTrainExec                    x;
+    x.backend = be;
+    if (g_kind == FLASH_ADAPTER_DORA && !flash_train_dora_init(&x, sites, a->scale)) {
+        fprintf(stderr, "DoRA init: %s\n", x.error.c_str());
+        return false;
+    }
+    if (g_kind != FLASH_ADAPTER_LORA) {
+        perturb(sites, 4, 0.2f);  // a larger LoKr delta, so its effect stands well above the gate's floor
+    }
     const std::string lora = (std::filesystem::temp_directory_path() / "flash-lm-gate4-adapter.safetensors").string();
     if (!flash_train_adapter_save(a, m, lora.c_str())) {
         fprintf(stderr, "cannot write %s\n", lora.c_str());
         return false;
     }
     FlashTrainWindow pre, win;
-    FlashTrainExec   x;
-    x.backend = be;
-    bool ok   = flash_train_window_init(&pre, m, be, P, 0, false, false) &&
+    bool             ok = flash_train_window_init(&pre, m, be, P, 0, false, false) &&
               flash_train_window_init(&win, m, be, n, P, true, false) &&
               flash_train_window_set(&pre, m, tok.data(), nullptr) && flash_train_window_set(&win, m, tok.data() + P, nullptr) &&
               flash_train_forward(&x, m, a, &pre, &win) && flash_train_forward(&x, m, a, &win, nullptr);
@@ -503,10 +567,15 @@ int main(int argc, char ** argv) {
             native = true;
         } else if (!strcmp(argv[i], "--fixture-prefix")) {
             fixture_prefix = true;
+        } else if (!strcmp(argv[i], "--lokr-dim") && i + 1 < argc) {
+            g_lokr_dim = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--adapter-type") && i + 1 < argc) {
+            const std::string t = argv[++i];
+            g_kind = t == "dora" ? FLASH_ADAPTER_DORA : t == "lokr" ? FLASH_ADAPTER_LOKR : t == "lora" ? FLASH_ADAPTER_LORA : -1;
         }
     }
-    if (gate < 2 || gate > 4) {
-        fprintf(stderr, "--gate 2, 3 or 4\n");
+    if (gate < 2 || gate > 4 || g_kind < 0 || g_lokr_dim < 1) {
+        fprintf(stderr, "--gate 2, 3 or 4; --adapter-type lora, dora or lokr\n");
         return 2;
     }
     if (backend.empty()) {
@@ -521,13 +590,14 @@ int main(int argc, char ** argv) {
     FlashTrainAdapter a;
     Timer             t;
     native = native || gate == 4;
+    // the fixture's rank 8, alpha 16 (LoKr: dim 8, factor 8, its factors drawn by the gates)
     if (!flash_train_load(&m, path.c_str(), be, !native, 2) ||
-        !flash_train_adapter_init(&a, &m, be, 8, 16.0f) ||
-        !flash_train_adapter_read(&a, &m, (dir + "/adapter.safetensors").c_str())) {
+        !flash_train_adapter_init(&a, &m, be, g_kind == FLASH_ADAPTER_LOKR ? g_lokr_dim : 8, 16.0f, g_kind, 8) ||
+        (g_kind != FLASH_ADAPTER_LOKR && !flash_train_adapter_read(&a, &m, (dir + "/adapter.safetensors").c_str()))) {
         return 1;
     }
-    printf("loaded %s on %s (%s weights) in %.0f ms\n", path.c_str(), ggml_backend_name(be), native ? "native" : "F32",
-           t.ms());
+    printf("loaded %s on %s (%s weights, %s adapter) in %.0f ms\n", path.c_str(), ggml_backend_name(be),
+           native ? "native" : "F32", flash_adapter_kind_name(g_kind), t.ms());
     const bool ok = gate == 2 ? gate2(&m, &a, be, dir) :
                     gate == 3 ? gate3(&m, &a, be, dir, fixture_prefix) : gate4(&m, &a, be, path, dir);
     printf("GATE %d: %s\n", gate, ok ? "PASS" : "FAIL");

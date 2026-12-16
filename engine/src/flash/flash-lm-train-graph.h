@@ -13,8 +13,10 @@
 // - The delta net's initial state is a constant of the graph (the detached prefix); its
 //   backward is GGML_OP_GATED_DELTA_NET_BACK.
 //
-// LoRA: the slots and pairs of lm.h, y = W x + scale * B (A x). Training keeps its own
-// pairs (with gradient sums) in flash-lm-train-stack.h; the model's inference pairs stay empty.
+// Adapter: the slots of lm.h, a LoRA, DoRA or LoKr site each (flash-adapter-sites.h); LoRA is
+// y = W x + scale * B (A x). Training keeps its own sites (with gradient sums) in
+// flash-lm-train-stack.h; the model's inference sites stay empty. flash_lt_linear is the one seam
+// both trainers (LM and DiT) adapt every matrix through.
 
 #include "lm.h"
 
@@ -50,11 +52,7 @@ struct FlashLayerCapture {
 
 static ggml_tensor * flash_lt_linear(ggml_context * ctx, ggml_tensor * w, const FlashLoraPair & p, float scale,
                                      ggml_tensor * x) {
-    ggml_tensor * y = ggml_mul_mat(ctx, w, x);
-    if (p.a) {
-        y = ggml_add(ctx, y, ggml_scale(ctx, ggml_mul_mat(ctx, p.b, ggml_mul_mat(ctx, p.a, x)), scale));
-    }
-    return y;
+    return flash_site_train(ctx, p, scale, ggml_mul_mat(ctx, w, x), x);
 }
 
 static ggml_tensor * flash_lt_delta(const FlashLM * m, ggml_context * ctx, const FlashLMLayer & L,

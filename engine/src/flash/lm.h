@@ -20,6 +20,7 @@
 #include "../graph-arena.h"
 #include "../safetensors.h"
 #include "flash-adapter-scales.h"
+#include "flash-adapter-sites.h"
 #include "flash-safetensors.h"
 #include "../static-graph.h"
 #include "gguf.h"
@@ -32,9 +33,10 @@
 #define FLASH_LM_MAX_LAYERS 64
 #define FLASH_LM_NODES      16384
 
-// LoRA (ace-train flash-lm-train): y = W x + scale * B (A x), A as ggml [in, r] and B as
-// [r, out] (torch (r, in) and (out, r)). One pair per GGUF tensor, fused tensors included
-// (qkv then z, beta then alpha). Core layers share their pair across loop visits.
+// Adapter (ace-train flash-lm-train): LoRA, DoRA or LoKr on GGUF tensors (flash-adapter-sites.h),
+// y = W x + scale * B (A x) for LoRA, A as ggml [in, r] and B as [r, out] (torch (r, in) and
+// (out, r)). One site per GGUF tensor, fused tensors included (qkv then z, beta then alpha).
+// Core layers share their site across loop visits.
 enum FlashLoraSlot {
     FLASH_LORA_QKV_GATE,
     FLASH_LORA_BETA_ALPHA,
@@ -62,12 +64,6 @@ static bool flash_lora_slot_on(bool recurrent, int slot) {
     return recurrent ? slot <= FLASH_LORA_SSM_OUT : slot >= FLASH_LORA_Q;
 }
 
-struct FlashLoraPair {
-    ggml_tensor * a     = nullptr;  // [in, r]
-    ggml_tensor * b     = nullptr;  // [r, out]
-    float         scale = 0.0f;     // this slot's strength now (flash_lm_set_lora_scales); 0 skips the pair
-};
-
 static FlashAdapterGroup flash_lora_slot_group(int slot) {
     return slot >= FLASH_LORA_FFN_GATE ? FLASH_GROUP_MLP : slot <= FLASH_LORA_SSM_OUT ? FLASH_GROUP_DELTA : FLASH_GROUP_ATTN;
 }
@@ -79,7 +75,7 @@ struct FlashLMLayer {
     ggml_tensor * qkv_gate, *beta_alpha, *conv1d, *dt_bias, *ssm_a, *ssm_norm, *ssm_out;
     // full attention
     ggml_tensor * wq, *wk, *wv, *wo, *q_norm, *k_norm;
-    FlashLoraPair lora[FLASH_LORA_SLOTS];  // inference adapter, empty unless flash_lm_load_lora
+    FlashLoraPair lora[FLASH_LORA_SLOTS];  // inference adapter site, empty unless flash_lm_load_lora
 };
 
 // The decode graph, replayed while its shape holds (window, head range).
@@ -366,7 +362,7 @@ static void flash_lm_fill_lora_scales(FlashLM * m) {
         const int  ord   = owner < m->loop_start + m->loop_length ? owner : owner - m->loop_length * (m->loop_depth - 1);
         for (int s = 0; s < FLASH_LORA_SLOTS; s++) {
             FlashLoraPair & p = m->layers[il].lora[s];
-            if (p.a) {
+            if (flash_pair_on(p)) {
                 p.scale = flash_adapter_effective(m->lora_base, m->lora_dials, flash_lora_slot_group(s), ord, n_owners);
             }
         }
@@ -387,9 +383,9 @@ static void flash_lm_set_lora_scales(FlashLM * m, const FlashAdapterScales & dia
     m->dec.built = false;
 }
 
-// Load an adapter written by ace-train flash-lm-train and run it beside the weights, scaled
-// by its lora.scale (alpha / rank) times `multiplier`. Pairs the file lacks stay off. Runs
-// in the graph rather than merging: W in bf16 would round away most of a LoRA delta.
+// Load an adapter written by ace-train flash-lm-train (LoRA, DoRA or LoKr) and run it beside
+// the weights, scaled by its lora.scale (alpha / rank) times `multiplier`. Sites the file lacks
+// stay off. Runs in the graph rather than merging: W in bf16 would round away most of a delta.
 static bool flash_lm_load_lora(FlashLM * m, const char * path, float multiplier) {
     STFile st = {};
     if (!st_open(&st, path)) {
@@ -399,51 +395,44 @@ static bool flash_lm_load_lora(FlashLM * m, const char * path, float multiplier)
     const float * scale = flash_st_f32(st, "lora.scale", { 1 });
     struct Want {
         int           il, slot;
-        const float * a, *b;
-        int64_t       r;
+        FlashSiteData d;
     };
     std::vector<Want> want;
-    int               bad = 0;
+    int               bad = 0, kinds[3] = { 0, 0, 0 };
     const int         core_end = m->loop_start + m->loop_length * m->loop_depth;
-    for (int il = 0; il < m->n_layer && scale; il++) {
+    for (int il = 0; il < m->n_layer && scale && std::isfinite(*scale); il++) {
         if (il >= m->loop_start + m->loop_length && il < core_end) {
-            continue;  // later core visits share their block's pair
+            continue;  // later core visits share their block's site
         }
         for (int s = 0; s < FLASH_LORA_SLOTS; s++) {
             if (!flash_lora_slot_on(m->layers[il].recurrent, s)) {
                 continue;
             }
-            const std::string base = "blk." + std::to_string(il) + "." + flash_lora_slot_names[s];
-            const STEntry *   ea   = st_find(st, (base + ".lora_a").c_str());
-            if (!ea) {
-                continue;
-            }
-            const ggml_tensor * w = flash_lm_lora_base(m->layers[il], s);
-            // r comes from the file; flash_st_f32 rejects r <= 0 and any shape whose bytes do not
-            // fit the file before multiplying, so a huge r cannot wrap the size checks
-            const int64_t       r = ea->n_dims == 2 ? ea->shape[0] : 0;
-            const float *       a = flash_st_f32(st, (base + ".lora_a").c_str(), { r, w->ne[0] });
-            const float *       b = flash_st_f32(st, (base + ".lora_b").c_str(), { w->ne[1], r });
-            if (!a || !b) {
+            const std::string   base = "blk." + std::to_string(il) + "." + flash_lora_slot_names[s];
+            const ggml_tensor * w    = flash_lm_lora_base(m->layers[il], s);
+            Want                one  = { il, s, {} };
+            const int           got  = flash_site_read(st, base, w->ne[0], w->ne[1], &one.d);
+            if (got < 0) {
                 fprintf(stderr, "[Flash-LM] adapter %s: %s does not fit the model\n", path, base.c_str());
                 bad++;
-                continue;
+            } else if (got > 0) {
+                kinds[one.d.kind]++;
+                want.push_back(one);
             }
-            want.push_back({ il, s, a, b, r });
         }
     }
-    if (!scale || bad || want.empty()) {
-        fprintf(stderr, "[Flash-LM] adapter %s: %s\n", path, !scale ? "no lora.scale" : bad ? "rejected" : "no pairs");
+    if (!scale || !std::isfinite(*scale) || bad || want.empty() || (kinds[0] + kinds[1] + kinds[2] != kinds[want[0].d.kind])) {
+        fprintf(stderr, "[Flash-LM] adapter %s: %s\n", path,
+                !scale || !std::isfinite(*scale) ? "no usable lora.scale" : bad ? "rejected" : want.empty() ? "no pairs" :
+                                                                           "mixes LoRA, DoRA and LoKr sites");
         st_close(&st);
         return false;
     }
-    ggml_init_params ip = { (2 * want.size() + 1) * ggml_tensor_overhead(), nullptr, true };
+    ggml_init_params ip = { (4 * want.size() + 1) * ggml_tensor_overhead(), nullptr, true };
     m->lora_ctx         = ggml_init(ip);
     for (const Want & w : want) {
         const ggml_tensor * base = flash_lm_lora_base(m->layers[w.il], w.slot);
-        FlashLoraPair &     p    = m->layers[w.il].lora[w.slot];
-        p.a                      = ggml_new_tensor_2d(m->lora_ctx, GGML_TYPE_F32, base->ne[0], w.r);
-        p.b                      = ggml_new_tensor_2d(m->lora_ctx, GGML_TYPE_F32, w.r, base->ne[1]);
+        flash_site_alloc(m->lora_ctx, w.d, base->ne[0], base->ne[1], &m->layers[w.il].lora[w.slot]);
     }
     m->lora_buf = ggml_backend_alloc_ctx_tensors(m->lora_ctx, m->backend);
     if (!m->lora_buf) {
@@ -451,15 +440,23 @@ static bool flash_lm_load_lora(FlashLM * m, const char * path, float multiplier)
         st_close(&st);
         return false;  // flash_lm_free releases the context
     }
+    std::vector<FlashDoraJob> dora;
     for (const Want & w : want) {
-        const FlashLoraPair & p = m->layers[w.il].lora[w.slot];
-        ggml_backend_tensor_set(p.a, w.a, 0, ggml_nbytes(p.a));
-        ggml_backend_tensor_set(p.b, w.b, 0, ggml_nbytes(p.b));
+        FlashLoraPair & p = m->layers[w.il].lora[w.slot];
+        flash_site_upload(w.d, p);
+        if (p.g) {
+            dora.push_back({ flash_lm_lora_base(m->layers[w.il], w.slot), &p, w.d.m });
+        }
     }
     m->lora_base         = *scale;  // before st_close unmaps it
     m->lora_dials        = {};
     m->lora_dials.master = multiplier;
+    // the DoRA pass reads m from the mapping, so it runs before st_close
+    const bool dora_ok = flash_dora_factors(dora, m->lora_base, "Flash-LM-DoRA");
     st_close(&st);
+    if (!dora_ok) {
+        return false;
+    }
     for (int il = m->loop_start + m->loop_length; il < core_end && il < m->n_layer; il++) {
         memcpy(m->layers[il].lora, m->layers[m->loop_start + (il - m->loop_start) % m->loop_length].lora,
                sizeof(m->layers[il].lora));
@@ -469,20 +466,17 @@ static bool flash_lm_load_lora(FlashLM * m, const char * path, float multiplier)
         static_graph_release(&m->dec.graph, m->sched);
     }
     m->dec.built = false;
-    fprintf(stderr, "[Flash-LM] adapter %s: %zu pairs, rank %lld, scale %g\n", path, want.size(),
-            (long long) want[0].r, m->lora_base * multiplier);
+    const FlashSiteData & d0 = want[0].d;
+    fprintf(stderr, "[Flash-LM] adapter %s: %s, %zu sites, %s %lld, scale %g\n", path, flash_adapter_kind_name(d0.kind),
+            want.size(), d0.kind == FLASH_ADAPTER_LOKR ? "dim" : "rank",
+            (long long) (d0.kind == FLASH_ADAPTER_LOKR ? d0.k.dim : d0.r), m->lora_base * multiplier);
     return true;
 }
 
-// W x, plus the adapter's pair for this slot when one is loaded.
+// W x, plus the adapter's site for this slot when one is loaded.
 static ggml_tensor * flash_lm_mm(ggml_context * ctx, const FlashLM * m, const FlashLMLayer & L, int slot,
                                  ggml_tensor * w, ggml_tensor * x) {
-    ggml_tensor *         y = ggml_mul_mat(ctx, w, x);
-    const FlashLoraPair & p = L.lora[slot];
-    if (p.a && p.scale != 0.0f) {
-        y = ggml_add(ctx, y, ggml_scale(ctx, ggml_mul_mat(ctx, p.b, ggml_mul_mat(ctx, p.a, x)), p.scale));
-    }
-    return y;
+    return flash_adapter_apply(ctx, L.lora[slot], m->lora_base, ggml_mul_mat(ctx, w, x), x);
 }
 
 static ggml_tensor * flash_lm_rms(ggml_context * ctx, ggml_tensor * x, ggml_tensor * w, float eps) {

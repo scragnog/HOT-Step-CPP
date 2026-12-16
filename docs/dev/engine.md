@@ -102,7 +102,7 @@ at `dd00bae` (Apache-2.0); each header names its reference file.
 |---|---|
 | `gguf.h` | Tells a Flash GGUF from other Qwen3.5 files by its 32,768 music tokens, even in the unlooped `lm-24` intermediate. The model registry files these as `Flash ...` and keeps them out of the ACE-Step lists |
 | `tokenizer.h` | Qwen BPE from the vocabulary, merges and token types stored in the LM GGUF. The same ids feed the DiT's text tower |
-| `lm.h` | The looped Qwen3.5 LM. A prelude of `loop_start` layers, a core of `loop_length` layers visited 1 to 3 times, then a coda; three of every four layers are gated delta nets. Each executed layer keeps its own cache slot (KV, or conv and delta state), so later visits of the core do not share state. One sequence per model. The head scores only the rows of the current stage's token range. `flash_lm_load_lora` adds an adapter from `ace-train flash-lm-train` beside the weights rather than merging it, because bf16 weights would round away most of a LoRA delta; with no adapter the graph is unchanged |
+| `lm.h` | The looped Qwen3.5 LM. A prelude of `loop_start` layers, a core of `loop_length` layers visited 1 to 3 times, then a coda; three of every four layers are gated delta nets. Each executed layer keeps its own cache slot (KV, or conv and delta state), so later visits of the core do not share state. One sequence per model. The head scores only the rows of the current stage's token range. `flash_lm_load_lora` adds an adapter from `ace-train flash-lm-train` (LoRA, DoRA or LoKr) beside the weights rather than merging it, because bf16 weights would round away most of a LoRA delta; with no adapter the graph is unchanged |
 | `sampler.h` | `distribution()` and `pick()` from upstream's `acemusic-lm.cpp`, reading a logits window that starts at the stage's first token. The uniform draw comes from `mt19937_64` bits, so one seed gives one song on every standard library |
 | `flash-contract.h` | The stage protocol: plan, optional ABC score, then music tokens, with the conditioning text and the token ranges of each stage |
 | `dit.h`, `dit-generate.h` | The 2B DiT (a Qwen3.5-style tower plus a text tower) and its flow solver: 16 midpoint steps by default, 32 evaluations per window. AB3 and Euler are also available. Conditional only (no APG or CFG). `dit_load_lora` runs a backbone adapter from `ace-train flash-dit-train` beside the weights (a merge would round away most of the delta in F16 or quantized weights). `dit_frame_condition` and `dit_encode_condition` build the source, mask, time marks and text encodings that inference, the trainer and `flash-dit-base-loss` all use |
@@ -110,6 +110,7 @@ at `dd00bae` (Apache-2.0); each header names its reference file.
 | `flash-pipeline.h` | Plan, score, music, DiT, decode as one job with progress and cancel checks between steps. `Request::lora` (and `lora_scale`) loads an LM adapter for the job, `dit_lora` (and `dit_lora_scale`) a DiT adapter |
 | `flash-stream.h` | The streaming render, below |
 | `flash-server.h` | `/flash/props`, `/flash/synth` and `/flash/stream` |
+| `flash-adapter-sites.h` | One adapted matrix, LoRA, DoRA or LoKr, for inference and both trainers: the file keys, the loader's site reader, the in-graph apply (LoRA node for node as before), DoRA's load-time norm pass and its expanded per-step refresh, and the order every trainer walks a site's factors in |
 | `flash-lm-train-graph.h` | LoRA training graph for one LM layer, the loop boundary and the head, built only from ops with a backward pass: the causal conv as shifted views, exact attention with the KV heads expanded, `GATED_DELTA_NET_BACK` for the delta rule |
 | `flash-lm-train-stack.h` | The stack walker: per-layer recompute, LoRA gradients summed over both core visits, the prelude's gradient through the loop write only, a detached prefix that leaves conv and delta state and K/V for the window, and a `supports_op` probe that fails before a step if any node cannot run on the backend |
 | `flash-dit-train-graph.h` | DiT LoRA training: the 24 backbone layers from ops with a backward pass (the conv's padding and the refiner's concat become ACC, exact unmasked attention, reversed delta layers as GET_ROWS around the causal scan), the refiner read with its gradient into the query, the flow loss, the per-layer walker and its `supports_op` probe. Text towers and the backbone input stay frozen. Matmuls run strict F32: F16 compute underflows the flow loss's gradients |
@@ -140,14 +141,14 @@ Probes, each of which exits 1 when a gate misses or a graph node runs on the CPU
   `full_music_tokens.npy` one token at a time as the streaming pipeline does;
   with `--expected` every window must reach 40 dB against the oracle's.
   `GGML_BACKEND` picks the device (`CUDA0`, `MTL0`).
-- `flash-lm-train-gate <lm.gguf> <fixtures dir> --gate 2|3|4 [--backend NAME] [--native] [--fixture-prefix]`:
+- `flash-lm-train-gate <lm.gguf> <fixtures dir> --gate 2|3|4 [--backend NAME] [--native] [--fixture-prefix] [--adapter-type lora|dora|lokr] [--lokr-dim 8]`:
   LoRA gradient parity against the PyTorch oracle in `engine/tools/flash-train-oracle`.
   Gate 2 is one delta layer with its MLP on the CPU; gate 3 is the whole model at
   depth 2 after a detached prefix, on `CUDA0`. Weights load as F32 unless `--native`.
   Gate 4 loads the fixture adapter into the inference LM (`lm.h`) and checks its
   next-token logits against the training graph's: cosine at least 0.999 and a gap
   at most a tenth of the adapter's own effect, so a misplaced pair fails.
-- `flash-dit-train-gate <dit.gguf> <dit-oracle dir> --gate 2|3|4 [--backend NAME] [--native] [--tf32]`:
+- `flash-dit-train-gate <dit.gguf> <dit-oracle dir> --gate 2|3|4 [--backend NAME] [--native] [--tf32] [--adapter-type lora|dora|lokr] [--lokr-dim 8]`:
   DiT LoRA gradient parity against the same oracle. Gate 2 is backbone layers 16,
   17, 21 and 23 (forward delta, reversed delta, both refiner kinds) alone on the
   CPU; gate 3 is the whole backbone on one corpus window, on `CUDA0`. `--tf32`
@@ -155,6 +156,12 @@ Probes, each of which exits 1 when a gate misses or a graph node runs on the CPU
   inference DiT (`dit.h`) after the trainer has written and re-read it, and checks the
   velocity against the training graph's: a gap of at most a tenth of the adapter's own
   effect, so a rendered adapter does what the trainer trained.
+- Both gates take `--adapter-type dora|lokr` (the oracle is LoRA only). DoRA reads the
+  fixture's A and B with its magnitude at the norm, which makes it exactly the LoRA, and
+  compares against the oracle as LoRA does; LoKr draws its factors at random, and gate 3
+  checks a finite loss and live gradients. For both, gate 2 adds a central-difference check
+  per factor kind (relative error at most 1e-2) and gate 4 runs with the magnitude moved
+  off the norm or the drawn factors. `--lokr-dim 128` covers the sites where w2 stays whole.
 
 ### Flash album preparation
 

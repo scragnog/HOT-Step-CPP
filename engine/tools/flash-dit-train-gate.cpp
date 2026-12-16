@@ -2,6 +2,7 @@
 // oracle's fixtures (engine/tools/flash-train-oracle, README "DiT" for the layouts).
 //
 //   flash-dit-train-gate <dit.gguf> <dit-oracle dir> --gate 2|3|4 [--backend NAME] [--native] [--tf32]
+//                        [--adapter-type lora|dora|lokr] [--lokr-dim 8]
 //
 // Gate 2: backbone layers 16 (forward delta), 17 (reversed delta), 21 (reversed delta and the
 //   refiner) and 23 (attention and the refiner), each alone on 256 rows (32 text, 224 audio),
@@ -16,10 +17,17 @@
 // Weights load as F32 unless --native (the GGUF's own types, as training runs). Matmuls run
 // strict F32, as training does, unless --tf32 (CUDA's default precision, for comparison).
 // Gate 1 (the op at T = 2048) runs on the fork's test-gated-delta-net-back.
+//
+// --adapter-type dora|lokr, as flash-lm-train-gate (the oracle is LoRA only): DoRA reads the
+// fixture's A and B with m at the norm (m / nrm exactly 1) and compares as LoRA does, its m
+// gradients live; LoKr draws its factors and gate 3 checks a finite loss and live gradients.
+// Gate 2 adds central differences per layer (DoRA with m moved off the norm); gate 4 runs with
+// m moved off the norm or the drawn LoKr factors. --lokr-dim as flash-lm-train-gate.
 
 #include "../src/flash/dit-generate.h"
 #include "../src/flash/flash-dit-train-graph.h"
 #include "../src/timer.h"
+#include "flash-gate-adapters.h"
 
 #include <cmath>
 #include <cstdio>
@@ -50,6 +58,8 @@ template <typename T> static std::vector<T> read_vec(const std::string & path) {
     memcpy(v.data(), raw.data(), v.size() * sizeof(T));
     return v;
 }
+
+static int g_kind = FLASH_ADAPTER_LORA, g_lokr_dim = 8;  // --lokr-dim: large enough keeps w2 whole
 
 static std::vector<float> get(ggml_tensor * t) {
     std::vector<float> v(ggml_nelements(t));
@@ -152,36 +162,60 @@ static bool gate2_layer(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backe
     // h[0] = x, h[1] = y, grad[0] = dY, grad[1] = dx
     ggml_backend_tensor_set(w.h[0], x.data(), 0, sz * sizeof(float));
     ggml_backend_tensor_set(w.grad[0], dY.data(), 0, sz * sizeof(float));
+    std::vector<FlashTrainSite> sites;  // this layer's
+    for (int s = 0; s < FLASH_DIT_LORA_SLOTS; s++) {
+        if (flash_pair_on(a->w[layer][s])) {
+            sites.push_back({ flash::dit_lora_weight(m->t.layers[layer], s), &a->w[layer][s], &a->grad[layer][s] });
+        }
+    }
 
-    bool           ok = false;
+    bool           ok = true;
     FlashTrainExec ex;
     ex.backend = be;
-    {  // the guard and graph end before the window is freed
-        Timer           t;
-        FlashTrainCtx   c;
+    {  // the guard and graphs end before the window is freed
         FlashParamGuard px(w.h[0]);
-        ggml_tensor *   out = flash_dt_layer(m, a, c.ctx, layer, w.h[0], &w);
-        ggml_tensor *   l   = ggml_sum(c.ctx, ggml_mul(c.ctx, out, w.grad[0]));
-        ggml_cgraph *   gf  = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, true);
-        ggml_set_loss(l);
-        ggml_build_forward_expand(gf, l);
-        ggml_build_backward_expand(c.ctx, gf, nullptr);
-        ggml_build_forward_expand(gf, ggml_cpy(c.ctx, out, w.h[1]));
-        ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, w.h[0]), w.grad[1]));
-        for (int s = 0; s < FLASH_DIT_LORA_SLOTS; s++) {
-            const FlashLoraPair & p = a->w[layer][s];
-            if (p.a) {
-                ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, p.a), a->grad[layer][s].a));
-                ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, p.b), a->grad[layer][s].b));
+        // The layer's loss sum(y * dY); backward: y, dx and every factor gradient as well.
+        auto run = [&](bool backward, float * loss) {
+            FlashTrainCtx c;
+            flash_site_backward() = backward;  // DoRA's rescale form; same bits either way
+            ggml_tensor * out = flash_dt_layer(m, a, c.ctx, layer, w.h[0], &w);
+            ggml_tensor * l   = ggml_sum(c.ctx, ggml_mul(c.ctx, out, w.grad[0]));
+            ggml_cgraph * gf  = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, backward);
+            ggml_set_output(l);
+            ggml_build_forward_expand(gf, l);
+            if (backward) {
+                ggml_set_loss(l);
+                ggml_build_backward_expand(c.ctx, gf, nullptr);
+                ggml_build_forward_expand(gf, ggml_cpy(c.ctx, out, w.h[1]));
+                ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, w.h[0]), w.grad[1]));
+                for (const FlashTrainSite & t : sites) {
+                    std::vector<FlashSiteParam> ps, gs;
+                    flash_site_params(*t.p, &ps);
+                    flash_site_params(*t.g, &gs);
+                    for (size_t i = 0; i < ps.size(); i++) {
+                        ggml_build_forward_expand(gf, ggml_cpy(c.ctx, ggml_graph_get_grad(gf, ps[i].t), gs[i].t));
+                    }
+                }
             }
+            if (!flash_dt_compute(&ex, gf, backward, backward ? "gate 2 layer" : "gate 2 forward")) {
+                fprintf(stderr, "%s\n", ex.error.c_str());
+                return false;
+            }
+            ggml_backend_tensor_get(l, loss, 0, sizeof(float));
+            return true;
+        };
+        if (g_kind == FLASH_ADAPTER_DORA) {
+            ok = flash_train_dora_init(&ex, sites, a->scale, flash_dit_strict_f32());
+        } else if (g_kind == FLASH_ADAPTER_LOKR) {
+            perturb(sites, 20 + layer);
         }
-        ok = flash_dt_compute(&ex, gf, true, "gate 2 layer");
-        if (!ok) {
-            fprintf(stderr, "%s\n", ex.error.c_str());
-        } else {
-            float loss = 0;
-            ggml_backend_tensor_get(l, &loss, 0, sizeof(float));
+        Timer t;
+        float loss = 0;
+        ok         = ok && run(true, &loss);
+        if (ok) {
             printf("layer %d on %s: forward + backward %.0f ms, loss %.6f\n", layer, ggml_backend_name(be), t.ms(), loss);
+        }
+        if (ok && g_kind != FLASH_ADAPTER_LOKR) {
             std::vector<float> y_ours = get(w.h[1]), dx_ours = get(w.grad[1]);
             Cmp                cy = compare(y_ours.data(), y.data(), sz), cdx = compare(dx_ours.data(), dx.data(), sz);
             const bool         ok_y = cy.cos >= 0.9999 && cy.rel <= 1e-3, ok_dx = cdx.cos >= 0.9999 && cdx.rel <= 1e-3;
@@ -189,6 +223,17 @@ static bool gate2_layer(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backe
             printf("dx: cosine %.9f rel L2 %.3e -> %s\n", cdx.cos, cdx.rel, ok_dx ? "pass" : "FAIL");
             const bool ok_g = compare_grads(a, dir + "/grads.safetensors", layer, 0.9999, 1e-3);
             ok              = ok_y && ok_dx && ok_g;
+        }
+        if (ok && g_kind != FLASH_ADAPTER_LORA) {
+            ok = grads_live(sites, g_kind == FLASH_ADAPTER_LOKR);
+            if (g_kind == FLASH_ADAPTER_DORA) {  // off the identity, so A, B and m all matter
+                perturb(sites, 20 + layer);
+                ok = run(true, &loss) && ok;
+            }
+            ok = ok && fd_check(sites, [&] {
+                     float l = 0;
+                     return run(false, &l) ? (double) l : NAN;
+                 });
         }
     }
     flash_train_exec_free(&ex);
@@ -235,9 +280,17 @@ static bool gate3(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backend_t b
     }
     printf("supports_op probe: every node of a step runs on %s\n", ggml_backend_name(be));
 
-    FlashDitWindow w;
-    FlashTrainExec ex;
+    FlashDitWindow                    w;
+    FlashTrainExec                    ex;
+    const std::vector<FlashTrainSite> sites = flash_dit_sites(a, m);
     ex.backend = be;
+    if (g_kind == FLASH_ADAPTER_DORA && !flash_train_dora_init(&ex, sites, a->scale, flash_dit_strict_f32())) {
+        fprintf(stderr, "DoRA init: %s\n", ex.error.c_str());
+        return false;
+    }
+    if (g_kind == FLASH_ADAPTER_LOKR) {
+        perturb(sites, 3);
+    }
     bool ok    = flash_dit_window_init(&w, m, be, P, Ly, A) &&
               flash_dit_window_set(&w, m, ph.data(), lh.data(), codes.data(), x0.data(), noise.data(), 0.65f);
     float loss = 0;
@@ -277,10 +330,18 @@ static bool gate3(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backend_t b
     std::vector<float> v  = get(w.velocity);
     const Cmp          cv = compare(v.data(), vref.data(), v.size());
     printf("velocity vs oracle: cosine %.9f rel L2 %.3e\n", cv.cos, cv.rel);
-    const double rel     = fabs(loss - ref) / ref;
-    const bool   ok_loss = rel <= 1e-3;
-    printf("flow loss %.7f, oracle %.7f, relative diff %.3e -> %s\n", loss, ref, rel, ok_loss ? "pass" : "FAIL");
-    const bool ok_g = compare_grads(a, g + "grads.safetensors", -1, 0.999, 1e30);
+    bool ok_loss, ok_g;
+    if (g_kind == FLASH_ADAPTER_LOKR) {  // no oracle: a finite loss and live gradients
+        ok_loss = std::isfinite(loss);
+        printf("flow loss %.7f (LoKr, no oracle) -> %s\n", loss, ok_loss ? "pass" : "FAIL");
+        ok_g = grads_live(sites, true);
+    } else {
+        const double rel = fabs(loss - ref) / ref;
+        ok_loss          = rel <= 1e-3;
+        printf("flow loss %.7f, oracle %.7f, relative diff %.3e -> %s\n", loss, ref, rel, ok_loss ? "pass" : "FAIL");
+        ok_g = compare_grads(a, g + "grads.safetensors", -1, 0.999, 1e30);
+        ok_g = (g_kind != FLASH_ADAPTER_DORA || grads_live(sites, false)) && ok_g;
+    }
     flash_train_exec_free(&ex);
     flash_dit_window_free(&w);
     return ok_loss && ok_g;
@@ -313,10 +374,18 @@ static bool gate4(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backend_t b
         return false;
     }
     // the training graph's velocity with the adapter
-    FlashDitWindow w;
-    FlashTrainExec ex;
+    FlashDitWindow                    w;
+    FlashTrainExec                    ex;
+    const std::vector<FlashTrainSite> sites = flash_dit_sites(a, m);
     ex.backend = be;
     float loss = 0;
+    if (g_kind == FLASH_ADAPTER_DORA && !flash_train_dora_init(&ex, sites, a->scale, flash_dit_strict_f32())) {
+        fprintf(stderr, "DoRA init: %s\n", ex.error.c_str());
+        return false;
+    }
+    if (g_kind != FLASH_ADAPTER_LORA) {
+        perturb(sites, 4, 0.2f);  // a larger LoKr delta, so its effect stands well above the gate's floor
+    }
     if (!flash_dit_window_init(&w, m, be, P, Ly, A) ||
         !flash_dit_window_set(&w, m, ph.data(), lh.data(), codes.data(), x0.data(), noise.data(), time)) {
         return false;
@@ -327,7 +396,7 @@ static bool gate4(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backend_t b
     flash_train_exec_free(&ex);
     flash_dit_window_free(&w);
     const std::string adapter = dir + "/gate4-roundtrip.safetensors";
-    if (!ok || !flash_dit_adapter_save(a, adapter.c_str())) {
+    if (!ok || !flash_dit_adapter_save(a, m, adapter.c_str())) {
         fprintf(stderr, "gate 4: the training graph or the adapter write failed: %s\n", ex.error.c_str());
         return false;
     }
@@ -379,10 +448,15 @@ int main(int argc, char ** argv) {
             native = true;
         } else if (!strcmp(argv[i], "--tf32")) {
             tf32 = true;
+        } else if (!strcmp(argv[i], "--lokr-dim") && i + 1 < argc) {
+            g_lokr_dim = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--adapter-type") && i + 1 < argc) {
+            const std::string t = argv[++i];
+            g_kind = t == "dora" ? FLASH_ADAPTER_DORA : t == "lokr" ? FLASH_ADAPTER_LOKR : t == "lora" ? FLASH_ADAPTER_LORA : -1;
         }
     }
-    if (gate != 2 && gate != 3 && gate != 4) {
-        fprintf(stderr, "--gate 2, 3 or 4\n");
+    if ((gate != 2 && gate != 3 && gate != 4) || g_kind < 0 || g_lokr_dim < 1) {
+        fprintf(stderr, "--gate 2, 3 or 4; --adapter-type lora, dora or lokr\n");
         return 2;
     }
     if (backend.empty()) {
@@ -397,12 +471,13 @@ int main(int argc, char ** argv) {
     FlashDitTrain   m;
     FlashDitAdapter a;
     Timer           t;
-    if (!flash_dit_train_load(&m, path.c_str(), be, !native) || !flash_dit_adapter_init(&a, &m, be, 8, 16.0f) ||
-        !flash_dit_adapter_read(&a, (dir + "/adapter.safetensors").c_str())) {
+    // the fixture's rank 8, alpha 16 (LoKr: dim 8, factor 8, its factors drawn by the gates)
+    if (!flash_dit_train_load(&m, path.c_str(), be, !native) || !flash_dit_adapter_init(&a, &m, be, g_kind == FLASH_ADAPTER_LOKR ? g_lokr_dim : 8, 16.0f, g_kind, 8) ||
+        (g_kind != FLASH_ADAPTER_LOKR && !flash_dit_adapter_read(&a, &m, (dir + "/adapter.safetensors").c_str()))) {
         return 1;
     }
-    printf("loaded %s on %s (%s weights, %s matmuls) in %.0f ms\n", path.c_str(), ggml_backend_name(be),
-           native ? "native" : "F32", tf32 ? "TF32" : "strict F32", t.ms());
+    printf("loaded %s on %s (%s weights, %s matmuls, %s adapter) in %.0f ms\n", path.c_str(), ggml_backend_name(be),
+           native ? "native" : "F32", tf32 ? "TF32" : "strict F32", flash_adapter_kind_name(g_kind), t.ms());
     const bool ok = gate == 2 ? gate2(&m, &a, be, dir) :
                                                          gate == 3 ? gate3(&m, &a, be, dir) :
                                                                      gate4(&m, &a, be, path, dir);
