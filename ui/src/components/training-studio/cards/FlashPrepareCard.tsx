@@ -49,11 +49,9 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
         {preparing ? t('trainingStudio.flash.preparing', 'Preparing…') : p ? t('trainingStudio.flash.prepareAgain', 'Prepare again') : t('trainingStudio.flash.prepareStart', 'Prepare tokens')}
       </button>
     </div>}
-    footer={mine && <div className="mt-3 pt-3 border-t border-zinc-200 dark:border-white/10"><JobProgress /></div>}>
+    footer={mine && job?.phase !== 'transcribing' && <div className="mt-3 pt-3 border-t border-zinc-200 dark:border-white/10"><JobProgress /></div>}>
     <p className="text-xs text-zinc-500">{t('trainingStudio.flash.prepareInfo',
       'Listens to every labelled song with the MERT audio model and turns it into the music tokens the Flash language model writes. Each song needs its caption and lyrics, and a song marked excluded is skipped. Preparing again replaces the earlier tokens, so do it after the dataset changes.')}</p>
-    <p className="mt-2 text-xs text-zinc-500">{t('trainingStudio.flash.sheetsInfo', 'Lead sheets: missing scores are transcribed before music tokens. Existing scores are kept.')}</p>
-    {p?.scoredSongs !== undefined && <p className="mt-1 text-xs text-zinc-500">{t('trainingStudio.flash.sheetCounts', '{{done}} of {{total}} prepared songs have a lead sheet.', { done: p.scoredSongs, total: p.songs })}</p>}
     <div className="mt-3 space-y-2">
       <Toggle accent="amber" disabled={busy} checked={includeLatents} aria-label={latentsLabel} defaultValue={true} onChange={setIncludeLatents}
         label={latentsLabel}

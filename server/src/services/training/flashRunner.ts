@@ -58,7 +58,7 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
     const ds = getDataset(job.datasetId);
     if (!ds) throw new Error('Dataset not found');
     const models = resolveFlashTrainModels();
-    const missing = missingFlashModels('prepare', models);
+    const missing = opts.sheetOnly ? [] : missingFlashModels('prepare', models);
     if (missing.length) throw new Error(`Flash training models are missing: ${missing.join(', ')}`);
     if (opts.latentEncoderId && !flashLatentEncoders().some(e => e.id === opts.latentEncoderId && e.installed)) throw new Error('Selected Flash latent encoder is not installed');
     let planLm: string | undefined;
@@ -114,6 +114,7 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
       } else log(job, 'info', 'Lead sheets: every usable song already has a score.');
     } finally { fs.rmSync(sheetDir, { recursive: true, force: true }); }
     if (isCancelled(job)) return;
+    if (opts.sheetOnly) { finishJob(job, 'done'); return; }
     const list = writeFlashDatasetJson(ds.slug, samples);
     if (list.count === 0) throw new Error('The dataset has no usable track: each needs audio on disk and a caption');
     // flash-prepare claims --out with one directory create, so the previous corpus goes first.

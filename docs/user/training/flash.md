@@ -55,7 +55,7 @@ can resume from its saved states. DiT adapters are stored under
 
 ## Prepare
 
-Prepare first transcribes missing lead sheets with SheetSage2 (install `yue2-sheetsage2-f16` from Models); existing ABC sidecars are kept. The card shows how many prepared songs have a score. A transcription can soft-fail, leaving that song without a score.
+The **Lead sheets** stage shows how many usable songs have a score, how many are missing, and whether SheetSage2 is installed (install `yue2-sheetsage2-f16` from Models). Run it on its own or use **Perform all stages** to transcribe missing sheets before preparing tokens. Existing ABC sidecars are kept. A transcription can soft-fail, leaving that song without a score.
 
 Prepare then listens to every labelled track with MERT and turns it into music tokens
 with the Flash token head, one token per 40 ms. It also saves the head's eight

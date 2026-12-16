@@ -152,6 +152,8 @@ export interface FlashPrepareRequest {
   gpuUuid?: string;
   latentEncoderId?: string;
   modelWrittenPlans?: boolean;
+  /** Transcribe missing lead sheets without preparing music tokens. */
+  sheetOnly?: boolean;
 }
 
 export interface FlashTrainRequest {
@@ -227,6 +229,7 @@ export interface FlashStatusResponse {
   /** Registry file ids the prepare or train stage needs that are not installed. */
   missingModels: string[];
   latentEncoders: Array<{ id: string; name: string; installed: boolean }>;
+  sheets: { total: number; scored: number; missing: number; model: string; missingModels: string[] };
   prepared: FlashPreparedCorpus | null;
   defaults: FlashRecipe;
   previewDefaults: FlashPreviewOptions;

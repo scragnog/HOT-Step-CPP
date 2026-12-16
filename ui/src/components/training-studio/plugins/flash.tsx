@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { FlashPrepareCard } from '@/components/training-studio/cards/FlashPrepareCard';
+import { FlashSheetCard } from '@/components/training-studio/cards/FlashSheetCard';
 import { FlashTrainCard } from '@/components/training-studio/cards/FlashTrainCard';
 import { TrainingAllStagesCard } from '@/components/training-studio/cards/Yue2StageCard';
 import { useFlashController, type FlashTrainingView } from '@/components/training-studio/hooks/useFlashController';
@@ -63,10 +64,11 @@ function FlashPage({ context, review = false }: { context: TrainingRenderContext
         </>
       : context.section === 'prepare'
         ? <>
-          <TrainingAllStagesCard description={t('trainingStudio.flash.allPrepare', 'Runs the preparation stage below. Training is on the Train page.')}
+          <TrainingAllStagesCard description={t('trainingStudio.flash.allPrepare', 'Runs lead sheets, then prepares music tokens. Training is on the Train page.')}
             disabled={view.busy || !!view.prepareBlockedReason}
             onRun={() => view.onPrepare({ modelWrittenPlans: true, ...(status.latentEncoders.some(e => e.id === FLASH_DEFAULT_LATENT_ENCODER && e.installed)
               ? { latentEncoderId: FLASH_DEFAULT_LATENT_ENCODER } : {}) })} />
+          <FlashSheetCard datasetId={context.datasetId} status={status} busy={view.busy} remote={worker !== null} onPrepare={view.onPrepare} />
           <FlashPrepareCard key={view.scopeKey} datasetId={context.datasetId} status={status} busy={view.busy} preparing={view.preparing}
             blockedReason={view.prepareBlockedReason} onPrepare={view.onPrepare} />
         </>
