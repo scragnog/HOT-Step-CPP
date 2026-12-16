@@ -1,13 +1,5 @@
 # Adapters
 
-Flash DiT adapters can be selected alongside Flash LM adapters. Put the DiT
-`.safetensors` files under `<adapters>/flash-dit-adapters/`; the Flash adapter
-panel has a separate picker and strength control for each model.
-
-Flash LM adapters from `flash-lm-train` are `.safetensors` files under
-`<adapters>/flash-lm-adapters/` (up to three subfolders). Select one in the
-Adapters section and set strength from 0 to 2; None uses the base model.
-
 HeartMuLa's integration backend scans GGUF LM LoRAs in
 `<adapters>/heartmula-lm-adapters/`, including up to two levels of subfolders.
 It accepts one adapter per generation, with a strength from 0 to 2. The default
@@ -41,10 +33,11 @@ The **Adapters** section of the generation bar. Its contents follow the active b
 | ACE-Step 1.5 | A DiT adapter picker or stack, loading mode and VRAM options, basin re-base, group scales, and a planner (LM) adapter |
 | MiniMax-Music3 | One LM adapter picker with strength dials |
 | YuE2 | Two LM adapter slots, NAR (renderer) and AR (composer), each with its own dials |
+| ACE Music Flash | Separate LM and DiT adapter pickers, folder selectors and strength dials |
 
 A backend without adapter support shows a "not yet" panel instead.
 
-All three read from one adapters directory. By default that is the `adapters` folder in
+These backends read from a shared adapters directory by default. By default that is the `adapters` folder in
 the data folder (see [Release data paths](#release-data-paths)). Change it under Settings >
 Environment > **Adapters directory**; the new folder takes effect after a restart.
 
@@ -361,6 +354,29 @@ another planning round follows. A render that needs no rescue keeps its mode and
 nothing extra.
 
 An adapter that fails to load fails the job. It never renders the base model silently.
+
+## ACE Music Flash
+
+Open **Adapters** in the generation bar to pick one LM adapter and one DiT
+adapter. **None, base model** uses the base weights for that slot. Flash lists
+`.safetensors` files from the corresponding directory under `<adapters>`
+(`flash-lm-adapters/` or `flash-dit-adapters/`) and scans up to three levels
+of subfolders. To add copied adapters, use **Adapter folder** in the
+corresponding slot. Browse for the folder or enter its full path and click
+**Scan folder**. To remove that extra folder from the list, clear the path and
+scan again.
+
+Each selected adapter has a master **Strength** dial, three group dials
+(**Attention**, **Delta-net**, **MLP**), and three **Depth thirds** dials.
+The master, layer group and layer third multiply together. The thirds refer to
+the first, middle and last thirds of the model's layers. All seven dials run
+from 0 to 2 and default to 1. Set the master to 0 to disable the adapter for
+that slot.
+
+With an LM adapter selected, **Plan scale** multiplies the LM adapter strength
+while it writes the plan and ABC score. At 0 these stages use the base LM. At
+1 they use the full effect of the LM strength, group and depth settings. Music
+composition uses the master, group and depth settings directly.
 
 ## YuE2
 

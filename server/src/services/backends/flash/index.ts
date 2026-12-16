@@ -25,6 +25,31 @@ const MIN_DURATION = 2 / 25;
 const adapterRoot = () => path.join(config.aceServer.adapters, 'flash-lm-adapters');
 const ditAdapterRoot = () => path.join(config.aceServer.adapters, 'flash-dit-adapters');
 
+const ADAPTER_SLOTS = [
+  { prefix: 'flashLmAdapter', wire: 'lora', label: 'LM', root: adapterRoot },
+  { prefix: 'flashDitAdapter', wire: 'dit_lora', label: 'DiT', root: ditAdapterRoot },
+] as const;
+type AdapterSlot = typeof ADAPTER_SLOTS[number];
+
+const SCALE_DIALS = [
+  ['', 'Strength'], ['Attn', 'Attention'], ['Delta', 'Delta-net'], ['Mlp', 'MLP'],
+  ['Early', 'Early third'], ['Mid', 'Middle third'], ['Late', 'Late third'],
+] as const;
+const adapterScales = ADAPTER_SLOTS.flatMap(slot => [
+  ...SCALE_DIALS.map(([suffix, label]) => ({
+    slot, key: slot.prefix + 'Scale' + suffix, label: slot.label + ' adapter ' + label.toLowerCase(),
+    wireKey: slot.wire + '_scale' + (suffix ? '_' + suffix.toLowerCase() : ''), max: 2,
+  })),
+  ...(slot.label === 'LM' ? [{
+    slot, key: 'flashLmAdapterPlanScale', label: 'LM adapter plan scale', wireKey: 'lora_plan_scale', max: 1,
+  }] : []),
+]);
+
+function scanAdapterSlot(slot: AdapterSlot, folder = flashSettings()[slot.prefix + 'Folder']): string[] {
+  const installed = flashAdapters(slot.root());
+  return folder ? [...new Set([...installed, ...flashAdapters(folder)])].sort() : installed;
+}
+
 export function flashAdapters(root = adapterRoot()): string[] {
   const files: string[] = [];
   const scan = (dir: string, depth: number) => {
@@ -119,6 +144,12 @@ const DEFAULT_SAMPLER = 'midpoint';
 const REDO = ['12', '16', '32'];
 
 export const flashExtensions: BackendExtensionParam[] = [
+  ...ADAPTER_SLOTS.map(({ prefix, label }) => ({
+    key: prefix, group: 'adapter' as const, label: 'Flash ' + label + ' adapter', type: 'text' as const, default: '',
+  })),
+  ...adapterScales.map(({ key, label, max }) => ({
+    key, group: 'adapter' as const, label, type: 'slider' as const, min: 0, max, step: 0.05, default: 1,
+  })),
   {
     key: 'flashSampler', label: 'Native solver', type: 'select', default: DEFAULT_SAMPLER,
     options: ([['ab3', 'AB3'], ['midpoint', 'Midpoint'], ['euler', 'Euler']] as const)
@@ -185,10 +216,16 @@ function knob(input: Readonly<Record<string, unknown>>, key: string): number {
 // when one is installed, otherwise the largest file of each kind.
 const SETTING = 'flash_models';
 const ROLES = ['lm', 'dit', 'decoder'] as const;
-export function flashSelection(): BackendModelSelection {
+const FOLDER_KEYS = ADAPTER_SLOTS.map(slot => slot.prefix + 'Folder');
+function flashSettings(): BackendModelSelection {
   let saved: BackendModelSelection = {};
   try { saved = JSON.parse(getSetting(SETTING, '{}')); } catch { /* use defaults */ }
-  return Object.fromEntries(ROLES.map(k => [k, typeof saved?.[k] === 'string' ? saved[k] : '']));
+  return Object.fromEntries([...ROLES, ...FOLDER_KEYS].map(k => [k, typeof saved?.[k] === 'string' ? saved[k] : '']));
+}
+
+export function flashSelection(): BackendModelSelection {
+  const saved = flashSettings();
+  return Object.fromEntries(ROLES.map(k => [k, saved[k]]));
 }
 
 async function capabilities(): Promise<BackendCapabilities> {
@@ -267,15 +304,22 @@ function flashPlanOptions(input: Readonly<Record<string, unknown>>): Record<stri
 }
 
 /** The declared knobs of one request, validated, with the defaults filled in. */
-export function flashOptions(input: Readonly<Record<string, unknown>>, adapters = flashAdapters(), ditAdapters = flashAdapters(ditAdapterRoot())): Record<string, unknown> {
+export function flashOptions(
+  input: Readonly<Record<string, unknown>>,
+  adapters = scanAdapterSlot(ADAPTER_SLOTS[0]),
+  ditAdapters = scanAdapterSlot(ADAPTER_SLOTS[1]),
+): Record<string, unknown> {
   const adapter = input.flashLmAdapter ?? '';
-  const scale = input.flashLmAdapterScale ?? 1;
-  if (typeof adapter !== 'string' || (adapter && !adapters.includes(adapter))) throw new Error('Flash LM adapter is not installed');
-  if (typeof scale !== 'number' || !Number.isFinite(scale) || scale < 0 || scale > 2) throw new Error('Flash LM adapter strength must be from 0 to 2');
   const ditAdapter = input.flashDitAdapter ?? '';
-  const ditScale = input.flashDitAdapterScale ?? 1;
+  if (typeof adapter !== 'string' || (adapter && !adapters.includes(adapter))) throw new Error('Flash LM adapter is not installed');
   if (typeof ditAdapter !== 'string' || (ditAdapter && !ditAdapters.includes(ditAdapter))) throw new Error('Flash DiT adapter is not installed');
-  if (typeof ditScale !== 'number' || !Number.isFinite(ditScale) || ditScale < 0 || ditScale > 2) throw new Error('Flash DiT adapter strength must be from 0 to 2');
+  const scales = Object.fromEntries(adapterScales.map(({ key, label, max }) => {
+    const value = input[key] === undefined ? 1 : input[key];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > max) {
+      throw new Error('Flash ' + label + ' must be from 0 to ' + max);
+    }
+    return [key, value];
+  }));
   const depth = input.flashDepth ?? 2;
   if (depth !== 1 && depth !== 2 && depth !== 3) throw new Error('Flash depth must be 1, 2 or 3');
   const stream = input.flashStream ?? true;
@@ -300,7 +344,7 @@ export function flashOptions(input: Readonly<Record<string, unknown>>, adapters 
     } : {}),
     ...(flashCover ? { flashCover } : {}),
     flashDepth: depth, flashStream: stream, flashSampler: sampler, flashSteps: knob(input, 'flashSteps'),
-    flashRedo: redo, flashAbc: flashCover ? true : abc, flashLmAdapter: adapter, flashLmAdapterScale: scale, flashDitAdapter: ditAdapter, flashDitAdapterScale: ditScale,
+    flashRedo: redo, flashAbc: flashCover ? true : abc, flashLmAdapter: adapter, flashDitAdapter: ditAdapter, ...scales,
   };
   for (const [, name] of STAGES) {
     for (const [, fieldName] of FIELDS) options[samplingKey(name, fieldName)] = knob(input, samplingKey(name, fieldName));
@@ -345,10 +389,16 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   const { samplerPluginRequest, ...knobs } = (ctx.envelope.options.flash ?? {}) as Record<string, unknown> & {
     samplerPluginRequest?: ReturnType<typeof samplerPlugins>;
   };
-  const adapter = typeof knobs.flashLmAdapter === 'string' ? knobs.flashLmAdapter : '';
-  if (adapter && !flashAdapters().includes(adapter)) throw new Error('Flash LM adapter is no longer installed');
-  const ditAdapter = typeof knobs.flashDitAdapter === 'string' ? knobs.flashDitAdapter : '';
-  if (ditAdapter && !flashAdapters(ditAdapterRoot()).includes(ditAdapter)) throw new Error('Flash DiT adapter is no longer installed');
+  const adapters: Record<string, unknown> = {};
+  for (const slot of ADAPTER_SLOTS) {
+    const adapter = knobs[slot.prefix];
+    if (typeof adapter !== 'string' || !adapter) continue;
+    if (!scanAdapterSlot(slot).includes(adapter)) throw new Error('Flash ' + slot.label + ' adapter is no longer installed');
+    adapters[slot.wire] = adapter;
+  }
+  for (const { slot, key, wireKey } of adapterScales) {
+    if (adapters[slot.wire]) adapters[wireKey] = knobs[key] ?? 1;
+  }
   const depth = knobs.flashDepth;
   const stream = knobs.flashStream !== false;
   const seed = requestedSeed ?? randomInt(2 ** 32);
@@ -367,8 +417,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     score: flashCoverInput(knobs.flashCover)?.score,
     bpm: knobs.flashPlanBpm, keyscale: knobs.flashPlanKey, timesignature: knobs.flashPlanTimeSignature,
     language: knobs.flashPlanLanguage, plan_caption: knobs.flashPlanCaption, plan_caption_prompt: knobs.flashPlanCaptionPrompt,
-    lora: adapter || undefined, lora_scale: adapter ? knobs.flashLmAdapterScale ?? 1 : undefined,
-    dit_lora: ditAdapter || undefined, dit_lora_scale: ditAdapter ? knobs.flashDitAdapterScale ?? 1 : undefined,
+    ...adapters,
     abc: knobs.flashAbc === undefined ? undefined : knobs.flashAbc !== false,
     ...samplerPluginRequest,
     sampler: knobs.flashSampler,
@@ -522,17 +571,31 @@ export const flashBackend: EngineBackend = {
     const buckets = { lm: model?.lm ?? [], dit: model?.dit ?? [], decoder: model?.decoder ?? [] };
     // The engine lists its default first (a Q8_0 LM if installed, else the largest file) and
     // renders with it when nothing is chosen.
-    const saved = flashSelection();
+    const saved = flashSettings();
     const defaults = Object.fromEntries(Object.entries(buckets).map(([key, names]) =>
       [key, names.includes(saved[key]) ? saved[key] : names[0] ?? '']));
-    return { buckets, defaults, lmAdapters: flashAdapters(), adapters: flashAdapters(ditAdapterRoot()) };
+    for (const key of FOLDER_KEYS) defaults[key] = saved[key];
+    return {
+      buckets, defaults,
+      lmAdapters: scanAdapterSlot(ADAPTER_SLOTS[0], defaults.flashLmAdapterFolder),
+      adapters: scanAdapterSlot(ADAPTER_SLOTS[1], defaults.flashDitAdapterFolder),
+    };
   },
   async selectModel(update) {
-    const previous = flashSelection();
-    for (const key of Object.keys(update)) {
-      if (!(key in previous) || typeof update[key] !== 'string') throw new Error(`Unknown Flash model bucket: ${key}`);
+    const previous = flashSettings();
+    const next = { ...previous };
+    for (const [key, value] of Object.entries(update)) {
+      if (!Object.hasOwn(previous, key) || typeof value !== 'string') throw new Error('Unknown Flash model bucket: ' + key);
+      if (FOLDER_KEYS.includes(key)) {
+        const folder = value.trim();
+        if (folder && (!path.isAbsolute(folder) || !fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory())) {
+          throw new Error('Flash adapter folder must be an absolute path to an existing folder');
+        }
+        next[key] = folder;
+      } else {
+        next[key] = value;
+      }
     }
-    const next = { ...previous, ...update };
     setSetting(SETTING, JSON.stringify(next));
     return { changed: ROLES.some(k => previous[k] !== next[k]) };
   },
