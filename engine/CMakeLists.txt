@@ -1162,6 +1162,13 @@ if(BUILD_TESTING)
     target_link_libraries(flash-input-guard-test PRIVATE yyjson)
     add_test(NAME flash-input-guard COMMAND flash-input-guard-test)
 
+    # Flash sampler plugins (flash-plugins.h) on a synthetic velocity field: no models.
+    # Loads engine/plugins, so it runs from the repo root.
+    add_executable(flash-plugins-test tests/test-flash-plugins.cpp)
+    link_ggml_backends(flash-plugins-test)
+    target_link_libraries(flash-plugins-test PRIVATE yyjson luajit)
+    add_test(NAME flash-plugins COMMAND flash-plugins-test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..)
+
     # MM3 planning-stage VRAM ladder (mm3-vram-fit.h): pure arithmetic.
     add_executable(mm3-vram-fit-test tests/test-mm3-vram-fit.cpp)
     add_test(NAME mm3-vram-fit COMMAND mm3-vram-fit-test)

@@ -45,7 +45,13 @@ struct Request {
     float lora_scale = 1.0f;  // times the adapter's own alpha / rank
     std::string dit_lora;  // DiT adapter from ace-train flash-dit-train; empty runs the base DiT untouched
     float dit_lora_scale = 1.0f;
+    FlowHooks plugins;  // sampler plugins (flash-plugins.h); empty runs `sampler` on the native grid
 };
+
+// DiT forwards for the progress bar: a solver plugin's declared count per step, else the native one.
+static int dit_evaluations(const Request & req) {
+    return req.plugins.solve ? req.steps * std::max(1, req.plugins.nfe) : flow_evaluations(req.sampler, req.steps);
+}
 
 struct Result {
     Plan plan;
@@ -88,7 +94,7 @@ public:
         }
         const auto music = compose(req, lm_path, result);
         check_cancel();
-        progress(Stage::Dit, 0, flow_evaluations(req.sampler, req.steps));
+        progress(Stage::Dit, 0, dit_evaluations(req));
         auto latent = denoise(req, result.plan, music, dit_path);
         check_cancel();
         progress(Stage::Decode, 0, (int) music.size());
@@ -417,6 +423,7 @@ private:
             audio->base.seed = req.seed;
             audio->base.sampler = req.sampler;
             audio->base.steps = req.steps;
+            audio->base.plugins = req.plugins;
             audio->emit = [&](const std::vector<float> & samples) {
                 pcm.insert(pcm.end(), samples.begin(), samples.end());
                 if (chunk) chunk(samples);
@@ -443,31 +450,23 @@ private:
     std::vector<float> denoise(const Request & req, const Plan & plan, const std::vector<int32_t> & music, const char * path) {
         auto dit = load_dit(path, req.dit_lora, req.dit_lora_scale);
         check_cancel();
-        DitCondition condition;
-        encode_condition(dit.get(), req, plan, condition.prompt, condition.lyric);
-
-        // Same full-context recipe as dit_generate. Drive its solver here so each
-        // velocity evaluation can observe cancellation and report its own progress.
-        constexpr int channels = 128;
-        const int evaluations = flow_evaluations(req.sampler, req.steps);
-        const int frames = (int) music.size();
-        dit_frame_condition(&condition, dit.get(), music.data(), frames, frames + frames % 2);
-        const size_t real = (size_t) frames * channels;
-        auto initial = dit_seeded_noise(frames, req.seed);
-        initial.insert(initial.end(), condition.source.begin() + real, condition.source.end());
-        FlowState value(initial.size());
+        DitRequest request{};
+        encode_condition(dit.get(), req, plan, request.prompt, request.lyric);
+        request.music_tokens = music;
+        request.seed = req.seed;
+        request.steps = req.steps;
+        request.sampler = req.sampler;
+        request.full_context = true;
+        request.plugins = req.plugins;
+        // Every DiT forward observes cancellation and reports the ones before it.
+        const int evaluations = dit_evaluations(req);
         int completed = 0;
-        auto latent = flow_sample(req.sampler, [&](const FlowState & state, const FlowState & noise, double time) {
+        request.check_cancel = [&] {
             check_cancel();
-            const float keep = (float) (1 - time), mix = (float) time;
-            for (size_t i = 0; i < real; ++i) value[i] = keep * state[i] + mix * noise[i];
-            std::copy(condition.source.begin() + real, condition.source.end(), value.begin() + real);
-            FlowState velocity(value.size());
-            dit_velocity(dit.get(), condition, value.data(), (float) time, velocity.data());
-            progress(Stage::Dit, ++completed, evaluations);
-            return velocity;
-        }, initial, evaluations, dit->shift);
-        latent.resize(real);
+            progress(Stage::Dit, std::min(completed++, evaluations), evaluations);
+        };
+        auto latent = dit_generate(dit.get(), request);
+        progress(Stage::Dit, evaluations, evaluations);
         if (!std::all_of(latent.begin(), latent.end(), [](float v) { return std::isfinite(v); })) {
             throw std::runtime_error("Flash DiT returned non-finite latents");
         }

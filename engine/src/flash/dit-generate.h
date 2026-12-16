@@ -137,17 +137,20 @@ static int flow_default_steps(const std::string & sampler) {
     return sampler == "ab3" ? 15 : 16;
 }
 
-// Integrate from t = 1 to t = 0 with exactly `forwards` calls of `predict`. "euler" takes
+// Integrate from t = 1 to t = 0 with exactly `forwards` calls of `predict`, over `grid`
+// (steps + 1 times ending at 0) when one is given. "euler" takes
 // one per interval; "ab3" starts with a midpoint step, then AB2, then variable-step AB3;
 // "midpoint" takes an explicit midpoint step in every interval (upstream src/cpp at 6a0c54c).
 static FlowState flow_sample(const std::string & sampler,
                              const FlowPredict & predict,
                              const FlowState &   noise,
                              int                 forwards,
-                             float               shift) {
+                             float               shift,
+                             const std::vector<double> * grid = nullptr) {  // a scheduler plugin's times
     const bool                                ab3      = sampler == "ab3";
     const bool                                midpoint = sampler == "midpoint";
-    const std::vector<double> times = flow_times(midpoint ? forwards / 2 : ab3 ? forwards - 1 : forwards, shift);
+    const std::vector<double> times =
+        grid ? *grid : flow_times(midpoint ? forwards / 2 : ab3 ? forwards - 1 : forwards, shift);
     const size_t                              n     = noise.size();
     FlowState                                 x0(n, 0.0f), eps = noise, state(n), increment(n);
     std::vector<std::pair<double, FlowState>> history;
@@ -197,6 +200,20 @@ static FlowState flow_sample(const std::string & sampler,
     return x0;
 }
 
+// The velocity at x_t, the plain flow state (1 - t) x0 + t eps that ACE's solver plugins step:
+// writes x.size() floats to `velocity`. May throw (Cancelled).
+typedef std::function<void(const float * x, double time, float * velocity)> FlowVelocity;
+
+// Sampler plugin hooks, built by flash-plugins.h (which only hot-step-server includes, as only it
+// links LuaJIT). Both empty runs the native solver untouched.
+struct FlowHooks {
+    // steps + 1 times ending at 0 from a scheduler plugin; empty falls back to flow_times.
+    std::function<std::vector<double>(int steps)> grid;
+    // A solver plugin: integrates `x` in place from times[0] to 0, the last step included.
+    std::function<void(const FlowVelocity & velocity, FlowState & x, const std::vector<double> & times)> solve;
+    int nfe = 1;  // DiT forwards per step of `solve`, for progress
+};
+
 struct DitRequest {
     std::vector<int32_t> music_tokens;   // one token per frame
     std::vector<float>   prompt, lyric;  // encoder outputs
@@ -207,27 +224,19 @@ struct DitRequest {
     std::string          sampler;        // "ab3", "midpoint", or anything else for Euler
     bool                 full_context;   // denoise a whole song instead of one streaming window
     std::function<void()> check_cancel;  // optional: runs before every DiT forward and may throw
+    FlowHooks            plugins;        // optional sampler plugins
 };
 
-// Denoise one music-token sequence: [frames, 128].
-static std::vector<float> dit_generate(Dit * m, const DitRequest & r) {
-    const int frames = (int) r.music_tokens.size(), window = 768;
-    // The full-song recipe repeats the final token and adds one silence row for odd lengths.
-    const int padded    = frames + (r.full_context ? frames % 2 : 0);
+// The DiT's raw velocity for a whole model input (frames plus the condition's padding rows).
+typedef std::function<void(const float * input, float time, float * velocity)> FlowField;
+
+// The solve of dit_generate on a velocity field, so it can be tested without a model. `noise` is
+// [frames, 128]; `tail` is the frame condition's padding rows, copied into every model input.
+static std::vector<float> dit_solve(const DitRequest & r, int frames, const std::vector<float> & noise,
+                                    const std::vector<float> & tail, float shift, const FlowField & field) {
     const int reference = (int) (r.reference.size() / 128), locked = reference - r.redo;
-
-    DitCondition c;
-    c.prompt = r.prompt;
-    c.lyric  = r.lyric;
-    dit_frame_condition(&c, m, r.music_tokens.data(), frames, padded);
-
-    std::vector<float> noise = r.noise;
-    if (noise.empty()) {
-        noise = dit_seeded_noise(r.full_context ? frames : window, r.seed);
-    }
-    noise.resize((size_t) frames * 128);
     FlowState initial = noise;
-    initial.insert(initial.end(), c.source.begin() + (size_t) frames * 128, c.source.end());
+    initial.insert(initial.end(), tail.begin(), tail.end());
 
     FlowState   value(initial.size());
     FlowPredict predict = [&](const FlowState & x0, const FlowState & eps, double time) {
@@ -239,14 +248,46 @@ static std::vector<float> dit_generate(Dit * m, const DitRequest & r) {
             const bool held = i < (size_t) locked * 128;
             value[i]        = keep * (held ? r.reference[i] : x0[i]) + mix * (held ? noise[i] : eps[i]);
         }
-        std::copy(c.source.begin() + (size_t) frames * 128, c.source.end(), value.begin() + (size_t) frames * 128);
+        std::copy(tail.begin(), tail.end(), value.begin() + (size_t) frames * 128);
         FlowState velocity(value.size());
-        dit_velocity(m, c, value.data(), (float) time, velocity.data());
+        field(value.data(), (float) time, velocity.data());
         return velocity;
     };
 
-    const std::string solver = r.sampler == "ab3" || r.sampler == "midpoint" ? r.sampler : "euler";
-    FlowState result = flow_sample(solver, predict, initial, flow_evaluations(solver, r.steps), m->shift);
+    std::vector<double> grid;
+    if (r.plugins.grid) {
+        grid = r.plugins.grid(r.steps);
+    }
+    FlowState result;
+    if (!r.plugins.solve) {
+        const std::string solver = r.sampler == "ab3" || r.sampler == "midpoint" ? r.sampler : "euler";
+        result = flow_sample(solver, predict, initial, flow_evaluations(solver, r.steps), shift,
+                             grid.empty() ? nullptr : &grid);
+    } else {
+        if (grid.empty()) {
+            grid = flow_times(r.steps, shift);
+        }
+        // Held rows are pinned to their noised reference and the tail restored in every input.
+        FlowVelocity velocity = [&](const float * x, double time, float * out) {
+            if (r.check_cancel) {
+                r.check_cancel();
+            }
+            const float keep = (float) (1 - time), mix = (float) time;
+            for (size_t i = 0; i < (size_t) locked * 128; i++) {
+                value[i] = keep * r.reference[i] + mix * noise[i];
+            }
+            std::copy(x + (size_t) locked * 128, x + (size_t) frames * 128, value.begin() + (size_t) locked * 128);
+            std::copy(tail.begin(), tail.end(), value.begin() + (size_t) frames * 128);
+            field(value.data(), (float) time, out);
+        };
+        // The native start: (1 - t0) * 0 + t0 * noise.
+        const float start = (float) grid[0];
+        result.resize(initial.size());
+        for (size_t i = 0; i < initial.size(); i++) {
+            result[i] = start * initial[i];
+        }
+        r.plugins.solve(velocity, result, grid);
+    }
     result.resize((size_t) frames * 128);
     std::copy_n(r.reference.begin(), (size_t) locked * 128, result.begin());
     // The redone frames fade from the previous window's latents into the new ones.
@@ -258,6 +299,28 @@ static std::vector<float> dit_generate(Dit * m, const DitRequest & r) {
         }
     }
     return result;
+}
+
+// Denoise one music-token sequence: [frames, 128].
+static std::vector<float> dit_generate(Dit * m, const DitRequest & r) {
+    const int frames = (int) r.music_tokens.size(), window = 768;
+    // The full-song recipe repeats the final token and adds one silence row for odd lengths.
+    const int padded = frames + (r.full_context ? frames % 2 : 0);
+
+    DitCondition c;
+    c.prompt = r.prompt;
+    c.lyric  = r.lyric;
+    dit_frame_condition(&c, m, r.music_tokens.data(), frames, padded);
+
+    std::vector<float> noise = r.noise;
+    if (noise.empty()) {
+        noise = dit_seeded_noise(r.full_context ? frames : window, r.seed);
+    }
+    noise.resize((size_t) frames * 128);
+    const std::vector<float> tail(c.source.begin() + (size_t) frames * 128, c.source.end());
+    return dit_solve(r, frames, noise, tail, m->shift, [&](const float * input, float time, float * velocity) {
+        dit_velocity(m, c, input, time, velocity);
+    });
 }
 
 }  // namespace flash

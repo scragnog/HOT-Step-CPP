@@ -2,6 +2,7 @@
 // Included beside the other family routes, after the shared job queue.
 
 #include "flash-pipeline.h"
+#include "flash-plugins.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -152,7 +153,35 @@ static void parse_sampling(yyjson_val * sampling, Request & request) {
     }
 }
 
-static Request parse_request(const std::string & body) {
+// Sampler plugins, HeartMuLa's field names: infer_method, scheduler, flow_shift, plugin_params.
+static MM3PluginSel parse_plugins(yyjson_val * root) {
+    MM3PluginSel sel;
+    const auto name = [&](const char * key) {  // null or "" picks the native one
+        return yyjson_is_null(yyjson_obj_get(root, key)) ? std::string() : request_text(root, key, 128);
+    };
+    sel.solver = name("infer_method");
+    sel.scheduler = name("scheduler");
+    double shift;
+    if (request_number(root, "flow_shift", 0.01, 20, false, shift)) sel.shift = (float) shift;
+    yyjson_val * params = yyjson_obj_get(root, "plugin_params");
+    if (params && !yyjson_is_null(params)) {
+        if (!yyjson_is_obj(params)) throw std::runtime_error("Flash plugin_params must be an object");
+        // The coercion heartmula/pipeline.h and hot-step-server.cpp use, so one control means one thing.
+        size_t index, max;
+        yyjson_val *key, *value;
+        yyjson_obj_foreach(params, index, max, key, value) {
+            std::string text;
+            if (yyjson_is_str(value)) text = yyjson_get_str(value);
+            else if (yyjson_is_real(value)) text = std::to_string(yyjson_get_real(value));
+            else if (yyjson_is_int(value)) text = std::to_string(yyjson_get_int(value));
+            else if (yyjson_is_bool(value)) text = yyjson_get_bool(value) ? "true" : "false";
+            sel.params[yyjson_get_str(key)] = text;
+        }
+    }
+    return sel;
+}
+
+static Request parse_request(const std::string & body, MM3PluginSel * plugins = nullptr) {
     auto doc = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>(
         yyjson_read(body.data(), body.size(), 0), yyjson_doc_free);
     auto * root = yyjson_doc_get_root(doc.get());
@@ -263,6 +292,7 @@ static Request parse_request(const std::string & body) {
     } else {
         request.seed = std::mt19937_64(std::random_device{}())();
     }
+    if (plugins) *plugins = parse_plugins(root);
     return request;
 }
 
@@ -373,8 +403,9 @@ static void register_routes(httplib::Server & server) {
     });
     server.Post("/flash/synth", [paths](const httplib::Request & http, httplib::Response & response) {
         Request request;
+        MM3PluginSel plugins;
         try {
-            request = parse_request(http.body);
+            request = parse_request(http.body, &plugins);
         } catch (const std::exception & error) {
             response.status = 400;
             json_response(response, [&](auto * doc, auto * root) {
@@ -396,7 +427,11 @@ static void register_routes(httplib::Server & server) {
             streams[job->id] = std::make_shared<MM3StreamQueue>();
         }
         const bool request_stream = request.stream;
-        work_push([job, paths, request = std::move(request)] { run_job(job, *paths, request); });
+        work_push([job, paths, request = std::move(request), plugins]() mutable {
+            // Resolved on the worker, which owns the Lua states (the ACE sampler shares them).
+            if (plugins.any()) request.plugins = plugin_hooks(plugins, request.sampler, request.seed);
+            run_job(job, *paths, request);
+        });
         json_response(response, [&](auto * doc, auto * root) {
             yyjson_mut_obj_add_strcpy(doc, root, "job_id", job->id.c_str());
             yyjson_mut_obj_add_bool(doc, root, "streaming", request_stream);
