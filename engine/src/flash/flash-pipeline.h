@@ -11,6 +11,7 @@
 #include "prompt.h"
 
 #include <atomic>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <stdexcept>
@@ -50,6 +51,7 @@ struct Result {
     // How the music stage ended: the stop token it sampled (<|im_end|>, <|endoftext|>),
     // "length" at the requested duration, or "context" where the LM's context ran out.
     std::string music_end;
+    std::vector<std::string> warnings;  // one line per repeat-guard recovery in the music stage
 };
 
 enum class Stage { Plan, Score, Music, Dit, Decode };
@@ -313,9 +315,15 @@ private:
             [&](uint64_t seed, std::vector<int> resume, const std::function<bool(int)> & push) {
                 wanted = limit - (int) resume.size();
                 sample(*lm, music_prefix, musician, Stage::Music, nullptr, nullptr, wanted, seed, push, std::move(resume));
+                // A cancel during the last token's decode: neither flush the held run nor count a trip.
+                check_cancel();
             },
             [&](int id) {
                 if (on_music) on_music(id - first);
+            },
+            [&](const std::string & warning) {
+                fprintf(stderr, "[Flash] WARNING: %s\n", warning.c_str());
+                result.warnings.push_back(warning);
             });
         if (ids.empty()) throw std::runtime_error("Flash LM returned no music tokens");
         result.music_end = last_stop >= 0 ? tokenizer.bpe.id_to_str.at(last_stop) : last_limit < wanted ? "context" : "length";

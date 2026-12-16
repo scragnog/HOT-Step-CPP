@@ -12,7 +12,6 @@
 #include <array>
 #include <cctype>
 #include <cmath>
-#include <cstdio>
 #include <locale>
 #include <map>
 #include <regex>
@@ -37,34 +36,79 @@ static std::string trim(std::string_view text) {
     return std::string(text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1));
 }
 
-// Upstream _strip_line_marks (acemusic/lm/contract.py): whitespace and the BOM, zero-width and
-// BiDi marks a paste leaves at a line's ends, so a pasted "empty" lyric still reads as instrumental.
-static std::string strip_line_marks(const std::string & line) {
+// The code point at `offset` and its byte length, or -1 for a byte that does not start one.
+static int codepoint_at(const std::string & text, size_t offset, int & length) {
+    const int cp = utf8_codepoint(text.c_str() + offset, &length);
+    length = (int) std::min<size_t>(length, text.size() - offset);
+    return cp >= 0x80 && length == 1 ? -1 : cp;
+}
+
+// Python's str.isspace, as upstream's str.strip() and re's \s see whitespace.
+static bool unicode_space(int cp) {
+    return (cp >= 0x09 && cp <= 0x0D) || (cp >= 0x1C && cp <= 0x20) || cp == 0x85 || cp == 0xA0 || cp == 0x1680 ||
+           (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000;
+}
+
+// Upstream _BIDI_AND_BOM_STRIP (acemusic/lm/contract.py): the BOM, zero-width and BiDi marks a
+// paste leaves at a line's ends.
+static bool line_mark(int cp) {
+    return cp == 0xFEFF || cp == 0x061C || (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x202A && cp <= 0x202E) ||
+           (cp >= 0x2066 && cp <= 0x2069);
+}
+
+template <class Drop> static std::string strip_ends(const std::string & text, Drop drop) {
     size_t first = std::string::npos, last = 0;
-    for (size_t offset = 0; offset < line.size();) {
+    for (size_t offset = 0; offset < text.size();) {
         int length = 1;
-        const int cp = utf8_codepoint(line.c_str() + offset, &length);
-        const bool mark = cp == ' ' || cp == '\t' || cp == '\r' || cp == '\n' || cp == 0xFEFF || cp == 0x061C ||
-                          (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069);
-        if (!mark) {
+        if (!drop(codepoint_at(text, offset, length))) {
             if (first == std::string::npos) first = offset;
-            last = std::min(offset + length, line.size());
+            last = offset + length;
         }
         offset += length;
     }
-    return first == std::string::npos ? std::string{} : line.substr(first, last - first);
+    return first == std::string::npos ? std::string{} : text.substr(first, last - first);
 }
 
+// Python's str.strip().
+static std::string strip_space(const std::string & text) {
+    return strip_ends(text, unicode_space);
+}
+
+// Upstream _strip_line_marks: whitespace and marks, so a pasted "empty" lyric still reads as instrumental.
+static std::string strip_line_marks(const std::string & text) {
+    return strip_ends(text, [](int cp) { return unicode_space(cp) || line_mark(cp); });
+}
+
+// Python's str.splitlines(), which both the prompt and the instrumental check use: \r\n is one
+// break, and \r, \v, \f, \x1c-\x1e, U+0085, U+2028 and U+2029 break a line too.
+static std::vector<std::string> lyric_lines(const std::string & text) {
+    std::vector<std::string> lines;
+    size_t start = 0;
+    for (size_t offset = 0; offset < text.size();) {
+        int length = 1;
+        const int cp = codepoint_at(text, offset, length);
+        if (cp == '\n' || cp == '\r' || cp == 0x0B || cp == 0x0C || (cp >= 0x1C && cp <= 0x1E) || cp == 0x85 ||
+            cp == 0x2028 || cp == 0x2029) {
+            lines.push_back(text.substr(start, offset - start));
+            if (cp == '\r' && offset + 1 < text.size() && text[offset + 1] == '\n') ++length;
+            start = offset + length;
+        }
+        offset += length;
+    }
+    if (start < text.size()) lines.push_back(text.substr(start));
+    return lines;
+}
+
+// Every line, marks and whitespace stripped, is empty or [tags] with whitespace between them.
 static bool instrumental(const std::string & lyrics) {
-    std::istringstream lines(lyrics);
-    for (std::string line; std::getline(lines, line);) {
+    for (const auto & line : lyric_lines(lyrics)) {
         const std::string text = strip_line_marks(line);
-        size_t pos = 0;
-        while ((pos = text.find_first_not_of(" \t\r\n", pos)) != std::string::npos) {
-            if (text[pos++] != '[') return false;
-            const auto end = text.find_first_of("]\r\n", pos);
-            if (end == std::string::npos || text[end] != ']') return false;
+        for (size_t pos = 0; pos < text.size();) {
+            if (text[pos] != '[') return false;
+            const auto end = text.find(']', pos + 1);
+            if (end == std::string::npos) return false;
             pos = end + 1;
+            for (int length = 1; pos < text.size() && unicode_space(codepoint_at(text, pos, length)); pos += length) {}
         }
     }
     return true;
@@ -75,21 +119,12 @@ static std::string strip_bom(std::string text) {
     return text;
 }
 
-static std::string chat_prompt(const std::string & caption, const std::string & raw_lyrics, bool abc) {
-    const std::string lyrics = strip_bom(raw_lyrics);
-    std::string normalized;
-    for (size_t i = 0; i < lyrics.size(); ++i) {
-        if (lyrics[i] != '\r') normalized += lyrics[i];
-        else if (i + 1 == lyrics.size() || lyrics[i + 1] != '\n') normalized += '\n';
-    }
+// Upstream prepare_user_prompt: each lyric line stripped, then [Instrumental] when nothing is sung.
+static std::string chat_prompt(const std::string & caption, const std::string & lyrics, bool abc) {
     std::string lyric;
-    if (instrumental(normalized)) {
-        lyric = "[Instrumental]\n";
-    } else {
-        std::istringstream lines(normalized);
-        for (std::string line; std::getline(lines, line);) lyric += trim(line) + "\n";
-    }
-    std::string user = "# Caption\n" + trim(strip_bom(caption)) + "\n\n# Lyric\n" + lyric;
+    for (const auto & line : lyric_lines(strip_bom(lyrics))) lyric += strip_space(line) + "\n";
+    if (instrumental(lyric)) lyric = "[Instrumental]\n";
+    std::string user = "# Caption\n" + strip_space(strip_bom(caption)) + "\n\n# Lyric\n" + lyric;
     // Upstream slices Unicode code points, not UTF-8 bytes.
     size_t offset = 0;
     for (int n = 0; offset < user.size() && n < 4096; ++n) {
@@ -291,10 +326,10 @@ constexpr int repeat_recoveries = 3;  // per song, then the render fails
 // The music stage under a RepeatGuard. `sample(seed, resume, push)` samples on from the music
 // prefix plus the released ids `resume`, passes each token to `push` and stops when it returns
 // false. A tripped run is dropped and the stage goes on from the last released token with the next
-// seed. A run still held when the stage ends by itself is music like any other. `release` sees
-// each id once it is kept, in order; the return holds them all.
-template <class Sample, class Release>
-static std::vector<int> guarded_music(size_t limit, uint64_t seed, Sample && sample, Release && release) {
+// seed, and `warn` gets a line saying so. A run still held when the stage ends by itself is music
+// like any other. `release` sees each id once it is kept, in order; the return holds them all.
+template <class Sample, class Release, class Warn>
+static std::vector<int> guarded_music(size_t limit, uint64_t seed, Sample && sample, Release && release, Warn && warn) {
     std::vector<int> kept;
     const auto keep = [&](int id) {
         kept.push_back(id);
@@ -313,7 +348,7 @@ static std::vector<int> guarded_music(size_t limit, uint64_t seed, Sample && sam
             throw std::runtime_error("Flash: " + message + ", " + std::to_string(recoveries + 1) +
                                      " times in this song; restarting the music stage did not help");
         }
-        fprintf(stderr, "[Flash] WARNING: %s; the music stage goes on from before that run\n", message.c_str());
+        warn(message + "; the music stage goes on from before that run");
     }
 }
 

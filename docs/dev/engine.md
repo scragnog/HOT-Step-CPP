@@ -64,11 +64,16 @@ Two upstream safeguards are ported from `5498bfe`. The music stage holds back
 its trailing run of one token from the DiT and the song until a different token
 follows. A run of 16 (music penalty above 1 with a window), or 10 seconds of
 tokens without a penalty, is dropped: the stage goes on from the last released
-token with the next seed and logs `[Flash] WARNING`. The fourth such run in one
-song fails the render. A byte-order mark, zero-width or BiDi mark at a lyric
-line's ends no longer stops an empty-looking lyric from counting as
-instrumental, and a leading byte-order mark is removed from the caption and the
-lyrics.
+token with the next seed. Each recovery logs `[Flash] WARNING` and adds a line
+to the finished job's `flash_plan.warnings`, which the server writes to the
+generation log and keeps in the song's `flashPlan`. The fourth such run in one
+song fails the render. Lyric lines split as Python's `splitlines` does (bare CR,
+U+2028 and U+0085 included), and Unicode whitespace, byte-order, zero-width and
+BiDi marks at a line's ends no longer stop an empty-looking lyric from counting
+as instrumental, for the LM prompt and the DiT language alike. A leading
+byte-order mark and Unicode whitespace are removed from the caption, and a
+leading byte-order mark from the lyrics.
+
 The shared `/job` endpoints report progress, return a 48 kHz stereo WAV and
 handle cancellation. The completed status contains the plan (with the LM, DiT
 and decoder file names that rendered it under `models`) and the ABC score

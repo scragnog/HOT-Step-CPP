@@ -657,7 +657,8 @@ files (the default LM is now the installed Q8_0 one). Bad values are a 400.
 The completed job status carries `flash_plan` (`bpm`, `keyscale`, `timesignature`,
 `duration`, `music_end`, and `models` with the LM, DiT and decoder file names that rendered it) and
 `abc`. `music_end` says how the music token stage ended: the stop token the LM wrote, or `length`
-or `context` when a limit cut it off. Training Studio's checkpoint previews show it as "ended on its own". Details: [engine reference](../../docs/dev/engine.md).
+or `context` when a limit cut it off. `warnings`, present only when needed, lists one line per
+music-stage repeat-guard recovery (a stuck run of one token dropped and resampled). Training Studio's checkpoint previews show it as "ended on its own". Details: [engine reference](../../docs/dev/engine.md).
 
 ## Generation modes
 

@@ -59,6 +59,8 @@ interface FlashPlan {
   duration: number;
   /** The stop token, or "length" / "context" when a limit cut the music off. */
   music_end?: string;
+  /** One line per music-stage repeat-guard recovery (a stuck token run dropped and resampled). */
+  warnings?: string[];
   models?: { lm: string; dit: string; decoder: string };
 }
 
@@ -370,6 +372,7 @@ async function finishJob(
   const id = randomUUID();
   // The engine reports the files that rendered the song, defaults resolved.
   const { flash_plan: { models, ...plan }, abc } = detail;
+  for (const warning of plan.warnings ?? []) logGeneration(job.id, 'WARNING', `Flash: ${warning}`);
   const bpm = Number(plan.bpm) || 0;
   let duration: number;
   try {
