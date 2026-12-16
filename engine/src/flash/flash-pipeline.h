@@ -149,13 +149,19 @@ public:
                 // given field has had its turn is undoing an earlier one: the attempt fails.
                 bool settled = false;
                 for (size_t round = 0; round <= given.size() && plan.find("</think>") != std::string::npos; ++round) {
-                    std::string forced = given_plan_prefix(plan, given);
+                    bool final_field = false;
+                    std::string forced = given_plan_prefix(plan, given, &final_field);
                     if (forced.empty()) {
                         settled = true;
                         break;
                     }
                     plan = std::move(forced);
-                    sample(lm, chat + plan, planner, Stage::Plan, &plan, "</think>", plan_limit, s);
+                    if (final_field) {
+                        // All plan fields precede the close. Resampling here can write a second metre.
+                        plan += "</think>";
+                    } else {
+                        sample(lm, chat + plan, planner, Stage::Plan, &plan, "</think>", plan_limit, s);
+                    }
                 }
                 if (!settled || !plan_fields(plan, fields)) continue;
             }

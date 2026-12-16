@@ -259,7 +259,9 @@ static void replace_plan_caption(std::string & plan, const std::map<std::string,
 // otherwise, with that field written as given, for the model to go on from. Empty when every given
 // field reads as given. A missing field goes before the earliest later field, else before
 // </think>. Fields are raw `^key:` lines, so a duplicate or unparsable later line never stops it.
-static std::string given_plan_prefix(const std::string & plan, const std::map<std::string, std::string> & given) {
+static std::string given_plan_prefix(const std::string & plan, const std::map<std::string, std::string> & given,
+                                     bool * final_field = nullptr) {
+    if (final_field) *final_field = false;
     static const char * order[] = { "bpm", "caption", "duration", "keyscale", "language", "timesignature" };
     struct Line { size_t start; std::string key, value; };
     std::vector<Line> lines;  // re.finditer(r"(?m)^([a-z_]+):(.*)$")
@@ -289,7 +291,10 @@ static std::string given_plan_prefix(const std::string & plan, const std::map<st
                 if (f != lines.end()) cut = std::min(cut, f->start);
             }
         }
-        return plan.substr(0, cut) + order[k] + ": " + value->second + "\n";
+        if (final_field) *final_field = k + 1 == std::size(order);
+        std::string prefix = plan.substr(0, cut);
+        if (!prefix.empty() && prefix.back() != '\n') prefix += '\n';
+        return prefix + order[k] + ": " + value->second + "\n";
     }
     return {};
 }

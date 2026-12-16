@@ -85,6 +85,13 @@ int main() {
     }
 
     std::map<std::string, flash::PlanField> fields;
+    bool final_field = false;
+    const std::string closed = flash::given_plan_prefix("<think>\nduration: 90\nlanguage: en</think>",
+        {{"timesignature", "\"6/8\""}}, &final_field) + "</think>";
+    check("forced final field leaves only the plan close",
+          final_field && closed == "<think>\nduration: 90\nlanguage: en\ntimesignature: \"6/8\"\n</think>" &&
+          flash::plan_fields(closed, fields) && flash::metadata_value(fields, "timesignature") == "6/8");
+    fields.clear();
     const std::string norwegian = flash::plan_language_text("no");
     check("Norwegian remains a YAML string", norwegian == "'no'" &&
           flash::plan_fields("<think>\nlanguage: " + norwegian + "\n</think>", fields) &&
