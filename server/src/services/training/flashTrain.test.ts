@@ -129,6 +129,15 @@ test('adapter recipes validate and reach both trainer commands', () => {
   assert.deepEqual(resumeRecipe(saved, { adapterType: 'dora', lokrDim: 32, lokrFactor: 8 }), saved);
 });
 
+test('both Flash trainers receive the trigger as one argument when set', () => {
+  const options = { dit: 'd', lm: 'l', corpus: 'c', out: 'o', recipe: FLASH_RECIPE_DEFAULTS };
+  for (const build of [buildFlashTrainArgs, buildFlashDitTrainArgs]) {
+    assert.equal(build(options).includes('--trigger'), false);
+    const args = build({ ...options, trigger: 'a two-word phrase' });
+    assert.equal(args[args.indexOf('--trigger') + 1], 'a two-word phrase');
+  }
+});
+
 test('prepare argv keeps its defaults and can add model-written plans and latents independently', () => {
   const options = { dataset: 'd', out: 'o', mert: 'm', head: 'h' };
   const base = ['flash-prepare', '--dataset', 'd', '--out', 'o', '--mert', 'm', '--head', 'h'];

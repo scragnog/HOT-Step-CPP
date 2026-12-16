@@ -382,7 +382,7 @@ static bool flash_train_adapter_read(FlashTrainAdapter * a, const FlashLM * m, c
 // Write the sites in the layout flash_train_sites_read and the inference loaders read, plus
 // lora.scale: alpha / rank, or 1 for LoKr (each LoKr site carries its own lokr_scale).
 static bool flash_train_sites_save(const std::vector<FlashTrainSite> & sites, int kind, int rank, float scale,
-                                   const char * format, const char * path) {
+                                   const char * format, const char * path, const std::string & trigger) {
     std::vector<std::vector<float>> data;
     std::vector<STWTensor>          ts;
     data.reserve(5 * sites.size() + 1);
@@ -408,13 +408,19 @@ static bool flash_train_sites_save(const std::vector<FlashTrainSite> & sites, in
     if (kind != FLASH_ADAPTER_LORA) {
         meta.push_back({ "adapter", flash_adapter_kind_name(kind) });  // LoRA files stay as they were
     }
+    if (!trigger.empty()) {
+        meta.push_back({ "hot_step_trigger", trigger });
+        meta.push_back({ "hot_step_trigger_position", "prepend" });
+        meta.push_back({ "modelspec.trigger_phrase", trigger });
+    }
     return st_write_file(path, ts, meta, STW_F32);
 }
 
-static bool flash_train_adapter_save(FlashTrainAdapter * a, const FlashLM * m, const char * path) {
+static bool flash_train_adapter_save(FlashTrainAdapter * a, const FlashLM * m, const char * path,
+                                     const std::string & trigger = {}) {
     const char * format = a->kind == FLASH_ADAPTER_LOKR ? "flash-lm-lokr-v1" :
                           a->kind == FLASH_ADAPTER_DORA ? "flash-lm-dora-v1" : "flash-lm-lora-v1";
-    return flash_train_sites_save(flash_train_sites(a, m), a->kind, a->rank, a->scale, format, path);
+    return flash_train_sites_save(flash_train_sites(a, m), a->kind, a->rank, a->scale, format, path, trigger);
 }
 
 // Zero one site's gradient sums (a site's sums are themselves a site: flash_site_params walks them).

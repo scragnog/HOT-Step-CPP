@@ -240,6 +240,24 @@ static Request parse_request(const std::string & body, MM3PluginSel * plugins = 
     if (characters > 2048 || has_model_marker(request.plan_caption) || plan_placeholder(request.plan_caption)) {
         throw std::runtime_error("Flash plan caption must be a description of at most 2048 characters without model markers");
     }
+    if (auto * triggers = yyjson_obj_get(root, "plan_triggers")) {
+        if (!yyjson_is_arr(triggers) || yyjson_arr_size(triggers) > 2) {
+            throw std::runtime_error("Flash plan_triggers must contain at most two phrases");
+        }
+        size_t index, count;
+        yyjson_val * item;
+        yyjson_arr_foreach(triggers, index, count, item) {
+            const char * text = yyjson_get_str(item);
+            const auto size = yyjson_get_len(item);
+            if (!text || size > 4096 || std::memchr(text, '\0', size)) {
+                throw std::runtime_error("Invalid Flash plan trigger");
+            }
+            auto word = trim(std::string(text, size));
+            if (!word.empty() && std::find(request.plan_triggers.begin(), request.plan_triggers.end(), word) == request.plan_triggers.end()) {
+                request.plan_triggers.push_back(std::move(word));
+            }
+        }
+    }
     if (auto * option = yyjson_obj_get(root, "plan_caption_prompt")) {
         if (!yyjson_is_bool(option)) throw std::runtime_error("Flash plan_caption_prompt must be true or false");
         request.plan_caption_prompt = yyjson_get_bool(option);

@@ -15,7 +15,7 @@ import { runYue2AceTrain, YUE2_IDLE_MS, type RelayState } from './yue2TrainRunne
 
 interface DitState extends RelayState { loaded: boolean; pausedAt: number; resumeState: string }
 export interface FlashDitStageOptions {
-  out: string; corpus: string; dit: string; lm: string; lmAdapter: string;
+  out: string; corpus: string; dit: string; lm: string; lmAdapter: string; trigger?: string;
   prompt?: FlashPreviewPrompt; preview: FlashPreviewOptions; depth: number; gpuUuid?: string;
   recipe: Pick<FlashRecipe, 'steps' | 'saveEvery'>; target: number;
 }

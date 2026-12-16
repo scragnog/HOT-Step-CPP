@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { flashAdapters, flashBackend, flashExtensions, flashOptions } from './index.js';
+import { flashAdapters, flashBackend, flashExtensions, flashOptions, flashTriggerCaptions } from './index.js';
 
 const header = fs.readFileSync(fileURLToPath(new URL('../../../../../engine/src/flash/flash-pipeline.h', import.meta.url)), 'utf8');
 
@@ -47,6 +47,33 @@ test('Flash adapter catalogue and request validation', () => {
     for (const scale of [-1, 3, NaN, '1']) assert.throws(() => flashOptions({ flashDitAdapterScale: scale }), /DiT adapter strength/);
     assert.throws(() => flashOptions({ flashLmAdapter: file }), /not installed/);
     for (const scale of [-1, 3, NaN, '1']) assert.throws(() => flashOptions({ flashLmAdapterScale: scale }), /strength/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Flash uses embedded triggers from both slots without repeating words', async () => {
+  assert.equal((await flashBackend.capabilities()).core.loraTrigger, true);
+  const root = fs.mkdtempSync(path.resolve('.test-flash-trigger-'));
+  try {
+    const adapter = (name: string, trigger?: string) => {
+      const file = path.join(root, name + '.safetensors');
+      const metadata = Buffer.from(JSON.stringify(trigger ? { __metadata__: { hot_step_trigger: trigger } } : {}));
+      const prefix = Buffer.alloc(8);
+      prefix.writeBigUInt64LE(BigInt(metadata.length));
+      fs.writeFileSync(file, Buffer.concat([prefix, metadata]));
+      return file;
+    };
+    const lm = adapter('lm', 'phrase one');
+    const dit = adapter('dit', 'phrase two');
+    const legacy = adapter('legacy');
+    const { prompt, plan, words } = flashTriggerCaptions('Piano', 'phrase two, Dry drums', [lm, dit]);
+    assert.deepEqual(words, ['phrase one', 'phrase two']);
+    assert.equal(prompt.caption, 'phrase one, phrase two, Piano');
+    assert.equal(plan?.caption, 'phrase one, phrase two, Dry drums');
+    assert.deepEqual(plan?.skipped, ['phrase two']);
+    assert.equal(flashTriggerCaptions('Piano', undefined, [lm, adapter('same', 'phrase one')]).prompt.caption, 'phrase one, Piano');
+    assert.deepEqual(flashTriggerCaptions('Piano', undefined, [legacy]), {
+      prompt: { caption: 'Piano', applied: [], skipped: [] }, plan: undefined, words: [],
+    });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

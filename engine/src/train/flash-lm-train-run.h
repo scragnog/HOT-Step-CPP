@@ -415,7 +415,7 @@ static bool flash_train_state_load(const std::string & path, const std::string &
 }
 
 struct FlashTrainArgs {
-    std::string lm, corpus, out, match, resume, device;
+    std::string lm, corpus, out, match, resume, device, trigger;
     int         holdout = 3, rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 512, chunk = 1024;
     int         depth = 2, pause_at = 0, score_every = 5, score_window = 256, stats_every = 0;
     int         lokr_dim = 0, lokr_factor = 8;  // lokr_dim 0: --rank
@@ -432,7 +432,7 @@ static void flash_train_usage() {
             "         [--save-every 250] [--warmup 50] [--window 512] [--chunk 1024] [--depth 2] [--seed 1]\n"
             "         [--soft] [--abc-dropout 0.5] [--score-every 5] [--score-window 256]\n"
             "         [--device <name>] [--pause-at N] [--resume <state-stepN.bin>] [--stats-every N]\n"
-            "         [--adapter-type lora|lokr|dora] [--lokr-dim N] [--lokr-factor 8]\n"
+            "         [--adapter-type lora|lokr|dora] [--lokr-dim N] [--lokr-factor 8] [--trigger <phrase>]\n"
             "  --match keeps the songs whose caption contains the text; the last --holdout of them\n"
             "  by id stay out of training and are listed in <out>/songs.json for the listening test;\n"
             "  their cross-entropy prints at the start and at every save.\n"
@@ -492,6 +492,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         else if (!strcmp(k, "--resume")) g.resume = next(k);
         else if (!strcmp(k, "--stats-every")) g.stats_every = atoi(next(k));
         else if (!strcmp(k, "--adapter-type")) g.adapter_type = next(k);
+        else if (!strcmp(k, "--trigger")) g.trigger = next(k);
         else if (!strcmp(k, "--lokr-dim")) g.lokr_dim = atoi(next(k));
         else if (!strcmp(k, "--lokr-factor")) g.lokr_factor = atoi(next(k));
         else {
@@ -1069,7 +1070,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         char name[64], sname[64];
         snprintf(name, sizeof(name), "/adapter-step%06d.safetensors", step);
         snprintf(sname, sizeof(sname), "/state-step%06d.bin", step);
-        if (!flash_train_adapter_save(&a, &m, (g.out + name).c_str()) ||
+        if (!flash_train_adapter_save(&a, &m, (g.out + name).c_str(), g.trigger) ||
             !flash_train_state_save(g.out + sname, ident, step, ema, rng, state_ts)) {
             fprintf(stderr, "flash-lm-train: cannot write %s or %s\n", name + 1, sname + 1);
             return false;

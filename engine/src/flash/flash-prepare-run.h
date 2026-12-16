@@ -284,6 +284,8 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
     std::vector<std::string> plan_texts(songs.size());
     std::vector<flash::Plan> plans(songs.size());
     if (!a.plan_lm.empty()) {
+        const char * raw_trigger = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(doc), "trigger"));
+        const std::string trigger = raw_trigger ? raw_trigger : "";
         FlashTokenizer tokenizer;
         if (!flash_tokenizer_load(&tokenizer, a.plan_lm.c_str())) {
             fprintf(stderr, "[flash-prepare] cannot read the tokenizer of %s\n", a.plan_lm.c_str());
@@ -319,6 +321,11 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
                 plan_texts[k] = pipeline.write_plan(
                     lm, flash::chat_prompt(yyjson_get_str(yyjson_obj_get(row, "caption")), lyr ? lyr : "", false), planner,
                     given, (uint64_t) (a.seed + (int) k), fields, plans[k], /*compose_rule=*/false);
+                auto & caption = plans[k].caption;
+                if (!trigger.empty() && caption != trigger && caption.compare(0, trigger.size() + 2, trigger + ", ") != 0) {
+                    caption = caption.empty() ? trigger : trigger + ", " + caption;
+                    flash::replace_plan_caption(plan_texts[k], fields, caption);
+                }
             } catch (const std::exception & e) {
                 fprintf(stderr, "[flash-prepare] %s: plan failed: %s\n", songs[k].id.c_str(), e.what());
                 rc = 1;

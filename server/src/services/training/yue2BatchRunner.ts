@@ -645,7 +645,7 @@ async function stageRequest(state: BatchState, item: Yue2BatchItem, result: Yue2
     const ds = repo.getDataset(item.datasetId);
     if (!ds) throw new Error('Dataset not found');
     const recipe = state.recipe as unknown as FlashBatchRecipe;
-    if (stage === 'prepare') return flashBatchBody('prepare', recipe, flashPrepared(ds.slug, await buildSamples(ds)));
+    if (stage === 'prepare') return flashBatchBody('prepare', recipe, flashPrepared(ds.slug, await buildSamples(ds), ds.customTag));
     if (stage !== 'train') throw new Error(`Unsupported Flash batch stage: ${stage}`);
     const stored = result.runId ? readFlashRun(result.runId) : null;
     const run = stored?.manifest.datasetId === ds.id ? flashRunSummary(stored, false) : undefined;

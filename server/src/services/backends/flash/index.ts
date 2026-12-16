@@ -15,6 +15,8 @@ import { runPostProcessingChain, scoreRawTracks, type TrackQualityScores } from 
 import { startGenerationLog, logGeneration, logGenerationParams, finishGenerationLog, failGenerationLog } from '../../logger.js';
 import { engineSupportsFlashTraining } from '../../training/aceTrain.js';
 import { samplerPlugins } from '../samplerPlugins.js';
+import { readAdapterTrigger } from '../../adapters/stMetadata.js';
+import { applyTriggers, resolveAdapterTriggers } from '../../generation/triggerWords.js';
 import type {
   BackendCapabilities, BackendExtensionParam, BackendModelSelection, EngineBackend, GenerationArtifact, GenerationContext,
   GenerationOutcome, ResolvedRequest,
@@ -63,6 +65,16 @@ export function flashAdapters(root = adapterRoot()): string[] {
   };
   scan(root, 0);
   return files.sort();
+}
+
+export function flashTriggerCaptions(caption: string, planCaption: string | undefined, adapterPaths: string[]) {
+  const triggers = resolveAdapterTriggers(adapterPaths, [], readAdapterTrigger)
+    .map(spec => ({ ...spec, placement: 'prepend' as const }));
+  return {
+    prompt: applyTriggers(caption, triggers, { skipPresent: true }),
+    plan: planCaption === undefined ? undefined : applyTriggers(planCaption, triggers, { skipPresent: true }),
+    words: [...new Set(triggers.map(spec => spec.word))],
+  };
 }
 const stagesByPhase: Readonly<Record<string, readonly [string, number]>> = {
   plan: ['Flash: writing the plan', 10],
@@ -237,7 +249,7 @@ async function capabilities(): Promise<BackendCapabilities> {
       duration: { max: MAX_DURATION, auto: true },
       bpm: true, keyscale: true, negativePrompt: false, batch: { max: 1 }, seed: true,
       bpmKeyControls: true, timeSignature: true, languageMeans: 'lyrics',
-      loraTrigger: false, modelsMissing: model?.synth_ready === false,
+      loraTrigger: true, modelsMissing: model?.synth_ready === false,
       modelsMissingHint: 'the Flash LM, DiT and decoder GGUFs',
     },
     features: {
@@ -390,11 +402,13 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     samplerPluginRequest?: ReturnType<typeof samplerPlugins>;
   };
   const adapters: Record<string, unknown> = {};
+  const adapterPaths: string[] = [];
   for (const slot of ADAPTER_SLOTS) {
     const adapter = knobs[slot.prefix];
     if (typeof adapter !== 'string' || !adapter) continue;
     if (!scanAdapterSlot(slot).includes(adapter)) throw new Error('Flash ' + slot.label + ' adapter is no longer installed');
     adapters[slot.wire] = adapter;
+    adapterPaths.push(adapter);
   }
   for (const { slot, key, wireKey } of adapterScales) {
     if (adapters[slot.wire]) adapters[wireKey] = knobs[key] ?? 1;
@@ -412,11 +426,14 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   // engine keeps its defaults.
   const sampling = Object.fromEntries(STAGES.map(([stage, name]) => [stage, Object.fromEntries(
     FIELDS.map(([field, fieldName]) => [field, knobs[samplingKey(name, fieldName)]]))]));
+  const { prompt, plan, words } = flashTriggerCaptions(caption,
+    typeof knobs.flashPlanCaption === 'string' ? knobs.flashPlanCaption : undefined, adapterPaths);
   const wire = {
-    caption, lyrics, duration, seed, depth, stream, lm, dit, decoder, sampling,
+    caption: prompt.caption, lyrics, duration, seed, depth, stream, lm, dit, decoder, sampling,
     score: flashCoverInput(knobs.flashCover)?.score,
     bpm: knobs.flashPlanBpm, keyscale: knobs.flashPlanKey, timesignature: knobs.flashPlanTimeSignature,
-    language: knobs.flashPlanLanguage, plan_caption: knobs.flashPlanCaption, plan_caption_prompt: knobs.flashPlanCaptionPrompt,
+    language: knobs.flashPlanLanguage, plan_caption: plan?.caption, plan_caption_prompt: knobs.flashPlanCaptionPrompt,
+    plan_triggers: words.length ? words : undefined,
     ...adapters,
     abc: knobs.flashAbc === undefined ? undefined : knobs.flashAbc !== false,
     ...samplerPluginRequest,
@@ -425,6 +442,11 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     redo: knobs.flashRedo === undefined ? undefined : Number(knobs.flashRedo),
   };
   startGenerationLog(job.id, 'flash');
+  if (words.length && !plan) logGeneration(job.id, 'INFO', `[Trigger] Preserve "${words.join(', ')}" in the Flash model-written plan`);
+  for (const [label, result] of [['caption', prompt], ['plan override', plan]] as const) {
+    if (result?.applied.length) logGeneration(job.id, 'INFO', `[Trigger] Applied "${result.applied.join(', ')}" to Flash ${label}`);
+    if (result?.skipped.length) logGeneration(job.id, 'INFO', `[Trigger] Already present in Flash ${label}: "${result.skipped.join(', ')}"`);
+  }
   logGenerationParams(job.id, wire);
   logGeneration(job.id, 'INFO', `Flash parameters: ${JSON.stringify(wire)}`);
   ctx.signal.throwIfAborted();

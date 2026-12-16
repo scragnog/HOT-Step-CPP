@@ -63,12 +63,18 @@ best guesses per frame, which soft targets use. A track with an ABC score (the
 lead sheet YuE2's Prepare transcribes) takes it along, with its tempo set to the
 track's bpm, and training then uses it (see ABC dropout below). The card shows the songs and
 tokens prepared, and says when the dataset changed since: prepare again after any
-edit to the audio, captions, lyrics or scores. Preparing again replaces the earlier
+edit to the audio, captions, lyrics, scores or dataset trigger. Preparing again replaces the earlier
 tokens.
 
 **Model-written plans** is on by default. It uses the base Flash LM to write each
 song's plan description and keeps the dataset's tempo, key, time signature and
 duration when available. It requires an installed Flash LM and a running engine.
+
+Flash puts the dataset's trigger word at the start of the training captions and
+plan descriptions. It defaults to the dataset name and can be edited on the
+Dataset tab. The LM and DiT each store it in every saved adapter. Run Prepare
+again and start a new training run to add a trigger to an adapter for a dataset
+prepared with an older version.
 
 ## Train
 

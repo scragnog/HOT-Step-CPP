@@ -62,7 +62,7 @@ struct FlashDitSong {
 };
 
 struct FlashDitArgs {
-    std::string dit, lm, corpus, out, match, device, resume;  // device empty: the best one
+    std::string dit, lm, corpus, out, match, device, resume, trigger;  // device empty: the best one
     int         rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 768, accum = 1, pause_at = 0;
     int         stats_every = 0, lokr_dim = 0, lokr_factor = 8;  // lokr_dim 0: --rank
     std::string adapter_type = "lora";
@@ -76,7 +76,7 @@ static void flash_dit_usage() {
             "         [--rank 16] [--alpha 16] [--lr 1e-4] [--wd 0] [--steps 2000] [--save-every 250]\n"
             "         [--warmup 50] [--window 768] [--accum 1] [--seed 1]\n"
             "         [--device <name>] [--pause-at N] [--resume <state-stepN.bin>] [--stats-every N]\n"
-            "         [--adapter-type lora|lokr|dora] [--lokr-dim N] [--lokr-factor 8]\n"
+            "         [--adapter-type lora|lokr|dora] [--lokr-dim N] [--lokr-factor 8] [--trigger <phrase>]\n"
             "  --lm gives the tokenizer. --match keeps the songs whose caption contains the text.\n"
             "  --device picks a ggml device (CUDA0, Vulkan0, MTL0, CPU; --backend is the old name);\n"
             "  default the best one. --pause-at N saves at step N and exits 0. --resume continues from a\n"
@@ -136,6 +136,7 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         else if (!strcmp(k, "--resume")) g.resume = next(k);
         else if (!strcmp(k, "--stats-every")) g.stats_every = atoi(next(k));
         else if (!strcmp(k, "--adapter-type")) g.adapter_type = next(k);
+        else if (!strcmp(k, "--trigger")) g.trigger = next(k);
         else if (!strcmp(k, "--lokr-dim")) g.lokr_dim = atoi(next(k));
         else if (!strcmp(k, "--lokr-factor")) g.lokr_factor = atoi(next(k));
         else {
@@ -484,7 +485,7 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         char name[64], sname[64];
         snprintf(name, sizeof(name), "/adapter-step%06d.safetensors", step);
         snprintf(sname, sizeof(sname), "/state-step%06d.bin", step);
-        if (!flash_dit_adapter_save(&a, &m, (g.out + name).c_str()) ||
+        if (!flash_dit_adapter_save(&a, &m, (g.out + name).c_str(), g.trigger) ||
             !flash_train_state_save(g.out + sname, ident, step, ema, rng, state_ts, &time_rng)) {
             fprintf(stderr, "flash-dit-train: cannot write %s or %s\n", name + 1, sname + 1);
             return false;

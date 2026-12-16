@@ -72,22 +72,24 @@ export function flashScore(s: Pick<TrainingSample, 'audioPath' | 'bpm'>): string
 /** The dataset.json flash-prepare reads, in the built dataset's field names, plus each song's score. */
 /** `source`: the fingerprint of what Prepare was handed (audio size and mtime, caption, lyrics, the score as written),
  *  taken now; writeFlashSource stores it, so audio or a score changed while Prepare runs reads as stale. */
-export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): { file: string; count: number; source: SourceRow[] } {
+export function writeFlashDatasetJson(slug: string, samples: TrainingSample[], trigger = ''): { file: string; count: number; source: SourceRow[] } {
   const dir = path.join(datasetDir(slug), 'flash-input');
   fs.mkdirSync(dir, { recursive: true });
   const scores = new Map<string, string>();
   const rows = flashUsableSamples(samples).map(s => {
     const abc = flashScore(s);
     scores.set(s.sampleId, abc);
+    const caption = flashCaption(s);
     return {
-      id: s.sampleId, audio_path: s.audioPath, caption: flashCaption(s), lyrics: flashLyrics(s),
+      id: s.sampleId, audio_path: s.audioPath, lyrics: flashLyrics(s),
+      caption: trigger && caption !== trigger && !caption.startsWith(`${trigger}, `) ? `${trigger}, ${caption}` : caption,
       bpm: s.bpm === null ? null : Math.round(s.bpm),
       keyscale: flashKeyscale(s.key), timesignature: normalizeTimeSignature(s.signature),
       duration: Math.round(s.duration), language: s.language, excluded: false, ...(abc ? { abc } : {}),
     };
   });
   const file = path.join(dir, 'dataset.json');
-  fs.writeFileSync(`${file}.part`, JSON.stringify({ samples: rows }), 'utf8');
+  fs.writeFileSync(`${file}.part`, JSON.stringify({ samples: rows, ...(trigger ? { trigger } : {}) }), 'utf8');
   fs.renameSync(`${file}.part`, file);
   return { file, count: rows.length, source: sourceRows(samples, s => scores.get(s.sampleId) ?? '') };
 }
@@ -96,7 +98,7 @@ export function writeFlashDatasetJson(slug: string, samples: TrainingSample[]): 
 
 /** `abc`: a hash of the song's score, absent without one, so a score added or changed later marks the corpus stale. */
 export interface SourceRow { id: string; bytes: number; mtimeS: number; caption: string; lyrics: string; abc?: string }
-interface Source { version: 1; preparedAt: string; samples: SourceRow[] }
+interface Source { version: 1; preparedAt: string; samples: SourceRow[]; trigger?: string }
 
 function sourceRows(samples: TrainingSample[], scoreOf: (s: TrainingSample) => string): SourceRow[] {
   return flashUsableSamples(samples).flatMap(s => {
@@ -112,9 +114,17 @@ function sourceRows(samples: TrainingSample[], scoreOf: (s: TrainingSample) => s
 }
 
 /** `rows`: writeFlashDatasetJson's `source`, the fingerprint from before the run. */
-export function writeFlashSource(slug: string, rows: SourceRow[]): void {
-  const source: Source = { version: 1, preparedAt: new Date().toISOString(), samples: rows };
-  fs.writeFileSync(path.join(flashCorpusDir(slug), 'source.json'), JSON.stringify(source), 'utf8');
+export function writeFlashSource(slug: string, rows: SourceRow[], trigger = ''): void {
+  const source: Source = { version: 1, preparedAt: new Date().toISOString(), samples: rows, ...(trigger ? { trigger } : {}) };
+  const file = path.join(flashCorpusDir(slug), 'source.json');
+  fs.writeFileSync(`${file}.part`, JSON.stringify(source), 'utf8');
+  fs.renameSync(`${file}.part`, file);
+}
+
+/** The trigger the corpus was prepared with, including legacy corpora without one. */
+export function readFlashCorpusTrigger(slug: string): string {
+  const trigger = readSource(slug)?.trigger;
+  return typeof trigger === 'string' ? trigger : '';
 }
 
 function readSource(slug: string): Source | null {
@@ -148,13 +158,14 @@ export function readFlashCorpus(slug: string): Omit<FlashPreparedCorpus, 'stale'
   return { songs, tokens, hasTopK: topk === songs, hasAbc: scoredSongs > 0, scoredSongs, preparedAt, ...(allLatents && latentEncoderId ? { latentEncoderId } : {}) };
 }
 
-/** The corpus plus whether the dataset's audio, captions or lyrics differ from what it was made from. */
-export function flashPrepared(slug: string, samples: TrainingSample[]): FlashPreparedCorpus | null {
+/** The corpus plus whether its source tracks or dataset trigger changed. */
+export function flashPrepared(slug: string, samples: TrainingSample[], customTag = ''): FlashPreparedCorpus | null {
   const corpus = readFlashCorpus(slug);
   if (!corpus) return null;
-  const was = readSource(slug)?.samples;
+  const source = readSource(slug);
+  const was = source?.samples;
   const now = sourceRows(samples, flashScore);
-  const stale = !was || was.length !== now.length
+  const stale = !was || (source.trigger ?? '') !== customTag.trim() || was.length !== now.length
     || now.some((n, i) => { const w = was[i]; return w.id !== n.id || w.bytes !== n.bytes || w.mtimeS !== n.mtimeS || w.caption !== n.caption || w.lyrics !== n.lyrics || w.abc !== n.abc; });
   return { ...corpus, stale };
 }

@@ -29,7 +29,7 @@ import {
   resolveFlashTrainModels, flashLatentEncoders, flashRegistryPath, flashDitRunDir, resolveFlashDitModel, flashStepStats,
 } from './flashTrain.js';
 import { runFlashDitStage } from './flashDitRunner.js';
-import { writeFlashDatasetJson, writeFlashSource, writeFlashSheetManifest, saveFlashSheetSidecars } from './flashPrepare.js';
+import { readFlashCorpusTrigger, writeFlashDatasetJson, writeFlashSource, writeFlashSheetManifest, saveFlashSheetSidecars } from './flashPrepare.js';
 import { buildYue2SheetArgs, missingYue2SheetModels, readYue2AbcStatus, seedAbcManifestFromSidecars } from './yue2Sheet.js';
 import {
   flashTakeDone, renderFlashTake, resolveFlashPreviewPrompt, saveFlashTake, type FlashTake,
@@ -115,7 +115,8 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
     } finally { fs.rmSync(sheetDir, { recursive: true, force: true }); }
     if (isCancelled(job)) return;
     if (opts.sheetOnly) { finishJob(job, 'done'); return; }
-    const list = writeFlashDatasetJson(ds.slug, samples);
+    const trigger = ds.customTag.trim();
+    const list = writeFlashDatasetJson(ds.slug, samples, trigger);
     if (list.count === 0) throw new Error('The dataset has no usable track: each needs audio on disk and a caption');
     // flash-prepare claims --out with one directory create, so the previous corpus goes first.
     // The folder is ours (inside this dataset's own training folder) and nothing trains from it
@@ -133,7 +134,7 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
         if ((m = RE_FATAL_PREPARE.exec(line)) && /(cannot|failed|refusing|not found|already exists|no usable)/i.test(m[1])) s.fatalMessage ||= m[1];
       }, st, gpuEnv(opts.gpuUuid), true, [0], false);  // no log sinks: the tool claims --out itself
     if (isCancelled(job)) return;
-    writeFlashSource(ds.slug, list.source);
+    writeFlashSource(ds.slug, list.source, trigger);
     finishJob(job, 'done');
   } catch (err: any) {
     if (!isCancelled(job)) finishJob(job, 'failed', err?.message || String(err));
@@ -294,6 +295,8 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
     if (missing.length) throw new Error(`Flash training models are missing: ${missing.join(', ')}`);
     const corpus = flashCorpusDir(ds.slug);
     if (!fs.existsSync(path.join(corpus, 'manifest.jsonl'))) throw new Error('The Flash corpus is gone: run Prepare again');
+    const trigger = readFlashCorpusTrigger(ds.slug);
+    if (!opts.resume && trigger !== ds.customTag.trim()) throw new Error('The dataset trigger changed: run Prepare again');
     if (opts.resume) {
       const stored = readFlashManifest(dir);
       if (!stored) throw new Error('The run to resume has no record');
@@ -318,7 +321,7 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
       const ditManifest = { ...opts.manifest.dit!, state: 'running' as const };
       patchFlashManifest(dir, { dit: ditManifest });
       const done = await runFlashDitStage(job, { out: flashDitRunDir(opts.run), corpus, dit: ditModel, lm: models.lm,
-        lmAdapter: flashAdapterFile(dir, step), prompt, preview, depth: recipe.depth, gpuUuid: opts.gpuUuid, recipe, target: step });
+        lmAdapter: flashAdapterFile(dir, step), prompt, preview, depth: recipe.depth, gpuUuid: opts.gpuUuid, recipe, target: step, trigger });
       if (!done) patchFlashManifest(dir, { outcome: 'stopped', dit: { ...ditManifest, state: 'pending' } });
       return done;
     };
@@ -367,7 +370,7 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
       if (isCancelled(job)) break;
       const pauseAt = alongside || mode === 'pause' ? nextFlashPause(from, recipe.saveEvery, recipe.steps) : 0;
       st.loaded = false; st.pausedAt = 0; st.resumeState = ''; st.cancelledAt = 0; loaded.delete(job.id);
-      await runYue2AceTrain(job, 'flash-train', buildFlashTrainArgs({ lm: models.lm, corpus, out: dir, recipe, resumeState, pauseAt }),
+      await runYue2AceTrain(job, 'flash-train', buildFlashTrainArgs({ lm: models.lm, corpus, out: dir, recipe, resumeState, pauseAt, trigger }),
         YUE2_IDLE_MS, () => null, onLine, st, gpuEnv(opts.gpuUuid), mode !== 'parallel', [0, 130], false);
       loaded.delete(job.id);
       if (isCancelled(job) || st.exitCode === 130) break;

@@ -28,6 +28,7 @@ struct StageSampling {
 struct Request {
     std::string caption, lyrics, score;
     std::string keyscale, timesignature, language, plan_caption;
+    std::vector<std::string> plan_triggers;
     double bpm = 0, duration = 0;
     bool plan_caption_prompt = false;
     int depth = 2;
@@ -338,11 +339,23 @@ private:
             plan.replace(duration.offset, duration.length, duration_text(seconds));
         }
         result.plan.duration = seconds;
-        if (!req.plan_caption.empty()) {
+        std::string plan_caption = req.plan_caption;
+        if (plan_caption.empty() && !req.plan_triggers.empty()) {
+            const auto & written = result.plan.caption;
+            const auto base = written.empty() ? trim(strip_bom(req.caption)) : written;
+            for (const auto & trigger : req.plan_triggers) {
+                if (base.find(trigger) != std::string::npos) continue;
+                if (!plan_caption.empty()) plan_caption += ", ";
+                plan_caption += trigger;
+            }
+            if (!plan_caption.empty() && !base.empty()) plan_caption += ", " + base;
+            else if (plan_caption.empty() && written.empty()) plan_caption = base;
+        }
+        if (!plan_caption.empty()) {
             fields.clear();
             if (!plan_fields(plan, fields)) throw std::runtime_error("Flash could not replace the plan caption");
-            replace_plan_caption(plan, fields, req.plan_caption);
-            result.plan.caption = req.plan_caption;
+            replace_plan_caption(plan, fields, plan_caption);
+            result.plan.caption = plan_caption;
         } else if (result.plan.caption.empty()) {
             result.plan.caption = trim(strip_bom(req.caption));
         }

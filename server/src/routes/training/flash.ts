@@ -12,7 +12,7 @@ import { buildSamples } from '../../services/training/datasetScan.js';
 import * as queue from '../../services/training/labelingQueue.js';
 import { hasActivePipeline } from '../../services/training/pipelineRunner.js';
 import { trainingOp, TrainingOperationFailure } from '../../services/training/operations.js';
-import { flashPrepared } from '../../services/training/flashPrepare.js';
+import { flashPrepared, readFlashCorpusTrigger } from '../../services/training/flashPrepare.js';
 import { deleteFlashRun, flashLadder, renderFlashLadderTake, setFlashReviewComplete } from '../../services/training/flashLadder.js';
 import { readFlashRun } from '../../services/training/flashRuns.js';
 import { flashStatus, flashTrainability } from '../../services/training/flashStatus.js';
@@ -81,7 +81,8 @@ export function mountFlashTrainingRoutes(router: Router): void {
     const b = object(req.body, 'Options');
     const gpuUuid = gpuUuidOf(b);
     admit(ds, 'train');
-    const prepared = flashPrepared(ds.slug, await buildSamples(ds));
+    const customTag = b.resumeRun === undefined ? ds.customTag : readFlashCorpusTrigger(ds.slug);
+    const prepared = flashPrepared(ds.slug, await buildSamples(ds), customTag);
     let run: string, opts: FlashTrainJobOpts;
     try {
       let vramMb: number | null;

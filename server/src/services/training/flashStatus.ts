@@ -44,7 +44,7 @@ export async function flashStatus(ds: TrainingDatasetRow): Promise<FlashStatusRe
     latentEncoders: flashLatentEncoders(),
     sheets: { total: usable.length, scored, missing: usable.length - scored,
       model: path.basename(resolveYue2SheetModel()) || 'SheetSage2', missingModels: missingYue2SheetModels() },
-    prepared: flashPrepared(ds.slug, samples),
+    prepared: flashPrepared(ds.slug, samples, ds.customTag),
     defaults: FLASH_RECIPE_DEFAULTS,
     previewDefaults: FLASH_PREVIEW_DEFAULTS,
     parallel: { minVramMb: FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, vramMb: mb, supported: mb !== null && mb >= FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB },

@@ -143,3 +143,32 @@ test('sheet manifest selects only usable tracks without sidecars and distinguish
   const rows = JSON.parse(fs.readFileSync(writeFlashDatasetJson('sheet-test', samples).file, 'utf8')).samples;
   assert.equal(rows.filter((row: { abc?: string }) => row.abc).length, 3);
 });
+
+test('Flash prepares and fingerprints the dataset trigger independently of the captions', async () => {
+  const { writeFlashDatasetJson, writeFlashSource, flashPrepared, readFlashCorpusTrigger } = await import('./flashPrepare.js');
+  const { flashCorpusDir } = await import('./flashTrain.js');
+  const slug = 'fixture-trigger';
+  const audioPath = path.join(root, 'trigger.wav');
+  fs.writeFileSync(audioPath, 'fixture audio');
+  const sample = {
+    audioPath, sampleId: 'track', caption: 'Piano and drums', genre: '', lyrics: '',
+    bpm: null, key: '', signature: '', duration: 5, language: '', isInstrumental: true,
+  } as TrainingSample;
+  const corpus = flashCorpusDir(slug);
+  fs.mkdirSync(corpus, { recursive: true });
+  fs.writeFileSync(path.join(corpus, 'manifest.jsonl'), '{"id":"track","n_tokens":125}\n');
+  const trigger = 'fixture sound';
+  const legacy = writeFlashDatasetJson(slug, [sample]);
+  writeFlashSource(slug, legacy.source);
+  assert.equal(readFlashCorpusTrigger(slug), '');
+  assert.equal(flashPrepared(slug, [sample], trigger)?.stale, true);
+  const tagged = writeFlashDatasetJson(slug, [sample], trigger);
+  const input = JSON.parse(fs.readFileSync(tagged.file, 'utf8'));
+  assert.equal(input.trigger, trigger);
+  assert.equal(input.samples[0].caption, 'fixture sound, Piano and drums');
+  writeFlashSource(slug, tagged.source, trigger);
+  assert.equal(readFlashCorpusTrigger(slug), trigger);
+  assert.equal(flashPrepared(slug, [sample], trigger)?.stale, false);
+  assert.equal(flashPrepared(slug, [sample], 'new trigger')?.stale, true);
+  assert.equal(flashPrepared(slug, [sample], '')?.stale, true);
+});

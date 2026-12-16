@@ -266,10 +266,11 @@ static bool flash_dit_adapter_read(FlashDitAdapter * a, const FlashDitTrain * m,
 
 // Write the sites in the layout flash_dit_adapter_read and flash::dit_load_lora read, plus
 // lora.scale (alpha / rank; 1 for LoKr).
-static bool flash_dit_adapter_save(FlashDitAdapter * a, const FlashDitTrain * m, const char * path) {
+static bool flash_dit_adapter_save(FlashDitAdapter * a, const FlashDitTrain * m, const char * path,
+                                   const std::string & trigger = {}) {
     const char * format = a->kind == FLASH_ADAPTER_LOKR ? "flash-dit-lokr-v1" :
                           a->kind == FLASH_ADAPTER_DORA ? "flash-dit-dora-v1" : "flash-dit-lora-v1";
-    return flash_train_sites_save(flash_dit_sites(a, m), a->kind, a->rank, a->scale, format, path);
+    return flash_train_sites_save(flash_dit_sites(a, m), a->kind, a->rank, a->scale, format, path, trigger);
 }
 
 static void flash_dit_adapter_zero_grad(FlashDitAdapter * a) {
