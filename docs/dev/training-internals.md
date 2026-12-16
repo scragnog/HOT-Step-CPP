@@ -912,10 +912,11 @@ render, a 239-second song at seed 42 with the step-40 adapter, `nvidia-smi` samp
 | One Flash render alone | 6.0 GB | 5.4 GB |
 | Training plus the render at once | 13.1 GB | 12.5 GB |
 
-Score steps (`--score-every`) add about 2.6 GB to training: the whole-vocabulary head at a
-256-token window, against 7.9 GB for music steps (RTX 5090, sampled beside another GPU job, so
-approximate). Training with score steps plus one render stays under the 20 GB parallel-preview
-threshold.
+Score steps (`--score-every`) add 2.1 GB to training, for the whole-vocabulary head at a
+256-token window: 10.4 GB peak above idle against 8.3 GB with music steps only (RTX 5090, BF16
+LM, window 512, depth 2, nothing else on the card). A score step takes a median 0.9 s; a music
+step 1.8 s, or 1.9 s with the score in its prefix. Training with score steps plus one render
+stays under the 20 GB parallel-preview threshold.
 
 Side by side, both slow down: the render took 260 s against 99 s alone, and the median
 training step went from 1.7 s to 4.1 s. The Flash pipeline frees each stage's weights

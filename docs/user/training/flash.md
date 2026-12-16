@@ -91,7 +91,7 @@ without. **Score step every** makes every nth step train a track's score text
 instead of its music, so a score the model writes for itself follows the album.
 Until a listening test settles them, the defaults (dropout 1, score steps 0) train
 exactly as before scores; YuE2 and upstream use a dropout of 0.5, and the test arm
-used 0.5 with a score step every 5. Score steps add about 2.6 GB of
+used 0.5 with a score step every 5. Score steps add about 2 GB of
 video memory.
 
 **Stop and save** finishes the step in flight, saves a resume state and stops. Pick
