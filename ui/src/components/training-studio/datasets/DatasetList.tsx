@@ -43,12 +43,12 @@ export const DatasetList: React.FC = () => {
   // "Train multiple…" is YuE2's server-owned batch (yue2BatchRunner.ts:
   // caches, preparation, joint training, refinement per dataset). ACE's bulk
   // path is the pipeline behind "Import multiple…" and the
-  // button appears only when YuE2 or MM3 (same runner) is the active backend.
+  // button appears only when YuE2, MM3 or Flash (same runner) is the active backend.
   // YuE2's batch actions and done-filter follow the effective target, so an
   // SA3 override does not keep them.
   const target = useTrainingTarget().target;
   const isYue2 = target === 'yue2';
-  const batchFamily = target === 'minimax-m3' ? 'mm3' : isYue2 ? 'yue2' : null;
+  const batchFamily = target === 'minimax-m3' ? 'mm3' : target === 'flash' ? 'flash' : isYue2 ? 'yue2' : null;
 
   const [wizardOpen, setWizardOpen] = useState(false);
   const [batchWizardOpen, setBatchWizardOpen] = useState(false);

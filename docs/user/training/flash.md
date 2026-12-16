@@ -123,6 +123,26 @@ same songs; only the step budget and save interval can change. A resumed run is
 exact: it trains the same steps to the same losses as an unbroken one. Remote
 workers are not supported yet.
 
+## Train multiple
+
+**Train multiple…** on the dataset list trains several albums one after another
+with one recipe. Tick the datasets, then set the recipe on the Train page as for
+one dataset and press **Start batch**. For each dataset the server:
+
+1. Prepares it, unless its tokens are current. With **Train DiT alongside LM**
+   on, a dataset without DiT latents is prepared again with the default latent
+   encoder. Preparation writes plans for tracks that have none, as **Perform all
+   stages** does.
+2. Starts a new run with the batch's recipe, LM and DiT together when DiT is on.
+   Each run picks its own preview track.
+
+A dataset that fails, for example because a Training Pack is missing, shows the
+reason in the batch panel, and the batch moves on to the next one. While the
+batch runs, **Train multiple…** adds more datasets to the end of its queue. The
+batch survives a page reload. After a server restart it waits as paused; resume
+it from the batch panel, and an interrupted run continues from its last saved
+state.
+
 ## Checkpoint previews
 
 With previews on, every saved rung gets one full-song take, made from a dataset

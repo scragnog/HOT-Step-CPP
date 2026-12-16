@@ -7,7 +7,7 @@
 
 import { create } from 'zustand';
 import * as trainingApi from '@/services/trainingApi';
-import type { FlashPrepareRequest, FlashTrainRequest } from '../../../server/src/contracts/flashTraining';
+import type { FlashBatchRecipe, FlashPrepareRequest, FlashTrainRequest } from '../../../server/src/contracts/flashTraining';
 import type { HeartmulaPrepareRequest, HeartmulaTrainRequest } from '../../../server/src/contracts/heartmulaTraining';
 import * as preparationApi from '@/services/trainingPreparationApi';
 import type { Yue2PreparationPayload } from '@/services/trainingPreparationApi';
@@ -438,6 +438,8 @@ interface TrainingState {
   startYue2Batch(input: { datasetIds: string[]; lyricTiming: boolean; clearCache?: boolean; recipe: Partial<trainingApi.Yue2JointTrainRequest> }): Promise<trainingApi.Yue2BatchSummary>;
   /** MM3: the same server-side queue, one recipe for every ticked dataset. */
   startMm3Batch(datasetIds: string[], recipe: trainingApi.Mm3TrainLmRequest, clearCache?: boolean): Promise<trainingApi.Yue2BatchSummary>;
+  /** Flash: the same server-side queue, prepare then train, one recipe for every ticked dataset. */
+  startFlashBatch(datasetIds: string[], recipe: FlashBatchRecipe): Promise<trainingApi.Yue2BatchSummary>;
   pauseYue2Batch(id: string): Promise<void>;
   resumeYue2Batch(id: string): Promise<void>;
   cancelYue2Batch(id: string): Promise<void>;
@@ -1083,6 +1085,16 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
   startMm3Batch: async (datasetIds, recipe, clearCache) => {
     const worker = get().trainingWorker;
     const batch = await writeAndInvalidate(queryClient, () => trainingApi.startMm3Batch(datasetIds, recipe, { worker }, clearCache),
+      keysPlan(resourceKey(TD.yue2Batches, { worker })));
+    if (get().trainingWorker === worker) {
+      set({ yue2BatchDraft: null });
+      await get().loadYue2Batches();
+    }
+    return batch;
+  },
+  startFlashBatch: async (datasetIds, recipe) => {
+    const worker = get().trainingWorker;
+    const batch = await writeAndInvalidate(queryClient, () => trainingApi.startFlashBatch(datasetIds, recipe, { worker }),
       keysPlan(resourceKey(TD.yue2Batches, { worker })));
     if (get().trainingWorker === worker) {
       set({ yue2BatchDraft: null });

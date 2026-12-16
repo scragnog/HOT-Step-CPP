@@ -15,6 +15,8 @@
 //   GET    /flash/preview?run=&file=                 -> audio bytes
 //   DELETE /datasets/:id/flash-runs/:run             -> { run, unlinked }
 //   POST   /datasets/:id/flash-review-complete       <- { run, complete }, -> { reviewComplete }
+//   POST   /flash-batch                              <- FlashBatchRequest, -> { batch }  (202; Train multiple,
+//          run by services/training/yue2BatchRunner.ts as family 'flash', listed under /yue2-batch)
 //   POST   /ops/flash/score | /ops/flash/album | /ops/flash/select | /ops/flash/cleanup
 //          (registerTrainingOperations('flash'), under /api/training/ops; select and cleanup take the
 //          same snapshot envelope as MM3's: { datasetId, runName, step[, blindLabel, choice] } -> select
@@ -159,6 +161,18 @@ export interface FlashTrainRequest {
   gpuUuid?: string;
   /** Continue a stopped run from its newest saved state (same recipe identity; steps may rise). */
   resumeRun?: string;
+}
+
+/** Train multiple: one recipe for every dataset, in order. Each dataset is prepared (skipped when
+ *  its corpus is current, and has latents when `trainDit` is on), then trained as a new run. */
+export interface FlashBatchRecipe extends Omit<FlashTrainRequest, 'resumeRun'> {
+  /** Prepare options for datasets that need it. With `trainDit` and no encoder: the default encoder. */
+  prepare?: FlashPrepareRequest;
+}
+
+export interface FlashBatchRequest {
+  datasetIds: string[];
+  recipe: FlashBatchRecipe;
 }
 
 export interface FlashTrainStarted {

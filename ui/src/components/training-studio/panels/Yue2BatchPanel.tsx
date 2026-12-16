@@ -81,7 +81,7 @@ export const Yue2BatchPanel: React.FC = () => {
         <div className="flex items-center gap-2 min-w-0">
           <ListChecks size={15} className="text-amber-500 flex-shrink-0" />
           <span className="text-sm font-semibold text-zinc-900 dark:text-white">
-            {batch.family === 'heartmula' ? t('trainingStudio.heartmula.batchTitle', 'HeartMuLa batch') : batch.family === 'mm3' ? t('trainingStudio.mm3.batchTitle', 'MiniMax-Music3 batch') : t('trainingStudio.yue2.batch.title', 'YuE2 batch')} · {batch.status}
+            {batch.family === 'heartmula' ? t('trainingStudio.heartmula.batchTitle', 'HeartMuLa batch') : batch.family === 'mm3' ? t('trainingStudio.mm3.batchTitle', 'MiniMax-Music3 batch') : batch.family === 'flash' ? t('trainingStudio.flash.batchTitle', 'Flash batch') : t('trainingStudio.yue2.batch.title', 'YuE2 batch')} · {batch.status}
           </span>
           <span className="text-[11px] text-zinc-500">{done}/{batch.items.length} done{failed ? ` · ${failed} failed` : ''}</span>
           {current && current !== selectedDatasetId && (
@@ -110,6 +110,10 @@ export const Yue2BatchPanel: React.FC = () => {
         {recipe.stopMode === 'loss' ? ` · until ${recipe.targetLossMetric === 'eval' ? 'held-out' : 'training'} loss ${recipe.targetLoss} (cap ${recipe.steps})` : ` · ${recipe.steps} steps`}
         {recipe.saveEvery ? ` · checkpoint every ${recipe.saveEvery}` : ''}
       </p>}
+      {batch.family === 'flash' && <p className="text-[11px] text-zinc-500">
+        {t('trainingStudio.yue2.batch.recipe', 'Recipe')}: {(() => { const r = (recipe.recipe ?? {}) as Record<string, unknown>;
+          return `${String(r.adapterType ?? 'lora')} rank ${String(r.rank ?? '?')}/${String(r.alpha ?? '?')} · ${String(r.steps ?? '?')} steps${recipe.trainDit ? ' · LM + DiT' : ' · LM only'}`; })()}
+      </p>}
       {(!batch.family || batch.family === 'yue2') && Object.keys(recipe).length > 0 && <p className="text-[11px] text-zinc-500">
         {t('trainingStudio.yue2.batch.recipe', 'Recipe')}: {String(recipe.optimizer ?? 'adamw')} · rank {String(recipe.rank ?? 32)}/{String(recipe.alpha ?? 32)}
         {recipe.lr !== undefined ? ` · lr ${recipe.lr}` : ''}{recipe.plannerLrScale !== undefined ? ` · planner ×${recipe.plannerLrScale}` : ''}
@@ -127,6 +131,7 @@ export const Yue2BatchPanel: React.FC = () => {
                 {item.status === 'running' && item.currentStage ? (batch.family === 'heartmula'
                   ? item.currentStage === 'prepare' ? t('trainingStudio.heartmula.prepare', 'Prepare HeartMuLa audio') : t('trainingStudio.heartmula.start', 'Start training')
                   : batch.family === 'mm3' && item.currentStage === 'train' ? 'LoRA training'
+                  : batch.family === 'flash' ? item.currentStage === 'prepare' ? t('trainingStudio.flash.batchPrepare', 'preparing') : t('trainingStudio.flash.batchTrain', 'training')
                   : STAGE_LABEL[item.currentStage] ?? item.currentStage) : item.status}
                 {item.status === 'running' && job && job.total > 0 && ` · ${job.done}/${job.total}${job.phase && job.phase !== 'training' && job.phase !== 'train' ? ` (${job.phase})` : ''}`}
               </span>

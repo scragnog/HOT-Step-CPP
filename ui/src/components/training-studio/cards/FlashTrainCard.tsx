@@ -8,7 +8,7 @@ import { Loader2, Play } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  FLASH_ADAPTER_TYPES, FLASH_HOT_APPROVED, FLASH_RECIPE_DEFAULTS, FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe, type FlashStepStats,
+  FLASH_ADAPTER_TYPES, FLASH_DEFAULT_LATENT_ENCODER, FLASH_HOT_APPROVED, FLASH_RECIPE_DEFAULTS, FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe, type FlashStepStats,
 } from '../../../../../server/src/contracts/flashTraining';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
@@ -29,6 +29,7 @@ import { runQueries } from '@/queries/training-runs/queries';
 import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
 import { useTrainingStore } from '@/stores/trainingStore';
 import { setBackendParamFor } from '@/stores/globalParamsStore';
+import { errorMessage } from '@/utils/format/errorMessage';
 import { formatMB } from '@/utils/training/yue2AdapterSize';
 import { TrainingRunPanel } from './Yue2StageCard';
 import { jobStreamUrl, type TrainingStreamEvent } from '@/services/trainingApi';
@@ -56,6 +57,11 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const [ditRun, setDitRun] = useState('');
   const job = useActiveTrainingJob();
   const worker = useTrainingStore(s => s.trainingWorker);
+  // A batch draft (Train multiple…) turns this card into the recipe editor for every ticked dataset.
+  const batchDraft = useTrainingStore(s => s.yue2BatchDraft);
+  const setBatchDraft = useTrainingStore(s => s.setYue2BatchDraft);
+  const startFlashBatch = useTrainingStore(s => s.startFlashBatch);
+  const batch = !!batchDraft?.length;
   const [flashCharts, setFlashCharts] = useState<{ lm: (Yue2Point & { adapterNorm?: number })[]; dit: (Yue2Point & { adapterNorm?: number })[]; vram?: number }>({ lm: [], dit: [] });
   useEffect(() => {
     setFlashCharts({ lm: [], dit: [] });
@@ -85,7 +91,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   });
   if (!status) return null;
 
-  const saved = status.runs.find(run => run.run === resumeRun);
+  const saved = batch ? undefined : status.runs.find(run => run.run === resumeRun);
   const resuming = !!saved;
   const defaults = flashDefaults(status, resuming ? saved.recipe.window : edits.window,
     resuming ? saved.recipe.scoreEvery ?? FLASH_LEGACY_ABC_SETTINGS.scoreEvery : edits.scoreEvery);
@@ -104,9 +110,10 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const alongsideSelected = resuming ? !!saved.dit : trainDit;
   const mode = alongsideSelected && preview.enabled ? 'pause' : flashPreviewMode(status, preview);
   const problem = flashRecipeError(recipe, preview);
-  const ready = !!status.prepared && status.prepared.songs > 0 && !status.prepared.stale;
+  // A batch prepares each dataset on the server before it trains, so this one need not be ready yet.
+  const ready = batch || (!!status.prepared && status.prepared.songs > 0 && !status.prepared.stale);
   const resumable = !resuming || (saved.resumable && saved.state !== 'running');
-  const canStart = !busy && !view.trainBlockedReason && ready && !problem && resumable && (resuming || !trainDit || !!status.prepared?.latentEncoderId);
+  const canStart = !busy && !view.trainBlockedReason && ready && !problem && resumable && (resuming || batch || !trainDit || !!status.prepared?.latentEncoderId);
   const setEdit = <K extends keyof FlashRecipe>(key: K, value: FlashRecipe[K]) => setEdits(previous => ({ ...previous, [key]: value }));
   const resetEdit = (key: keyof FlashRecipe) => setEdits(previous => { const next = { ...previous }; delete next[key]; return next; });
   const setPreview = (patch: PreviewEdits) => setPreviewEdits(previous => ({ ...previous, ...patch }));
@@ -120,7 +127,13 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
     ...(adapterType === 'lokr' ? ['lokrDim', 'lokrFactor'] as const : ['rank'] as const), 'alpha'];
   const passes = flashPassesForSteps(tokens, recipe.window, recipe.steps, scoreEvery);
   const changed = flashChanged(recipe, defaults);
-  const start = () => view.onTrain({ ...flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined, resumeRun: resumeRun || undefined }), ...(!resuming && trainDit ? { trainDit: true } : {}) });
+  const startBatch = () => {
+    const { resumeRun: _resume, ...request } = flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined });
+    const encoder = status.latentEncoders.some(e => e.id === FLASH_DEFAULT_LATENT_ENCODER && e.installed) ? { latentEncoderId: FLASH_DEFAULT_LATENT_ENCODER } : {};
+    void startFlashBatch(batchDraft!, { ...request, trainDit, prepare: { modelWrittenPlans: true, ...encoder } })
+      .catch(err => useTrainingStore.setState({ error: errorMessage(err) }));
+  };
+  const start = batch ? startBatch : () => view.onTrain({ ...flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined, resumeRun: resumeRun || undefined }), ...(!resuming && trainDit ? { trainDit: true } : {}) });
 
   const numberField = (key: FlashNumericKey) => {
     const f = FIELD[key];
@@ -154,7 +167,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
         <div className="flex flex-col gap-1">
           <TrainingRunPicker label={t('trainingStudio.yue2.method.resumePrevious', 'Resume a previous run')}
             info={t('trainingStudio.flash.resumeInfo', 'Continue a stopped run from its newest saved state, with its recipe and the same songs. Only the step budget and the save interval can change.')}
-            value={resumeRun} disabled={busy} onChange={setResumeRun}
+            value={batch ? '' : resumeRun} disabled={busy || batch} onChange={setResumeRun}
             options={[{ value: '', label: t('trainingStudio.yue2.method.resumeStartNew', 'Start a new run') },
               ...status.runs.map(r => ({ value: r.run, label: `${r.run} · ${r.step}/${r.steps} · ${r.state}`, disabled: !r.resumable }))]} />
           {resuming && !resumable && !busy && <p role="alert" className="text-xs text-amber-600">{t('trainingStudio.flash.resumeInvalid', 'This run has no saved state to continue from.')}</p>}
@@ -175,7 +188,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
         <ParamLabel label={t('trainingStudio.yue2.method.preset', 'Preset')} className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
           info={t('trainingStudio.flash.presetInfo', 'HOT-Approved selects LoRA and sets a fixed step budget, save interval, rank and alpha. Fast, Balanced and Thorough set the budget in passes over the prepared album.')} />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-2">
-          {FLASH_PRESET_IDS.map(id => <TrainingPresetChoice key={id} disabled={recipeLocked || tokens <= 0} selected={activePreset === id}
+          {FLASH_PRESET_IDS.map(id => <TrainingPresetChoice key={id} disabled={recipeLocked || (id !== 'hot-approved' && tokens <= 0)} selected={activePreset === id}
             onClick={() => setEdits(previous => ({ ...previous, ...flashPresetEdits(id, tokens, recipe.window, scoreEvery) }))}>
             <span className="text-base font-bold">{id === 'hot-approved' ? t('trainingStudio.flash.preset.hot-approved', 'HOT-Approved')
               : t(`trainingStudio.flash.preset.${id}`, id[0].toUpperCase() + id.slice(1))}</span>
@@ -233,7 +246,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
         <Toggle accent="amber" disabled={busy || resuming} checked={resuming ? !!saved.dit : trainDit} defaultValue={true} onChange={setTrainDit}
           label={t('trainingStudio.flash.trainDitAlongside', 'Train DiT alongside LM')} />
         {(resuming ? !!saved.dit : trainDit) && <p className="text-xs text-zinc-500">{t('trainingStudio.flash.ditTimeEstimate', 'DiT adds about {{minutes}} minutes at 4 seconds per step, plus model loading and previews.', { minutes: Math.ceil(recipe.steps * 4 / 60) })}</p>}
-        {trainDit && !resuming && !status.prepared?.latentEncoderId && <p className="text-xs text-amber-600">{t('trainingStudio.flash.ditNeedsLatents', 'Prepare DiT latents for every song first.')}</p>}
+        {trainDit && !resuming && !batch && !status.prepared?.latentEncoderId && <p className="text-xs text-amber-600">{t('trainingStudio.flash.ditNeedsLatents', 'Prepare DiT latents for every song first.')}</p>}
       </div>
 
       <TrainingPreviewSettings title={t('trainingStudio.yue2.method.previewTitle', 'Checkpoint previews (optional)')}
@@ -288,8 +301,12 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
       <div className="mt-4 flex items-center gap-3 flex-wrap">
         <button type="button" className={BUTTON} disabled={!canStart} onClick={start}>
           {training ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-          {resuming ? t('trainingStudio.flash.resume', 'Resume run') : t('trainingStudio.flash.start', 'Start training')}
+          {batch ? t('trainingStudio.flash.startBatch', 'Start batch') : resuming ? t('trainingStudio.flash.resume', 'Resume run') : t('trainingStudio.flash.start', 'Start training')}
         </button>
+        {batch && <span className="flex items-center gap-3 text-xs text-amber-600 dark:text-amber-400">
+          {t('trainingStudio.flash.batchSelected', 'Recipe applies to {{count}} datasets, in order. Each is prepared first when it needs it.', { count: batchDraft!.length })}
+          <button type="button" onClick={() => setBatchDraft(null)}>{t('common.cancel', 'Cancel')}</button>
+        </span>}
         {training && <button type="button" className="text-xs text-red-600 dark:text-red-400 hover:underline" onClick={view.onCancel}
           title={t('trainingStudio.flash.stopInfo', 'Finishes the step in flight, saves a resume state and stops. The run can be resumed.')}>{t('trainingStudio.flash.stop', 'Stop and save')}</button>}
         {live && job && <span className="text-[11px] text-zinc-600 dark:text-zinc-400">{job.phase ?? job.status}{last ? ` · ${last.step}/${recipe.steps}` : ''}</span>}

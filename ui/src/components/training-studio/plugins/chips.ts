@@ -170,10 +170,11 @@ export const flashChips: Chips = (assets, { t }) => {
 export const flashReadiness: Ready = assets => ({ prepared: !!assets?.flash?.prepared, trained: !!assets?.flash?.trained });
 
 /** "Done" for the dataset list and the Train-multiple wizard: the adapter(s) the family trains are linked. YuE2 needs the AR+NAR pair; HeartMuLa and MM3 their single adapter. A new family adds one line. */
-export const TRAINED_BY_FAMILY: Record<'yue2' | 'heartmula' | 'mm3', (a: DatasetAssets | undefined) => boolean> = {
+export const TRAINED_BY_FAMILY: Record<'yue2' | 'heartmula' | 'mm3' | 'flash', (a: DatasetAssets | undefined) => boolean> = {
   yue2: a => !!(a?.yue2?.arAdapter && a.yue2.narAdapter),
   heartmula: a => !!a?.heartmula?.adapter,
   mm3: a => !!a?.mm3?.lmAdapter,
+  flash: a => !!a?.flash?.trained,
 };
 
 export const sa3Chips: Chips = (assets, { t, formatWhen }) => {

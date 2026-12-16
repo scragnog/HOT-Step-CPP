@@ -1,4 +1,4 @@
-// yue2BatchRunner.ts — durable YuE2 joint and HeartMuLa training queues.
+// yue2BatchRunner.ts — durable YuE2 joint, HeartMuLa, MM3 and Flash training queues.
 //
 // The AS1.5 batch pipeline (pipelineRunner.ts) is the model: the batch is a
 // record on disk under <training>/yue2-batches/<id>.json, re-persisted on
@@ -35,9 +35,13 @@ import { describeOwner, isMine, owner, ownerAlive, type Owner } from '../instanc
 import type { HeartmulaStatusResponse } from '../../contracts/heartmulaTraining.js';
 import { readMm3Run, resolveMm3RunDir, type Mm3RunSummary } from './mm3Runs.js';
 import { applyMm3Preset, MM3_LM_DEFAULTS, mm3CodesDir } from './mm3Train.js';
+import { FLASH_DEFAULT_LATENT_ENCODER, type FlashBatchRecipe, type FlashPreparedCorpus, type FlashRunSummary } from '../../contracts/flashTraining.js';
+import { buildSamples } from './datasetScan.js';
+import { flashPrepared } from './flashPrepare.js';
+import { flashRunSummary, readFlashRun } from './flashRuns.js';
 
 export type Yue2BatchStage = 'prepare' | 'captions' | 'cache' | 'codes' | 'sheet' | 'stems' | 'align' | 'train' | 'refine' | 'nar' | 'finish';
-export type BatchFamily = 'yue2' | 'heartmula' | 'mm3';
+export type BatchFamily = 'yue2' | 'heartmula' | 'mm3' | 'flash';
 export type Yue2BatchStatus = 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
 export type Yue2BatchItemStatus = 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -52,7 +56,7 @@ export interface Yue2BatchStageResult {
    *  stage continues from that run's last optimizer checkpoint instead of
    *  starting over. */
   resumeJobId?: string;
-  /** HeartMuLa or MM3 run identity, retained across job retries. */
+  /** HeartMuLa, MM3 or Flash run identity, retained across job retries. */
   runId?: string;
 }
 
@@ -276,7 +280,7 @@ export function finishScoredLadders(entries: Array<{ datasetId: string; refineRu
   }
   if (!items.length) return { error: 'Nothing to finish' };
   const live = [...batches.values()].find(b => isActive(b.status));
-  if (live && live.family !== undefined && live.family !== 'yue2') return { error: `A ${live.family === 'mm3' ? 'MM3' : 'HeartMuLa'} batch is already running` };
+  if (live && live.family !== undefined && live.family !== 'yue2') return { error: `A ${FAMILY_NAME[live.family]} batch is already running` };
   if (live) {
     for (const item of items) if (!live.items.some(i => i.refineRun === item.refineRun)) live.items.push(item);
     persist(live);
@@ -430,6 +434,21 @@ function mm3BatchRunName(jobId: string): string | undefined {
   }
 }
 
+/** A Flash stage's body, or null when the dataset already has it. Prepare is skipped
+ *  when the corpus is current (and has latents when DiT trains). Train continues the
+ *  batch's own interrupted run, skips it when finished, else starts a new run. */
+export function flashBatchBody(stage: 'prepare' | 'train', recipe: FlashBatchRecipe, prepared: FlashPreparedCorpus | null, run?: FlashRunSummary): Record<string, unknown> | null {
+  const { prepare, ...train } = recipe;
+  const gpu = recipe.gpuUuid ? { gpuUuid: recipe.gpuUuid } : {};
+  if (stage === 'prepare') {
+    const current = !!prepared && prepared.songs > 0 && !prepared.stale && (!recipe.trainDit || !!prepared.latentEncoderId);
+    return current ? null : { ...gpu, ...prepare, ...(recipe.trainDit && !prepare?.latentEncoderId ? { latentEncoderId: FLASH_DEFAULT_LATENT_ENCODER } : {}) };
+  }
+  if (run?.state === 'finished') return null;
+  if (run?.resumable) return { resumeRun: run.run, ...gpu };
+  return train;
+}
+
 /** True when every manifest row has its `<id>.codes` file (the trainer silently skips a row without one).
  *  An unreadable or empty manifest is "not complete", so the codes stage runs and reports the real error. */
 export function mm3CodesComplete(manifest: string | null | undefined, codesInner: string): boolean {
@@ -451,10 +470,13 @@ function stagesFor(lyricTiming: boolean, refine = true, captions = false): Yue2B
   return [...(captions ? ['captions' as const] : []), ...base, ...(refine ? ['refine' as const] : [])];
 }
 
+const FAMILY_NAME: Record<BatchFamily, string> = { yue2: 'YuE2', heartmula: 'HeartMuLa', mm3: 'MM3', flash: 'Flash' };
+
 /** The stage chain per family. YuE2 builds its own (stagesFor); the others are fixed. */
 const FIXED_STAGES: Partial<Record<BatchFamily, readonly Yue2BatchStage[]>> = {
   heartmula: ['prepare', 'train'],
   mm3: ['codes', 'train'],
+  flash: ['prepare', 'train'],
 };
 function stagesOf(family: BatchFamily | undefined, lyricTiming: boolean, recipe: Record<string, unknown>): readonly Yue2BatchStage[] {
   return (family && FIXED_STAGES[family]) || stagesFor(lyricTiming, wantsRefine(recipe), !!recipe.autoCaption);
@@ -464,6 +486,7 @@ function stagesOf(family: BatchFamily | undefined, lyricTiming: boolean, recipe:
 const FAMILY_ROUTE: Partial<Record<BatchFamily, Partial<Record<Yue2BatchStage, string>>>> = {
   heartmula: { train: 'heartmula-train' },
   mm3: { codes: 'mm3-codes', train: 'mm3-train-lm' },
+  flash: { prepare: 'flash-prepare', train: 'flash-train' },
 };
 
 /** Which caches `clearCache` removes. Each family clears only its own: the
@@ -471,6 +494,8 @@ const FAMILY_ROUTE: Partial<Record<BatchFamily, Partial<Record<Yue2BatchStage, s
 function cacheScope(family: BatchFamily | undefined): { scope: { target?: 'heartmula' }; owns: (name: string) => boolean } {
   if (family === 'heartmula') return { scope: { target: 'heartmula' }, owns: () => true };
   if (family === 'mm3') return { scope: {}, owns: name => name === 'mm3-codes' || name === 'mm3-codes-laundered' };
+  // The Flash corpus is not a listed cache: Prepare rebuilds it whenever the dataset changed.
+  if (family === 'flash') return { scope: {}, owns: () => false };
   return { scope: {}, owns: name => name.startsWith('yue2-') };
 }
 
@@ -616,6 +641,17 @@ async function stageRequest(state: BatchState, item: Yue2BatchItem, result: Yue2
     }
     return body;
   }
+  if (state.family === 'flash') {
+    const ds = repo.getDataset(item.datasetId);
+    if (!ds) throw new Error('Dataset not found');
+    const recipe = state.recipe as unknown as FlashBatchRecipe;
+    if (stage === 'prepare') return flashBatchBody('prepare', recipe, flashPrepared(ds.slug, await buildSamples(ds)));
+    if (stage !== 'train') throw new Error(`Unsupported Flash batch stage: ${stage}`);
+    const stored = result.runId ? readFlashRun(result.runId) : null;
+    const run = stored?.manifest.datasetId === ds.id ? flashRunSummary(stored, false) : undefined;
+    if (run?.resumable) console.log(`[Training] flash batch ${state.id}: resuming ${item.name} from step ${run.step} of run ${run.run}`);
+    return flashBatchBody('train', recipe, null, run);
+  }
   if (stage === 'train' && result.resumeJobId) {
     const resumed = resumeTrainingBody(state, item, result.resumeJobId);
     if (resumed !== undefined) return resumed;
@@ -745,7 +781,7 @@ async function runStage(state: BatchState, item: Yue2BatchItem, result: Yue2Batc
   try {
     const payload = await response.json() as { jobId?: unknown; skipped?: unknown; run?: unknown; runName?: unknown };
     if (typeof payload?.jobId === 'string') jobId = payload.jobId;
-    if (state.family === 'heartmula' && typeof payload?.run === 'string') result.runId = payload.run;
+    if ((state.family === 'heartmula' || state.family === 'flash') && typeof payload?.run === 'string') result.runId = payload.run;
     if (state.family === 'mm3' && result.stage === 'train' && typeof payload?.runName === 'string') result.runId = payload.runName;
     if (typeof payload?.skipped === 'string') skipped = payload.skipped;
   } catch { /* handled below */ }

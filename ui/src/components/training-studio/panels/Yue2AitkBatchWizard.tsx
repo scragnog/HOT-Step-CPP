@@ -15,7 +15,7 @@ import { Toggle } from '@/components/shared/controls/Toggle';
 import { TRAINED_BY_FAMILY } from '@/components/training-studio/plugins/chips';
 import { errorMessage } from '@/utils/format/errorMessage';
 
-interface Props { open: boolean; onClose: () => void; family?: 'yue2' | 'heartmula' | 'mm3'; onSelect?: (ids: string[]) => void }
+interface Props { open: boolean; onClose: () => void; family?: 'yue2' | 'heartmula' | 'mm3' | 'flash'; onSelect?: (ids: string[]) => void }
 
 export const Yue2AitkBatchWizard: React.FC<Props> = ({ open, onClose, family = 'yue2', onSelect }) => {
   const backdropDismiss = useBackdropDismiss(onClose);

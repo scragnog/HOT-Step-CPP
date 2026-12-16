@@ -31,7 +31,7 @@ import type {
   HeartmulaStatusResponse, HeartmulaTrainRequest,
 } from '../../../server/src/contracts/heartmulaTraining';
 import type {
-  FlashDatasetAssets, FlashLadderPreview, FlashLadderResponse, FlashPrepareRequest, FlashStatusResponse, FlashTrainRequest, FlashTrainStarted,
+  FlashBatchRecipe, FlashDatasetAssets, FlashLadderPreview, FlashLadderResponse, FlashPrepareRequest, FlashStatusResponse, FlashTrainRequest, FlashTrainStarted,
 } from '../../../server/src/contracts/flashTraining';
 import { byNumber } from '@/utils/sort';
 
@@ -3296,7 +3296,7 @@ export type Yue2BatchItemStatus = 'pending' | 'running' | 'done' | 'failed' | 'c
 export interface Yue2BatchStageResult { stage: Yue2BatchStage; jobId: string; status: Yue2BatchItemStatus; error: string | null; startedAt: number | null; finishedAt: number | null }
 export interface Yue2BatchItem { datasetId: string; name: string; status: Yue2BatchItemStatus; currentStage: Yue2BatchStage | null; stages: Yue2BatchStageResult[]; error: string | null; refineRun?: string; pickStep?: number }
 export interface Yue2BatchSummary {
-  family?: 'yue2' | 'heartmula' | 'mm3';
+  family?: 'yue2' | 'heartmula' | 'mm3' | 'flash';
   id: string;
   status: 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
   items: Yue2BatchItem[];
@@ -3314,6 +3314,11 @@ export async function startYue2Batch(input: { datasetIds: string[]; lyricTiming:
 /** One MM3 recipe (the mm3-train-lm body, minus per-dataset fields) for every dataset, in turn. */
 export async function startMm3Batch(datasetIds: string[], recipe: Mm3TrainLmRequest, reqOpts?: TrainingTarget, clearCache?: boolean): Promise<Yue2BatchSummary> {
   const data = await request<{ batch: Yue2BatchSummary }>('/mm3-batch', { method: 'POST', ...jsonBody({ datasetIds, recipe, ...(clearCache ? { clearCache } : {}) }) }, reqOpts);
+  return data.batch;
+}
+/** Flash Train multiple: prepare where needed, then train, one recipe for every dataset in turn. */
+export async function startFlashBatch(datasetIds: string[], recipe: FlashBatchRecipe, reqOpts?: TrainingTarget): Promise<Yue2BatchSummary> {
+  const data = await request<{ batch: Yue2BatchSummary }>('/flash-batch', { method: 'POST', ...jsonBody({ datasetIds, recipe }) }, reqOpts);
   return data.batch;
 }
 export async function startHeartmulaBatch(datasetIds: string[], recipe: HeartmulaTrainRequest, reqOpts?: TrainingTarget): Promise<Yue2BatchSummary> {
