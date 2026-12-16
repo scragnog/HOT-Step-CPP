@@ -3629,6 +3629,8 @@
     "trainingStudio.mm3.basePoor": "This base is too lossy to train against: measured +14% on the first-step loss and roughly double the gradient norm, i.e. the quantizer injects more error than the adapter is being asked to learn. Prefer the smallest base marked good or better that fits.",
     "trainingStudio.mm3.holdout": "Hold-out fraction",
     "trainingStudio.mm3.holdoutHint": "0 disables evaluation — the training loss then cannot tell learning from memorising. Ignored below 6 songs.",
+    "trainingStudio.flash.modelWrittenPlans": "Model-written plans",
+    "trainingStudio.flash.modelWrittenPlansInfo": "The base Flash LM writes each song's plan description and keeps the dataset's tempo, key, time signature and duration when available. Adds about 1–2 seconds per song.",
     "settings.dataFolder.title": "Data folder",
     "settings.dataFolder.loading": "Loading data folder...",
     "settings.dataFolder.current": "Current data folder",

@@ -16,7 +16,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../../config.js';
 import { buildGpuEnv } from '../gpuDevices.js';
-import type { FlashPreviewOptions, FlashRecipe } from '../../contracts/flashTraining.js';
+import type { FlashPrepareRequest, FlashPreviewOptions, FlashRecipe } from '../../contracts/flashTraining.js';
+import { flashBackend } from '../backends/flash/index.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
 import { evictOtherFamilies } from '../generation/residency.js';
 import { getDataset } from './datasetsRepo.js';
@@ -38,7 +39,7 @@ import { emitJob, emitProgress, finishJob, isCancelled, killJobChild, pushEvent,
 
 // ── prepare ──────────────────────────────────────────────────────────────
 
-export interface FlashPrepareJobOpts { gpuUuid?: string; latentEncoderId?: string }
+export type FlashPrepareJobOpts = FlashPrepareRequest;
 
 /** `[flash-prepare] a01 12345 tokens (MERT …) 246.8 s audio in 9.1 s`, one per song. */
 const RE_SONG = /^\[flash-prepare\]\s+(a\d+)\s+(\d+)\s+tokens/;
@@ -57,6 +58,19 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
     const missing = missingFlashModels('prepare', models);
     if (missing.length) throw new Error(`Flash training models are missing: ${missing.join(', ')}`);
     if (opts.latentEncoderId && !flashLatentEncoders().some(e => e.id === opts.latentEncoderId && e.installed)) throw new Error('Selected Flash latent encoder is not installed');
+    let planLm: string | undefined;
+    if (opts.modelWrittenPlans) {
+      // Use the same installed selection and fallback as checkpoint previews.
+      const { defaults } = await flashBackend.models!();
+      const name = defaults?.lm;
+      if (typeof name === 'string' && name) {
+        // The engine scans the model root and its flash subdirectory.
+        const root = config.aceServer.models;
+        planLm = [path.join(root, name), path.join(root, 'flash', name)]
+          .find(file => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+      }
+      if (!planLm) throw new Error('Model-written plans require an installed Flash LM and a running engine. Check Models and try again.');
+    }
     // Durations read from the audio: the plan's duration field trains from them.
     const samples = await buildSamples(ds, { withDuration: true });
     if (isCancelled(job)) return;
@@ -69,7 +83,7 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
     fs.rmSync(out, { recursive: true, force: true });
     job.total = list.count; job.done = 0; job.failed = 0; job.currentSampleId = null;
     log(job, 'info', `Turning ${list.count} track(s) into Flash tokens (MERT, then the token head).`);
-    await runYue2AceTrain(job, 'flash-prepare', buildFlashPrepareArgs({ dataset: path.dirname(list.file), out, mert: models.mert, head: models.head,
+    await runYue2AceTrain(job, 'flash-prepare', buildFlashPrepareArgs({ dataset: path.dirname(list.file), out, mert: models.mert, head: models.head, planLm,
       ...(opts.latentEncoderId ? { latent: { encoderId: opts.latentEncoderId, registry: flashRegistryPath(), models: config.aceServer.models } } : {}) }),
       YUE2_IDLE_MS, () => fs.existsSync(path.join(out, 'manifest.jsonl')) ? null : 'flash-prepare finished but wrote no manifest',
       (line, s) => {

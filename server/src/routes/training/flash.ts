@@ -59,12 +59,15 @@ export function mountFlashTrainingRoutes(router: Router): void {
   /** GET /datasets/:id/flash — readiness, the prepared corpus, defaults, runs. */
   router.get('/datasets/:id/flash', trainingOp(async req => flashStatus(dataset(req))));
 
-  /** POST /datasets/:id/flash-prepare — body { gpuUuid? }. */
+  /** POST /datasets/:id/flash-prepare — body FlashPrepareRequest. */
   router.post('/datasets/:id/flash-prepare', trainingOp(async (req, res) => {
     const ds = dataset(req);
     const b = object(req.body, 'Options');
     if (b.latentEncoderId !== undefined && (typeof b.latentEncoderId !== 'string' || !flashLatentEncoders().some(e => e.id === b.latentEncoderId && e.installed))) throw bad('Selected Flash latent encoder is not installed');
-    const opts: FlashPrepareJobOpts = { gpuUuid: gpuUuidOf(b), latentEncoderId: b.latentEncoderId as string | undefined };
+    if (b.modelWrittenPlans !== undefined && typeof b.modelWrittenPlans !== 'boolean') throw bad('modelWrittenPlans must be a boolean');
+    const opts: FlashPrepareJobOpts = {
+      gpuUuid: gpuUuidOf(b), latentEncoderId: b.latentEncoderId as string | undefined, modelWrittenPlans: b.modelWrittenPlans,
+    };
     admit(ds, 'prepare');
     const job = queue.startFlashPrepareJob(ds.id, opts);
     res.status(202).json({ jobId: job.id, job: queue.toSummary(job) });

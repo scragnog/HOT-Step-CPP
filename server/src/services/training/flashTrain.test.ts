@@ -91,10 +91,18 @@ test('argv carries every recipe flag, soft targets, the resume state and the pau
   const resumed = buildFlashTrainArgs({ lm: 'l', corpus: 'c', out: 'o', recipe: old });
   assert.deepEqual(['--abc-dropout', '--score-every'].map(f => resumed[resumed.indexOf(f) + 1]), ['1', '0']);
   assert.deepEqual([FLASH_RECIPE_DEFAULTS.abcDropout, FLASH_RECIPE_DEFAULTS.scoreEvery], [1, 0]);
-  assert.deepEqual(buildFlashPrepareArgs({ dataset: 'd', out: 'o', mert: 'm', head: 'h' }),
-    ['flash-prepare', '--dataset', 'd', '--out', 'o', '--mert', 'm', '--head', 'h']);
-  assert.deepEqual(buildFlashPrepareArgs({ dataset: 'd', out: 'o', mert: 'm', head: 'h', latent: { encoderId: 'encoder-v2', registry: 'registry.json', models: 'models' } }).slice(-6),
-    ['--latent-encoder', 'encoder-v2', '--model-registry', 'registry.json', '--models', 'models']);
+});
+
+test('prepare argv keeps its defaults and can add model-written plans and latents independently', () => {
+  const options = { dataset: 'd', out: 'o', mert: 'm', head: 'h' };
+  const base = ['flash-prepare', '--dataset', 'd', '--out', 'o', '--mert', 'm', '--head', 'h'];
+  const latent = { encoderId: 'encoder-v2', registry: 'registry.json', models: 'models' };
+  const latentArgs = ['--latent-encoder', 'encoder-v2', '--model-registry', 'registry.json', '--models', 'models'];
+  const planLm = 'model dir/flash/lm.gguf';
+  assert.deepEqual(buildFlashPrepareArgs(options), base);
+  assert.deepEqual(buildFlashPrepareArgs({ ...options, latent }), [...base, ...latentArgs]);
+  assert.deepEqual(buildFlashPrepareArgs({ ...options, planLm }), [...base, '--plan-lm', planLm]);
+  assert.deepEqual(buildFlashPrepareArgs({ ...options, latent, planLm }), [...base, ...latentArgs, '--plan-lm', planLm]);
 });
 
 test('a resume pins the previews to the run: only on/off and beside-or-pause can change', () => {

@@ -21,7 +21,9 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
 }) {
   const { t } = useTranslation();
   const [includeLatents, setIncludeLatents] = useState(false);
+  const [modelWrittenPlans, setModelWrittenPlans] = useState(false);
   const [encoderId, setEncoderId] = useState(FLASH_DEFAULT_LATENT_ENCODER);
+  const planLabel = t('trainingStudio.flash.modelWrittenPlans', 'Model-written plans');
   const job = useActiveTrainingJob();
   const mine = job?.kind === 'flash-prepare' && job.datasetId === datasetId;
   const p = status.prepared;
@@ -37,7 +39,11 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
       </p>
       {blockedReason && <p className="text-xs text-amber-600 dark:text-amber-400">{blockedReason}</p>}
       <button type="button" className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 border border-amber-500/25 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 disabled:opacity-40 transition-colors flex items-center gap-1.5"
-        disabled={busy || !!blockedReason || (includeLatents && !status.latentEncoders.some(e => e.id === encoderId && e.installed))} onClick={() => onPrepare(includeLatents ? { latentEncoderId: encoderId } : undefined)}>
+        disabled={busy || !!blockedReason || (includeLatents && !status.latentEncoders.some(e => e.id === encoderId && e.installed))}
+        onClick={() => onPrepare({
+          ...(includeLatents ? { latentEncoderId: encoderId } : {}),
+          ...(modelWrittenPlans ? { modelWrittenPlans: true } : {}),
+        })}>
         {preparing && <Loader2 size={12} className="animate-spin" />}
         {preparing ? t('trainingStudio.flash.preparing', 'Preparing…') : p ? t('trainingStudio.flash.prepareAgain', 'Prepare again') : t('trainingStudio.flash.prepareStart', 'Prepare tokens')}
       </button>
@@ -53,6 +59,9 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
       {includeLatents && <StyledSelect accent="amber" value={encoderId} disabled={busy} onChange={setEncoderId}
         options={status.latentEncoders.map(e => ({ value: e.id, label: e.name + (e.installed ? '' : ' (install from Models)'), disabled: !e.installed }))} />}
       {p?.latentEncoderId && <p className="text-xs text-zinc-500">{t('trainingStudio.flash.latentsReady', 'DiT latents: {{encoder}}', { encoder: p.latentEncoderId })}</p>}
+      <Toggle accent="amber" disabled={busy} checked={modelWrittenPlans} defaultValue={false} onChange={setModelWrittenPlans}
+        label={planLabel} aria-label={planLabel}
+        info={t('trainingStudio.flash.modelWrittenPlansInfo', "The base Flash LM writes each song's plan description and keeps the dataset's tempo, key, time signature and duration when available. Adds about 1–2 seconds per song.")} />
     </div>
     {p && <p className="mt-2 text-xs text-zinc-500">{t('trainingStudio.flash.prepareSoft', p.hasTopK
       ? 'The head\'s top eight guesses per frame are saved too, so soft targets are available.'

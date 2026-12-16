@@ -125,6 +125,7 @@ export interface FlashPrepareRequest {
   /** Engine device, as for training. */
   gpuUuid?: string;
   latentEncoderId?: string;
+  modelWrittenPlans?: boolean;
 }
 
 export interface FlashTrainRequest {
