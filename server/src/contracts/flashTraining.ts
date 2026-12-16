@@ -169,6 +169,8 @@ export interface FlashPreparedCorpus {
   hasTopK: boolean;
   /** True when at least one manifest row carries an ABC score. */
   hasAbc: boolean;
+  /** Number of corpus songs with a lead sheet; absent on older servers. */
+  scoredSongs?: number;
   /** Encoder registry id when every song has a latent from the same encoder. */
   latentEncoderId?: string;
   preparedAt: string;

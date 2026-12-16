@@ -23,12 +23,14 @@ import { runOnGpuLane } from '../generation/gpuLane.js';
 import { evictOtherFamilies } from '../generation/residency.js';
 import { getDataset } from './datasetsRepo.js';
 import { buildSamples } from './datasetScan.js';
+import { datasetDir } from './paths.js';
 import {
   buildFlashPrepareArgs, buildFlashTrainArgs, flashAdapterFile, flashCorpusDir, flashStateFile, missingFlashModels, nextFlashPause,
   resolveFlashTrainModels, flashLatentEncoders, flashRegistryPath, flashDitRunDir, resolveFlashDitModel, flashStepStats,
 } from './flashTrain.js';
 import { runFlashDitStage } from './flashDitRunner.js';
-import { writeFlashDatasetJson, writeFlashSource } from './flashPrepare.js';
+import { writeFlashDatasetJson, writeFlashSource, writeFlashSheetManifest, saveFlashSheetSidecars } from './flashPrepare.js';
+import { buildYue2SheetArgs, missingYue2SheetModels, readYue2AbcStatus, seedAbcManifestFromSidecars } from './yue2Sheet.js';
 import {
   flashTakeDone, renderFlashTake, resolveFlashPreviewPrompt, saveFlashTake, type FlashTake,
 } from './flashPreview.js';
@@ -74,6 +76,43 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
     }
     // Durations read from the audio: the plan's duration field trains from them.
     const samples = await buildSamples(ds, { withDuration: true });
+    if (isCancelled(job)) return;
+    // The sheet runner uses the same sidecars as YuE2. Keep the manifest private
+    // to this job, and save partial results even when transcription is stopped.
+    fs.mkdirSync(datasetDir(ds.slug), { recursive: true });
+    const sheetDir = fs.mkdtempSync(path.join(datasetDir(ds.slug), 'flash-sheet-'));
+    try {
+      const sheet = writeFlashSheetManifest(sheetDir, samples);
+      if (sheet.count) {
+        const missingSheet = missingYue2SheetModels();
+        if (missingSheet.length) throw new Error(`The SheetSage2 transcriber is missing: ${missingSheet.join(', ')}`);
+        seedAbcManifestFromSidecars(sheet.file);
+        job.total = sheet.count; job.done = 0; job.failed = 0; job.phase = 'transcribing';
+        emitProgress(job);
+        log(job, 'info', `Lead sheets: transcribing ${sheet.count} song(s) without a score.`);
+        const sheetState: RelayState = { fatalMessage: '', doneSeen: false, lastStep: 0, totalSteps: 0 };
+        try {
+          await runYue2AceTrain(job, 'yue2-sheet', buildYue2SheetArgs({ manifest: sheet.file, only: '', force: false, fast: false, datasetSlug: ds.slug }),
+            YUE2_IDLE_MS, () => {
+              const result = readYue2AbcStatus(sheet.file);
+              if (!result) return 'Lead-sheet manifest could not be read';
+              return result.sourcesWithAbc + result.sourcesWithError > 0 ? null : 'Lead-sheet transcription produced no scores or notation errors';
+            },
+            line => {
+              const m = /^\[yue2-sheet\]\s+(\d+)\/(\d+)\s+(ok|error|FAIL)\b\s*(.*)$/.exec(line);
+              if (m) {
+                job.phase = 'transcribing'; job.done = Number(m[1]); job.total = Number(m[2]);
+                if (m[3] === 'FAIL') job.failed++;
+                job.currentSampleId = null; emitProgress(job);
+                log(job, m[3] === 'FAIL' ? 'error' : 'info', `Lead sheet ${m[1]}/${m[2]}: ${m[4].trim()} (${m[3]})`);
+              }
+            }, sheetState, gpuEnv(opts.gpuUuid));
+        } finally {
+          saveFlashSheetSidecars(sheet.file);
+        }
+        if (isCancelled(job) || job.status === 'failed') return;
+      } else log(job, 'info', 'Lead sheets: every usable song already has a score.');
+    } finally { fs.rmSync(sheetDir, { recursive: true, force: true }); }
     if (isCancelled(job)) return;
     const list = writeFlashDatasetJson(ds.slug, samples);
     if (list.count === 0) throw new Error('The dataset has no usable track: each needs audio on disk and a caption');

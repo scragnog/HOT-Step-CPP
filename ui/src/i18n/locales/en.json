@@ -3662,6 +3662,8 @@
     "trainingStudio.mm3.basePoor": "This base is too lossy to train against: measured +14% on the first-step loss and roughly double the gradient norm, i.e. the quantizer injects more error than the adapter is being asked to learn. Prefer the smallest base marked good or better that fits.",
     "trainingStudio.mm3.holdout": "Hold-out fraction",
     "trainingStudio.mm3.holdoutHint": "0 disables evaluation — the training loss then cannot tell learning from memorising. Ignored below 6 songs.",
+    "trainingStudio.flash.sheetsInfo": "Lead sheets: missing scores are transcribed before music tokens. Existing scores are kept.",
+    "trainingStudio.flash.sheetCounts": "{{done}} of {{total}} prepared songs have a lead sheet.",
     "trainingStudio.flash.preset.hot-approved": "HOT-Approved",
     "trainingStudio.flash.presetSteps": "{{n}} steps",
     "trainingStudio.flash.presetInfo": "HOT-Approved sets a fixed step budget, save interval, rank and alpha. Fast, Balanced and Thorough set the budget in passes over the prepared album.",

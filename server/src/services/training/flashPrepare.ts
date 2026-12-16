@@ -11,6 +11,7 @@ import path from 'node:path';
 import type { FlashPreparedCorpus } from '../../contracts/flashTraining.js';
 import crypto from 'node:crypto';
 import { readAbcSidecar, withAbcTempo } from './abcSidecar.js';
+import { saveAbcManifestSidecars } from './yue2Sheet.js';
 import { normalizeKeyscale, normalizeTimeSignature } from './metadataVocab.js';
 import { datasetDir } from './paths.js';
 import { flashCorpusDir } from './flashTrain.js';
@@ -19,6 +20,25 @@ import type { TrainingSample } from './types.js';
 /** Samples flash-prepare will use: not excluded, audio on disk, and some caption. */
 export const flashUsableSamples = (samples: TrainingSample[]): TrainingSample[] =>
   samples.filter(s => !s.excluded && !s.fileMissing && flashCaption(s));
+
+/** A private SheetSage manifest for only the songs without a score. Unique latent
+ * keys let the YuE2 runner distinguish files with the same basename. */
+export function writeFlashSheetManifest(dir: string, samples: TrainingSample[]): { file: string; count: number } {
+  const missing = flashUsableSamples(samples).filter(s => !readAbcSidecar(s.audioPath));
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'sheet.json');
+  const sources = missing.map((s, i) => ({ name: path.basename(s.audioPath), source: path.resolve(s.audioPath), latents: `flash-${i}` }));
+  fs.writeFileSync(file, JSON.stringify({ sources }), 'utf8');
+  return { file, count: sources.length };
+}
+
+/** Do not replace a sidecar created while transcription was running. */
+export function saveFlashSheetSidecars(file: string): number {
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as { sources: Array<{ source: string }> };
+  manifest.sources = manifest.sources.filter(row => !readAbcSidecar(row.source));
+  fs.writeFileSync(file, JSON.stringify(manifest), 'utf8');
+  return saveAbcManifestSidecars(file);
+}
 
 /** The text a song trains and previews under: the dataset caption, else its genre tags. */
 export const flashCaption = (s: Pick<TrainingSample, 'caption' | 'genre'>): string => (s.caption.trim() || s.genre.trim());
@@ -110,13 +130,13 @@ export function readFlashCorpus(slug: string): Omit<FlashPreparedCorpus, 'stale'
   let manifest: string;
   try { manifest = fs.readFileSync(path.join(dir, 'manifest.jsonl'), 'utf8'); } catch { return null; }
   let songs = 0, tokens = 0, topk = 0, latentEncoderId: string | undefined;
-  let allLatents = true, hasAbc = false;
+  let allLatents = true, scoredSongs = 0;
   for (const line of manifest.split('\n')) {
     if (!line.trim()) continue;
     try {
       const row = JSON.parse(line) as { n_tokens?: number; topk_ids?: string; latents?: string; latent_encoder?: string; abc?: unknown };
       songs++; tokens += Number(row.n_tokens) || 0;
-      if (typeof row.abc === 'string' && row.abc.trim()) hasAbc = true;
+      if (typeof row.abc === 'string' && row.abc.trim()) scoredSongs++;
       if (row.topk_ids && fs.existsSync(path.join(dir, row.topk_ids))) topk++;
       if (!row.latent_encoder || !row.latents || !fs.existsSync(path.join(dir, row.latents))) allLatents = false;
       else if (latentEncoderId && latentEncoderId !== row.latent_encoder) allLatents = false;
@@ -125,7 +145,7 @@ export function readFlashCorpus(slug: string): Omit<FlashPreparedCorpus, 'stale'
   }
   if (!songs) return null;
   const preparedAt = readSource(slug)?.preparedAt ?? fs.statSync(path.join(dir, 'manifest.jsonl')).mtime.toISOString();
-  return { songs, tokens, hasTopK: topk === songs, hasAbc, preparedAt, ...(allLatents && latentEncoderId ? { latentEncoderId } : {}) };
+  return { songs, tokens, hasTopK: topk === songs, hasAbc: scoredSongs > 0, scoredSongs, preparedAt, ...(allLatents && latentEncoderId ? { latentEncoderId } : {}) };
 }
 
 /** The corpus plus whether the dataset's audio, captions or lyrics differ from what it was made from. */

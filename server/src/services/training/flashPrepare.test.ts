@@ -104,6 +104,7 @@ test('a score rewritten while the prepare runs leaves the corpus stale', async (
   assert.equal(readFlashCorpus('fixture-race')?.hasAbc, false);
   fs.appendFileSync(manifest, JSON.stringify({ id: 'a02', n_tokens: 100, abc: 'X:1\nK:C\nC4|\n\n' }) + '\n');
   assert.equal(readFlashCorpus('fixture-race')?.hasAbc, true);
+  assert.equal(readFlashCorpus('fixture-race')?.scoredSongs, 1);
   writeFlashSource('fixture-race', list.source);
   assert.equal(flashPrepared('fixture-race', [sample])?.stale, true);
   // And the score it was prepared with reads as current.
@@ -114,4 +115,31 @@ test('a score rewritten while the prepare runs leaves the corpus stale', async (
   fs.writeFileSync(audio, 'other audio, a different size');
   writeFlashSource('fixture-race', again.source);
   assert.equal(flashPrepared('fixture-race', [sample])?.stale, true);
+});
+
+
+test('sheet manifest selects only usable tracks without sidecars and distinguishes duplicate names', async () => {
+  const { writeFlashSheetManifest, writeFlashDatasetJson, saveFlashSheetSidecars } = await import('./flashPrepare.js');
+  const { seedAbcManifestFromSidecars } = await import('./yue2Sheet.js');
+  const base = { caption: 'music', genre: '', excluded: false, fileMissing: false, bpm: null,
+    lyrics: '', isInstrumental: true, key: '', signature: '', duration: 1, language: '' } as TrainingSample;
+  const dirs = ['first', 'second', 'third'].map(d => path.join(root, d));
+  dirs.forEach(d => fs.mkdirSync(d, { recursive: true }));
+  const samples = dirs.map((d, i) => ({ ...base, sampleId: String(i), audioPath: path.join(d, 'song.wav') }));
+  const original = 'X:1\nK:C\nC4|\n';
+  fs.writeFileSync(path.join(dirs[0], 'song.abc'), original);
+  const { file, count } = writeFlashSheetManifest(path.join(root, 'sheets'), samples);
+  assert.equal(count, 2);
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.notEqual(manifest.sources[0].latents, manifest.sources[1].latents);
+  assert.equal(seedAbcManifestFromSidecars(file), 0);
+  manifest.sources[0].abc = 'X:1\nK:C\nC4|';
+  manifest.sources[1].abc = 'X:1\nK:C\nD4|';
+  fs.writeFileSync(file, JSON.stringify(manifest));
+  fs.writeFileSync(path.join(dirs[1], 'song.abc'), original); // another writer wins during transcription
+  assert.equal(saveFlashSheetSidecars(file), 1);
+  assert.equal(fs.readFileSync(path.join(dirs[1], 'song.abc'), 'utf8'), original);
+  assert.equal(fs.readFileSync(path.join(dirs[0], 'song.abc'), 'utf8'), original);
+  const rows = JSON.parse(fs.readFileSync(writeFlashDatasetJson('sheet-test', samples).file, 'utf8')).samples;
+  assert.equal(rows.filter((row: { abc?: string }) => row.abc).length, 3);
 });
