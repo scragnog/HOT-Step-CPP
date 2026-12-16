@@ -25,7 +25,7 @@ import { getDataset } from './datasetsRepo.js';
 import { buildSamples } from './datasetScan.js';
 import {
   buildFlashPrepareArgs, buildFlashTrainArgs, flashAdapterFile, flashCorpusDir, flashStateFile, missingFlashModels, nextFlashPause,
-  resolveFlashTrainModels, flashLatentEncoders, flashRegistryPath, flashDitRunDir, resolveFlashDitModel,
+  resolveFlashTrainModels, flashLatentEncoders, flashRegistryPath, flashDitRunDir, resolveFlashDitModel, flashStepStats,
 } from './flashTrain.js';
 import { runFlashDitStage } from './flashDitRunner.js';
 import { writeFlashDatasetJson, writeFlashSource } from './flashPrepare.js';
@@ -225,7 +225,7 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
         s.lastStep = step; s.lastLoss = loss;
         pushEvent(job, { type: 'metric', metric: 'step', ts: Date.now(), step, totalSteps: s.totalSteps,
           ...(ev.stage === 'score' ? { arCe: loss, mode: 'flash-score' } : { loss, ma5: Number(ev.avg), mode: 'flash-lm' }),
-          lr: Number(ev.lr), stepMs: Number(ev.step_ms) });
+          lr: Number(ev.lr), stepMs: Number(ev.step_ms), ...flashStepStats(ev) });
         job.done = step; emitProgress(job);
         break;
       }

@@ -10,9 +10,11 @@ import { TrainingChart } from './TrainingChart';
 await i18n.use(initReactI18next).init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
 test('Flash exposes its score, EMA, learning rate and pace series', () => {
-  const points = [1, 2, 3].map(step => ({ step, ep: step, loss: step, arCe: step / 2, ma5: step / 3, lr: 0.001, stepMs: 4000 }));
+  const points = [1, 2, 3].map(step => ({ step, ep: step, loss: step, arCe: step / 2, ma5: step / 3, lr: 0.001, stepMs: 4000, gradNorm: step, adapterNorm: step * 2 }));
   const html = renderToStaticMarkup(createElement(Yue2SplitChart, { mode: 'flash', points }));
-  for (const label of ['Score loss', 'EMA', 'Learning rate', 's / step']) assert.ok(html.includes(label), label);
+  for (const label of ['Score loss', 'EMA', 'Learning rate', 's / step', 'Grad norm', 'Adapter norm']) assert.ok(html.includes(label), label);
+  assert.match(html, /opacity-40[^>]*><span[^>]*><\/span>Grad norm/);
+  assert.match(html, /opacity-40[^>]*title="Show or hide this series"[^>]*><span[^>]*><\/span>Adapter norm/);
 });
 
 test('a single reconstruction sample draws a dot and old AR fields remain missing', () => {

@@ -43,7 +43,8 @@ On the Train card, **Train DiT alongside LM** is on by default. The trainers
 alternate at each save, using the same step budget and save interval; DiT uses
 rank 16. Each preview pairs the LM and DiT checkpoints at the same step. DiT
 adds roughly four seconds per step, plus model loading and preview time. The
-separate LM and DiT charts show loss and other selectable metrics. A stopped run
+separate LM and DiT charts show loss and other selectable metrics. Gradient and
+adapter norms are sampled every ten steps and can be enabled in each chart's legend. A stopped run
 can resume from its saved states. DiT adapters are stored under
 `flash-dit-adapters/`, separately from the LM run folder.
 - Labelled tracks: each song needs its caption and lyrics. A track marked

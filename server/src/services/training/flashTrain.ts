@@ -195,7 +195,7 @@ export function buildFlashTrainArgs(o: {
     '--lr', String(r.learningRate), '--wd', String(r.weightDecay), '--warmup', String(r.warmup),
     '--steps', String(r.steps), '--save-every', String(r.saveEvery), '--window', String(r.window),
     '--depth', String(r.depth), '--seed', String(r.seed),
-    '--abc-dropout', String(r.abcDropout ?? FLASH_LEGACY_ABC_SETTINGS.abcDropout), '--score-every', String(r.scoreEvery ?? FLASH_LEGACY_ABC_SETTINGS.scoreEvery)];
+    '--abc-dropout', String(r.abcDropout ?? FLASH_LEGACY_ABC_SETTINGS.abcDropout), '--score-every', String(r.scoreEvery ?? FLASH_LEGACY_ABC_SETTINGS.scoreEvery), '--stats-every', '10'];
   if (r.targets === 'soft') args.push('--soft');
   if (o.resumeState) args.push('--resume', o.resumeState);
   if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));
@@ -209,11 +209,21 @@ export function buildFlashDitTrainArgs(o: { dit: string; lm: string; corpus: str
   const args = ['flash-dit-train', '--dit', o.dit, '--lm', o.lm, '--corpus', o.corpus, '--out', o.out,
     '--rank', String(r.rank), '--alpha', String(r.alpha), '--lr', String(r.learningRate), '--wd', String(r.weightDecay),
     '--warmup', String(r.warmup), '--steps', String(o.recipe?.steps ?? r.steps), '--save-every', String(o.recipe?.saveEvery ?? r.saveEvery), '--window', String(r.window),
-    '--accum', String(r.accum), '--seed', String(r.seed)];
+    '--accum', String(r.accum), '--seed', String(r.seed), '--stats-every', '10'];
   if (o.resumeState) args.push('--resume', o.resumeState);
   if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));
   return args;
 }
 
 export const resolveFlashDitModel = () => findFile('flash-dit-bf16.gguf');
+
+/** Preserve only present, finite trainer diagnostics (including zero and false). */
+export function flashStepStats(ev: Record<string, unknown>): import('../../contracts/flashTraining.js').FlashStepStats {
+  const stats: import('../../contracts/flashTraining.js').FlashStepStats = {};
+  for (const key of ['grad_norm', 'adapter_norm', 't', 'prefix'] as const) {
+    if (typeof ev[key] === 'number' && Number.isFinite(ev[key])) stats[key] = ev[key];
+  }
+  if (typeof ev.abc === 'boolean') stats.abc = ev.abc;
+  return stats;
+}
 

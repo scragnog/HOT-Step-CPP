@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, FLASH_RECIPE_DEFAULTS, flashPassesForSteps, flashSaveEveryFor, flashStepsForPasses } from '../../contracts/flashTraining.js';
 import {
-  buildFlashDitTrainArgs, buildFlashPrepareArgs, buildFlashTrainArgs, flashPreviewMode, nextFlashPause, resolveFlashPreview, resolveFlashRecipe, resumePreview, resumeRecipe,
+  buildFlashDitTrainArgs, buildFlashPrepareArgs, buildFlashTrainArgs, flashPreviewMode, flashStepStats, nextFlashPause, resolveFlashPreview, resolveFlashRecipe, resumePreview, resumeRecipe,
 } from './flashTrain.js';
 
 test('the T2 recipe is the default, and steps follow ten passes over the prepared tokens', () => {
@@ -141,4 +141,13 @@ test('DiT trainer receives its models, recipe and resume boundary', () => {
   const paired = buildFlashDitTrainArgs({ dit: 'd', lm: 'l', corpus: 'c', out: 'o', recipe: { steps: 1234, saveEvery: 100 } });
   const pairedValue = (flag: string) => paired[paired.indexOf(flag) + 1];
   assert.deepEqual(['--rank', '--steps', '--save-every'].map(pairedValue), ['16', '1234', '100']);
+  assert.equal(pairedValue('--stats-every'), '10');
+});
+
+test('Flash trainers sample stats and preserve sparse diagnostics', () => {
+  const args = buildFlashTrainArgs({ lm: 'l', corpus: 'c', out: 'o', recipe: FLASH_RECIPE_DEFAULTS });
+  assert.equal(args[args.indexOf('--stats-every') + 1], '10');
+  assert.deepEqual(flashStepStats({ grad_norm: 0, adapter_norm: 2, t: 0.3, prefix: 0, abc: false }),
+    { grad_norm: 0, adapter_norm: 2, t: 0.3, prefix: 0, abc: false });
+  assert.deepEqual(flashStepStats({ grad_norm: null, adapter_norm: NaN, t: '1', abc: 'false' }), {});
 });

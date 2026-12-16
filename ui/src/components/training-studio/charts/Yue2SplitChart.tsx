@@ -10,7 +10,7 @@ import { formatLoss } from '@/utils/format/format';
 interface Props {
   /** 'mm3' is one planner trained alone: a single chart with the AR-only series. */
   mode?: 'joint' | 'ar' | 'nar' | 'mm3' | 'flash';
-  points?: Yue2Point[];
+  points?: (Yue2Point & { adapterNorm?: number })[];
   job?: TrainingJobSummary | null;
   options?: Record<string, unknown>;
   milestones?: ChartMilestone[];
@@ -72,7 +72,7 @@ export const Yue2SplitChart: React.FC<Props> = ({ mode = 'joint', points, job, o
     narRecon: t('trainingStudio.split.recon', 'Reconstruction'), narDrift: t('trainingStudio.split.drift', 'Drift'),
     eval: mode === 'joint' ? t('trainingStudio.split.gateCe', 'Held-out planner CE') : mode === 'mm3' ? t('trainingStudio.split.heldOut', 'Held-out loss') : t('trainingStudio.split.grammar', 'Token-grammar check'),
     klStop: t('trainingStudio.split.klStop', { mode: klMode, window: klMode === 'trend' ? 30 : window, defaultValue: 'KL {{mode}} ({{window}} readings)' }),
-    grad: t('trainingStudio.split.grad', 'Grad norm'), lr: t('trainingStudio.chart.mLr', 'Learning rate'),
+    grad: t('trainingStudio.split.grad', 'Grad norm'), adapterNorm: t('trainingStudio.flash.adapterNorm', 'Adapter norm'), lr: t('trainingStudio.chart.mLr', 'Learning rate'),
   };
   const tooltips = {
     arKl: t('trainingStudio.split.klInfo', "How far the planner's token predictions moved from the frozen base. Higher means more change, not better."),
@@ -86,7 +86,7 @@ export const Yue2SplitChart: React.FC<Props> = ({ mode = 'joint', points, job, o
   const missing = t('trainingStudio.split.missing', 'Not recorded for this run');
   const chart = (side: 'ar' | 'nar') => {
     const inactive = mode !== 'joint' && mode !== 'mm3' && mode !== 'flash' && mode !== side;
-    const series = side === 'ar' ? (mode === 'flash' ? ['loss', 'arCe', 'ema', 'eval', 'grad', 'lr', 'stepMs'] : mode === 'ar' || mode === 'mm3' ? ['loss', 'eval', 'grad', 'lr'] : ['arCe', 'eval', 'arKl', 'klStop', 'cursorCe', 'lr'])
+    const series = side === 'ar' ? (mode === 'flash' ? ['loss', 'arCe', 'ema', 'eval', 'grad', 'adapterNorm', 'lr', 'stepMs'] : mode === 'ar' || mode === 'mm3' ? ['loss', 'eval', 'grad', 'lr'] : ['arCe', 'eval', 'arKl', 'klStop', 'cursorCe', 'lr'])
       : (mode === 'nar' ? ['loss', 'grad', 'lr'] : ['narMse', 'narRecon', 'narDrift', 'lr']);
     const defaults = side === 'ar' ? (mode === 'flash' ? ['loss', 'ema'] : mode === 'ar' || mode === 'mm3' ? ['loss', 'eval', 'grad'] : ['arCe', 'eval', 'arKl', 'klStop']) : (mode === 'nar' ? ['loss', 'grad'] : ['narMse', 'narRecon']);
     const hasData = steps.some(p => series.some(key => Number.isFinite(p[key === 'grad' ? 'gradNorm' : key as keyof ChartStepPoint]))) || (side === 'ar' && evals.length > 0);

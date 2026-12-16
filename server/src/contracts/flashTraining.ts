@@ -28,6 +28,15 @@ export const FLASH_DEFAULT_LATENT_ENCODER = 'flash-latent-encoder-roman-v2-f16';
 
 /** Job kinds the Flash pipeline submits. Members of TrainingJobKind. */
 export const FLASH_JOB_KINDS = ['flash-prepare', 'flash-train'] as const;
+
+/** Optional diagnostics emitted by Flash trainers; absent when not sampled. */
+export interface FlashStepStats {
+  grad_norm?: number;
+  adapter_norm?: number;
+  t?: number;
+  prefix?: number;
+  abc?: boolean;
+}
 export type FlashJobKind = typeof FLASH_JOB_KINDS[number];
 
 /** Runs live in `<adapters>/flash-lm-adapters/<run>/`, so every saved rung is already in

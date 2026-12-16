@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { buildGpuEnv } from '../gpuDevices.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
 import { evictOtherFamilies } from '../generation/residency.js';
-import { buildFlashDitTrainArgs, flashAdapterFile, flashStateFile } from './flashTrain.js';
+import { buildFlashDitTrainArgs, flashAdapterFile, flashStateFile, flashStepStats } from './flashTrain.js';
 import { flashAdapterSteps, flashStateSteps, type FlashPreviewPrompt } from './flashRuns.js';
 import { flashTakeDone, renderFlashTake, saveFlashTake } from './flashPreview.js';
 import type { FlashPreviewOptions, FlashRecipe } from '../../contracts/flashTraining.js';
@@ -60,7 +60,7 @@ export async function runFlashDitStage(job: TrainingJob, o: FlashDitStageOptions
         if (!Number.isFinite(loss)) { s.fatalMessage ||= 'The DiT trainer reported a non-finite loss'; break; }
         s.lastStep = step; s.lastLoss = loss; job.done = step; emitProgress(job);
         pushEvent(job, { type: 'metric', metric: 'step', ts: Date.now(), step, totalSteps: job.total, narMse: loss,
-          ma5: Number(ev.avg), mode: 'flash-dit', lr: Number(ev.lr), stepMs: Number(ev.step_ms) });
+          ma5: Number(ev.avg), mode: 'flash-dit', lr: Number(ev.lr), stepMs: Number(ev.step_ms), ...flashStepStats(ev) });
         break;
       }
       case 'checkpoint': break; // LM milestones own the LM chart's markers.

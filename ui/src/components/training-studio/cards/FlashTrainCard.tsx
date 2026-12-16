@@ -8,7 +8,7 @@ import { Loader2, Play } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  FLASH_HOT_APPROVED, FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe,
+  FLASH_HOT_APPROVED, FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe, type FlashStepStats,
 } from '../../../../../server/src/contracts/flashTraining';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
@@ -57,19 +57,19 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const [ditRun, setDitRun] = useState('');
   const job = useActiveTrainingJob();
   const worker = useTrainingStore(s => s.trainingWorker);
-  const [flashCharts, setFlashCharts] = useState<{ lm: Yue2Point[]; dit: Yue2Point[]; vram?: number }>({ lm: [], dit: [] });
+  const [flashCharts, setFlashCharts] = useState<{ lm: (Yue2Point & { adapterNorm?: number })[]; dit: (Yue2Point & { adapterNorm?: number })[]; vram?: number }>({ lm: [], dit: [] });
   useEffect(() => {
     setFlashCharts({ lm: [], dit: [] });
     if (!job || job.kind !== 'flash-train' || job.datasetId !== datasetId || !['queued', 'running'].includes(job.status)) return;
     return subscribeEventSource(jobStreamUrl(job.id, { worker }), { message: data => {
       try {
-        const ev = JSON.parse(data) as TrainingStreamEvent;
+        const ev = JSON.parse(data) as TrainingStreamEvent & FlashStepStats;
         if (ev.type !== 'metric') return;
         if (ev.metric === 'vram') { setFlashCharts(old => ({ ...old, vram: ev.usedMb })); return; }
         if (ev.metric !== 'step' || typeof ev.step !== 'number' || !['flash-lm', 'flash-score', 'flash-dit'].includes(ev.mode ?? '')) return;
         const key = ev.mode === 'flash-dit' ? 'dit' : 'lm';
-        const point: Yue2Point = { step: ev.step, ep: ev.step, loss: ev.mode === 'flash-dit' ? ev.narMse : ev.loss,
-          arCe: ev.arCe, ma5: ev.ma5, lr: ev.lr, stepMs: ev.stepMs };
+        const point: Yue2Point & { adapterNorm?: number } = { step: ev.step, ep: ev.step, loss: ev.mode === 'flash-dit' ? ev.narMse : ev.loss,
+          arCe: ev.arCe, ma5: ev.ma5, lr: ev.lr, stepMs: ev.stepMs, gradNorm: ev.grad_norm, adapterNorm: ev.adapter_norm };
         setFlashCharts(old => ({ ...old, [key]: [...old[key].filter(p => p.step !== point.step), point].sort((a, b) => a.step - b.step).slice(-2000) }));
       } catch { /* Ignore malformed stream frames. */ }
     } });
