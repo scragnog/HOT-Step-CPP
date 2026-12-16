@@ -165,7 +165,7 @@ export interface CoverTranscribeResult { documentId: string; revision: number; a
  *  be the approved score, and the lyrics rendered are the ones it exports,
  *  replacing `lyrics` (409 otherwise). */
 export const coverRenderSchema = coverDraftRefSchema.extend({
-  expectedBackend: z.enum(['ace', 'yue2', 'sa3', 'heartmula', 'minimax-m3']), engineParams: z.record(z.string(), z.unknown()),
+  expectedBackend: z.enum(['ace', 'yue2', 'sa3', 'heartmula', 'minimax-m3', 'flash']), engineParams: z.record(z.string(), z.unknown()),
   /** MuLaCover uses four explicit fields; caption is never parsed into tags. */
   heartmulaTags: z.object({ topic: z.string().max(512), genre: z.string().max(512),
     instrument: z.string().max(512), mood: z.string().max(512) }).optional(),
@@ -217,7 +217,7 @@ export const coverRenderSchema = coverDraftRefSchema.extend({
     triggerUseFilename: z.boolean(), triggerPlacement: z.string(),
     voices: z.enum(['vocal', 'both']), keepChords: z.boolean(),
     tempoMode: z.enum(['free', 'source', 'set']), coverBpm: z.number().finite().positive(),
-    keyShift: z.number().int().min(-12).max(12), cfgScale: z.number().finite(),
+    keyShift: z.number().int().min(-12).max(12), vocalOctave: z.number().int().min(-2).max(2).optional(), cfgScale: z.number().finite(),
     lyricSchedule: z.enum(['off', 'bias', 'mask']).default('off'),
     lmAdapterAr: z.string(), lmAdapterNar: z.string(), pairMode: z.enum(['base', 'pair']),
     yue2Pick: z.record(z.string(), z.union([z.string(), z.number()])),
@@ -242,6 +242,7 @@ export interface HeartmulaCoverRolls {
 /** A persisted `cover-draft` document's body, as `cover-render` reads it. */
 export interface CoverDraft {
   assetId: string; sha256: string; sourceLabel?: string;
+  metadata?: CoverOpenResult['metadata'] | null;
   analysis?: { bpm: number; key: string; scale?: string } | null;
   /** A score-only draft (`cover-open { score }`): no asset; only the YuE2 render and Build read it. */
   scoreOnly?: boolean;

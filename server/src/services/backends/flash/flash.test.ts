@@ -81,3 +81,17 @@ test('flashOptions fills defaults and rejects out-of-range knobs', () => {
     assert.throws(() => flashOptions(bad), /Flash/, JSON.stringify(bad));
   }
 });
+
+test('Flash cover retains the transformed input and ignores the stored output score', () => {
+  const score = 'M:4/4\nK:C\nCDEF|';
+  const flashCover = { score, sourceId: '/references/source.wav', sourceLabel: 'Source', keyShift: 2, vocalOctave: -1 };
+  const options = flashOptions({ flashCover, flashAbc: false });
+  assert.deepEqual(options.flashCover, flashCover);
+  assert.equal(options.flashAbc, true);
+  assert.equal(flashOptions({ flashScore: score, flashAbc: false }).flashAbc, false);
+  assert.equal(flashOptions({ flashScore: score }).flashCover, undefined);
+  for (const patch of [{ score: score + '</abc>' }, { score: 'á'.repeat(16385) }, { score: '\uD800' },
+    { score: score + '<|im_end|>' }, { score: '' }, { sourceId: '' }, { keyShift: 13 }, { vocalOctave: 3 }]) {
+    assert.throws(() => flashOptions({ flashCover: { ...flashCover, ...patch } }), /Invalid Flash cover/);
+  }
+});

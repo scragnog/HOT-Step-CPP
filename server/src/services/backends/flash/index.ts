@@ -9,6 +9,7 @@ import { aceClient, type AceJobStatus } from '../../aceClient.js';
 import { isEngineSuspended } from '../../aceEngineProcess.js';
 import { wavDurationSec } from '../../audioCrop.js';
 import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.js';
+import { flashCoverInput } from './cover.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
 import { scoreRawTracks } from '../../generation/postProcessing.js';
 import { logGeneration } from '../../logger.js';
@@ -197,7 +198,7 @@ async function capabilities(): Promise<BackendCapabilities> {
       models: true, lm: false, plugins: false, samplerPlugins: false,
       adapters: false, lmAdapters: true, lmAdapterSelectable: false, lmAdapterCatalogue: true,
       postProcess: false, stableStep: false, whisper: false, lyricTimestamps: false,
-      forcedAlignment: false, cover: false, repaint: false, lego: false, extract: false,
+      forcedAlignment: false, cover: true, repaint: false, lego: false, extract: false,
       streaming: false,
       // Training Studio's `flash` target: the trainer's backward ops run on CUDA and Metal.
       training: engineSupportsFlashTraining(), midi: false, stems: false, understand: false,
@@ -276,10 +277,12 @@ export function flashOptions(input: Readonly<Record<string, unknown>>, adapters 
   if (!REDO.includes(redo)) throw new Error('Flash seam redo must be 12, 16 or 32 frames');
   const abc = input.flashAbc ?? true;
   if (typeof abc !== 'boolean') throw new Error('Flash score writing must be on or off');
+  const flashCover = flashCoverInput(input.flashCover);
   const options: Record<string, unknown> = {
     ...flashPlanOptions(input),
+    ...(flashCover ? { flashCover } : {}),
     flashDepth: depth, flashStream: stream, flashSampler: sampler, flashSteps: knob(input, 'flashSteps'),
-    flashRedo: redo, flashAbc: abc, flashLmAdapter: adapter, flashLmAdapterScale: scale, flashDitAdapter: ditAdapter, flashDitAdapterScale: ditScale,
+    flashRedo: redo, flashAbc: flashCover ? true : abc, flashLmAdapter: adapter, flashLmAdapterScale: scale, flashDitAdapter: ditAdapter, flashDitAdapterScale: ditScale,
   };
   for (const [, name] of STAGES) {
     for (const [, fieldName] of FIELDS) options[samplingKey(name, fieldName)] = knob(input, samplingKey(name, fieldName));
@@ -295,6 +298,7 @@ function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedReque
     throw new Error('Flash duration must be between 0.08 and 600 seconds');
   }
   const options = flashOptions(input);
+  if (input.taskType === 'cover' && !options.flashCover) throw new Error('Flash cover requires an approved score');
   if (input.batchSize !== undefined && input.batchSize !== 1) throw new Error('Flash renders one song per request');
   const caption = firstText(input, ['caption', 'prompt', 'songDescription', 'style']);
   const lyrics = input.instrumental === true ? '' : input.lyrics ?? '';
@@ -340,6 +344,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     FIELDS.map(([field, fieldName]) => [field, knobs[samplingKey(name, fieldName)]]))]));
   const wire = {
     caption, lyrics, duration, seed, depth, stream, lm, dit, decoder, sampling,
+    score: flashCoverInput(knobs.flashCover)?.score,
     bpm: knobs.flashPlanBpm, keyscale: knobs.flashPlanKey, timesignature: knobs.flashPlanTimeSignature,
     language: knobs.flashPlanLanguage, plan_caption: knobs.flashPlanCaption, plan_caption_prompt: knobs.flashPlanCaptionPrompt,
     lora: adapter || undefined, lora_scale: adapter ? knobs.flashLmAdapterScale ?? 1 : undefined,
@@ -487,7 +492,7 @@ export const flashBackend: EngineBackend = {
     setSetting(SETTING, JSON.stringify(next));
     return { changed: ROLES.some(k => previous[k] !== next[k]) };
   },
-  operations: ['text2music'],
+  operations: ['text2music', 'cover'],
   resolveRequest,
   async generate(job, ctx) {
     try {
