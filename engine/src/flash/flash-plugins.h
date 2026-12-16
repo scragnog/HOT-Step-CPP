@@ -79,20 +79,27 @@ inline void plugins_solve(MM3PluginRun & run, const FlowVelocity & velocity, Flo
     }
 }
 
-// A scheduler plugin's grid: its `steps` times, clamped to [0, 1], then 0. Empty (the native
-// grid) when the plugin wrote nothing usable.
+// A scheduler plugin's grid: its `steps` times, clamped to [0, 1], then 0. Times that do not fall
+// below the previous one are dropped: a repeated time (power at exponent 5 clamps its tail to
+// 1e-6) is a zero-length interval, and native AB3's extrapolation divides by the gap between
+// times. Empty (the native grid) when the plugin wrote nothing usable.
 inline std::vector<double> plugins_grid(MM3PluginRun & run, int steps) {
     std::vector<float> t((size_t) steps, 0.0f);
     lua_call_scheduler(*run.scheduler, t.data(), steps, run.sel.shift, run.sel.params, run.lua_ctx);
-    std::vector<double> times((size_t) steps + 1, 0.0);
-    for (int i = 0; i < steps; i++) {
-        const float v = t[(size_t) i];
-        times[(size_t) i] = v == v ? std::min(1.0f, std::max(0.0f, v)) : 0.0f;  // third-party Lua: clamp
+    std::vector<double> times;
+    for (int i = 0; i <= steps; i++) {
+        const float v = i < steps ? t[(size_t) i] : 0.0f;
+        const double time = v == v ? std::min(1.0f, std::max(0.0f, v)) : 0.0f;  // third-party Lua: clamp
+        if (times.empty() || time < times.back()) times.push_back(time);
     }
     if (!(times[0] > 0)) {
         fprintf(stderr, "[Flash-Plugins] WARNING: scheduler '%s' wrote no usable times, using the native grid\n",
                 run.scheduler->name.c_str());
         return {};
+    }
+    if ((int) times.size() < steps + 1) {
+        fprintf(stderr, "[Flash-Plugins] scheduler '%s' repeated or reversed %d of %d times; running %d steps\n",
+                run.scheduler->name.c_str(), steps + 1 - (int) times.size(), steps, (int) times.size() - 1);
     }
     return times;
 }

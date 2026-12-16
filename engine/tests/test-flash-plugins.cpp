@@ -109,6 +109,31 @@ int main() {
     check(max_diff(run(only_grid, "ab3", 16, noise), run({}, "ab3", 16, noise)) < 1e-5 * rms(native),
           "native ab3 on the linear grid vs native ab3", max_diff(run(only_grid, "ab3", 16, noise), run({}, "ab3", 16, noise)));
 
+    // A scheduler that repeats times (power, exponent 5, 100 steps clamps the tail to 1e-6): the grid
+    // must come back strictly descending to 0, or native AB3's history divides by a zero gap.
+    LuaPlugin power = load("schedulers/power.lua");
+    auto pow5 = std::make_shared<MM3PluginRun>();
+    pow5->scheduler                    = &power;
+    pow5->lua_ctx                      = plugins_context();
+    pow5->sel.params["power:exponent"] = "5";
+    const auto tied = plugins_grid(*pow5, 100);
+    bool descending = !tied.empty() && tied.back() == 0;
+    for (size_t i = 1; i < tied.size(); i++) descending = descending && tied[i] < tied[i - 1];
+    check(descending, "power^5 grid at 100 steps strictly descending to 0, entries", (double) tied.size());
+    FlowHooks tied_grid;
+    tied_grid.grid = [&](int steps) { return plugins_grid(*pow5, steps); };
+    for (const char * sampler : { "ab3", "midpoint", "euler" }) {
+        const auto out = run(tied_grid, sampler, 100, noise);
+        const bool finite = std::all_of(out.begin(), out.end(), [](float v) { return std::isfinite(v); });
+        check(finite, (std::string("native ") + sampler + " on the power^5 grid is finite, rms").c_str(), rms(out));
+    }
+    auto heun5    = std::make_shared<MM3PluginRun>(*pow5);
+    heun5->solver = &heun;
+    heun5->active = true;
+    const auto heun_tied = run(plugin_hooks(heun5, 42), "euler", 100, noise);
+    check(std::all_of(heun_tied.begin(), heun_tied.end(), [](float v) { return std::isfinite(v); }),
+          "heun on the power^5 grid is finite, rms", rms(heun_tied));
+
     // Heun's model_fn must really re-evaluate: closer to a 512-step Euler reference than Euler.
     const auto reference = run({}, "euler", 512, noise);
     const double heun_error = rms_diff(run(hooks(&heun), "euler", 8, noise), reference);
