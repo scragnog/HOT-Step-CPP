@@ -1128,7 +1128,8 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
                 if (!flash_train_norms(&x, params, grads, &gn, &an)) {
                     return fail("stats");
                 }
-                snprintf(norms, sizeof(norms), ",\"grad_norm\":%.6g,\"adapter_norm\":%.6g", gn, an);
+                snprintf(norms, sizeof(norms), ",\"grad_norm\":%s,\"adapter_norm\":%s", flash_train_json_num(gn).c_str(),
+                         flash_train_json_num(an).c_str());
             }
             snprintf(ev, sizeof(ev), ",\"prefix\":%d%s%s", P, score_step ? "" : with_abc ? ",\"abc\":true" : ",\"abc\":false",
                      norms);

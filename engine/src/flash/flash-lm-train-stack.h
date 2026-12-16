@@ -17,12 +17,12 @@
 // K/V in the window's prefix canvases. Nothing differentiates through them.
 
 #include "../safetensors.h"
-#include "../timer.h"
 #include "../train/st-write.h"
 #include "flash-lm-train-graph.h"
 #include "ggml-alloc.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <initializer_list>
@@ -52,16 +52,34 @@ static FlashTrainProf & flash_train_prof() {
     return p;
 }
 
+// Reads the clock only while profiling.
 struct FlashProfScope {
-    const char * key;
-    Timer        t;
-    explicit FlashProfScope(const char * k) : key(k) {}
+    const char *                          key;
+    bool                                  on;
+    std::chrono::steady_clock::time_point t0;
+    explicit FlashProfScope(const char * k) : key(k), on(flash_train_prof().on) {
+        if (on) {
+            t0 = std::chrono::steady_clock::now();
+        }
+    }
     ~FlashProfScope() {
-        if (flash_train_prof().on) {
-            flash_train_prof().step[key] += t.ms();
+        if (on) {
+            flash_train_prof().step[key] +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         }
     }
 };
+
+// A JSON number, or null when not finite: a norm's FP32 sum of squares overflows on large
+// finite weights, and a bare inf or nan would make the whole event line unreadable.
+static std::string flash_train_json_num(double v) {
+    if (!std::isfinite(v)) {
+        return "null";
+    }
+    char b[32];
+    snprintf(b, sizeof(b), "%.6g", v);
+    return b;
+}
 
 // End of a step of `kind` that took `ms`: fold its buckets in (unless `count` is false, for
 // the warm-up step) and start the next.
@@ -638,34 +656,29 @@ static bool flash_train_supported(FlashTrainExec * x, ggml_cgraph * gf, const ch
 
 // what: the label errors and the step profile use.
 static bool flash_train_compute(FlashTrainExec * x, ggml_cgraph * gf, bool backward, const char * what) {
-    Timer tc;
-    if (!flash_train_supported(x, gf, what)) {
-        return false;
+    {
+        FlashProfScope ps("graph check + alloc");
+        if (!flash_train_supported(x, gf, what)) {
+            return false;
+        }
+        if (x->dry) {
+            return true;
+        }
+        if (!x->galloc) {
+            x->galloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(x->backend));
+        }
+        if (!ggml_gallocr_alloc_graph(x->galloc, gf)) {
+            x->error = std::string(what) + ": graph allocation failed";
+            return false;
+        }
+        if (backward) {
+            ggml_graph_reset(gf);  // loss gradient 1, accumulators 0
+        }
     }
-    if (x->dry) {
-        return true;
-    }
-    if (!x->galloc) {
-        x->galloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(x->backend));
-    }
-    if (!ggml_gallocr_alloc_graph(x->galloc, gf)) {
-        x->error = std::string(what) + ": graph allocation failed";
-        return false;
-    }
-    if (backward) {
-        ggml_graph_reset(gf);  // loss gradient 1, accumulators 0
-    }
-    FlashTrainProf & prof = flash_train_prof();
-    if (prof.on) {
-        prof.step["graph check + alloc"] += tc.ms();
-    }
-    FlashProfScope ps(what);
+    FlashProfScope ps(what);  // ggml_backend_graph_compute synchronises before it returns
     if (ggml_backend_graph_compute(x->backend, gf) != GGML_STATUS_SUCCESS) {
         x->error = std::string(what) + ": compute failed";
         return false;
-    }
-    if (prof.on) {
-        ggml_backend_synchronize(x->backend);
     }
     return true;
 }
