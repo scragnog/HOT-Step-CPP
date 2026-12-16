@@ -166,7 +166,7 @@ Full manual control of caption, lyrics and music parameters. Flash supports opti
 | Caption source | On MiniMax-Music3 and YuE2, borrow a training dataset's caption: nearest tempo, a named track, or your own. |
 | Latent import | Continue from a saved `.latent` file, with its embedded metadata. |
 | Backend-aware fields | BPM, duration, key, time signature, vocal gender and language show only where the active backend uses them. |
-| YuE2 lead sheet preview | Opens before render when "Preview the score first" is on, and the score can be downloaded as `.abc`. |
+| YuE2 lead sheet preview | Review, transpose or align lyrics by section before render, and download the score as `.abc`. |
 | Drafts | The form is mirrored to saved drafts on the server; load one from the Drafts fold under Generate. On YuE2 a draft can also be saved under a name. |
 
 ## Library, player and playlists

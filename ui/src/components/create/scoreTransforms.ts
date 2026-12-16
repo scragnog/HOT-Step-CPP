@@ -1,7 +1,7 @@
 import { transposeAbc } from '../../../../server/src/services/backends/yue2/abcTranspose';
 import { splitYue2Tail } from '../../../../server/src/services/backends/yue2/style';
 import abcjs from 'abcjs';
-import { sectionPairingError } from '../../utils/abc/abcSections';
+import { abcSectionMarks, lyricAlignmentBlocks } from '../../utils/abc/abcSections';
 
 export { transposeAbc };
 
@@ -36,15 +36,29 @@ function syllables(text: string): string[] {
   });
 }
 
-/** Add editable w: lines to a score with matching section tags. */
-export function alignLyrics(abc: string, lyrics: string): { abc: string; remaining: number } {
+function alignmentLabel(label: string): string {
+  const normal = label.trim().toLowerCase();
+  return normal.match(/^(intro|verse|pre[ -]?chorus|chorus|post[ -]?chorus|bridge|outro|instrumental|interlude|solo|hook|refrain)(?:\s+\d+)?(?:\s+[-–—:]\s+.+)?$/)?.[1].replace(/[ -]/g, '') ?? normal;
+}
+
+/** Add editable w: lines, consuming lyric blocks in order for each section label. */
+export function alignLyrics(abc: string, lyrics: string) {
   if (/^\s*w:/im.test(abc)) throw new Error('Remove existing w: lines before estimating an alignment.');
+  const { blocks, untagged } = lyricAlignmentBlocks(lyrics);
+  if (untagged) throw new Error(`Lyric line ${untagged.number} is above the first tag ("${untagged.text}"). Add a section tag above it.`);
+
   const normalized = abc.replace(/\r\n?/g, '\n');
-  const lines = normalized.split('\n');
-  const labels = lines.filter(l => /^\s*%(?!%)/.test(l)).map(l => l.trim().slice(1).trim());
-  const mismatch = sectionPairingError(labels, lyrics);
-  if (mismatch) throw new Error(mismatch);
-  const blocks = lyrics.split(/^\s*\[[^\]\n]+\]\s*$/m).slice(1).map(syllables);
+  const marks = abcSectionMarks(normalized);
+  const byLabel = new Map<string, Array<{ label: string; index: number; words: string[] }>>();
+  blocks.forEach(({ label, lines }, index) => {
+    const key = alignmentLabel(label);
+    const queue = byLabel.get(key) ?? [];
+    queue.push({ label, index, words: syllables(lines.join(' ')) });
+    byLabel.set(key, queue);
+  });
+  const matched = marks.map(({ label }) => byLabel.get(alignmentLabel(label))?.shift()?.words);
+  const unmatched = [...byLabel.values()].flat().filter(block => block.words.length)
+    .sort((a, b) => a.index - b.index).map(({ label, index }) => `${index + 1}. ${label}`);
   const tune = abcjs.parseOnly(normalized)[0] as any;
   if (!tune) throw new Error('Could not parse the score.');
   const notes = new Map<number, boolean>();
@@ -52,28 +66,29 @@ export function alignLyrics(abc: string, lyrics: string): { abc: string; remaini
     for (const voice of staff.voices ?? []) for (const event of voice)
       if (event.el_type === 'note' && event.pitches?.length && event.startChar >= 0)
         notes.set(event.startChar, event.pitches.every((p: { endTie?: boolean }) => !!p.endTie));
-  let offset = 0, section = -1, active = '', sawVocal = false, added = 0;
+  let offset = 0, section = -1, active = '';
+  const aligned = new Set<number>();
   const out: string[] = [];
-  for (const line of lines) {
-    if (/^\s*%(?!%)/.test(line)) section++;
+  for (const line of normalized.split('\n')) {
+    if (marks[section + 1]?.offset === offset) section++;
     const voice = /^\s*V:\s*(\S+)/i.exec(line);
     if (voice) active = voice[1].toLowerCase();
     out.push(line);
-    if (active === 'vocal' && !voice && section >= 0 && !/^\s*(?:[A-Za-z]:|%)/.test(line)) {
+    const block = matched[section];
+    if (block?.length && active === 'vocal' && !voice && !/^\s*(?:[A-Za-z]:|%)/.test(line)) {
       const starts = [...notes].filter(([pos]) => pos >= offset && pos < offset + line.length).sort((a, b) => a[0] - b[0]);
-      if (starts.length) {
-        sawVocal = true;
-        const words = starts.map(([, tied]) => {
-          if (tied) return '*';
-          const word = blocks[section]?.shift();
-          if (word) added++;
-          return word ?? '*';
-        });
+      const words = starts.map(([, tied]) => tied ? '*' : block.shift() ?? '*');
+      if (words.some(word => word !== '*')) {
+        aligned.add(section);
         out.push(`w:${words.join(' ')}`);
       }
     }
     offset += line.length + 1;
   }
-  if (!sawVocal || !added) throw new Error('No matching Vocal notes and lyric syllables were found.');
-  return { abc: out.join(abc.includes('\r\n') ? '\r\n' : '\n'), remaining: blocks.reduce((n, b) => n + b.length, 0) };
+  return {
+    abc: aligned.size ? out.join(abc.includes('\r\n') ? '\r\n' : '\n') : abc,
+    remaining: matched.reduce((n, block) => n + (block?.length ?? 0), 0),
+    skipped: marks.flatMap(({ label }, i) => aligned.has(i) ? [] : [`${i + 1}. ${label}`]),
+    unmatched,
+  };
 }

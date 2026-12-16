@@ -7,7 +7,12 @@
     "createPanel.scoreAlign": "Align lyrics (estimate)",
     "createPanel.scoreRemaining_one": "{{count}} syllable did not fit.",
     "createPanel.scoreRemaining_other": "{{count}} syllables did not fit.",
-    "createPanel.scoreAligned": "Estimated alignment added; edit the w: lines as needed.",
+    "createPanel.scoreAligned": "Estimated alignment added. You can edit the w: lines.",
+    "createPanel.scoreNoVocalNotes": "No lyrics were added. The matching sections have no singable Vocal notes.",
+    "createPanel.scoreNoMatchingTags": "No lyrics were added. No lyric tags with words match a score section.",
+    "createPanel.scoreNoLyrics": "No lyrics were added. Enter words within a tagged lyric section.",
+    "createPanel.scoreSkippedSections": "Score sections left without words ({{sections}}).",
+    "createPanel.scoreUnmatchedTags": "Lyric tags with words and no matching score section ({{tags}}).",
 
     "metadata.measure": "Measure BPM and key",
     "metadata.measuring": "Measuring...",

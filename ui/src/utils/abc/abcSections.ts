@@ -72,7 +72,7 @@ export function lyricTagLines(lines: string[]): number[] | string {
     const match = LYRIC_TAG.exec(line);
     if (!match) continue;
     if (line.slice(match[0].length).trim())
-      return `Lyric line ${i + 1} has words after its [${match[1].trim()}] tag; put the tag on a line of its own first.`;
+      return `Lyric line ${i + 1} has words after its tag ("${line.trim()}"). Put the tag on a line of its own first.`;
     out.push(i);
   }
   return out;
@@ -80,6 +80,23 @@ export function lyricTagLines(lines: string[]): number[] | string {
 
 /** Whether any lyric line opens with a `[Tag]`. */
 export const hasLyricTags = (lyrics: string) => linesOf(lyrics).some(line => LYRIC_TAG.test(line));
+
+/** Section text for alignment, including words on the tag line and the first untagged line. */
+export function lyricAlignmentBlocks(lyrics: string) {
+  const blocks: Array<{ label: string; lines: string[] }> = [];
+  let untagged: { number: number; text: string } | undefined;
+  for (const [i, line] of linesOf(lyrics).entries()) {
+    const tag = LYRIC_TAG.exec(line);
+    if (tag) {
+      blocks.push({ label: tag[1].trim(), lines: [line.slice(tag[0].length).trim()] });
+    } else if (blocks.length) {
+      blocks.at(-1)!.lines.push(line);
+    } else if (line.trim() && !untagged) {
+      untagged = { number: i + 1, text: line.trim() };
+    }
+  }
+  return { blocks, untagged };
+}
 
 /** Why score section i and lyric block i do not pair one to one, or null
  *  when every label matches its tag, ignoring case, as the lint compares. */
