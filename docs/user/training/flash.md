@@ -1,6 +1,6 @@
 # Flash LM training
 
-Train a LoRA adapter for the language model of ACE Music Flash from your own
+Train an adapter for the language model of ACE Music Flash from your own
 labelled songs in [Training Studio](../studios/training-studio.md). The language
 model writes the music tokens a song is made of; the adapter nudges it towards the
 style of your album. You can also train a DiT adapter alongside it. Training is
@@ -76,7 +76,7 @@ Choose a **preset**, check the **Training GPU**, and press **Start training**.
 
 | Preset | Training budget | Heard? |
 |---|---|---|
-| HOT-Approved | 2000 steps, save every 200, rank 64, alpha 64 | Yes |
+| HOT-Approved | LoRA, 2000 steps, save every 200, rank 64, alpha 64 | Yes |
 | Fast | 5 passes | Not heard yet |
 | Balanced | 10 passes | Yes: the recipe that beat the base model by ear on two real albums |
 | Thorough | 15 passes | Not heard yet |
@@ -88,8 +88,18 @@ steps for the same music coverage. Derived budgets are capped at 3,000 total
 steps. The Steps field shows the estimated music passes. **Save every** defaults
 to a quarter of the total steps for the pass-based presets.
 
-The file size estimate below **Rank** and **Alpha** is for one saved LM adapter.
-Rank changes the size. Alpha changes the adapter's scale.
+### Adapter type
+
+- **LoRA** is the default. Rank sets the capacity of the low-rank pair.
+- **LoKr** uses Kronecker factors. **LoKr dim** sets the capacity and **LoKr
+  factor** controls how weights are split. Both trainers use the selected dim
+  and factor, which default to 32 and 8.
+- **DoRA** adds a learned magnitude per output row. It requires alpha above
+  zero and took about 80 ms longer per step than LoRA on an RTX 5090.
+
+The estimate is for one saved LM adapter. It updates with the adapter type,
+rank, or LoKr dim and factor. When DiT trains alongside, it uses the same
+adapter type and its own alpha. LoRA and DoRA use rank 16 for DiT.
 
 Under **Advanced** you can set weight decay, warm-up, window (tokens per step),
 training seed, hold-out songs, loop depth and targets. **Changed from defaults**

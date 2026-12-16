@@ -8,7 +8,7 @@ import { Loader2, Play } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  FLASH_HOT_APPROVED, FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe, type FlashStepStats,
+  FLASH_ADAPTER_TYPES, FLASH_HOT_APPROVED, FLASH_RECIPE_DEFAULTS, FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe, type FlashStepStats,
 } from '../../../../../server/src/contracts/flashTraining';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
@@ -39,7 +39,6 @@ const INPUT = 'w-full px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 border b
 const BUTTON = 'px-4 py-2 rounded-lg text-xs font-semibold bg-amber-500 text-black hover:bg-amber-400 disabled:opacity-40 flex items-center gap-2';
 const FIELD = Object.fromEntries(FLASH_FIELDS.map(f => [f.key, f])) as Record<FlashNumericKey, typeof FLASH_FIELDS[number]>;
 /** Shown first; the rest sit under Advanced. */
-const MAIN: FlashNumericKey[] = ['steps', 'saveEvery', 'learningRate', 'rank', 'alpha'];
 const ADVANCED: FlashNumericKey[] = ['weightDecay', 'warmup', 'window', 'seed', 'holdout', 'abcDropout', 'scoreEvery'];
 /** What a saved preset must not carry over: nothing is per machine in this form. */
 const NO_EXCLUDED: ReadonlySet<string> = new Set();
@@ -115,7 +114,10 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const previewEdited = (key: keyof FlashPreviewOptions) => !locked && !(resuming && ['adapterScale', 'seed', 'songId', 'baseline'].includes(key)) && previewEdits[key] !== undefined && previewEdits[key] !== status.previewDefaults[key];
   const scoreEvery = status.prepared?.hasAbc ? recipe.scoreEvery ?? 0 : 0;
   const activePreset = flashActivePreset(recipe, tokens, scoreEvery);
-  const validRank = Number.isInteger(recipe.rank) && recipe.rank >= FIELD.rank.min && recipe.rank <= FIELD.rank.max;
+  const adapterType = recipe.adapterType ?? FLASH_RECIPE_DEFAULTS.adapterType;
+  const adapterBytes = flashAdapterBytes(recipe);
+  const mainFields: FlashNumericKey[] = ['steps', 'saveEvery', 'learningRate',
+    ...(adapterType === 'lokr' ? ['lokrDim', 'lokrFactor'] as const : ['rank'] as const), 'alpha'];
   const passes = flashPassesForSteps(tokens, recipe.window, recipe.steps, scoreEvery);
   const changed = flashChanged(recipe, defaults);
   const start = () => view.onTrain({ ...flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined, resumeRun: resumeRun || undefined }), ...(!resuming && trainDit ? { trainDit: true } : {}) });
@@ -123,8 +125,10 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const numberField = (key: FlashNumericKey) => {
     const f = FIELD[key];
     const stepLocked = recipeLocked && !(resuming && (key === 'steps' || key === 'saveEvery') && !busy);
-    const value = recipe[key];
-    return <PreviewField key={key} label={t(`trainingStudio.flash.field.${key}`, f.label)} info={t(`trainingStudio.flash.field.${key}Info`, f.info)}
+    const value = recipe[key] ?? FLASH_RECIPE_DEFAULTS[key];
+    return <PreviewField key={key} label={t(`trainingStudio.flash.field.${key}`, f.label)} info={key === 'alpha' && adapterType === 'lokr'
+      ? t('trainingStudio.flash.lokrAlphaInfo', 'Alpha divided by dim sets the scale on factorized LoKr sites. Sites that use a full second factor train at scale 1.')
+      : t(`trainingStudio.flash.field.${key}Info`, f.info)}
       meta={key === 'steps' && passes !== null ? t('trainingStudio.flash.passes', '≈ {{n}} passes', { n: passes.toFixed(1) }) : undefined}
       onReset={!stepLocked && edits[key] !== undefined && edits[key] !== defaults[key] ? () => resetEdit(key) : undefined}>
       <input className={INPUT} type="number" min={f.min} max={f.max} step={f.step} disabled={stepLocked}
@@ -144,8 +148,8 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const shownDit = ditRuns.find(r => r.run === ditRunName)?.dit;
 
   return <div className="flex flex-col gap-4">
-    <TrainingRunPanel title={t('trainingStudio.flash.selected', 'Flash LM LoRA training is selected')}
-      description={t('trainingStudio.flash.selectedInfo', 'Trains a LoRA on the Flash language model from the prepared album, so it writes music in that album\'s style. Every saved rung is an adapter you can hear and pick; rungs are not ranked by loss.')}>
+    <TrainingRunPanel title={t('trainingStudio.flash.selected', 'Flash adapter training is selected')}
+      description={t('trainingStudio.flash.selectedInfo', 'Trains an adapter on the Flash language model from the prepared album, so it writes music in that album\'s style. Every saved rung is an adapter you can hear and pick; rungs are not ranked by loss.')}>
       <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
         <div className="flex flex-col gap-1">
           <TrainingRunPicker label={t('trainingStudio.yue2.method.resumePrevious', 'Resume a previous run')}
@@ -169,7 +173,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
 
       <div className="mt-4">
         <ParamLabel label={t('trainingStudio.yue2.method.preset', 'Preset')} className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
-          info={t('trainingStudio.flash.presetInfo', 'HOT-Approved sets a fixed step budget, save interval, rank and alpha. Fast, Balanced and Thorough set the budget in passes over the prepared album.')} />
+          info={t('trainingStudio.flash.presetInfo', 'HOT-Approved selects LoRA and sets a fixed step budget, save interval, rank and alpha. Fast, Balanced and Thorough set the budget in passes over the prepared album.')} />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-2">
           {FLASH_PRESET_IDS.map(id => <TrainingPresetChoice key={id} disabled={recipeLocked || tokens <= 0} selected={activePreset === id}
             onClick={() => setEdits(previous => ({ ...previous, ...flashPresetEdits(id, tokens, recipe.window, scoreEvery) }))}>
@@ -190,10 +194,17 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
           onReset={key => resetEdit(key as keyof FlashRecipe)} onResetAll={() => setEdits({})} />
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-3">
-        {MAIN.map(numberField)}
-        {validRank && <p className="col-span-full text-xs text-zinc-500" aria-live="polite">
-          {t('trainingStudio.flash.adapterSizeEstimate', 'Estimated LM adapter size: {{size}}', { size: formatMB(flashAdapterBytes(recipe.rank)) })}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
+        <PreviewField label={t('trainingStudio.flash.adapterType', 'Adapter type')}
+          info={t('trainingStudio.flash.adapterTypeInfo', 'LoRA trains a standard low-rank pair. LoKr trains a Kronecker-factored delta. DoRA adds a learned magnitude per output row to the LoRA pair and takes longer per update. The type applies to both trainers.')}
+          onReset={!recipeLocked && adapterType !== defaults.adapterType ? () => resetEdit('adapterType') : undefined}>
+          <StyledSelect accent="amber" className="w-full" disabled={recipeLocked} value={adapterType}
+            onChange={value => setEdit('adapterType', FLASH_ADAPTER_TYPES.find(type => type === value) ?? FLASH_RECIPE_DEFAULTS.adapterType)}
+            options={[{ value: 'lora', label: 'LoRA' }, { value: 'lokr', label: 'LoKr' }, { value: 'dora', label: 'DoRA' }]} />
+        </PreviewField>
+        {mainFields.map(numberField)}
+        {adapterBytes !== null && <p className="col-span-full text-xs text-zinc-500" aria-live="polite">
+          {t('trainingStudio.flash.adapterSizeEstimate', 'Estimated LM adapter size: {{size}}', { size: formatMB(adapterBytes) })}
         </p>}
       </div>
       <details className="mt-4 rounded-lg border border-zinc-300/70 dark:border-white/10 bg-white/50 dark:bg-black/10 p-3">
@@ -271,7 +282,9 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
       <p className="text-[11px] text-zinc-500 mt-1">{t('trainingStudio.flash.adapterFolder', 'Adapters are saved in your global adapters folder under flash-lm-adapters/, one folder per run, and appear in the Flash LM adapter picker.')}</p>
       {!ready && !view.trainBlockedReason && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">{t('trainingStudio.flash.prepareRequired', 'Prepare the dataset first, and again after it changes.')}</p>}
       {view.trainBlockedReason && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">{view.trainBlockedReason}</p>}
-      {problem && <p className="mt-2 text-xs text-red-500">{t('trainingStudio.flash.invalid', 'Check this setting: {{what}}', { what: problem })}</p>}
+      {problem && <p className="mt-2 text-xs text-red-500">{problem === 'DoRA needs alpha above 0'
+        ? t('trainingStudio.flash.doraAlphaError', 'DoRA needs alpha above 0')
+        : t('trainingStudio.flash.invalid', 'Check this setting: {{what}}', { what: problem })}</p>}
       <div className="mt-4 flex items-center gap-3 flex-wrap">
         <button type="button" className={BUTTON} disabled={!canStart} onClick={start}>
           {training ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}

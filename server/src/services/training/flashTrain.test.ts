@@ -107,6 +107,28 @@ test('argv carries every recipe flag, soft targets, the resume state and the pau
   assert.deepEqual([FLASH_RECIPE_DEFAULTS.abcDropout, FLASH_RECIPE_DEFAULTS.scoreEvery], [0.5, 5]);
 });
 
+test('adapter recipes validate and reach both trainer commands', () => {
+  const model = { lm: 'lm', dit: 'dit', corpus: 'corpus', out: 'out' };
+  const { adapterType: _type, ...legacy } = FLASH_RECIPE_DEFAULTS;
+  for (const [recipe, type, dim, factor] of [
+    [legacy, 'lora', undefined, undefined],
+    [resolveFlashRecipe({ adapterType: 'dora' }), 'dora', undefined, undefined],
+    [resolveFlashRecipe({ adapterType: 'lokr' }), 'lokr', '32', '8'],
+    [resolveFlashRecipe({ adapterType: 'lokr', lokrDim: 64, lokrFactor: -1 }), 'lokr', '64', '-1'],
+  ] as const) {
+    for (const argv of [buildFlashTrainArgs({ ...model, recipe }), buildFlashDitTrainArgs({ ...model, recipe })]) {
+      const value = (flag: string) => argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined;
+      assert.deepEqual(['--adapter-type', '--lokr-dim', '--lokr-factor'].map(value), [type, dim, factor]);
+    }
+  }
+  assert.throws(() => resolveFlashRecipe({ adapterType: 'dora', alpha: 0 }), /alpha above 0/);
+  assert.throws(() => resolveFlashRecipe({ adapterType: 'unknown' }), /adapterType/);
+  assert.throws(() => resolveFlashRecipe({ adapterType: 'lokr', lokrDim: 0 }), /lokrDim/);
+  assert.throws(() => resolveFlashRecipe({ adapterType: 'lokr', lokrFactor: 0 }), /lokrFactor/);
+  const saved = resolveFlashRecipe({ adapterType: 'lokr', lokrDim: 48, lokrFactor: 4 });
+  assert.deepEqual(resumeRecipe(saved, { adapterType: 'dora', lokrDim: 32, lokrFactor: 8 }), saved);
+});
+
 test('prepare argv keeps its defaults and can add model-written plans and latents independently', () => {
   const options = { dataset: 'd', out: 'o', mert: 'm', head: 'h' };
   const base = ['flash-prepare', '--dataset', 'd', '--out', 'o', '--mert', 'm', '--head', 'h'];

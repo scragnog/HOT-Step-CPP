@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, PORTABLE_MODE, PROJECT_ROOT } from '../../config.js';
 import {
-  FLASH_ADAPTER_DIR, FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS,
+  FLASH_ADAPTER_DIR, FLASH_LOKR_LIMIT, FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS,
   FLASH_LEGACY_ABC_SETTINGS, FLASH_PRESET_PASSES, flashSaveEveryFor, flashStepsForPasses,
   type FlashPreviewOptions, type FlashRecipe,
 } from '../../contracts/flashTraining.js';
@@ -88,6 +88,7 @@ export const flashStateFile = (dir: string, step: number) => path.join(dir, `sta
 
 const RANGES = {
   steps: [1, 20_000, true], saveEvery: [1, 20_000, true], rank: [1, 256, true], alpha: [0.001, 1024, false],
+  lokrDim: [1, FLASH_LOKR_LIMIT, true], lokrFactor: [-1, FLASH_LOKR_LIMIT, true],
   learningRate: [1e-7, 1e-2, false], weightDecay: [0, 1, false], warmup: [0, 10_000, true], window: [2, 2048, true],
   seed: [0, 2 ** 31 - 1, true], holdout: [0, 50, true], abcDropout: [0, 1, false], scoreEvery: [0, 1000, true],
 } as const satisfies Record<string, readonly [number, number, boolean]>;
@@ -122,8 +123,15 @@ export function resolveFlashRecipe(input: unknown, prepared?: { tokens: number; 
   if (targets === 'soft' && prepared && !prepared.hasTopK) throw new Error('Soft targets need the head\'s top-8 files; prepare the dataset again');
   const holdout = num(b, 'holdout', FLASH_RECIPE_DEFAULTS.holdout);
   if (prepared && prepared.songs > 0 && holdout >= prepared.songs) throw new Error(`holdout must leave at least one of the ${prepared.songs} songs to train on`);
+  const adapterType = b.adapterType ?? FLASH_RECIPE_DEFAULTS.adapterType;
+  if (adapterType !== 'lora' && adapterType !== 'lokr' && adapterType !== 'dora') throw new Error('adapterType must be lora, lokr or dora');
+  if (adapterType === 'dora' && typeof b.alpha === 'number' && b.alpha <= 0) throw new Error('DoRA needs alpha above 0');
+  const lokrDim = adapterType === 'lokr' ? num(b, 'lokrDim', FLASH_RECIPE_DEFAULTS.lokrDim) : FLASH_RECIPE_DEFAULTS.lokrDim;
+  const lokrFactor = adapterType === 'lokr' ? num(b, 'lokrFactor', FLASH_RECIPE_DEFAULTS.lokrFactor) : FLASH_RECIPE_DEFAULTS.lokrFactor;
+  if (lokrFactor === 0) throw new Error('lokrFactor must be -1 or a positive whole number');
   return {
-    steps, saveEvery, rank: num(b, 'rank', FLASH_RECIPE_DEFAULTS.rank), alpha: num(b, 'alpha', FLASH_RECIPE_DEFAULTS.alpha),
+    steps, saveEvery, rank: adapterType === 'lokr' ? FLASH_RECIPE_DEFAULTS.rank : num(b, 'rank', FLASH_RECIPE_DEFAULTS.rank),
+    alpha: num(b, 'alpha', FLASH_RECIPE_DEFAULTS.alpha), adapterType, lokrDim, lokrFactor,
     learningRate: num(b, 'learningRate', FLASH_RECIPE_DEFAULTS.learningRate), weightDecay: num(b, 'weightDecay', FLASH_RECIPE_DEFAULTS.weightDecay),
     warmup: num(b, 'warmup', FLASH_RECIPE_DEFAULTS.warmup), window, depth, seed: num(b, 'seed', FLASH_RECIPE_DEFAULTS.seed), holdout, targets,
     abcDropout: num(b, 'abcDropout', FLASH_RECIPE_DEFAULTS.abcDropout), scoreEvery,
@@ -186,6 +194,18 @@ export function buildFlashPrepareArgs(o: { dataset: string; out: string; mert: s
   return args;
 }
 
+type FlashAdapterRecipe = Pick<FlashRecipe, 'adapterType' | 'lokrDim' | 'lokrFactor'>;
+
+function flashAdapterArgs(recipe?: FlashAdapterRecipe): string[] {
+  const type = recipe?.adapterType ?? FLASH_RECIPE_DEFAULTS.adapterType;
+  const args = ['--adapter-type', type];
+  if (type === 'lokr') {
+    args.push('--lokr-dim', String(recipe?.lokrDim ?? FLASH_RECIPE_DEFAULTS.lokrDim),
+      '--lokr-factor', String(recipe?.lokrFactor ?? FLASH_RECIPE_DEFAULTS.lokrFactor));
+  }
+  return args;
+}
+
 export function buildFlashTrainArgs(o: {
   lm: string; corpus: string; out: string; recipe: FlashRecipe; resumeState?: string; pauseAt?: number;
 }): string[] {
@@ -196,6 +216,7 @@ export function buildFlashTrainArgs(o: {
     '--steps', String(r.steps), '--save-every', String(r.saveEvery), '--window', String(r.window),
     '--depth', String(r.depth), '--seed', String(r.seed),
     '--abc-dropout', String(r.abcDropout ?? FLASH_LEGACY_ABC_SETTINGS.abcDropout), '--score-every', String(r.scoreEvery ?? FLASH_LEGACY_ABC_SETTINGS.scoreEvery), '--stats-every', '10'];
+  args.push(...flashAdapterArgs(r));
   if (r.targets === 'soft') args.push('--soft');
   if (o.resumeState) args.push('--resume', o.resumeState);
   if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));
@@ -204,12 +225,12 @@ export function buildFlashTrainArgs(o: {
 
 export const FLASH_DIT_RECIPE = { rank: 16, alpha: 16, learningRate: 0.0001, weightDecay: 0, warmup: 50, steps: 2000, saveEvery: 250, window: 768, accum: 1, seed: 1 } as const;
 
-export function buildFlashDitTrainArgs(o: { dit: string; lm: string; corpus: string; out: string; recipe?: Pick<FlashRecipe, 'steps' | 'saveEvery'>; resumeState?: string; pauseAt?: number }): string[] {
+export function buildFlashDitTrainArgs(o: { dit: string; lm: string; corpus: string; out: string; recipe?: Pick<FlashRecipe, 'steps' | 'saveEvery'> & FlashAdapterRecipe; resumeState?: string; pauseAt?: number }): string[] {
   const r = FLASH_DIT_RECIPE;
   const args = ['flash-dit-train', '--dit', o.dit, '--lm', o.lm, '--corpus', o.corpus, '--out', o.out,
     '--rank', String(r.rank), '--alpha', String(r.alpha), '--lr', String(r.learningRate), '--wd', String(r.weightDecay),
     '--warmup', String(r.warmup), '--steps', String(o.recipe?.steps ?? r.steps), '--save-every', String(o.recipe?.saveEvery ?? r.saveEvery), '--window', String(r.window),
-    '--accum', String(r.accum), '--seed', String(r.seed), '--stats-every', '10'];
+    '--accum', String(r.accum), '--seed', String(r.seed), '--stats-every', '10', ...flashAdapterArgs(o.recipe)];
   if (o.resumeState) args.push('--resume', o.resumeState);
   if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));
   return args;

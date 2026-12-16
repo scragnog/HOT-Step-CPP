@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS, type FlashStatusResponse } from '../../../../../server/src/contracts/flashTraining';
 import {
-  flashActivePreset, flashChanged, flashDefaults, flashPassesForSteps, flashPresetEdits, flashPreviewMode, flashRecipeError, flashRecipeOf, flashTrainRequest,
+  flashActivePreset, flashAdapterBytes, flashChanged, flashDefaults, flashPassesForSteps, flashPresetEdits, flashPreviewMode, flashRecipeError, flashRecipeOf, flashTrainRequest,
 } from './flashRecipe';
 
 const prepared = { songs: 13, tokens: 50_897, hasTopK: true, hasAbc: false, preparedAt: 'T', stale: false };
@@ -66,6 +66,22 @@ test('validation names the first bad field', () => {
   assert.equal(flashRecipeError({ ...ok, steps: 100, saveEvery: 250 }, FLASH_PREVIEW_DEFAULTS), 'Save every');
   assert.equal(flashRecipeError(ok, { ...FLASH_PREVIEW_DEFAULTS, adapterScale: 3 }), 'Adapter strength');
   assert.equal(flashRecipeError({ ...ok, learningRate: NaN }, FLASH_PREVIEW_DEFAULTS), 'Learning rate');
+});
+
+test('adapter type reaches the request and HOT-Approved selects LoRA', () => {
+  const recipe = flashRecipeOf(status(), { adapterType: 'lokr', lokrDim: 64, lokrFactor: 8 });
+  const preview = FLASH_PREVIEW_DEFAULTS;
+  assert.equal(flashTrainRequest({ recipe, preview }).recipe.adapterType, 'lokr');
+  assert.equal(flashAdapterBytes(recipe), 31_334_236);
+  assert.equal(flashAdapterBytes({ rank: 64, adapterType: 'dora' }), 252_520_708);
+  assert.equal(flashAdapterBytes({ rank: 64 }), 250_232_836);
+  assert.equal(flashAdapterBytes({ ...recipe, lokrFactor: 0 }), null);
+  assert.equal(flashRecipeError({ ...recipe, adapterType: 'dora', alpha: 0 }, preview), 'DoRA needs alpha above 0');
+  assert.equal(flashRecipeError({ ...recipe, lokrFactor: 0 }, preview), 'LoKr factor');
+  const hot = flashRecipeOf(status(), { ...recipe, ...flashPresetEdits('hot-approved', prepared.tokens, recipe.window) });
+  assert.equal(hot.adapterType, 'lora');
+  assert.equal(flashActivePreset(hot, prepared.tokens), 'hot-approved');
+  assert.equal(flashActivePreset({ ...hot, adapterType: 'dora' }, prepared.tokens), null);
 });
 
 test('previews run beside training only when asked and the card has room', () => {

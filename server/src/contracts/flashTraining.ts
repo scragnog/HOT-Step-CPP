@@ -1,4 +1,4 @@
-// Flash LM LoRA training contracts shared by the Node server and the React UI
+// Flash adapter training contracts shared by the Node server and the React UI
 // (types and constants only). HOTSTEP-1582 (W4), plan: HOTSTEP-1510.
 //
 // The server half (prepare and train runners, run folders, ladder, scores) and the
@@ -51,12 +51,20 @@ export const FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB = 20 * 1024;
 
 export type FlashTargets = 'hard' | 'soft';
 
+export const FLASH_ADAPTER_TYPES = ['lora', 'lokr', 'dora'] as const;
+export type FlashAdapterType = typeof FLASH_ADAPTER_TYPES[number];
+export const FLASH_LOKR_LIMIT = 65_536;
+
 /** Every flag `ace-train flash-lm-train` has, with the T2 recipe (HOTSTEP-1563) as the default. */
 export interface FlashRecipe {
   steps: number;
   saveEvery: number;
   rank: number;
-  /** The adapter's scale is alpha / rank. */
+  /** Absent on legacy LoRA runs. */
+  adapterType?: FlashAdapterType;
+  lokrDim?: number;
+  lokrFactor?: number;
+  /** The adapter scale is alpha / rank, or alpha / dim for factored LoKr sites. */
   alpha: number;
   learningRate: number;
   weightDecay: number;
@@ -80,6 +88,7 @@ export interface FlashRecipe {
 
 export const FLASH_RECIPE_DEFAULTS: Required<FlashRecipe> = {
   steps: 1000, saveEvery: 250, rank: 32, alpha: 32, learningRate: 8e-5, weightDecay: 0,
+  adapterType: 'lora', lokrDim: 32, lokrFactor: 8,
   warmup: 25, window: 512, depth: 2, seed: 1, holdout: 0, targets: 'hard', abcDropout: 0.5, scoreEvery: 5,
 };
 
@@ -92,7 +101,7 @@ export const FLASH_STEP_LIMITS = { min: 300, max: 3000 } as const;
 export const FLASH_PRESET_IDS = ['hot-approved', 'fast', 'balanced', 'thorough'] as const;
 export type FlashPresetId = typeof FLASH_PRESET_IDS[number];
 export const FLASH_PRESET_PASSES = { fast: 5, balanced: 10, thorough: 15 } as const;
-export const FLASH_HOT_APPROVED = { steps: 2000, saveEvery: 200, rank: 64, alpha: 64 } as const;
+export const FLASH_HOT_APPROVED = { steps: 2000, saveEvery: 200, rank: 64, alpha: 64, adapterType: 'lora' } as const;
 export const FLASH_PRESET_HEARD: Record<FlashPresetId, boolean> = { 'hot-approved': true, fast: false, balanced: true, thorough: false };
 
 /** Steps for a number of passes over `tokens` prepared tokens, clamped to FLASH_STEP_LIMITS. */
