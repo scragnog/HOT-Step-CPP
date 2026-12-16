@@ -1270,12 +1270,18 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
                 var[ch] += d * d;
             }
         }
+        // A flat or non-finite channel (one-frame seed, NaN in the latent) has
+        // no shape to follow, so it keeps its noise untouched.
         std::vector<float> z(seed.size());
+        std::vector<char>  use(Oc, 0);
+        int                used = 0;
         for (int ch = 0; ch < Oc; ch++) {
-            const double sd  = sqrt(var[ch] / seed_T);
-            const double inv = sd > 1e-6 ? 1.0 / sd : 0.0;  // a constant channel adds nothing
+            const double sd = sqrt(var[ch] / seed_T);
+            if (!std::isfinite(mu[ch]) || !std::isfinite(sd) || sd <= 1e-6) continue;
+            use[ch] = 1;
+            used++;
             for (int f = 0; f < seed_T; f++) {
-                z[(size_t) f * Oc + ch] = (float) ((seed[(size_t) f * Oc + ch] - mu[ch]) * inv);
+                z[(size_t) f * Oc + ch] = (float) ((seed[(size_t) f * Oc + ch] - mu[ch]) / sd);
             }
         }
         for (int b = 0; b < batch_n; b++) {
@@ -1284,13 +1290,14 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
                 if (t < 0 || t >= s.T) continue;
                 const float * zf = z.data() + (size_t) (r % seed_T) * Oc;
                 for (int ch = 0; ch < Oc; ch++) {
+                    if (!use[ch]) continue;
                     const size_t idx = ((size_t) b * s.T + t) * Oc + ch;
                     s.noise[idx]     = a * s.noise[idx] + w * zf[ch];
                 }
             }
         }
-        fprintf(stderr, "[Seed] Biased repaint region [%d,%d) toward %d seed frames (w=%.2f)\n",
-                s.repaint_t0, s.repaint_t1, seed_T, w);
+        fprintf(stderr, "[Seed] Biased repaint region [%d,%d) toward %d seed frames (w=%.2f, %d/%d channels)\n",
+                s.repaint_t0, s.repaint_t1, seed_T, w, used, Oc);
     }
 #ifdef HOT_STEP_TRT
     // TRT path: if DiT model is ONNX (file or directory), use TensorRT acceleration
