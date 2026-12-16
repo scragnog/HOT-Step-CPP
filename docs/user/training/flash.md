@@ -32,16 +32,15 @@ Each dataset card shows two chips: **Tokens** (prepared songs) and **LM adapter*
 - The **Flash LM Training Pack** from [Models](../models.md): the token head, the
   MERT audio model it reads and the Flash LM the adapter trains on. The Prepare and
   Train cards name any file that is missing.
-- To prepare latents for DiT training, install the **Flash DiT Training Pack** and
-  enable **Also prepare DiT latents**. Pick an installed encoder from the registry;
-  the default is the stereo latent encoder V2. This preparation replaces the prior
-  token corpus and records the encoder used. Preparing latents does not start training.
+- **Also prepare DiT latents** is on by default and requires the **Flash DiT Training Pack**.
+  Pick an installed encoder from the registry. The default is the stereo latent
+  encoder V2. This preparation replaces the prior token corpus and records the
+  encoder used. Preparing latents does not start training.
 
 On the Train card, **Train DiT after the LM** is off by default. When enabled, a
-second adapter trains after the LM finishes. The DiT adapter added no likeness
-on Sheet B so far. Its checkpoints appear beneath the LM ladder; previews use
-the last LM checkpoint with each DiT checkpoint, and training pauses for each
-preview. A stopped run can be resumed from the saved stage. DiT adapters are
+second adapter trains after the LM finishes. Its checkpoints appear beneath the
+LM ladder. Previews use the last LM checkpoint with each DiT checkpoint, and
+training pauses for each preview. A stopped run can be resumed from the saved stage. DiT adapters are
 stored under `flash-dit-adapters/`, separately from the LM run folder.
 - Labelled tracks: each song needs its caption and lyrics. A track marked
   excluded is skipped.
@@ -60,25 +59,32 @@ tokens prepared, and says when the dataset changed since: prepare again after an
 edit to the audio, captions, lyrics or scores. Preparing again replaces the earlier
 tokens.
 
+**Model-written plans** is on by default. It uses the base Flash LM to write each
+song's plan description and keeps the dataset's tempo, key, time signature and
+duration when available. It requires an installed Flash LM and a running engine.
+
 ## Train
 
 Choose a **preset**, check the **Training GPU**, and press **Start training**.
 
-| Preset | Passes over the album | Heard? |
+| Preset | Training budget | Heard? |
 |---|---|---|
-| Fast | 5 | Not heard yet |
-| Balanced | 10 | Yes: the recipe that beat the base model by ear on two real albums |
-| Thorough | 15 | Not heard yet |
+| HOT-Approved | 2000 steps, save every 200, rank 64, alpha 64 | Yes |
+| Fast | 5 passes | Not heard yet |
+| Balanced | 10 passes | Yes: the recipe that beat the base model by ear on two real albums |
+| Thorough | 15 passes | Not heard yet |
 
 A music pass is the equivalent of training on every prepared music token once.
 Ten passes over a typical 13-song album take about 1,000 music steps. With ABC
 scores and the default score interval, Training Studio budgets about 1,250 total
 steps for the same music coverage. Derived budgets are capped at 3,000 total
 steps. The Steps field shows the estimated music passes. **Save every** defaults
-to a quarter of the total steps.
+to a quarter of the total steps for the pass-based presets.
 
-Under **Advanced** every setting the trainer has is shown, with the recipe that
-passed as the default: alpha, weight decay, warm-up, window (tokens per step),
+The file size estimate below **Rank** and **Alpha** is for one saved LM adapter.
+Rank changes the size. Alpha changes the adapter's scale.
+
+Under **Advanced** you can set weight decay, warm-up, window (tokens per step),
 training seed, hold-out songs, loop depth and targets. **Changed from defaults**
 lists what you moved, each with its own reset. Rank 32 and alpha 32 give an adapter
 scale of 1. Targets are **hard** (the token the audio model picked, the recipe

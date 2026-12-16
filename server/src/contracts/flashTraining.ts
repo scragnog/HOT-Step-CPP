@@ -80,10 +80,11 @@ export const FLASH_LEGACY_ABC_SETTINGS = { abcDropout: 1, scoreEvery: 0 } as con
 /** Derived total steps are clamped after allowing for score steps. Balanced targets
  *  10 music passes, the recipe that passed by ear on two albums. */
 export const FLASH_STEP_LIMITS = { min: 300, max: 3000 } as const;
-export const FLASH_PRESET_IDS = ['fast', 'balanced', 'thorough'] as const;
+export const FLASH_PRESET_IDS = ['hot-approved', 'fast', 'balanced', 'thorough'] as const;
 export type FlashPresetId = typeof FLASH_PRESET_IDS[number];
-export const FLASH_PRESET_PASSES: Record<FlashPresetId, number> = { fast: 5, balanced: 10, thorough: 15 };
-export const FLASH_PRESET_HEARD: Record<FlashPresetId, boolean> = { fast: false, balanced: true, thorough: false };
+export const FLASH_PRESET_PASSES = { fast: 5, balanced: 10, thorough: 15 } as const;
+export const FLASH_HOT_APPROVED = { steps: 2000, saveEvery: 200, rank: 64, alpha: 64 } as const;
+export const FLASH_PRESET_HEARD: Record<FlashPresetId, boolean> = { 'hot-approved': true, fast: false, balanced: true, thorough: false };
 
 /** Steps for a number of passes over `tokens` prepared tokens, clamped to FLASH_STEP_LIMITS. */
 export function flashStepsForPasses(tokens: number, window: number, passes: number, scoreEvery = 0): number {

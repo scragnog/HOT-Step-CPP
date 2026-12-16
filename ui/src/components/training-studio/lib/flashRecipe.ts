@@ -3,7 +3,7 @@
 // request. No React, so trainingStudio's form rules are unit-tested.
 
 import {
-  FLASH_PRESET_PASSES, FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, flashPassesForSteps, flashSaveEveryFor, flashStepsForPasses,
+  FLASH_HOT_APPROVED, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, flashPassesForSteps, flashSaveEveryFor, flashStepsForPasses,
   type FlashPresetId, type FlashPreviewOptions, type FlashRecipe, type FlashStatusResponse, type FlashTrainRequest,
 } from '../../../../../server/src/contracts/flashTraining';
 
@@ -55,19 +55,34 @@ export function flashRecipeOf(status: Pick<FlashStatusResponse, 'defaults' | 'pr
   return edits.steps !== undefined && edits.saveEvery === undefined ? { ...merged, saveEvery: flashSaveEveryFor(merged.steps) } : merged;
 }
 
-/** A preset sets the budget in passes over the prepared tokens and leaves every other setting alone. */
+/** Pass presets change the budget. HOT-Approved also sets the adapter rank and scale. */
 export function flashPresetEdits(id: FlashPresetId, tokens: number, window: number, scoreEvery = 0): FlashEdits {
+  if (id === 'hot-approved') return FLASH_HOT_APPROVED;
   const steps = tokens > 0 ? flashStepsForPasses(tokens, window, FLASH_PRESET_PASSES[id], scoreEvery) : 0;
   return steps ? { steps, saveEvery: flashSaveEveryFor(steps) } : {};
 }
 
-/** Which preset the recipe's step count is, if any. */
+/** Match all four HOT-Approved fields, or the step count for a pass preset. */
 export function flashActivePreset(recipe: FlashRecipe, tokens: number, scoreEvery = 0): FlashPresetId | null {
+  const { steps, saveEvery, rank, alpha } = FLASH_HOT_APPROVED;
+  if (recipe.steps === steps && recipe.saveEvery === saveEvery && recipe.rank === rank && recipe.alpha === alpha) return 'hot-approved';
   if (tokens <= 0) return null;
-  for (const id of ['fast', 'balanced', 'thorough'] as const) {
-    if (flashStepsForPasses(tokens, recipe.window, FLASH_PRESET_PASSES[id], scoreEvery) === recipe.steps) return id;
+  for (const id of FLASH_PRESET_IDS) {
+    if (id !== 'hot-approved' && flashStepsForPasses(tokens, recipe.window, FLASH_PRESET_PASSES[id], scoreEvery) === recipe.steps) return id;
   }
   return null;
+}
+
+/** F32 tensor payload, excluding the small safetensors header. The Flash LM trainer
+ *  saves one LoRA pair per projection in flash-lm-train-stack.h, plus a scale scalar.
+ *  Extra loop visits reuse the same weights. */
+export function flashAdapterBytes(rank: number): number {
+  const hidden = 2048;
+  const ffn = 6144;
+  const mlp = 3 * (hidden + ffn);
+  const delta = (hidden + 8192) + (hidden + 32) + (hidden + hidden); // QKV gate, beta/alpha, output
+  const attention = (hidden + 4096) + 2 * (hidden + 512) + (hidden + hidden); // Q gate, K/V, output
+  return 4 * (rank * (18 * (delta + mlp) + 6 * (attention + mlp)) + 1);
 }
 
 /** Settings whose value differs from the defaults, in form order. */

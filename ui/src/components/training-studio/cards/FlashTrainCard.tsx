@@ -8,7 +8,7 @@ import { Loader2, Play } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe,
+  FLASH_HOT_APPROVED, FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe,
 } from '../../../../../server/src/contracts/flashTraining';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
@@ -16,7 +16,7 @@ import { Toggle } from '@/components/shared/controls/Toggle';
 import { Yue2SplitChart } from '@/components/training-studio/charts/Yue2SplitChart';
 import { TrainingEtaLine } from '@/components/training-studio/charts/TrainingEtaLine';
 import {
-  FLASH_FIELDS, flashActivePreset, flashChanged, flashDefaults, flashParallelNeedGb, flashPresetEdits, flashPreviewMode, flashRecipeError,
+  FLASH_FIELDS, flashActivePreset, flashAdapterBytes, flashChanged, flashDefaults, flashParallelNeedGb, flashPresetEdits, flashPreviewMode, flashRecipeError,
   flashRecipeOf, flashTrainRequest, type FlashEdits, type FlashNumericKey,
 } from '@/components/training-studio/lib/flashRecipe';
 import { trainingRunEta } from '@/components/training-studio/lib/trainingRunEta';
@@ -29,14 +29,15 @@ import { runQueries } from '@/queries/training-runs/queries';
 import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
 import { useTrainingStore } from '@/stores/trainingStore';
 import { setBackendParamFor } from '@/stores/globalParamsStore';
+import { formatMB } from '@/utils/training/yue2AdapterSize';
 import { TrainingRunPanel } from './Yue2StageCard';
 
 const INPUT = 'w-full px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 outline-none focus:border-amber-500/50 focus:ring-1 focus:ring-amber-500/20 disabled:opacity-50';
 const BUTTON = 'px-4 py-2 rounded-lg text-xs font-semibold bg-amber-500 text-black hover:bg-amber-400 disabled:opacity-40 flex items-center gap-2';
 const FIELD = Object.fromEntries(FLASH_FIELDS.map(f => [f.key, f])) as Record<FlashNumericKey, typeof FLASH_FIELDS[number]>;
 /** Shown first; the rest sit under Advanced. */
-const MAIN: FlashNumericKey[] = ['steps', 'saveEvery', 'rank', 'learningRate'];
-const ADVANCED: FlashNumericKey[] = ['alpha', 'weightDecay', 'warmup', 'window', 'seed', 'holdout', 'abcDropout', 'scoreEvery'];
+const MAIN: FlashNumericKey[] = ['steps', 'saveEvery', 'learningRate', 'rank', 'alpha'];
+const ADVANCED: FlashNumericKey[] = ['weightDecay', 'warmup', 'window', 'seed', 'holdout', 'abcDropout', 'scoreEvery'];
 /** What a saved preset must not carry over: nothing is per machine in this form. */
 const NO_EXCLUDED: ReadonlySet<string> = new Set();
 
@@ -92,6 +93,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const previewEdited = (key: keyof FlashPreviewOptions) => !locked && !(resuming && ['adapterScale', 'seed', 'songId', 'baseline'].includes(key)) && previewEdits[key] !== undefined && previewEdits[key] !== status.previewDefaults[key];
   const scoreEvery = status.prepared?.hasAbc ? recipe.scoreEvery ?? 0 : 0;
   const activePreset = flashActivePreset(recipe, tokens, scoreEvery);
+  const validRank = Number.isInteger(recipe.rank) && recipe.rank >= FIELD.rank.min && recipe.rank <= FIELD.rank.max;
   const passes = flashPassesForSteps(tokens, recipe.window, recipe.steps, scoreEvery);
   const changed = flashChanged(recipe, defaults);
   const start = () => view.onTrain({ ...flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined, resumeRun: resumeRun || undefined }), ...(!resuming && trainDit ? { trainDit: true } : {}) });
@@ -145,12 +147,15 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
 
       <div className="mt-4">
         <ParamLabel label={t('trainingStudio.yue2.method.preset', 'Preset')} className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
-          info={t('trainingStudio.flash.presetInfo', 'A preset sets the step budget as passes over the prepared album and leaves the other settings alone. Balanced, 10 passes, is the recipe that passed by ear on two real albums. Fast and Thorough have not been heard yet.')} />
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2">
+          info={t('trainingStudio.flash.presetInfo', 'HOT-Approved sets a fixed step budget, save interval, rank and alpha. Fast, Balanced and Thorough set the budget in passes over the prepared album.')} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-2">
           {FLASH_PRESET_IDS.map(id => <TrainingPresetChoice key={id} disabled={recipeLocked || tokens <= 0} selected={activePreset === id}
             onClick={() => setEdits(previous => ({ ...previous, ...flashPresetEdits(id, tokens, recipe.window, scoreEvery) }))}>
-            <span className="text-base font-bold">{t(`trainingStudio.flash.preset.${id}`, id[0].toUpperCase() + id.slice(1))}</span>
-            <span className="text-xs text-zinc-500">{t('trainingStudio.flash.presetPasses', '{{n}} passes', { n: FLASH_PRESET_PASSES[id] })}</span>
+            <span className="text-base font-bold">{id === 'hot-approved' ? t('trainingStudio.flash.preset.hot-approved', 'HOT-Approved')
+              : t(`trainingStudio.flash.preset.${id}`, id[0].toUpperCase() + id.slice(1))}</span>
+            <span className="text-xs text-zinc-500">{id === 'hot-approved'
+              ? t('trainingStudio.flash.presetSteps', '{{n}} steps', { n: FLASH_HOT_APPROVED.steps })
+              : t('trainingStudio.flash.presetPasses', '{{n}} passes', { n: FLASH_PRESET_PASSES[id] })}</span>
             {!FLASH_PRESET_HEARD[id] && <span className="text-[10px] text-amber-600 dark:text-amber-400">{t('trainingStudio.flash.unheard', 'not heard yet')}</span>}
           </TrainingPresetChoice>)}
         </div>
@@ -163,7 +168,12 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
           onReset={key => resetEdit(key as keyof FlashRecipe)} onResetAll={() => setEdits({})} />
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">{MAIN.map(numberField)}</div>
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-3">
+        {MAIN.map(numberField)}
+        {validRank && <p className="col-span-full text-xs text-zinc-500" aria-live="polite">
+          {t('trainingStudio.flash.adapterSizeEstimate', 'Estimated LM adapter size: {{size}}', { size: formatMB(flashAdapterBytes(recipe.rank)) })}
+        </p>}
+      </div>
       <details className="mt-4 rounded-lg border border-zinc-300/70 dark:border-white/10 bg-white/50 dark:bg-black/10 p-3">
         <summary className="cursor-pointer text-xs font-semibold text-zinc-700 dark:text-zinc-300">{t('trainingStudio.yue2.method.advanced', 'Advanced')}</summary>
         <div className="mt-3 grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -190,7 +200,6 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
         <Toggle accent="amber" disabled={busy || resuming} checked={resuming ? !!saved.dit : trainDit} defaultValue={false} onChange={setTrainDit}
           label={t('trainingStudio.flash.trainDit', 'Train DiT after the LM')}
           info={t('trainingStudio.flash.trainDitInfo', 'Train a second adapter on the prepared latents.')} />
-        <p className="text-xs text-zinc-500">{t('trainingStudio.flash.ditListeningNote', 'The DiT adapter added no likeness on Sheet B so far.')}</p>
         {trainDit && !resuming && !status.prepared?.latentEncoderId && <p className="text-xs text-amber-600">{t('trainingStudio.flash.ditNeedsLatents', 'Prepare DiT latents for every song first.')}</p>}
       </div>
 

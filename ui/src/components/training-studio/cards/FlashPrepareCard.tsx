@@ -20,9 +20,10 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
   onPrepare: (request?: FlashPrepareRequest) => void;
 }) {
   const { t } = useTranslation();
-  const [includeLatents, setIncludeLatents] = useState(false);
-  const [modelWrittenPlans, setModelWrittenPlans] = useState(false);
+  const [includeLatents, setIncludeLatents] = useState(true);
+  const [modelWrittenPlans, setModelWrittenPlans] = useState(true);
   const [encoderId, setEncoderId] = useState(FLASH_DEFAULT_LATENT_ENCODER);
+  const latentsLabel = t('trainingStudio.flash.prepareLatents', 'Also prepare DiT latents');
   const planLabel = t('trainingStudio.flash.modelWrittenPlans', 'Model-written plans');
   const job = useActiveTrainingJob();
   const mine = job?.kind === 'flash-prepare' && job.datasetId === datasetId;
@@ -52,14 +53,13 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
     <p className="text-xs text-zinc-500">{t('trainingStudio.flash.prepareInfo',
       'Listens to every labelled song with the MERT audio model and turns it into the music tokens the Flash language model writes. Each song needs its caption and lyrics, and a song marked excluded is skipped. Preparing again replaces the earlier tokens, so do it after the dataset changes.')}</p>
     <div className="mt-3 space-y-2">
-      <Toggle accent="amber" disabled={busy} checked={includeLatents} defaultValue={false} onChange={setIncludeLatents}
-        label={t('trainingStudio.flash.prepareLatents', 'Also prepare DiT latents')}
+      <Toggle accent="amber" disabled={busy} checked={includeLatents} aria-label={latentsLabel} defaultValue={true} onChange={setIncludeLatents}
+        label={latentsLabel}
         info={t('trainingStudio.flash.prepareLatentsInfo', 'Encode audio as Flash latents for DiT adapter training.')} />
-      <p className="text-xs text-zinc-500">{t('trainingStudio.flash.ditListeningNote', 'The DiT adapter added no likeness on Sheet B so far.')}</p>
       {includeLatents && <StyledSelect accent="amber" value={encoderId} disabled={busy} onChange={setEncoderId}
         options={status.latentEncoders.map(e => ({ value: e.id, label: e.name + (e.installed ? '' : ' (install from Models)'), disabled: !e.installed }))} />}
       {p?.latentEncoderId && <p className="text-xs text-zinc-500">{t('trainingStudio.flash.latentsReady', 'DiT latents: {{encoder}}', { encoder: p.latentEncoderId })}</p>}
-      <Toggle accent="amber" disabled={busy} checked={modelWrittenPlans} defaultValue={false} onChange={setModelWrittenPlans}
+      <Toggle accent="amber" disabled={busy} checked={modelWrittenPlans} defaultValue={true} onChange={setModelWrittenPlans}
         label={planLabel} aria-label={planLabel}
         info={t('trainingStudio.flash.modelWrittenPlansInfo', "The base Flash LM writes each song's plan description and keeps the dataset's tempo, key, time signature and duration when available. Adds about 1–2 seconds per song.")} />
     </div>
