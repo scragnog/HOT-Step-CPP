@@ -360,10 +360,20 @@
     {
       "id": "yue2-rs-ftw-4-6b",
       "family": "yue2",
-      "name": "YuE2-RS-FTW 4.6B (Ruach Studio)",
+      "name": "YuE2-RS-FTW 4.6B v1 (Ruach Studio)",
       "description": "Ruach Studio's YuE2-RS-FTW-4.6B (Q8_0 LM, 38 layers) plus the standard VAE (fine-tunes render without the companion decoder adapter). Larger and slower than the 3B packs: about 1 GB more weights than a 3B Q8_0, and a KV cache a third bigger. ~5.4 GB total. License: CC BY-NC-SA 4.0 (the fine-tune's own licence, share-alike), unlike the CC BY-NC of the base YuE2 packs. Credit: Ruach Studio, goldhub/YuE2-RS-FTW-4.6B.",
       "fileIds": [
         "yue2-lm-rs-ftw-4.6b-Q8_0",
+        "yue2-vae-standard-f32"
+      ]
+    },
+    {
+      "id": "yue2-rs-ftw-4-6b-v2",
+      "family": "yue2",
+      "name": "YuE2-RS-FTW 4.6B v2 (Ruach Studio)",
+      "description": "Ruach Studio's YuE2-RS-FTW-4.6B v2 (Q8_0 LM, 38 layers) plus the standard VAE (fine-tunes render without the companion decoder adapter). Larger and slower than the 3B packs: about 1 GB more weights than a 3B Q8_0, and a KV cache a third bigger. ~5.4 GB total. License: CC BY-NC-SA 4.0 (the fine-tune's own licence, share-alike), unlike the CC BY-NC of the base YuE2 packs. Credit: Ruach Studio, goldhub/YuE2-RS-FTW-4.6B_v2.",
+      "fileIds": [
+        "yue2-lm-rs-ftw-4.6b-v2-Q8_0",
         "yue2-vae-standard-f32"
       ]
     },
@@ -6679,7 +6689,7 @@
       "family": "yue2",
       "subdir": "yue2",
       "repoPath": "YuE2-RS-FTW-4.6B-BF16.gguf",
-      "displayName": "YuE2-RS-FTW 4.6B LM (BF16)",
+      "displayName": "YuE2-RS-FTW 4.6B v1 LM (BF16)",
       "scale": null,
       "variant": "lm",
       "quant": "BF16",
@@ -6696,13 +6706,36 @@
       ]
     },
     {
+      "id": "yue2-lm-rs-ftw-4.6b-v2-BF16",
+      "filename": "yue2-lm-rs-ftw-4.6b-v2-bf16.gguf",
+      "role": "yue2",
+      "family": "yue2",
+      "subdir": "yue2",
+      "repoPath": "YuE2-RS-FTW-4.6B-BF16.gguf",
+      "displayName": "YuE2-RS-FTW 4.6B v2 LM (BF16)",
+      "scale": null,
+      "variant": "lm",
+      "quant": "BF16",
+      "sizeBytes": 9179529344,
+      "sha256": "4ac013e94b1e5333f1a071e646eb94fb0980439901afb125de1fb7967f56f378",
+      "repo": "goldhub/YuE2-RS-FTW-4.6B_v2",
+      "description": "YuE2 autoregressive language model, 4.6B v2. Source precision, as released. Needs one of the VAE decoders below; this file is ~9.2 GB. Ruach Studio's YuE2-RS-FTW-4.6B: YuE2-3B grown to 38 layers in both towers and trained further, as released in yue2.cpp's native GGUF layout (goldhub/YuE2-RS-FTW-4.6B_v2), loaded as is. Licensed CC BY-NC-SA 4.0 (share-alike), not the CC BY-NC of the base YuE2 files. Credit: Ruach Studio, and m-a-p for YuE2-3B.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE-YuE2-RS-FTW-v2",
+          "repoPath": "LICENSE"
+        }
+      ]
+    },
+    {
       "id": "yue2-lm-rs-ftw-4.6b-Q8_0",
       "filename": "yue2-lm-rs-ftw-4.6b-q8_0.gguf",
       "role": "yue2",
       "family": "yue2",
       "subdir": "yue2",
       "repoPath": "YuE2-RS-FTW-4.6B-Q8_0.gguf",
-      "displayName": "YuE2-RS-FTW 4.6B LM (Q8_0)",
+      "displayName": "YuE2-RS-FTW 4.6B v1 LM (Q8_0)",
       "scale": null,
       "variant": "lm",
       "quant": "Q8_0",
@@ -6719,13 +6752,36 @@
       ]
     },
     {
+      "id": "yue2-lm-rs-ftw-4.6b-v2-Q8_0",
+      "filename": "yue2-lm-rs-ftw-4.6b-v2-q8_0.gguf",
+      "role": "yue2",
+      "family": "yue2",
+      "subdir": "yue2",
+      "repoPath": "YuE2-RS-FTW-4.6B-Q8_0.gguf",
+      "displayName": "YuE2-RS-FTW 4.6B v2 LM (Q8_0)",
+      "scale": null,
+      "variant": "lm",
+      "quant": "Q8_0",
+      "sizeBytes": 4880144736,
+      "sha256": "f9fc6881c28e979fd9a5d10da3945ea1407363e8accb14bde57f7d39cf284399",
+      "repo": "goldhub/YuE2-RS-FTW-4.6B_v2",
+      "description": "YuE2 autoregressive language model, 4.6B v2. 8-bit, as released; norms and biases stay F32. Needs one of the VAE decoders below; this file is ~4.9 GB. Ruach Studio's YuE2-RS-FTW-4.6B: YuE2-3B grown to 38 layers in both towers and trained further, as released in yue2.cpp's native GGUF layout (goldhub/YuE2-RS-FTW-4.6B_v2), loaded as is. Licensed CC BY-NC-SA 4.0 (share-alike), not the CC BY-NC of the base YuE2 files. Credit: Ruach Studio, and m-a-p for YuE2-3B.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE-YuE2-RS-FTW-v2",
+          "repoPath": "LICENSE"
+        }
+      ]
+    },
+    {
       "id": "yue2-lm-rs-ftw-4.6b-Q6_K",
       "filename": "yue2-lm-rs-ftw-4.6b-Q6_K.gguf",
       "role": "yue2",
       "family": "yue2",
       "subdir": "yue2",
       "repoPath": "YuE2-RS-FTW-4.6B-Q6_K.gguf",
-      "displayName": "YuE2-RS-FTW 4.6B LM (Q6_K)",
+      "displayName": "YuE2-RS-FTW 4.6B v1 LM (Q6_K)",
       "scale": null,
       "variant": "lm",
       "quant": "Q6_K",
@@ -6737,6 +6793,29 @@
       "companions": [
         {
           "filename": "LICENSE-YuE2-RS-FTW",
+          "repoPath": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "yue2-lm-rs-ftw-4.6b-v2-Q6_K",
+      "filename": "yue2-lm-rs-ftw-4.6b-v2-Q6_K.gguf",
+      "role": "yue2",
+      "family": "yue2",
+      "subdir": "yue2",
+      "repoPath": "YuE2-RS-FTW-4.6B-Q6_K.gguf",
+      "displayName": "YuE2-RS-FTW 4.6B v2 LM (Q6_K)",
+      "scale": null,
+      "variant": "lm",
+      "quant": "Q6_K",
+      "sizeBytes": 3769449824,
+      "sha256": "0a4ccbea619d58316d619291cc2f47d3be050fb8e8f509f07d8ea0d19c906034",
+      "repo": "goldhub/YuE2-RS-FTW-4.6B_v2",
+      "description": "YuE2 autoregressive language model, 4.6B v2. 6-bit K-quant, as released. Quant quality is not benchmarked here. Needs one of the VAE decoders below; this file is ~3.8 GB. Ruach Studio's YuE2-RS-FTW-4.6B: YuE2-3B grown to 38 layers in both towers and trained further, as released in yue2.cpp's native GGUF layout (goldhub/YuE2-RS-FTW-4.6B_v2), loaded as is. Licensed CC BY-NC-SA 4.0 (share-alike), not the CC BY-NC of the base YuE2 files. Credit: Ruach Studio, and m-a-p for YuE2-3B.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE-YuE2-RS-FTW-v2",
           "repoPath": "LICENSE"
         }
       ]
