@@ -124,3 +124,24 @@ test('a run is its folder: state, log, blind letters, scores and cleanup', async
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a DiT run interrupted before its first save can start fresh without losing files', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flash-dit-retry-'));
+  const out = path.join(root, 'run');
+  const { runFlashDitStage } = await import('./flashDitRunner.js');
+  const job = { status: 'cancelled', controller: new AbortController() } as never;
+  const options = { out, corpus: '', dit: '', lm: '', lmAdapter: '', depth: 2,
+    preview: { enabled: false, parallel: false, baseline: false, adapterScale: 1, seed: 1 } };
+  try {
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, 'train_log.jsonl'), 'prior log');
+    assert.equal(await runFlashDitStage(job, options), false);
+    assert.equal(fs.existsSync(out), false, 'trainer can claim the original directory');
+    const backup = fs.readdirSync(root)[0];
+    assert.equal(fs.readFileSync(path.join(root, backup, 'train_log.jsonl'), 'utf8'), 'prior log');
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, 'adapter-step000250.safetensors'), 'adapter');
+    await assert.rejects(runFlashDitStage(job, options), /without a resume state/);
+    assert.equal(fs.readFileSync(path.join(out, 'adapter-step000250.safetensors'), 'utf8'), 'adapter');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

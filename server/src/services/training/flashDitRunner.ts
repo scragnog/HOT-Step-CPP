@@ -2,6 +2,7 @@
 // Previews pause the trainer, so rendering never competes with its VRAM.
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { buildGpuEnv } from '../gpuDevices.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
 import { evictOtherFamilies } from '../generation/residency.js';
@@ -68,8 +69,12 @@ export async function runFlashDitStage(job: TrainingJob, o: FlashDitStageOptions
   try {
     const states = flashStateSteps(o.out);
     let from = states.at(-1) ?? 0;
-    let resumeState = from ? flashStateFile(o.out, from) : undefined;
-    if (fs.existsSync(o.out) && !resumeState) throw new Error('The DiT run folder exists without a resume state');
+    let resumeState = states.length ? flashStateFile(o.out, from) : undefined;
+    if (fs.existsSync(o.out) && !resumeState) {
+      if (flashAdapterSteps(o.out).length) throw new Error('The DiT run folder exists without a resume state');
+      // The trainer claims a fresh directory itself. Preserve the interrupted run's logs.
+      fs.renameSync(o.out, `${o.out}.interrupted-${randomUUID()}`);
+    }
     for (const step of flashAdapterSteps(o.out)) await render(step);
     if (from >= FLASH_DIT_RECIPE.steps) return !isCancelled(job);
     for (;;) {
