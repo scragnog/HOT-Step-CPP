@@ -11,11 +11,11 @@ import { wavDurationSec } from '../../audioCrop.js';
 import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.js';
 import { flashCoverInput } from './cover.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
-import { scoreRawTracks } from '../../generation/postProcessing.js';
+import { runPostProcessingChain, scoreRawTracks, type TrackQualityScores } from '../../generation/postProcessing.js';
 import { logGeneration } from '../../logger.js';
 import { engineSupportsFlashTraining } from '../../training/aceTrain.js';
 import type {
-  BackendCapabilities, BackendExtensionParam, BackendModelSelection, EngineBackend, GenerationContext,
+  BackendCapabilities, BackendExtensionParam, BackendModelSelection, EngineBackend, GenerationArtifact, GenerationContext,
   GenerationOutcome, ResolvedRequest,
 } from '../types.js';
 
@@ -197,7 +197,7 @@ async function capabilities(): Promise<BackendCapabilities> {
     features: {
       models: true, lm: false, plugins: false, samplerPlugins: false,
       adapters: false, lmAdapters: true, lmAdapterSelectable: false, lmAdapterCatalogue: true,
-      postProcess: false, stableStep: false, whisper: false, lyricTimestamps: false,
+      postProcess: true, stableStep: false, whisper: false, lyricTimestamps: false,
       forcedAlignment: false, cover: true, repaint: false, lego: false, extract: false,
       streaming: false,
       // Training Studio's `flash` target: the trainer's backward ops run on CUDA and Metal.
@@ -426,13 +426,30 @@ async function finishJob(
   // The engine reports the files that rendered the song, defaults resolved.
   const { flash_plan: { models, ...plan }, abc } = detail;
   const bpm = Number(plan.bpm) || 0;
+  const log: Parameters<typeof runPostProcessingChain>[4] = (level, text) => logGeneration(job.id, level, text);
+  const stages = [{ name: 'Flash render', ms: Math.round(performance.now() - started) }];
+  let masteredUrl = '';
   let duration: number;
   try {
     duration = wavDurationSec(filepath);
     if (!(duration > 0)) throw new Error('Flash returned an invalid WAV');
-    // Flash has no post-processing chain, so score the raw render like the
-    // other backends do when post-processing is off (#448).
-    const quality = scoreRawTracks([audioUrl], (level, text) => logGeneration(job.id, level, text))[0];
+    let quality: TrackQualityScores | undefined;
+    if (job.params.postProcessingEnabled !== false) {
+      try {
+        const processed = await runPostProcessingChain([audioUrl], {
+          ...job.params, ppVaeReencode: false, spectralLifterEnabled: false, stableStepOn: false,
+        }, 1, job.id, log, stage => { job.stage = stage; });
+        masteredUrl = processed.masteredUrls[0] || '';
+        quality = processed.qualityScores[0];
+        stages.push(...processed.timing);
+      } catch (error) {
+        ctx.signal.throwIfAborted();
+        log('WARNING', `Post-processing failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    } else {
+      quality = scoreRawTracks([audioUrl], log)[0];
+    }
+    ctx.signal.throwIfAborted();
     const stored = {
       backend: 'flash', caption: wire.caption, lyrics: wire.lyrics, seed: wire.seed, randomSeed: false,
       duration: wire.duration, ...knobs, flashStream: wire.stream, flashPlan: plan, flashScore: abc ?? '',
@@ -440,27 +457,30 @@ async function finishJob(
       flashDecoder: models?.decoder || wire.decoder || undefined,
     };
     getDb().prepare(
-      'INSERT INTO songs (id, user_id, title, lyrics, style, caption, audio_url, duration, bpm, key_scale, time_signature, generation_params, quality_scores, backend)'
-        + ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO songs (id, user_id, title, lyrics, style, caption, audio_url, duration, bpm, key_scale, time_signature, generation_params, mastered_audio_url, quality_scores, backend)'
+        + ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(id, ctx.envelope.userId, title, wire.lyrics, wire.caption, wire.caption, audioUrl,
       duration, bpm, plan.keyscale, plan.timesignature, JSON.stringify(stored),
-      quality?.unmastered ? JSON.stringify(quality) : null, 'flash');
+      masteredUrl, quality?.unmastered || quality?.mastered ? JSON.stringify(quality) : null, 'flash');
   } catch (error) {
     fs.rmSync(filepath, { force: true });
+    if (masteredUrl) fs.rmSync(path.join(config.data.audioDir, path.basename(masteredUrl)), { force: true });
     throw error;
   }
 
   const totalMs = Math.round(performance.now() - started);
-  const stages = [{ name: 'Flash render', ms: totalMs }];
+  const artifacts: GenerationArtifact[] = [{ kind: 'audio', trackIndex: 0, url: audioUrl }];
+  if (masteredUrl) artifacts.push({ kind: 'mastered', trackIndex: 0, url: masteredUrl });
   const result = {
     audioUrls: [audioUrl], songIds: [id], duration, bpm: bpm || undefined,
     keyScale: plan.keyscale, timeSignature: plan.timesignature, timing: stages, totalMs,
+    ...(masteredUrl ? { masteredAudioUrl: masteredUrl, masteredAudioUrls: [masteredUrl] } : {}),
   };
   job.result = result;
   job.stage = 'Complete';
   job.progress = 100;
   job.status = 'succeeded';
-  return { endReason: 'completed', stages, artifacts: [{ kind: 'audio', trackIndex: 0, url: audioUrl }], songIds: [id], result };
+  return { endReason: 'completed', stages, artifacts, songIds: [id], result };
 }
 
 export const flashBackend: EngineBackend = {

@@ -643,6 +643,10 @@ The finished song's details show the plan, the settings above, the LM, DiT and
 decoder files that rendered it and, when the planner wrote playable bars, the ABC
 score.
 
+The [Post-Processing dropdown](generation.md#post-processing) applies to both
+Flash generations and covers. Play While Rendering previews the raw audio. If
+post-processing produces a master, it appears alongside the raw take in the library.
+
 Flash accepts one LM adapter per generation in the Adapters section. Place Flash LM
 `.safetensors` files under `<adapters>/flash-lm-adapters/`, up to three subfolders deep;
 the strength runs from 0 to 2. Training Studio trains Flash LM adapters from a labelled album folder on CUDA engines

@@ -413,8 +413,9 @@ chain. Your own post-processing settings are left as they are. See
 
 When the active backend is not ACE-Step, the Tiled Decoder, PP-VAE and Spectral Lifter
 panels are hidden because they depend on ACE-Step's VAE. The VST chain, Mastering and the
-Final Normalizer work with any backend. StableStep works with every backend except Stable
-Audio 3, whose output is already Stable Audio 3.
+Final Normalizer work with any backend, including ACE Music Flash. Flash plays
+the raw audio during rendering and saves the processed version when it finishes.
+StableStep is available on ACE-Step, MiniMax-Music3, YuE2 and HeartMuLa.
 
 ### MM3 Latent Refiner
 
