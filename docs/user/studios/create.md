@@ -5,6 +5,11 @@ other music parameters by hand, then queue the render. Reach for it when you wan
 over every field instead of the genre-picker shortcuts in Auto-Gen, or when refining a song that
 arrived here from Lyric Studio or Auto-Gen's preview screen.
 
+For Flash, the plan picks BPM, key, time signature and language for any field you
+leave on **Plan decides**. Use **Plan caption** to replace the written plan's
+description. **Use plan caption in later prompts** also replaces the caption in the
+score and music prompts.
+
 For a single YuE2 song, Library's Edit action reproduces it exactly with the same model
 and adapters. For a song generated in a batch, Edit restores its score and seeds but
 renders a new performance: a song composed beside others does not decode the same as

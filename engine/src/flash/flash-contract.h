@@ -12,6 +12,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <locale>
 #include <map>
 #include <regex>
@@ -120,7 +121,7 @@ static std::string strip_bom(std::string text) {
 }
 
 // Upstream prepare_user_prompt: each lyric line stripped, then [Instrumental] when nothing is sung.
-static std::string chat_prompt(const std::string & caption, const std::string & lyrics, bool abc) {
+static std::string chat_prompt(const std::string & caption, const std::string & lyrics, bool abc, bool strict = false) {
     std::string lyric;
     for (const auto & line : lyric_lines(strip_bom(lyrics))) lyric += strip_space(line) + "\n";
     if (instrumental(lyric)) lyric = "[Instrumental]\n";
@@ -132,10 +133,46 @@ static std::string chat_prompt(const std::string & caption, const std::string & 
         utf8_codepoint(user.c_str() + offset, &length);
         offset += length;
     }
+    if (strict && offset < user.size()) {
+        throw std::runtime_error("Flash plan caption and lyrics must fit 4096 characters with their headings");
+    }
     user.resize(offset);
     return std::string("<|im_start|>system\n# Instruction\n") + instruction + "<|im_end|>\n"
         "<|im_start|>user\n" + user + "\n\n# Reference\nnone\nuse_abc: " + (abc ? "true" : "false") +
         "<|im_end|>\n<|im_start|>assistant\n";
+}
+
+static bool has_model_marker(const std::string & text) {
+    return text.find("<think>") != std::string::npos || text.find("</think>") != std::string::npos ||
+           text.find("<|") != std::string::npos;
+}
+
+static std::string plan_language_text(const std::string & language) {
+    // YAML 1.1 reads these language codes as booleans.
+    if (language == "no" || language == "yes" || language == "on" || language == "off") return "'" + language + "'";
+    return language;
+}
+
+// A JSON double-quoted string is also a YAML double-quoted scalar.
+static std::string quoted_plan_text(const std::string & text) {
+    std::string value = "\"";
+    for (const unsigned char ch : text) {
+        if (ch == '"' || ch == '\\') {
+            value += '\\';
+        } else if (ch < 0x20) {
+            char escape[7];
+            snprintf(escape, sizeof escape, "\\u%04x", (unsigned) ch);
+            value += escape;
+            continue;
+        }
+        value += (char) ch;
+    }
+    return value + '"';
+}
+
+static bool plan_placeholder(std::string value) {
+    for (auto & ch : value) ch = (char) std::tolower((unsigned char) ch);
+    return value == "n/a" || value == "none" || value == "null" || value == "~" || value == "-1";
 }
 
 struct Plan {
@@ -199,11 +236,22 @@ static bool plan_fields(const std::string & text, std::map<std::string, PlanFiel
 static std::string metadata_value(const std::map<std::string, PlanField> & fields, const char * key) {
     const auto field = fields.find(key);
     if (field == fields.end()) return {};
-    std::string value = field->second.value;
-    std::string lower = value;
-    for (auto & ch : lower) ch = (char) std::tolower((unsigned char) ch);
-    if (lower == "n/a" || lower == "none" || lower == "null" || lower == "~" || lower == "-1") return {};
-    return value;
+    return plan_placeholder(field->second.value) ? std::string{} : field->second.value;
+}
+
+// Replace the field name and its entire value, including any continuation lines.
+static void replace_plan_caption(std::string & plan, const std::map<std::string, PlanField> & fields,
+                                 const std::string & caption) {
+    const std::string line = "caption: " + quoted_plan_text(caption);
+    const auto field = fields.find("caption");
+    if (field == fields.end()) {
+        const size_t end = plan.find("</think>");
+        plan.insert(end, (plan[end - 1] == '\n' ? "" : "\n") + line + "\n");
+        return;
+    }
+    const size_t start = plan.rfind("caption:", field->second.offset);
+    const size_t end = field->second.offset + field->second.length;
+    plan.replace(start, end - start, line + (plan[end] == '\n' || plan[end] == '\r' ? "" : "\n"));
 }
 
 // Upstream given_plan_prefix (acemusic/lm/stages.py), line for line: on a closed plan, the text cut

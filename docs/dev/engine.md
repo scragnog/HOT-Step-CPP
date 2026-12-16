@@ -57,6 +57,11 @@ fields use these defaults:
 | `steps` | 15 for AB3, 16 otherwise | 1-100 solver intervals. DiT passes: AB3 steps + 1, midpoint 2 x steps, Euler steps |
 | `redo` | 16 | 12, 16 or 32 overlap frames denoised again per streaming window |
 
+BPM, key, metre and language overrides use the planner's given-field corrections.
+After the plan closes, a replacement caption updates the plan text and the DiT condition.
+When `plan_caption_prompt` is enabled, the replacement also goes into the score and music
+chat prompts. The original caption still starts the planning stage.
+
 Upstream's 1-20 guidance scale is not ported: upstream's own Flash DiT rejects
 any scale other than 1 and has no unconditional branch.
 

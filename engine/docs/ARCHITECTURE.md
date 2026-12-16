@@ -643,6 +643,9 @@ files (the default LM is now the installed Q8_0 one). Bad values are a 400.
 | `caption` | required | Up to 4,096 UTF-8 bytes |
 | `lyrics` | empty | Up to 16,384 UTF-8 bytes. Empty or tags only is instrumental |
 | `duration` | auto | 0.08 to 600 seconds; auto lets the plan choose (30 to 600) |
+| `bpm`, `keyscale`, `timesignature`, `language` | plan chooses | BPM from 0.08 to 300, single-line key and metre, and a two- or three-letter language code |
+| `plan_caption` | plan chooses | A description up to 2,048 characters after whitespace normalization. Replaces the written plan caption |
+| `plan_caption_prompt` | `false` | Use the replacement caption in the score and music prompts. Requires `plan_caption` and refuses to cut a description and lyrics that exceed 4,096 characters with the headings |
 | `depth` | 2 | LM core passes, 1 to 3 |
 | `seed` | random | Unsigned 64-bit |
 | `stream` | `false` | Render 30.72 s windows while the LM writes the music |
@@ -655,7 +658,7 @@ files (the default LM is now the installed Q8_0 one). Bad values are a 400.
 | `redo` | 16 | 12, 16 or 32 overlap frames denoised again per streaming window |
 
 The completed job status carries `flash_plan` (`bpm`, `keyscale`, `timesignature`,
-`duration`, `music_end`, and `models` with the LM, DiT and decoder file names that rendered it) and
+`duration`, `language`, `caption`, `music_end`, and `models` with the LM, DiT and decoder file names that rendered it) and
 `abc`. `music_end` says how the music token stage ended: the stop token the LM wrote, or `length`
 or `context` when a limit cut it off. `warnings`, present only when needed, lists one line per
 music-stage repeat-guard recovery (a stuck run of one token dropped and resampled). The same lines

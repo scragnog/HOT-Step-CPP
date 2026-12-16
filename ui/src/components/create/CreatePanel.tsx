@@ -407,7 +407,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     if (!reuseData) return;
     const gpData = reuseData.song.generationParams;
     if (!gpData) return;
-    const yue2Reuse = (reuseData.song.backend ?? gpData.backend) === YUE2_BACKEND_ID;
+    const reuseBackend = reuseData.song.backend ?? gpData.backend;
+    const yue2Reuse = reuseBackend === YUE2_BACKEND_ID;
+    if (reuseBackend === 'flash') {
+      const saved = Object.fromEntries(Object.entries(gpData));
+      for (const key of ['flashPlanBpm', 'flashPlanKey', 'flashPlanTimeSignature', 'flashPlanLanguage', 'flashPlanCaption', 'flashPlanCaptionPrompt']) {
+        setBackendParamFor('flash', key, saved[key]);
+      }
+    }
 
     // Style Description field ← user's original style input from generation_params
     // Priority: gpData.caption (original user input) → song.style (DB column)

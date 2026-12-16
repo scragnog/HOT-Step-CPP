@@ -17,6 +17,11 @@ static void expect(const char * name, const std::string & plan, const std::map<s
     }
 }
 
+static void check(const char * name, bool ok) {
+    printf("%s: %s\n", name, ok ? "PASS" : "FAIL");
+    if (!ok) ++failures;
+}
+
 int main() {
     const std::string plan =
         "<think>\nbpm: 120\ncaption: The track opens with a piano\n  and a slow pulse.\nduration: 180\n"
@@ -57,6 +62,43 @@ int main() {
     const std::string duplicate = "<think>\nbpm: 90\nduration: 180\nkeyscale: A minor\nduration: 200\n</think>";
     expect("duplicate: first line wrong", duplicate, { { "duration", "200" } }, "<think>\nbpm: 90\nduration: 200\n");
     expect("duplicate: first line right", duplicate, { { "duration", "180" } }, "");
+
+    const std::string description = "Synths: \"wide\" # warm";
+    const std::string expected = "caption: \"Synths: \\\"wide\\\" # warm\"\n";
+    for (const std::string & input : {
+        "<think>\ncaption:\nduration: 90\n</think>",
+        "<think>\ncaption: >-\n  Old text\n  with another line.\nduration: 90\n</think>",
+        "<think>caption: old\nduration: 90\n</think>",
+        "<think>\nduration: 90\n</think>",
+    }) {
+        std::map<std::string, flash::PlanField> fields;
+        check("original caption parses", flash::plan_fields(input, fields));
+        std::string replaced = input;
+        flash::replace_plan_caption(replaced, fields, description);
+        const std::string want = input.find("caption:") == std::string::npos
+            ? "<think>\nduration: 90\n" + expected + "</think>"
+            : input.substr(0, input.find("caption:")) + expected + "duration: 90\n</think>";
+        fields.clear();
+        check("caption span and line break", replaced == want);
+        check("replacement caption round-trips",
+              flash::plan_fields(replaced, fields) && flash::metadata_value(fields, "caption") == description);
+    }
+
+    std::map<std::string, flash::PlanField> fields;
+    const std::string norwegian = flash::plan_language_text("no");
+    check("Norwegian remains a YAML string", norwegian == "'no'" &&
+          flash::plan_fields("<think>\nlanguage: " + norwegian + "\n</think>", fields) &&
+          flash::metadata_value(fields, "language") == "no");
+    std::string lyrics;
+    for (int i = 0; i < 4074; ++i) lyrics += "\xC3\xA9";
+    check("4096 Unicode characters fit", !flash::chat_prompt("X", lyrics, true, true).empty());
+    bool rejected = false;
+    try {
+        flash::chat_prompt("X", lyrics + "z", true, true);
+    } catch (const std::runtime_error &) {
+        rejected = true;
+    }
+    check("4097 Unicode characters refused", rejected);
 
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

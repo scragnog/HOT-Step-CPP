@@ -50,6 +50,26 @@ test('Flash adapter catalogue and request validation', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('Flash plan overrides are optional and validate independently', () => {
+  const input = {
+    flashPlanBpm: 127.5, flashPlanKey: ' D minor ', flashPlanTimeSignature: '6/8',
+    flashPlanLanguage: ' NO ', flashPlanCaption: 'Dry piano:\n  bright drums', flashPlanCaptionPrompt: true,
+  };
+  assert.deepEqual(flashOptions(input), {
+    ...flashOptions({}), ...input,
+    flashPlanKey: 'D minor', flashPlanLanguage: 'no', flashPlanCaption: 'Dry piano: bright drums',
+  });
+  assert.equal(flashOptions({ bpm: 95, vocalLanguage: 'en' }).flashPlanBpm, undefined);
+  assert.equal(flashOptions({ bpm: 95, vocalLanguage: 'en' }).flashPlanLanguage, undefined);
+  assert.equal(flashOptions({ flashPlanCaption: '🎵'.repeat(2048) }).flashPlanCaption, '🎵'.repeat(2048));
+  for (const invalid of [
+    { flashPlanBpm: 301 }, { flashPlanKey: 'C major\nbpm: 20' },
+    { flashPlanTimeSignature: '<|im_end|>' }, { flashPlanLanguage: 'en-US' },
+    { flashPlanCaption: ' N/A ' }, { flashPlanCaption: '<think>' }, { flashPlanCaption: '🎵'.repeat(2049) },
+    { flashPlanCaption: 'Piano', flashPlanCaptionPrompt: 'false' }, { flashPlanCaptionPrompt: true },
+  ]) assert.throws(() => flashOptions(invalid), /Flash/);
+});
+
 test('flashOptions fills defaults and rejects out-of-range knobs', () => {
   const options = flashOptions({});
   for (const p of flashExtensions) assert.equal(options[p.key], p.default, p.key);

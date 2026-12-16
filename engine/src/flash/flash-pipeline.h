@@ -27,7 +27,9 @@ struct StageSampling {
 
 struct Request {
     std::string caption, lyrics;
-    double duration = 0;
+    std::string keyscale, timesignature, language, plan_caption;
+    double bpm = 0, duration = 0;
+    bool plan_caption_prompt = false;
     int depth = 2;
     uint64_t seed = 0;
     bool stream = false;  // render 768-frame windows while the LM writes the music
@@ -110,7 +112,7 @@ public:
     // missing one is cut at the first of duration, keyscale, language, timesignature the plan has,
     // and the model continues once.
     //
-    // Otherwise (flash-prepare --plan-lm) upstream's (acemusic/lm/stages.py): bpm is written before
+    // Otherwise (given metadata in generation or flash-prepare --plan-lm), upstream's (acemusic/lm/stages.py): bpm is written before
     // the model starts; on each closed plan given_plan_prefix finds, from the raw lines, the first
     // given field that is missing or written otherwise, cuts there, writes it as given, and the
     // model goes on, until every given field reads as given. Only then is the plan parsed.
@@ -260,6 +262,8 @@ private:
                                  const std::function<void(int32_t)> & on_music = nullptr) {
         progress(Stage::Plan, 0, 0);
         check_cancel();
+        const auto & later_caption = req.plan_caption_prompt ? req.plan_caption : req.caption;
+        const std::string later_chat = chat_prompt(later_caption, req.lyrics, req.abc, req.plan_caption_prompt);
         const int limit = req.duration ? (int) std::floor(req.duration * token_rate) : max_music_tokens;
         // Reserve the requested music tokens plus the prompt, plan and score.
         // Upstream's C++ backend runs this LM at its trained 24,576-token context (backend/cpp/lm.py).
@@ -284,30 +288,42 @@ private:
         const FlashRecipe musician = recipe(req.music_sampling, first, last, -1, -1, {eos, im_end});
 
         // Without a score the whole conversation says use_abc: false, as upstream's does.
-        const std::string chat = chat_prompt(req.caption, req.lyrics, req.abc);
+        const std::string chat = req.plan_caption_prompt ? chat_prompt(req.caption, req.lyrics, req.abc) : later_chat;
         std::map<std::string, std::string> given;
         if (req.duration) given["duration"] = duration_text(req.duration);
+        if (req.bpm) given["bpm"] = duration_text(req.bpm);
+        if (!req.keyscale.empty()) given["keyscale"] = quoted_plan_text(req.keyscale);
+        if (!req.timesignature.empty()) given["timesignature"] = quoted_plan_text(req.timesignature);
+        if (!req.language.empty()) given["language"] = plan_language_text(req.language);
+        const bool legacy_plan = given.size() == (req.duration ? 1u : 0u);
         std::map<std::string, PlanField> fields;
-        std::string plan = write_plan(*lm, chat, planner, given, req.seed, fields, result.plan, true);
+        std::string plan = write_plan(*lm, chat, planner, given, req.seed, fields, result.plan, legacy_plan);
         const double seconds = req.duration ? req.duration : std::clamp(result.plan.duration, 30.0, (double) max_duration);
         if (seconds != result.plan.duration) {
             const auto & duration = fields.at("duration");
             plan.replace(duration.offset, duration.length, duration_text(seconds));
         }
         result.plan.duration = seconds;
-        if (result.plan.caption.empty()) result.plan.caption = trim(strip_bom(req.caption));
+        if (!req.plan_caption.empty()) {
+            fields.clear();
+            if (!plan_fields(plan, fields)) throw std::runtime_error("Flash could not replace the plan caption");
+            replace_plan_caption(plan, fields, req.plan_caption);
+            result.plan.caption = req.plan_caption;
+        } else if (result.plan.caption.empty()) {
+            result.plan.caption = trim(strip_bom(req.caption));
+        }
 
         std::string score;
         size_t end = std::string::npos;
         if (req.abc) {
             progress(Stage::Score, 0, 0);
-            sample(*lm, chat + plan + "\n<abc>\n", scorer, Stage::Score, &score, "</abc>", score_limit, req.seed);
+            sample(*lm, later_chat + plan + "\n<abc>\n", scorer, Stage::Score, &score, "</abc>", score_limit, req.seed);
             end = score.find("</abc>");
             result.score = text_has_invalid_utf8(score) ? "" : end == std::string::npos ? recover_score(score) : score.substr(0, end);
         }
         const std::string music_prefix = result.score.empty()
-            ? chat_prompt(req.caption, req.lyrics, false) + plan + "\n\n"
-            : chat + plan + "\n<abc>\n" + (end == std::string::npos ? result.score + "\n</abc>" : score) + "\n\n";
+            ? chat_prompt(later_caption, req.lyrics, false, req.plan_caption_prompt) + plan + "\n\n"
+            : later_chat + plan + "\n<abc>\n" + (end == std::string::npos ? result.score + "\n</abc>" : score) + "\n\n";
 
         if (before_music) before_music();
         progress(Stage::Music, 0, limit);

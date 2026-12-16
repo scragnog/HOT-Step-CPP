@@ -590,10 +590,13 @@ validation bounds are defined in the [engine contract](../../engine/docs/HEARTMU
 ACE Music v1 Flash writes a plan (tempo, key, metre, length), an optional ABC score and
 then the music itself, and renders 48 kHz stereo from that. It takes a caption and
 lyrics. You can set a duration or leave it on Auto and let the plan choose. It makes
-one song per request and supports seeds. The plan picks the tempo, key, metre and sung
-language itself, so Create hides BPM, Key, Time Signature, Vocal Gender and Language
-while Flash is selected. Song Info stays: the title names the file, while artist and
-subject are not used by Flash.
+one song per request and supports seeds. In Create, set BPM, Key, Time Signature or
+Language to give the plan a value. Each field defaults to letting the plan decide.
+Song Info stays: the title names the file, while artist and subject are not used by Flash.
+
+**Plan caption** replaces the description in the written plan and conditions the render.
+Turn on **Use plan caption in later prompts** to also use it in the score and music
+prompts. The description and lyrics must then fit 4096 characters with their headings.
 
 Captions can be prose or comma-separated tags; upstream trained on descriptive prose.
 In the lyrics, section tags such as `[Chorus]` can carry a short arrangement note

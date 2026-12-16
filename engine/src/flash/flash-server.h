@@ -161,6 +161,52 @@ static Request parse_request(const std::string & body) {
     request.caption = trim(request_text(root, "caption", 4096));
     request.lyrics = request_text(root, "lyrics", 16384);
     if (request.caption.empty()) throw std::runtime_error("Flash requires a caption");
+    request_number(root, "bpm", 0.08, 300, false, request.bpm);
+    const auto single_line = [&](const char * name) {
+        const auto value = request_text(root, name, 512);
+        if (lyric_lines(value + "x").size() > 1 || has_model_marker(value)) {
+            throw std::runtime_error(std::string("Flash ") + name + " must be one line without model markers");
+        }
+        return strip_space(value);
+    };
+    request.keyscale = single_line("keyscale");
+    request.timesignature = single_line("timesignature");
+    request.language = single_line("language");
+    for (auto & ch : request.language) ch = (char) std::tolower((unsigned char) ch);
+    if (!request.language.empty() && !std::regex_match(request.language, std::regex("[a-z]{2,3}"))) {
+        throw std::runtime_error("Flash language must be a two- or three-letter code");
+    }
+
+    const auto caption = request_text(root, "plan_caption", 16384);
+    // Upstream joins whitespace-separated words, including pasted line breaks.
+    bool space = false;
+    size_t characters = 0;
+    for (size_t offset = 0; offset < caption.size();) {
+        int length = 1;
+        if (unicode_space(codepoint_at(caption, offset, length))) {
+            space = !request.plan_caption.empty();
+        } else {
+            if (space) {
+                request.plan_caption += ' ';
+                ++characters;
+            }
+            space = false;
+            request.plan_caption.append(caption, offset, length);
+            ++characters;
+        }
+        offset += length;
+    }
+    if (characters > 2048 || has_model_marker(request.plan_caption) || plan_placeholder(request.plan_caption)) {
+        throw std::runtime_error("Flash plan caption must be a description of at most 2048 characters without model markers");
+    }
+    if (auto * option = yyjson_obj_get(root, "plan_caption_prompt")) {
+        if (!yyjson_is_bool(option)) throw std::runtime_error("Flash plan_caption_prompt must be true or false");
+        request.plan_caption_prompt = yyjson_get_bool(option);
+        if (request.plan_caption_prompt) {
+            if (request.plan_caption.empty()) throw std::runtime_error("Flash plan_caption_prompt needs plan_caption");
+            chat_prompt(request.plan_caption, request.lyrics, true, true);
+        }
+    }
     if (auto * duration = yyjson_obj_get(root, "duration")) {
         request.duration = yyjson_get_num(duration);
         if (!yyjson_is_num(duration) || request.duration < 2.0 / token_rate || request.duration > max_duration) {
@@ -265,6 +311,8 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
         yyjson_mut_obj_add_strcpy(doc.get(), plan, "keyscale", result.plan.key.c_str());
         yyjson_mut_obj_add_strcpy(doc.get(), plan, "timesignature", result.plan.metre.c_str());
         yyjson_mut_obj_add_real(doc.get(), plan, "duration", result.plan.duration);
+        yyjson_mut_obj_add_strcpy(doc.get(), plan, "language", result.plan.language.c_str());
+        yyjson_mut_obj_add_strcpy(doc.get(), plan, "caption", result.plan.caption.c_str());
         // How the music ended: the stop token, or "length" / "context" when a limit cut it off.
         yyjson_mut_obj_add_strcpy(doc.get(), plan, "music_end", result.music_end.c_str());
         // One line per repeat-guard recovery; present only when the music stage needed one.

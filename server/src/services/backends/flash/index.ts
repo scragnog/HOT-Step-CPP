@@ -57,6 +57,8 @@ interface FlashPlan {
   keyscale: string;
   timesignature: string;
   duration: number;
+  language?: string;
+  caption?: string;
   /** The stop token, or "length" / "context" when a limit cut the music off. */
   music_end?: string;
   /** One line per music-stage repeat-guard recovery (a stuck token run dropped and resampled). */
@@ -186,10 +188,8 @@ async function capabilities(): Promise<BackendCapabilities> {
     up: model?.synth_ready === true,
     core: {
       duration: { max: MAX_DURATION, auto: true },
-      bpm: false, keyscale: false, negativePrompt: false, batch: { max: 1 }, seed: true,
-      // The plan picks tempo, key, metre and the sung language itself, so Create hides those
-      // controls and vocal gender.
-      bpmKeyControls: false, timeSignature: false, languageMeans: 'lyrics',
+      bpm: true, keyscale: true, negativePrompt: false, batch: { max: 1 }, seed: true,
+      bpmKeyControls: true, timeSignature: true, languageMeans: 'lyrics',
       loraTrigger: false, modelsMissing: model?.synth_ready === false,
       modelsMissingHint: 'the Flash LM, DiT and decoder GGUFs',
     },
@@ -215,6 +215,47 @@ function firstText(input: Readonly<Record<string, unknown>>, keys: readonly stri
   return '';
 }
 
+const modelMarker = /<\/?think>|<\|/;
+const lineBreak = /[\r\n\v\f\u001c-\u001e\u0085\u2028\u2029]/;
+
+function flashPlanText(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || Buffer.byteLength(value) > 512 || /\0/.test(value)
+      || lineBreak.test(value) || modelMarker.test(value)) {
+    throw new Error("Flash " + label + " must be one line without model markers");
+  }
+  return value.trim() || undefined;
+}
+
+function flashPlanOptions(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const bpm = input.flashPlanBpm;
+  if (bpm !== undefined && bpm !== 0 && (typeof bpm !== 'number' || !(bpm >= 0.08 && bpm <= 300))) {
+    throw new Error('Flash BPM must be between 0.08 and 300');
+  }
+  const language = flashPlanText(input.flashPlanLanguage, 'language')?.toLowerCase();
+  if (language && !/^[a-z]{2,3}$/.test(language)) throw new Error('Flash language must be a two- or three-letter code');
+  const caption = input.flashPlanCaption;
+  if (caption !== undefined && (typeof caption !== 'string' || /\0/.test(caption))) {
+    throw new Error('Flash plan caption must be text');
+  }
+  const description = caption?.replace(/[\t-\r\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g, ' ').trim();
+  if (description && ([...description].length > 2048 || modelMarker.test(description)
+      || /^(?:n\/a|none|null|~|-1)$/i.test(description))) {
+    throw new Error('Flash plan caption must be a description of at most 2048 characters without model markers');
+  }
+  const prompt = input.flashPlanCaptionPrompt ?? false;
+  if (typeof prompt !== 'boolean') throw new Error('Flash plan caption prompt must be on or off');
+  if (prompt && !description) throw new Error('Flash plan caption prompt needs a plan caption');
+  return {
+    flashPlanBpm: bpm || undefined,
+    flashPlanKey: flashPlanText(input.flashPlanKey, 'key'),
+    flashPlanTimeSignature: flashPlanText(input.flashPlanTimeSignature, 'time signature'),
+    flashPlanLanguage: language,
+    flashPlanCaption: description || undefined,
+    flashPlanCaptionPrompt: prompt || undefined,
+  };
+}
+
 /** The declared knobs of one request, validated, with the defaults filled in. */
 export function flashOptions(input: Readonly<Record<string, unknown>>, adapters = flashAdapters(), ditAdapters = flashAdapters(ditAdapterRoot())): Record<string, unknown> {
   const adapter = input.flashLmAdapter ?? '';
@@ -236,6 +277,7 @@ export function flashOptions(input: Readonly<Record<string, unknown>>, adapters 
   const abc = input.flashAbc ?? true;
   if (typeof abc !== 'boolean') throw new Error('Flash score writing must be on or off');
   const options: Record<string, unknown> = {
+    ...flashPlanOptions(input),
     flashDepth: depth, flashStream: stream, flashSampler: sampler, flashSteps: knob(input, 'flashSteps'),
     flashRedo: redo, flashAbc: abc, flashLmAdapter: adapter, flashLmAdapterScale: scale, flashDitAdapter: ditAdapter, flashDitAdapterScale: ditScale,
   };
@@ -298,6 +340,8 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     FIELDS.map(([field, fieldName]) => [field, knobs[samplingKey(name, fieldName)]]))]));
   const wire = {
     caption, lyrics, duration, seed, depth, stream, lm, dit, decoder, sampling,
+    bpm: knobs.flashPlanBpm, keyscale: knobs.flashPlanKey, timesignature: knobs.flashPlanTimeSignature,
+    language: knobs.flashPlanLanguage, plan_caption: knobs.flashPlanCaption, plan_caption_prompt: knobs.flashPlanCaptionPrompt,
     lora: adapter || undefined, lora_scale: adapter ? knobs.flashLmAdapterScale ?? 1 : undefined,
     dit_lora: ditAdapter || undefined, dit_lora_scale: ditAdapter ? knobs.flashDitAdapterScale ?? 1 : undefined,
     abc: knobs.flashAbc === undefined ? undefined : knobs.flashAbc !== false,
