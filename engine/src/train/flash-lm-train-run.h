@@ -516,6 +516,11 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
     }
     const int kind = flash_train_adapter_kind(g.adapter_type);
     const int dim  = kind == FLASH_ADAPTER_LOKR && g.lokr_dim > 0 ? g.lokr_dim : g.rank;  // rank, or the LoKr dim
+    if (kind == FLASH_ADAPTER_DORA && !(g.alpha > 0.0f)) {
+        // generation splits a DoRA site's strength by the file's alpha / rank
+        fprintf(stderr, "flash-lm-train: --adapter-type dora needs --alpha above 0\n");
+        return 2;
+    }
     if (!g.resume.empty()) {
         // A resume continues in its folder (or a new one); nothing to claim.
         std::error_code ec;

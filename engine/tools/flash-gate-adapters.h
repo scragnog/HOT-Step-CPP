@@ -19,8 +19,9 @@ static std::vector<float> fg_get(ggml_tensor * t) {
 }
 
 // Every factor of a kind other than the fixture's: LoKr factors at random (the zero-init ones
-// small, as after some training), DoRA's m moved off the norm by up to 20%.
-static void perturb(const std::vector<FlashTrainSite> & sites, uint32_t seed, float small = 0.05f) {
+// small, as after some training), DoRA's m moved off the norm by up to 20%. lora: LoRA's A and B
+// at random too (a rank the fixture does not have).
+static void perturb(const std::vector<FlashTrainSite> & sites, uint32_t seed, float small = 0.05f, bool lora = false) {
     std::mt19937 rng(seed);
     for (const FlashTrainSite & s : sites) {
         std::vector<FlashSiteParam> ps;
@@ -32,7 +33,7 @@ static void perturb(const std::vector<FlashTrainSite> & sites, uint32_t seed, fl
                 for (float & x : v) {
                     x *= 1.0f + u(rng);
                 }
-            } else if (s.p->lokr.w1) {
+            } else if (s.p->lokr.w1 || lora) {
                 const float                           b = (q.zero_init ? small : 1.0f) / sqrtf((float) q.t->ne[0]);
                 std::uniform_real_distribution<float> u(-b, b);
                 for (float & x : v) {

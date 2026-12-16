@@ -79,7 +79,7 @@ static ggml_tensor * flash_adapter_apply(ggml_context * ctx, const FlashLoraPair
     if (!p.g) {
         return ggml_add(ctx, y, ggml_scale(ctx, d, p.scale));
     }
-    const float t = p.scale / base;
+    const float t = p.scale / base;  // base > 0: the loaders refuse a DoRA file without it
     return ggml_add(ctx, ggml_mul(ctx, y, ggml_scale_bias(ctx, p.g, t, 1.0f - t)), ggml_scale(ctx, ggml_mul(ctx, d, p.g), p.scale));
 }
 
@@ -314,9 +314,11 @@ static void flash_site_new(ggml_context * ctx, const std::string & name, int kin
     }
 }
 
-// Torch-order shape of a factor as the adapter file stores it.
-static std::vector<int64_t> flash_site_shape(const ggml_tensor * t) {
-    return ggml_n_dims(t) == 1 ? std::vector<int64_t>{ t->ne[0] } : std::vector<int64_t>{ t->ne[1], t->ne[0] };
+// Torch-order shape of a site's factor as the adapter file stores it, by its role: DoRA's m is a
+// vector, every other factor a matrix, also when one side is 1 (a rank-1 A, a dim-1 w2_b, a 1 x 1
+// w1), which ggml_n_dims would call a vector and the loaders would then refuse.
+static std::vector<int64_t> flash_site_shape(const FlashLoraPair & p, const ggml_tensor * t) {
+    return t == p.m ? std::vector<int64_t>{ t->ne[0] } : std::vector<int64_t>{ t->ne[1], t->ne[0] };
 }
 
 // True while a trainer builds a graph it will differentiate (FlashSiteBackward). It only picks

@@ -421,10 +421,12 @@ static bool flash_lm_load_lora(FlashLM * m, const char * path, float multiplier)
             }
         }
     }
-    if (!scale || !std::isfinite(*scale) || bad || want.empty() || (kinds[0] + kinds[1] + kinds[2] != kinds[want[0].d.kind])) {
+    if (!scale || !std::isfinite(*scale) || bad || want.empty() || (kinds[0] + kinds[1] + kinds[2] != kinds[want[0].d.kind]) ||
+        (kinds[FLASH_ADAPTER_DORA] && !(*scale > 0.0f))) {
         fprintf(stderr, "[Flash-LM] adapter %s: %s\n", path,
                 !scale || !std::isfinite(*scale) ? "no usable lora.scale" : bad ? "rejected" : want.empty() ? "no pairs" :
-                                                                           "mixes LoRA, DoRA and LoKr sites");
+                kinds[0] + kinds[1] + kinds[2] != kinds[want[0].d.kind] ? "mixes LoRA, DoRA and LoKr sites" :
+                                                                           "DoRA needs a lora.scale above 0");
         st_close(&st);
         return false;
     }

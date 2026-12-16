@@ -273,7 +273,12 @@ static bool flash_dit_adapter_save(FlashDitAdapter * a, const FlashDitTrain * m,
 }
 
 static void flash_dit_adapter_zero_grad(FlashDitAdapter * a) {
-    flash_train_pairs_zero_grad(&a->grad[0][0], sizeof(a->grad) / sizeof(FlashLoraPair));
+    FlashProfScope ps("zero grad");
+    for (const auto & layer : a->grad) {
+        for (const FlashLoraPair & g : layer) {
+            flash_train_pair_zero_grad(g);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------

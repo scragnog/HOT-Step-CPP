@@ -3,6 +3,7 @@
 //
 //   flash-dit-train-gate <dit.gguf> <dit-oracle dir> --gate 2|3|4 [--backend NAME] [--native] [--tf32]
 //                        [--adapter-type lora|dora|lokr] [--lokr-dim 8]
+//                        [--lokr-factor 8] [--rank 8]
 //
 // Gate 2: backbone layers 16 (forward delta), 17 (reversed delta), 21 (reversed delta and the
 //   refiner) and 23 (attention and the refiner), each alone on 256 rows (32 text, 224 audio),
@@ -22,7 +23,8 @@
 // fixture's A and B with m at the norm (m / nrm exactly 1) and compares as LoRA does, its m
 // gradients live; LoKr draws its factors and gate 3 checks a finite loss and live gradients.
 // Gate 2 adds central differences per layer (DoRA with m moved off the norm); gate 4 runs with
-// m moved off the norm or the drawn LoKr factors. --lokr-dim as flash-lm-train-gate.
+// m moved off the norm or the drawn LoKr factors. --lokr-dim, --lokr-factor and --rank as
+// flash-lm-train-gate.
 
 #include "../src/flash/dit-generate.h"
 #include "../src/flash/flash-dit-train-graph.h"
@@ -60,6 +62,7 @@ template <typename T> static std::vector<T> read_vec(const std::string & path) {
 }
 
 static int g_kind = FLASH_ADAPTER_LORA, g_lokr_dim = 8;  // --lokr-dim: large enough keeps w2 whole
+static int g_rank = 8, g_lokr_factor = 8;  // --rank other than the fixture's 8: A and B drawn (gate 4)
 
 static std::vector<float> get(ggml_tensor * t) {
     std::vector<float> v(ggml_nelements(t));
@@ -396,7 +399,7 @@ static bool gate4(const FlashDitTrain * m, FlashDitAdapter * a, ggml_backend_t b
     flash_train_exec_free(&ex);
     flash_dit_window_free(&w);
     const std::string adapter = dir + "/gate4-roundtrip.safetensors";
-    if (!ok || !flash_dit_adapter_save(a, m, adapter.c_str())) {
+    if (!ok || !flash_dit_adapter_save(a, m, adapter.c_str()) || !flash_dit_adapter_read(a, m, adapter.c_str())) {
         fprintf(stderr, "gate 4: the training graph or the adapter write failed: %s\n", ex.error.c_str());
         return false;
     }
@@ -448,6 +451,10 @@ int main(int argc, char ** argv) {
             native = true;
         } else if (!strcmp(argv[i], "--tf32")) {
             tf32 = true;
+        } else if (!strcmp(argv[i], "--rank") && i + 1 < argc) {
+            g_rank = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--lokr-factor") && i + 1 < argc) {
+            g_lokr_factor = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--lokr-dim") && i + 1 < argc) {
             g_lokr_dim = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--adapter-type") && i + 1 < argc) {
@@ -455,8 +462,9 @@ int main(int argc, char ** argv) {
             g_kind = t == "dora" ? FLASH_ADAPTER_DORA : t == "lokr" ? FLASH_ADAPTER_LOKR : t == "lora" ? FLASH_ADAPTER_LORA : -1;
         }
     }
-    if ((gate != 2 && gate != 3 && gate != 4) || g_kind < 0 || g_lokr_dim < 1) {
-        fprintf(stderr, "--gate 2, 3 or 4; --adapter-type lora, dora or lokr\n");
+    if ((gate != 2 && gate != 3 && gate != 4) || g_kind < 0 || g_lokr_dim < 1 || g_rank < 1 || g_lokr_factor == 0 ||
+        g_lokr_factor < -1 || (g_rank != 8 && gate != 4)) {
+        fprintf(stderr, "--gate 2, 3 or 4; --adapter-type lora, dora or lokr; --rank other than 8 with gate 4 only\n");
         return 2;
     }
     if (backend.empty()) {
@@ -472,9 +480,12 @@ int main(int argc, char ** argv) {
     FlashDitAdapter a;
     Timer           t;
     // the fixture's rank 8, alpha 16 (LoKr: dim 8, factor 8, its factors drawn by the gates)
-    if (!flash_dit_train_load(&m, path.c_str(), be, !native) || !flash_dit_adapter_init(&a, &m, be, g_kind == FLASH_ADAPTER_LOKR ? g_lokr_dim : 8, 16.0f, g_kind, 8) ||
-        (g_kind != FLASH_ADAPTER_LOKR && !flash_dit_adapter_read(&a, &m, (dir + "/adapter.safetensors").c_str()))) {
+    if (!flash_dit_train_load(&m, path.c_str(), be, !native) || !flash_dit_adapter_init(&a, &m, be, g_kind == FLASH_ADAPTER_LOKR ? g_lokr_dim : g_rank, 16.0f, g_kind, g_lokr_factor) ||
+        (g_kind != FLASH_ADAPTER_LOKR && g_rank == 8 && !flash_dit_adapter_read(&a, &m, (dir + "/adapter.safetensors").c_str()))) {
         return 1;
+    }
+    if (g_kind != FLASH_ADAPTER_LOKR && g_rank != 8) {
+        perturb(flash_dit_sites(&a, &m), 5, 0.2f, true);
     }
     printf("loaded %s on %s (%s weights, %s matmuls, %s adapter) in %.0f ms\n", path.c_str(), ggml_backend_name(be),
            native ? "native" : "F32", tf32 ? "TF32" : "strict F32", flash_adapter_kind_name(g_kind), t.ms());

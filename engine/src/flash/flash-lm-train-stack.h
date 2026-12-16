@@ -357,7 +357,7 @@ static bool flash_train_sites_read(const std::vector<FlashTrainSite> & sites, co
         std::vector<FlashSiteParam> ps;
         flash_site_params(*s.p, &ps);
         for (const FlashSiteParam & q : ps) {
-            const std::vector<int64_t> sh   = flash_site_shape(q.t);
+            const std::vector<int64_t> sh   = flash_site_shape(*s.p, q.t);
             const float *              data = sh.size() == 1 ? flash_st_f32(st, ggml_get_name(q.t), { sh[0] }) :
                                                                flash_st_f32(st, ggml_get_name(q.t), { sh[0], sh[1] });
             if (!data && q.t == s.p->m && !st_find(st, ggml_get_name(q.t))) {
@@ -392,7 +392,7 @@ static bool flash_train_sites_save(const std::vector<FlashTrainSite> & sites, in
         for (const FlashSiteParam & q : ps) {
             data.emplace_back(ggml_nelements(q.t));
             ggml_backend_tensor_get(q.t, data.back().data(), 0, ggml_nbytes(q.t));
-            ts.push_back({ ggml_get_name(q.t), flash_site_shape(q.t), data.back().data() });
+            ts.push_back({ ggml_get_name(q.t), flash_site_shape(*s.p, q.t), data.back().data() });
         }
         if (s.p->lokr.w1) {
             const std::string name = ggml_get_name(s.p->lokr.w1);
@@ -417,21 +417,22 @@ static bool flash_train_adapter_save(FlashTrainAdapter * a, const FlashLM * m, c
     return flash_train_sites_save(flash_train_sites(a, m), a->kind, a->rank, a->scale, format, path);
 }
 
-// Zero every gradient sum (a site's sums are themselves a site: flash_site_params walks them).
-static void flash_train_pairs_zero_grad(FlashLoraPair * g, size_t n) {
-    FlashProfScope ps("zero grad");
+// Zero one site's gradient sums (a site's sums are themselves a site: flash_site_params walks them).
+static void flash_train_pair_zero_grad(const FlashLoraPair & g) {
     std::vector<FlashSiteParam> gs;
-    for (size_t i = 0; i < n; i++) {
-        gs.clear();
-        flash_site_params(g[i], &gs);
-        for (const FlashSiteParam & q : gs) {
-            ggml_backend_tensor_memset(q.t, 0, 0, ggml_nbytes(q.t));
-        }
+    flash_site_params(g, &gs);
+    for (const FlashSiteParam & q : gs) {
+        ggml_backend_tensor_memset(q.t, 0, 0, ggml_nbytes(q.t));
     }
 }
 
 static void flash_train_adapter_zero_grad(FlashTrainAdapter * a) {
-    flash_train_pairs_zero_grad(&a->grad[0].f[0], sizeof(a->grad) / sizeof(FlashLoraPair));
+    FlashProfScope ps("zero grad");
+    for (const FlashLoraLayer & L : a->grad) {
+        for (const FlashLoraPair & g : L.f) {
+            flash_train_pair_zero_grad(g);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------

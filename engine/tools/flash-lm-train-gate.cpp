@@ -3,6 +3,7 @@
 //
 //   flash-lm-train-gate <lm.gguf> <fixtures dir> --gate 2|3|4 [--backend NAME] [--native]
 //                       [--fixture-prefix] [--adapter-type lora|dora|lokr] [--lokr-dim 8]
+//                       [--lokr-factor 8] [--rank 8]
 //
 // Gate 2: GGUF block 0 (delta net plus MLP) alone, 256 tokens from a cold state, loss
 //   sum(y * dY). Pass: y, dx and every factor gradient at cosine >= 0.9999, rel L2 <= 1e-3.
@@ -25,7 +26,10 @@
 //   the sites LyCORIS's rule allows, 8 factorizes every one.
 //   Gate 2 adds a central-difference check of the gradients, one direction per factor kind (each
 //   kind's own gradient), DoRA with m moved off the norm: |fd - g.d| <= 1e-2 |g.d|.
-//   Gate 4 runs the same with m moved off the norm (DoRA) or random factors (LoKr).
+//   Gate 4 runs the same with m moved off the norm (DoRA) or random factors (LoKr), and reads the
+//   written file back with the trainer's reader as well as the inference loader. --rank other than
+//   the fixture's 8 (gate 4 only) draws A and B; --rank 1, and LoKr --lokr-dim 1 --lokr-factor 1,
+//   are the round trip of factors with a side of 1.
 
 #include "../src/flash/flash-lm-train-stack.h"
 #include "../src/timer.h"
@@ -62,6 +66,7 @@ template <typename T> static std::vector<T> read_vec(const std::string & path) {
 }
 
 static int g_kind = FLASH_ADAPTER_LORA, g_lokr_dim = 8;  // --lokr-dim: large enough keeps w2 whole
+static int g_rank = 8, g_lokr_factor = 8;  // --rank other than the fixture's 8: A and B drawn (gate 4)
 
 static std::vector<float> get(ggml_tensor * t) {
     std::vector<float> v(ggml_nelements(t));
@@ -491,8 +496,8 @@ static bool gate4(const FlashLM * m, FlashTrainAdapter * a, ggml_backend_t be, c
         perturb(sites, 4, 0.2f);  // a larger LoKr delta, so its effect stands well above the gate's floor
     }
     const std::string lora = (std::filesystem::temp_directory_path() / "flash-lm-gate4-adapter.safetensors").string();
-    if (!flash_train_adapter_save(a, m, lora.c_str())) {
-        fprintf(stderr, "cannot write %s\n", lora.c_str());
+    if (!flash_train_adapter_save(a, m, lora.c_str()) || !flash_train_adapter_read(a, m, lora.c_str())) {
+        fprintf(stderr, "cannot write %s, or the trainer cannot read it back\n", lora.c_str());
         return false;
     }
     FlashTrainWindow pre, win;
@@ -567,6 +572,10 @@ int main(int argc, char ** argv) {
             native = true;
         } else if (!strcmp(argv[i], "--fixture-prefix")) {
             fixture_prefix = true;
+        } else if (!strcmp(argv[i], "--rank") && i + 1 < argc) {
+            g_rank = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--lokr-factor") && i + 1 < argc) {
+            g_lokr_factor = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--lokr-dim") && i + 1 < argc) {
             g_lokr_dim = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--adapter-type") && i + 1 < argc) {
@@ -574,8 +583,9 @@ int main(int argc, char ** argv) {
             g_kind = t == "dora" ? FLASH_ADAPTER_DORA : t == "lokr" ? FLASH_ADAPTER_LOKR : t == "lora" ? FLASH_ADAPTER_LORA : -1;
         }
     }
-    if (gate < 2 || gate > 4 || g_kind < 0 || g_lokr_dim < 1) {
-        fprintf(stderr, "--gate 2, 3 or 4; --adapter-type lora, dora or lokr\n");
+    if (gate < 2 || gate > 4 || g_kind < 0 || g_lokr_dim < 1 || g_rank < 1 || g_lokr_factor == 0 ||
+        g_lokr_factor < -1 || (g_rank != 8 && gate != 4)) {
+        fprintf(stderr, "--gate 2, 3 or 4; --adapter-type lora, dora or lokr; --rank other than 8 with gate 4 only\n");
         return 2;
     }
     if (backend.empty()) {
@@ -592,9 +602,12 @@ int main(int argc, char ** argv) {
     native = native || gate == 4;
     // the fixture's rank 8, alpha 16 (LoKr: dim 8, factor 8, its factors drawn by the gates)
     if (!flash_train_load(&m, path.c_str(), be, !native, 2) ||
-        !flash_train_adapter_init(&a, &m, be, g_kind == FLASH_ADAPTER_LOKR ? g_lokr_dim : 8, 16.0f, g_kind, 8) ||
-        (g_kind != FLASH_ADAPTER_LOKR && !flash_train_adapter_read(&a, &m, (dir + "/adapter.safetensors").c_str()))) {
+        !flash_train_adapter_init(&a, &m, be, g_kind == FLASH_ADAPTER_LOKR ? g_lokr_dim : g_rank, 16.0f, g_kind, g_lokr_factor) ||
+        (g_kind != FLASH_ADAPTER_LOKR && g_rank == 8 && !flash_train_adapter_read(&a, &m, (dir + "/adapter.safetensors").c_str()))) {
         return 1;
+    }
+    if (g_kind != FLASH_ADAPTER_LOKR && g_rank != 8) {
+        perturb(flash_train_sites(&a, &m), 5, 0.2f, true);
     }
     printf("loaded %s on %s (%s weights, %s adapter) in %.0f ms\n", path.c_str(), ggml_backend_name(be),
            native ? "native" : "F32", flash_adapter_kind_name(g_kind), t.ms());
