@@ -3382,6 +3382,11 @@ export async function dispatchMm3Batch(worker: string, input: { datasetIds: stri
   // silent: the store error line under Mm3TrainCard is the sole notifier.
   return (await workersRequest<{ dispatch: WorkerDispatch }>(`/${encodeURIComponent(worker)}/mm3-dispatch`, { method: 'POST', ...jsonBody(input), silent: true })).dispatch;
 }
+/** Push each dataset and queue it on the worker's Flash batch (prepare, then train); the mirror copies each run back. */
+export async function dispatchFlashBatch(worker: string, input: { datasetIds: string[]; recipe: FlashBatchRecipe }): Promise<WorkerDispatch> {
+  // silent: the store error line under FlashTrainCard is the sole notifier.
+  return (await workersRequest<{ dispatch: WorkerDispatch }>(`/${encodeURIComponent(worker)}/flash-dispatch`, { method: 'POST', ...jsonBody(input), silent: true })).dispatch;
+}
 export async function getWorkerDispatch(worker: string, reqOpts?: ReadOptions): Promise<WorkerDispatch | null> {
   return (await workersRequest<{ dispatch: WorkerDispatch | null }>(`/${encodeURIComponent(worker)}/yue2-dispatch`, undefined, reqOpts)).dispatch;
 }

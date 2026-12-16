@@ -17,7 +17,7 @@ import { activeTraining, cachedDirtyCheckout, getUpdate, cancelUpdate, receiveUp
 import {
   deleteWorkerMirrorRun, getDispatch, getWorker, listWorkers, proxyToWorker, pullLinked, receiveDatasetFile, startDispatch,
   upsertPushedDataset, workerAdapterFile, workerDatasetFiles, workerLinkedPairs, workerMirrorFile, workerMirrorManifest, workerStatus,
-  workerMm3MirrorFile, workerMm3MirrorManifest, type DispatchFamily,
+  workerMm3MirrorFile, workerMm3MirrorManifest, workerFlashMirrorFile, workerFlashMirrorManifest, type DispatchFamily,
 } from '../services/training/trainingWorkers.js';
 import { tensorCoreUnlockStatus } from '../services/training/tensorCoreUnlock.js';
 import { syncYue2Mirror, yue2MirrorStatus } from '../services/training/yue2Mirror.js';
@@ -104,7 +104,12 @@ workerRouter.get('/mm3-mirror', (_req: Request, res: Response) => {
   try { res.json({ runs: workerMm3MirrorManifest() }); } catch (err) { fail(res, err); }
 });
 
-/** GET /api/training/worker/yue2-mirror-file?jobId=&rel= (and mm3-mirror-file?run=&rel=)
+/** GET /api/training/worker/flash-mirror — Flash runs (LM and DiT folders) of the datasets pushed here. */
+workerRouter.get('/flash-mirror', (_req: Request, res: Response) => {
+  try { res.json({ runs: workerFlashMirrorManifest() }); } catch (err) { fail(res, err); }
+});
+
+/** GET /api/training/worker/yue2-mirror-file?jobId=&rel= (and mm3- or flash-mirror-file?run=&rel=)
  *  — one manifest entry, with its sha256 in x-sha256 and the mtime it was
  *  served at in x-mtime. HEAD returns the same headers without the body. */
 const mirrorFileRoute = (find: (req: Request) => ReturnType<typeof workerMirrorFile>) => async (req: Request, res: Response) => {
@@ -121,6 +126,7 @@ const mirrorFileRoute = (find: (req: Request) => ReturnType<typeof workerMirrorF
 };
 workerRouter.get('/yue2-mirror-file', mirrorFileRoute(req => workerMirrorFile(String(req.query.jobId ?? ''), String(req.query.rel ?? ''))));
 workerRouter.get('/mm3-mirror-file', mirrorFileRoute(req => workerMm3MirrorFile(String(req.query.run ?? ''), String(req.query.rel ?? ''))));
+workerRouter.get('/flash-mirror-file', mirrorFileRoute(req => workerFlashMirrorFile(String(req.query.run ?? ''), String(req.query.rel ?? ''))));
 
 /** DELETE /api/training/worker/yue2-mirror/:jobId — the run's folder and index
  *  entry, once the controller holds a full copy. 409 while anything may still
@@ -166,6 +172,16 @@ const dispatchRoute = (family: DispatchFamily) => (req: Request, res: Response) 
 };
 router.post('/:name/yue2-dispatch', json, dispatchRoute('yue2'));
 router.post('/:name/mm3-dispatch', json, dispatchRoute('mm3'));
+/** POST /:name/flash-dispatch — the flash-batch body { datasetIds, recipe }. Only to a worker on
+ *  this machine's commit: its batch, status and mirror routes must match this side's. */
+router.post('/:name/flash-dispatch', json, async (req: Request, res: Response) => {
+  const w = getWorker(req.params.name as string);
+  if (!w) { res.status(404).json({ error: 'No such worker' }); return; }
+  const s = await workerStatus(w);
+  if (!s.online) { res.status(409).json({ error: `${w.name} is offline: ${s.error}` }); return; }
+  if (s.relation !== 'current') { res.status(409).json({ error: `${w.name} is not on this PC's version (${s.relation ?? 'unknown'}); update it from the Workers panel first` }); return; }
+  dispatchRoute('flash')(req, res);
+});
 
 router.get('/:name/yue2-dispatch', (req: Request, res: Response) => {
   res.json({ dispatch: getDispatch(req.params.name as string) });

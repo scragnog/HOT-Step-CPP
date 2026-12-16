@@ -46,7 +46,7 @@ async function fakeWorker(runs: FakeMm3[], hold?: (rel: string, res: http.Server
   const server = http.createServer((req, res) => {
     const u = new URL(req.url!, 'http://x');
     res.setHeader('content-type', 'application/json');
-    if (u.pathname === '/api/training/worker/yue2-mirror') { res.end('{"runs":[]}'); return; }
+    if (u.pathname === '/api/training/worker/yue2-mirror' || u.pathname === '/api/training/worker/flash-mirror') { res.end('{"runs":[]}'); return; }
     if (u.pathname === '/api/training/worker/mm3-mirror') {
       res.end(JSON.stringify({ runs: runs.map(r => ({ run: r.run, datasetId: r.datasetId, live: r.live,
         files: Object.entries(r.files).map(([rel, f]) => ({ rel, size: f.buf.length, mtimeMs: f.mtimeMs })) })) }));

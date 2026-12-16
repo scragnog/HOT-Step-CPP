@@ -120,8 +120,9 @@ about 2 GB of video memory.
 **Stop and save** finishes the step in flight, saves a resume state and stops. Pick
 the run under **Resume a previous run** to continue it with the same recipe and the
 same songs; only the step budget and save interval can change. A resumed run is
-exact: it trains the same steps to the same losses as an unbroken one. Remote
-workers are not supported yet.
+exact: it trains the same steps to the same losses as an unbroken one. A single
+run trains on this PC only; a batch can run on a training worker, see
+[Run on a training worker](#run-on-a-training-worker).
 
 ## Train multiple
 
@@ -142,6 +143,32 @@ batch runs, **Train multiple…** adds more datasets to the end of its queue. Th
 batch survives a page reload. After a server restart it waits as paused; resume
 it from the batch panel, and an interrupted run continues from its last saved
 state.
+
+### Run on a training worker
+
+With a batch draft open and a training worker set up in Settings, **Run on**
+under the recipe sends the batch to that worker instead of this PC. A single
+run still trains on this PC only.
+
+- The worker must be on the same version as this PC. Update it from the Workers
+  panel first; **Start batch** refuses a worker on another version.
+- Each dataset's files go to the worker (only the files it does not already
+  have). The app then reads the worker's own Flash status and fails that dataset
+  if the worker cannot train Flash, lacks a Training Pack file, or lacks the
+  latent encoder its preparation would need. Otherwise the dataset joins the
+  worker's Flash batch: Prepare where needed, then training, with the same
+  recipe. The worker uses its own GPU choice.
+- As each rung saves on the worker, its LM and DiT adapters and its preview
+  takes are copied back here into `flash-lm-adapters/` and `flash-dit-adapters/`,
+  checked by checksum. A rung is copied once its save has finished, and the run
+  appears in this dataset's runs once its rungs are here. While the worker trains
+  it, the run shows as running.
+- Resume states stay on the worker, since a state only resumes on the GPU that
+  wrote it. A mirrored run cannot be resumed here; a stopped one continues on
+  the worker through its batch. The worker keeps its copy of each run, about
+  1 GB of state per save at rank 64 with DiT on, so clear old runs there now
+  and then.
+- A mirrored run deleted here stays deleted: no later copy brings it back.
 
 ## Checkpoint previews
 
@@ -181,7 +208,8 @@ complete** and **Delete run** work as on the other ladders.
 
 - CUDA and Metal engines (Metal: M1 to M4 chips). On a Mac, a run takes about 5.5 s a
   step on an M2 Max, so the 1,000 steps of a 13-song album take about 1.5 hours.
-- This PC only, no remote workers.
+- Single runs train on this PC only. A batch can run on a training worker (see
+  [Run on a training worker](#run-on-a-training-worker)).
 - One tokenizer: the Flash token head. The tokens are one file per song, so another
   tokenizer can replace it later without changing the trainer.
 - An adapter is trained on the Flash LM file in the Training Pack and heard on the

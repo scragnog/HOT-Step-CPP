@@ -9,7 +9,8 @@
 //
 // The worker's side is trainingWorkers.ts (workerMirrorManifest,
 // workerMirrorFile, deleteWorkerMirrorRun) behind /api/training/worker/yue2-mirror*.
-// The same passes copy MM3 runs too (mirrorMm3Runs, /api/training/worker/mm3-mirror*).
+// The same passes copy MM3 and Flash runs too (mirrorMm3Runs, mirrorFlashRuns,
+// /api/training/worker/mm3-mirror* and flash-mirror*).
 import { removeSync } from '../fsRemove.js';
 import fs from 'fs';
 import path from 'path';
@@ -19,7 +20,9 @@ import { pipeline } from 'stream/promises';
 import { config } from '../../config.js';
 import * as repo from './datasetsRepo.js';
 import { isInside, trainingBaseDir } from './paths.js';
-import { getWorker, listWorkers, workerFetch, workerJson, type MirrorFile, type MirrorRun, type Mm3MirrorRun, type WorkerInfo } from './trainingWorkers.js';
+import { getWorker, listWorkers, workerFetch, workerJson, type FlashMirrorRun, type MirrorFile, type MirrorRun, type Mm3MirrorRun, type WorkerInfo } from './trainingWorkers.js';
+import { flashDitRunDir, flashRunDir } from './flashTrain.js';
+import { flashMirrorLive, readFlashManifest } from './flashRuns.js';
 import { mm3AdapterRoot, readMm3Run, readMm3RunManifest } from './mm3Runs.js';
 import { checkpointRecords, deleteYue2AitkRun, findYue2AitkRun, freeYue2RunDirectory, listAllYue2AitkRuns, moveYue2AitkRun, recordYue2AitkRun, withYue2RunLock, yue2RunFinished,
   type Yue2AitkRunRecord } from './yue2AitkRuns.js';
@@ -227,6 +230,11 @@ async function runPass(w: WorkerInfo, st: WorkerState): Promise<MirrorStatus> {
       runs += mm3.runs;
       if (mm3.active) active = true;
     } catch (err) { errors.push(`MM3: ${errorText(err)}`); }
+    try {
+      const flash = await mirrorFlashRuns(w, st, errors);
+      runs += flash.runs;
+      if (flash.active) active = true;
+    } catch (err) { errors.push(`Flash: ${errorText(err)}`); }
     s.runs = runs;
   } catch (err) {
     s.online = false;
@@ -357,14 +365,13 @@ type Mm3Record = { worker: string; run: string; discarded?: true; seenLive?: tru
 const mm3RecordsPath = () => path.join(trainingBaseDir, 'mm3-mirror.json');
 const MM3_MIRROR_REL = /^(?:hotstep-run\.json|train-log\.jsonl|train-console\.log|ckpt-\d+\/[A-Za-z0-9][A-Za-z0-9._-]*|previews\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:wav|json))$/i;
 
-function readMm3Records(): Mm3Record[] {
+function readMm3Records(file = mm3RecordsPath()): Mm3Record[] {
   try {
-    const v = JSON.parse(fs.readFileSync(mm3RecordsPath(), 'utf8')) as unknown;
+    const v = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
     return Array.isArray(v) ? v.filter((r): r is Mm3Record => typeof r?.worker === 'string' && typeof r?.run === 'string') : [];
   } catch { return []; }
 }
-function writeMm3Records(list: Mm3Record[]): void {
-  const file = mm3RecordsPath();
+function writeMm3Records(list: Mm3Record[], file = mm3RecordsPath()): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(list, null, 1), 'utf8');
@@ -372,10 +379,10 @@ function writeMm3Records(list: Mm3Record[]): void {
 }
 /** A tombstone sticks: a pass still holding an older copy of the record must
  *  not undo a delete made while it ran. */
-function saveMm3Record(rec: Mm3Record): void {
-  const all = readMm3Records();
+function saveMm3Record(rec: Mm3Record, file = mm3RecordsPath()): void {
+  const all = readMm3Records(file);
   const same = (r: Mm3Record) => r.worker === rec.worker && r.run === rec.run;
-  writeMm3Records([...all.filter(r => !same(r)), all.find(same)?.discarded ? { ...rec, discarded: true } : rec]);
+  writeMm3Records([...all.filter(r => !same(r)), all.find(same)?.discarded ? { ...rec, discarded: true } : rec], file);
 }
 const mm3Discarded = (worker: string, run: string) => !!readMm3Records().find(r => r.worker === worker && r.run === run)?.discarded;
 
@@ -507,6 +514,84 @@ function linkMirroredMm3Run(ds: { slug: string; lyricsSetId?: number }, dir: str
   const weights = last && path.join(last.dir, 'adapter_model.safetensors');
   if (!weights || !fs.existsSync(weights)) return;
   pointMm3PresetsAt(ds, path.relative(mm3AdapterRoot(), weights));
+}
+
+// ── Flash runs ──────────────────────────────────────────────────────────────
+//
+// A Flash run lands as is at flash-lm-adapters/<run>, and its DiT half (`dit/`
+// in the worker's list) at flash-dit-adapters/<run>, where the Flash panels and
+// the generation picker list them. As MM3: records, no worker delete, and a run
+// deleted here (its LM folder gone) stays deleted. No state file travels, so a
+// mirrored run never resumes here; it resumes on the worker, in its batch.
+
+const flashRecordsPath = () => path.join(trainingBaseDir, 'flash-mirror.json');
+const FLASH_MIRROR_REL = /^(?:dit\/)?(?:hotstep-run\.json|songs\.json|train_log\.jsonl|train-console\.log|adapter-step\d{6,}\.safetensors|previews\/[A-Za-z0-9][A-Za-z0-9._-]*\.wav(?:\.json)?)$/;
+
+async function mirrorFlashRuns(w: WorkerInfo, st: WorkerState, errors: string[]): Promise<{ runs: number; active: boolean }> {
+  // Cleared first, so a worker that drops off stops reading as training here.
+  for (const [run, worker] of flashMirrorLive) if (worker === w.name) flashMirrorLive.delete(run);
+  const reply = await workerJson<{ runs?: FlashMirrorRun[] }>(w, '/api/training/worker/flash-mirror', { signal: AbortSignal.timeout(30_000) });
+  if (!Array.isArray(reply.runs)) throw new Error(`${w.name} has no Flash mirror route; update it to this version`);
+  let runs = 0, active = false;
+  for (const run of reply.runs) {
+    if (!SAFE_NAME.test(run.run) || /^\.+$/.test(run.run) || run.run.includes('.interrupted-')) { errors.push(`${w.name} sent an unsafe Flash run name: ${run.run}`); continue; }
+    if (!repo.getDataset(run.datasetId)) continue;
+    // The lock deleteFlashRun takes (flashLadder.ts lockOf): a delete never races a pass.
+    const r = await withYue2RunLock(`flash:${run.run}`, () => mirrorFlashRun(w, st, errors, run));
+    if (r.counted) runs++;
+    if (r.active) active = true;
+    if (r.counted && run.live) flashMirrorLive.set(run.run, w.name);
+  }
+  return { runs, active };
+}
+
+/** One worker run, under its lock. */
+async function mirrorFlashRun(w: WorkerInfo, st: WorkerState, errors: string[], run: FlashMirrorRun): Promise<{ counted: boolean; active: boolean }> {
+  const skip = { counted: false, active: false };
+  const records = flashRecordsPath();
+  let rec = readMm3Records(records).find(r => r.worker === w.name && r.run === run.run);
+  if (rec?.discarded) return skip;
+  const dir = flashRunDir(run.run), ditDir = flashDitRunDir(run.run);
+  if (!rec) {
+    if (fs.existsSync(dir) || fs.existsSync(ditDir)) { errors.push(`${run.run}: a Flash run of that name was trained here; not mirrored`); return skip; }
+    rec = { worker: w.name, run: run.run };
+    saveMm3Record(rec, records);
+    fs.mkdirSync(dir, { recursive: true });
+  } else if (!fs.existsSync(dir)) {
+    // Deleted here: leave it deleted.
+    saveMm3Record({ ...rec, discarded: true }, records);
+    return skip;
+  }
+  sweepPartials(dir);
+  sweepPartials(ditDir);
+  const ledger = readLedger(dir);
+  const failedBefore = errors.length;
+  const local = (rel: string) => rel.startsWith('dit/') ? path.join(ditDir, ...rel.slice(4).split('/')) : path.join(dir, ...rel.split('/'));
+  const files = run.files.filter(f => {
+    if (FLASH_MIRROR_REL.test(f.rel)) return true;
+    errors.push(`${run.run}: refused ${f.rel}`); return false;
+  });
+  // As MM3: a file copied before and missing now was cleaned up here and stays gone.
+  const current = (f: MirrorFile) => ledger[f.rel]?.mtimeMs === f.mtimeMs && ledger[f.rel]?.size === f.size;
+  const todo = files.filter(f => !current(f) && !(ledger[f.rel] && localSize(local(f.rel)) < 0)).sort((a, b) => a.size - b.size);
+  // The manifest last: the run lists here, and can read finished, only once its rungs are in.
+  const m = todo.findIndex(f => f.rel === 'hotstep-run.json');
+  if (m >= 0) todo.push(...todo.splice(m, 1));
+  st.status.pendingFiles += todo.length;
+  st.status.pendingBytes += todo.reduce((n, f) => n + f.size, 0);
+  for (const f of todo) {
+    if (f.rel === 'hotstep-run.json' && errors.length !== failedBefore) break;
+    const dest = local(f.rel);
+    if (!isInside(dir, dest) && !isInside(ditDir, dest)) continue;
+    try {
+      const labels = f.rel === 'hotstep-run.json' ? readFlashManifest(dir)?.blindLabels : undefined;
+      ledger[f.rel] = await fetchVerified(w, `/api/training/worker/flash-mirror-file?run=${encodeURIComponent(run.run)}&rel=${encodeURIComponent(f.rel)}`, dest);
+      if (labels) keepLocalBlindLabels(dest, labels);
+      writeLedger(dir, ledger);
+      st.status.pendingFiles--; st.status.pendingBytes -= f.size;
+    } catch (err) { errors.push(`${run.run}/${f.rel}: ${errorText(err)}`); }
+  }
+  return { counted: true, active: run.live || errors.length !== failedBefore };
 }
 
 let started = false;

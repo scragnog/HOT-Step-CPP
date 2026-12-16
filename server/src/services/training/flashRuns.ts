@@ -181,6 +181,10 @@ export function listFlashRunsByDataset(): Map<string, FlashRunInfo[]> {
   return byDataset;
 }
 
+/** Runs a training worker reports as training (run -> worker), set by each mirror pass
+ *  (yue2Mirror.ts). A mirrored run has no job here, so without this it reads stopped or failed. */
+export const flashMirrorLive = new Map<string, string>();
+
 export function flashRunState(r: FlashRunInfo, live: boolean): FlashRunState {
   if (live) return 'running';
   const last = r.steps[r.steps.length - 1] ?? 0;

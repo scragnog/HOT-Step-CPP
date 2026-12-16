@@ -3,7 +3,7 @@
 // passed as the defaults, checkpoint previews at every saved rung, Start, Stop
 // and Resume, the live loss chart and the run's ladder. Pure: the form state is
 // here, the commands and the status come from useFlashController.
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Play } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -25,14 +25,15 @@ import { PreviewField, TrainingPresetChoice, TrainingPreviewSettings, TrainingRu
 import { FlashCheckpointLadder } from '@/components/training-studio/runs/FlashCheckpointLadder';
 import type { FlashTrainingView } from '@/components/training-studio/hooks/useFlashController';
 import { usePersistedState } from '@/hooks/usePersistedState';
-import { runQueries } from '@/queries/training-runs/queries';
+import { runQueries, trainingWritePlan } from '@/queries/training-runs/queries';
+import { trainingQueries } from '@/queries/training-data/queries';
 import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
 import { useTrainingStore } from '@/stores/trainingStore';
 import { setBackendParamFor } from '@/stores/globalParamsStore';
 import { errorMessage } from '@/utils/format/errorMessage';
 import { formatMB } from '@/utils/training/yue2AdapterSize';
 import { TrainingRunPanel } from './Yue2StageCard';
-import { jobStreamUrl, type TrainingStreamEvent } from '@/services/trainingApi';
+import { dispatchFlashBatch, jobStreamUrl, type TrainingStreamEvent } from '@/services/trainingApi';
 import { subscribeEventSource } from '@/services/sharedEventSource';
 import type { Yue2Point } from '@/components/training-studio/lib/yue2ChartData';
 
@@ -62,6 +63,13 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const setBatchDraft = useTrainingStore(s => s.setYue2BatchDraft);
   const startFlashBatch = useTrainingStore(s => s.startFlashBatch);
   const batch = !!batchDraft?.length;
+  // Run on: a batch started here can train on a training worker instead (pushed there, its
+  // runs copied back by the mirror). Single runs stay on this PC: the card reads this PC's status.
+  const client = useQueryClient();
+  const workersQuery = useQuery({ ...trainingQueries.workers(), enabled: batch && !worker });
+  const workers = workersQuery.data ?? [];
+  const [runOn, setRunOn] = useState('');
+  const [dispatching, setDispatching] = useState(false);
   const [flashCharts, setFlashCharts] = useState<{ lm: (Yue2Point & { adapterNorm?: number })[]; dit: (Yue2Point & { adapterNorm?: number })[]; vram?: number }>({ lm: [], dit: [] });
   useEffect(() => {
     setFlashCharts({ lm: [], dit: [] });
@@ -113,7 +121,9 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   // A batch prepares each dataset on the server before it trains, so this one need not be ready yet.
   const ready = batch || (!!status.prepared && status.prepared.songs > 0 && !status.prepared.stale);
   const resumable = !resuming || (saved.resumable && saved.state !== 'running');
-  const canStart = !busy && !view.trainBlockedReason && ready && !problem && resumable && (resuming || batch || !trainDit || !!status.prepared?.latentEncoderId);
+  // On a worker, this dataset's job here does not matter, and the worker checks its own engine and files.
+  const remote = batch && !!runOn;
+  const canStart = (remote ? !dispatching : !busy && !view.trainBlockedReason) && ready && !problem && resumable && (resuming || batch || !trainDit || !!status.prepared?.latentEncoderId);
   const setEdit = <K extends keyof FlashRecipe>(key: K, value: FlashRecipe[K]) => setEdits(previous => ({ ...previous, [key]: value }));
   const resetEdit = (key: keyof FlashRecipe) => setEdits(previous => { const next = { ...previous }; delete next[key]; return next; });
   const setPreview = (patch: PreviewEdits) => setPreviewEdits(previous => ({ ...previous, ...patch }));
@@ -130,7 +140,16 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const startBatch = () => {
     const { resumeRun: _resume, ...request } = flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined });
     const encoder = status.latentEncoders.some(e => e.id === FLASH_DEFAULT_LATENT_ENCODER && e.installed) ? { latentEncoderId: FLASH_DEFAULT_LATENT_ENCODER } : {};
-    void startFlashBatch(batchDraft!, { ...request, trainDit, prepare: { modelWrittenPlans: true, ...encoder } })
+    const body = { ...request, trainDit, prepare: { modelWrittenPlans: true, ...encoder } };
+    if (remote) {
+      setDispatching(true);
+      void dispatchFlashBatch(runOn, { datasetIds: batchDraft!, recipe: body })
+        .then(() => { void trainingWritePlan(client, runOn); setBatchDraft(null); })
+        .catch(err => useTrainingStore.setState({ error: errorMessage(err) }))
+        .finally(() => setDispatching(false));
+      return;
+    }
+    void startFlashBatch(batchDraft!, body)
       .catch(err => useTrainingStore.setState({ error: errorMessage(err) }));
   };
   const start = batch ? startBatch : () => view.onTrain({ ...flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined, resumeRun: resumeRun || undefined }), ...(!resuming && trainDit ? { trainDit: true } : {}) });
@@ -298,6 +317,12 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
       {problem && <p className="mt-2 text-xs text-red-500">{problem === 'DoRA needs alpha above 0'
         ? t('trainingStudio.flash.doraAlphaError', 'DoRA needs alpha above 0')
         : t('trainingStudio.flash.invalid', 'Check this setting: {{what}}', { what: problem })}</p>}
+      {batch && !worker && workers.length > 0 && <div className="mt-4 flex items-center gap-3 flex-wrap">
+        <ParamLabel label={t('trainingStudio.workers.runOn', 'Run on')} className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300"
+          info={t('trainingStudio.workers.runOnInfoFlash', "A training worker trains the batch on its own GPU. Each dataset is sent to the worker (only files it does not already have), checked against the worker's Flash training files, and joins the worker's batch: prepare, then training. Each rung and take is copied back here as it lands, so the run shows in this dataset's runs, as running while the worker trains it. Resume states stay on the worker: a stopped run continues there. The worker must be on this PC's version.")} />
+        <StyledSelect accent="amber" value={runOn} disabled={dispatching} onChange={value => setRunOn(String(value))} className="w-48"
+          options={[{ value: '', label: t('trainingStudio.workers.thisPc', 'This PC') }, ...workers.map(w => ({ value: w.name, label: w.online ? w.name : `${w.name} (offline)`, disabled: !w.online }))]} />
+      </div>}
       <div className="mt-4 flex items-center gap-3 flex-wrap">
         <button type="button" className={BUTTON} disabled={!canStart} onClick={start}>
           {training ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
