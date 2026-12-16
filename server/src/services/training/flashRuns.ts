@@ -157,12 +157,28 @@ export function readFlashRun(run: string): FlashRunInfo | null {
   return { run, dir, manifest, steps: flashAdapterSteps(dir), stateSteps: flashStateSteps(dir), updatedAt };
 }
 
-/** The dataset's runs, newest first. */
-export function listFlashRuns(datasetId: string): FlashRunInfo[] {
+function readAllFlashRuns(): FlashRunInfo[] {
   let names: string[];
   try { names = fs.readdirSync(flashAdapterRoot(), { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { return []; }
-  return names.flatMap(n => { const r = readFlashRun(n); return r && r.manifest.datasetId === datasetId ? [r] : []; })
+  return names.flatMap(n => { const r = readFlashRun(n); return r ? [r] : []; })
     .sort((a, b) => b.manifest.createdAt - a.manifest.createdAt);
+}
+
+/** The dataset's runs, newest first. */
+export function listFlashRuns(datasetId: string): FlashRunInfo[] {
+  return readAllFlashRuns().filter(r => r.manifest.datasetId === datasetId);
+}
+
+/** One scan of the shared run root for all rows in the dataset grid. */
+export function listFlashRunsByDataset(): Map<string, FlashRunInfo[]> {
+  const byDataset = new Map<string, FlashRunInfo[]>();
+  for (const run of readAllFlashRuns()) {
+    const id = run.manifest.datasetId;
+    const group = byDataset.get(id);
+    if (group) group.push(run);
+    else byDataset.set(id, [run]);
+  }
+  return byDataset;
 }
 
 export function flashRunState(r: FlashRunInfo, live: boolean): FlashRunState {

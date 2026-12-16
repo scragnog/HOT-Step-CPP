@@ -929,6 +929,10 @@ Studio parallel previews need a threshold above 13.1 GB with room for both; YuE2
 Training Studio's `flash` target (CUDA engines only) runs two jobs over `ace-train`; the
 contract is `server/src/contracts/flashTraining.ts`, the routes are `routes/trainingFlash.ts`.
 
+The dataset grid scans the shared Flash run directory once per request and groups
+runs by the dataset ID in each manifest. The per-dataset chips still reflect the
+current corpus and checkpoint files on disk.
+
 - **Prepare** (`flash-prepare`, GPU lane, engine stopped). `flashPrepare.ts` writes
   `<dataset folder>/flash-input/dataset.json` from the dataset's samples (not excluded, audio on
   disk, a caption; `caption` falls back to the genre tags; an instrumental trains on

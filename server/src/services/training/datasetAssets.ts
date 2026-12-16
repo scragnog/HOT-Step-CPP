@@ -19,11 +19,13 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
 import { config } from '../../config.js';
 import type { Sa3DatasetAssets } from '../../contracts/training.js';
 import type { HeartmulaDatasetAssets } from '../../contracts/heartmulaTraining.js';
 import { readHeartmulaDatasetAssets } from './heartmulaStatus.js';
 import type { FlashDatasetAssets } from '../../contracts/flashTraining.js';
+import { listFlashRunsByDataset, type FlashRunInfo } from './flashRuns.js';
 import { readFlashDatasetAssets } from './flashStatus.js';
 import * as audioMeta from './audioMeta.js';
 import { latestRunDir, lmSizeFromSlug, sa3RunsRoot, validateSa3Export } from './adapterLayout.js';
@@ -293,10 +295,8 @@ export function readSa3DatasetAssets(
  * already shows that counter, and re-scanning N source folders to confirm it
  * would cost far more than the flag is worth.
  *
- * `precomputed` lets listDatasetsWithAssets() hand in the MM3/YuE2 adapter
- * hits it already found in one pass over each adapter root, instead of this
- * function re-scanning that root per row. Omit it (as datasetDetail.ts does,
- * for one dataset) and it does the single-dataset lookup itself.
+ * `precomputed` supplies the MM3/YuE2 adapter hits and Flash runs from
+ * one pass over each adapter root. A detail read looks them up itself.
  */
 export function readDatasetAssets(
   ds: TrainingDatasetRow,
@@ -305,6 +305,7 @@ export function readDatasetAssets(
     yue2NarAdapter: TrainingAdapterHit | null;
     yue2ArAdapter: TrainingAdapterHit | null;
     yue2Joint?: { dir: string; trainedAt: string } | null;
+    flashRuns: readonly FlashRunInfo[];
   },
 ): DatasetAssets & { sa3: Sa3DatasetAssets; heartmula: HeartmulaDatasetAssets; flash: FlashDatasetAssets } {
   const assets: DatasetAssets & { sa3: Sa3DatasetAssets; heartmula: HeartmulaDatasetAssets; flash: FlashDatasetAssets } = {
@@ -320,7 +321,7 @@ export function readDatasetAssets(
     yue2: { latentsReady: false, clips: 0, codesReady: false, cursorReady: false, narAdapter: null, arAdapter: null },
     sa3: readSa3DatasetAssets(ds),
     heartmula: readHeartmulaDatasetAssets(ds),
-    flash: readFlashDatasetAssets(ds),
+    flash: readFlashDatasetAssets(ds, precomputed?.flashRuns),
   };
 
   // A row that says 'built' but whose dataset.json has since been deleted is
@@ -483,6 +484,7 @@ export async function listDatasetsWithAssets(): Promise<TrainingDatasetRow[]> {
   const mm3Adapters = findMm3LmAdaptersFor(idsAndSlugs);
   const yue2NarAdapters = findYue2NarAdaptersFor(idsAndSlugs);
   const yue2ArAdapters = findYue2ArAdaptersFor(idsAndSlugs);
+  const flashRuns = listFlashRunsByDataset();
   let yue2Joint = new Map<string, { dir: string; trainedAt: string }>();
   try { yue2Joint = findYue2JointAdaptersFor(idsAndSlugs); } catch { /* chips stay on the legacy finders */ }
   // Artist for the grid filter, via the Lyric Studio set the dataset was exported from.
@@ -491,7 +493,13 @@ export async function listDatasetsWithAssets(): Promise<TrainingDatasetRow[]> {
     for (const r of getDb().prepare('SELECT ls.id AS id, a.name AS name FROM lyrics_sets ls JOIN artists a ON a.id = ls.artist_id').all() as Array<{ id: number; name: string }>) artistBySet.set(r.id, r.name);
   } catch { /* no Lyric Studio tables: filter falls back to name/album */ }
 
+  // The disk checks are synchronous. Give other requests a turn between batches.
+  let yieldAt = performance.now() + 16;
   for (const ds of rows) {
+    if (performance.now() >= yieldAt) {
+      await setImmediate();
+      yieldAt = performance.now() + 16;
+    }
     if (!ds.albumName.trim() && !probed.has(ds.id)) {
       if (Date.now() < deadline) {
         try { await ensureAlbumName(ds); } catch { /* album stays '' */ }
@@ -504,6 +512,7 @@ export async function listDatasetsWithAssets(): Promise<TrainingDatasetRow[]> {
       yue2NarAdapter: yue2NarAdapters.get(ds.id) ?? null,
       yue2ArAdapter: yue2ArAdapters.get(ds.id) ?? null,
       yue2Joint: yue2Joint.get(ds.id) ?? null,
+      flashRuns: flashRuns.get(ds.id) ?? [],
     });
     ds.artistName = artistBySet.get(Number(ds.lyricsSetId)) || ds.defaultArtist || '';
   }

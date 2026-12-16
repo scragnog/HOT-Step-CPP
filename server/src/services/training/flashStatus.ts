@@ -9,7 +9,7 @@ import { aceTrainExe, engineGpuBackend, engineSupportsFlashTraining } from './ac
 import { buildSamples } from './datasetScan.js';
 import { flashPrepared, readFlashCorpus } from './flashPrepare.js';
 import { flashPreviewSongs } from './flashPreview.js';
-import { flashRunSummary, listFlashRuns } from './flashRuns.js';
+import { flashRunSummary, listFlashRuns, type FlashRunInfo } from './flashRuns.js';
 import { flashLatentEncoders, missingFlashModels } from './flashTrain.js';
 import { activeJobForDataset } from './labelingQueue.js';
 import type { TrainingDatasetRow } from './types.js';
@@ -48,8 +48,7 @@ export async function flashStatus(ds: TrainingDatasetRow): Promise<FlashStatusRe
 }
 
 /** The chips' block: cheap on purpose (no source scan; it runs for every row of the dataset list). */
-export function readFlashDatasetAssets(ds: TrainingDatasetRow): FlashDatasetAssets {
+export function readFlashDatasetAssets(ds: TrainingDatasetRow, runs: readonly FlashRunInfo[] = listFlashRuns(ds.id)): FlashDatasetAssets {
   const corpus = readFlashCorpus(ds.slug);
-  const runs = listFlashRuns(ds.id);
   return { prepared: !!corpus, songs: corpus?.songs ?? 0, trained: runs.some(r => r.steps.length > 0), runs: runs.length };
 }

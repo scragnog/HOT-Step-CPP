@@ -41,6 +41,11 @@ test('a run is its folder: state, log, blind letters, scores and cleanup', async
     const mine = runs.listFlashRuns('ds1');
     assert.deepEqual(mine.map(r => r.run), [run]);
     assert.deepEqual(mine[0].steps, [100, 200]);
+    fs.mkdirSync(train.flashRunDir('no-manifest-20261201-000000'), { recursive: true });
+    const byDataset = runs.listFlashRunsByDataset();
+    assert.equal(byDataset.size, 2);
+    assert.deepEqual(byDataset.get('ds1'), mine);
+    assert.deepEqual(byDataset.get('ds2')?.map(r => r.steps), [[]]);
     assert.equal(runs.flashRunState(mine[0], true), 'running');
     assert.equal(runs.flashRunState(mine[0], false), 'stopped');
     const summary = runs.flashRunSummary(mine[0], false);
