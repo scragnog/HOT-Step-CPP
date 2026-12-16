@@ -160,8 +160,10 @@ run still trains on this PC only.
   panel first; **Start batch** refuses a worker on another version.
 - Each dataset's files go to the worker (only the files it does not already
   have). The app then reads the worker's own Flash status and fails that dataset
-  if the worker cannot train Flash, lacks a Training Pack file, or lacks the
-  latent encoder its preparation would need. Otherwise the dataset joins the
+  if the worker cannot train Flash, lacks a Training Pack file (the DiT training
+  weights too when DiT is on), or lacks the latent encoder its preparation would
+  need. A dataset joins a Flash batch already running there only if that batch
+  has the same recipe. Otherwise the dataset joins the
   worker's Flash batch: Prepare where needed, then training, with the same
   recipe. The worker uses its own GPU choice.
 - As each rung saves on the worker, its LM and DiT adapters and its preview

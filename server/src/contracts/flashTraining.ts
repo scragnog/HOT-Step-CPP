@@ -238,6 +238,11 @@ export interface FlashStatusResponse {
   runs: FlashRunSummary[];
   /** Run folder of the job running for this dataset, if any. */
   activeRun: string | null;
+  /** A training worker is preparing or training this dataset in its Flash batch; its runs are
+   *  copied here as they land, so the view keeps refreshing. */
+  remoteActive: boolean;
+  /** The DiT training weights (Flash DiT Training Pack) are installed; `trainDit` needs them. */
+  ditModelInstalled: boolean;
   /** Dataset samples the previews can use (sung, with a caption). */
   previewSongs: Array<{ id: string; title: string }>;
 }

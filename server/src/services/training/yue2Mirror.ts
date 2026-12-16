@@ -151,8 +151,10 @@ function sweepPartials(output: string): void {
 }
 
 /** Download one file to a unique .part, hashing as it streams, and rename it
- *  into place only when it matches the worker's x-sha256. One retry. */
-async function fetchVerified(w: WorkerInfo, url: string, dest: string): Promise<LedgerEntry> {
+ *  into place only when it matches the worker's x-sha256. One retry. With
+ *  `expect`, the file must still be the revision the worker listed (same
+ *  mtime), else nothing lands and the error carries `stale`. */
+async function fetchVerified(w: WorkerInfo, url: string, dest: string, expect?: MirrorFile): Promise<LedgerEntry> {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   let lastError = '';
   for (let attempt = 1; attempt <= 2; attempt++) {
@@ -162,6 +164,7 @@ async function fetchVerified(w: WorkerInfo, url: string, dest: string): Promise<
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       const want = r.headers.get('x-sha256');
       const mtimeMs = Number(r.headers.get('x-mtime'));
+      if (expect && mtimeMs !== expect.mtimeMs) { void r.body.cancel(); throw Object.assign(new Error('changed since it was listed'), { stale: true }); }
       const hash = createHash('sha256');
       let size = 0;
       const tap = new Transform({ transform(chunk: Buffer, _enc, done) { hash.update(chunk); size += chunk.length; done(null, chunk); } });
@@ -171,6 +174,7 @@ async function fetchVerified(w: WorkerInfo, url: string, dest: string): Promise<
       fs.renameSync(part, dest);
       return { size, mtimeMs, sha256 };
     } catch (err) {
+      if ((err as { stale?: boolean }).stale) throw err;
       lastError = errorText(err);
     } finally {
       removeSync(part, { force: true });
@@ -527,22 +531,46 @@ function linkMirroredMm3Run(ds: { slug: string; lyricsSetId?: number }, dir: str
 const flashRecordsPath = () => path.join(trainingBaseDir, 'flash-mirror.json');
 const FLASH_MIRROR_REL = /^(?:dit\/)?(?:hotstep-run\.json|songs\.json|train_log\.jsonl|train-console\.log|adapter-step\d{6,}\.safetensors|previews\/[A-Za-z0-9][A-Za-z0-9._-]*\.wav(?:\.json)?)$/;
 
+type BatchList = { batches?: Array<{ family?: string; status: string; items: Array<{ datasetId: string; status: string }> }> };
+
 async function mirrorFlashRuns(w: WorkerInfo, st: WorkerState, errors: string[]): Promise<{ runs: number; active: boolean }> {
-  // Cleared first, so a worker that drops off stops reading as training here.
-  for (const [run, worker] of flashMirrorLive) if (worker === w.name) flashMirrorLive.delete(run);
-  const reply = await workerJson<{ runs?: FlashMirrorRun[] }>(w, '/api/training/worker/flash-mirror', { signal: AbortSignal.timeout(30_000) });
-  if (!Array.isArray(reply.runs)) throw new Error(`${w.name} has no Flash mirror route; update it to this version`);
-  let runs = 0, active = false;
-  for (const run of reply.runs) {
+  let reply: { runs?: FlashMirrorRun[] }, list: BatchList;
+  try {
+    reply = await workerJson<{ runs?: FlashMirrorRun[] }>(w, '/api/training/worker/flash-mirror', { signal: AbortSignal.timeout(30_000) });
+    if (!Array.isArray(reply.runs)) throw new Error(`${w.name} has no Flash mirror route; update it to this version`);
+    // Only adds the datasets still queued there; a missed read loses that hint, not the live runs.
+    list = await workerJson<BatchList>(w, '/api/training/yue2-batch', { signal: AbortSignal.timeout(30_000) }).catch(() => ({}));
+  } catch (err) {
+    // No answer: nothing here may still read as training on it.
+    flashMirrorLive.delete(w.name);
+    throw err;
+  }
+  // Replaced whole once the worker has answered, before the copying: a long pass never blanks it.
+  const datasets = new Set((list.batches ?? []).filter(b => b.family === 'flash' && b.status === 'running')
+    .flatMap(b => b.items.filter(i => i.status === 'pending' || i.status === 'running').map(i => i.datasetId)));
+  const liveRuns = reply.runs!.filter(r => r.live);
+  for (const r of liveRuns) datasets.add(r.datasetId);
+  flashMirrorLive.set(w.name, { runs: new Set(liveRuns.map(r => r.run)), datasets });
+  let runs = 0, active = datasets.size > 0;
+  for (const run of reply.runs!) {
     if (!SAFE_NAME.test(run.run) || /^\.+$/.test(run.run) || run.run.includes('.interrupted-')) { errors.push(`${w.name} sent an unsafe Flash run name: ${run.run}`); continue; }
     if (!repo.getDataset(run.datasetId)) continue;
     // The lock deleteFlashRun takes (flashLadder.ts lockOf): a delete never races a pass.
     const r = await withYue2RunLock(`flash:${run.run}`, () => mirrorFlashRun(w, st, errors, run));
     if (r.counted) runs++;
     if (r.active) active = true;
-    if (r.counted && run.live) flashMirrorLive.set(run.run, w.name);
   }
   return { runs, active };
+}
+
+/** Run folders and their previews folders are plain folders here: a symlink or junction in
+ *  their place could send a write outside the adapters folder. */
+function refuseLinks(...dirs: string[]): void {
+  for (const d of dirs.flatMap(d => [d, path.join(d, 'previews')])) {
+    let link = false;
+    try { link = fs.lstatSync(d).isSymbolicLink(); } catch { /* not there yet */ }
+    if (link) throw new Error(`${d} is a link; not mirrored into it`);
+  }
 }
 
 /** One worker run, under its lock. */
@@ -562,6 +590,7 @@ async function mirrorFlashRun(w: WorkerInfo, st: WorkerState, errors: string[], 
     saveMm3Record({ ...rec, discarded: true }, records);
     return skip;
   }
+  try { refuseLinks(dir, ditDir); } catch (err) { errors.push(`${run.run}: ${errorText(err)}`); return skip; }
   sweepPartials(dir);
   sweepPartials(ditDir);
   const ledger = readLedger(dir);
@@ -579,19 +608,29 @@ async function mirrorFlashRun(w: WorkerInfo, st: WorkerState, errors: string[], 
   if (m >= 0) todo.push(...todo.splice(m, 1));
   st.status.pendingFiles += todo.length;
   st.status.pendingBytes += todo.reduce((n, f) => n + f.size, 0);
+  let stale = false;
   for (const f of todo) {
     if (f.rel === 'hotstep-run.json' && errors.length !== failedBefore) break;
     const dest = local(f.rel);
-    if (!isInside(dir, dest) && !isInside(ditDir, dest)) continue;
+    const base = f.rel.startsWith('dit/') ? ditDir : dir;
     try {
+      // Resolved, not just joined: the folder the file lands in must really be inside its run folder.
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      if (!isInside(fs.realpathSync(base), fs.realpathSync(path.dirname(dest)))) throw new Error('resolves outside its run folder; refused');
       const labels = f.rel === 'hotstep-run.json' ? readFlashManifest(dir)?.blindLabels : undefined;
-      ledger[f.rel] = await fetchVerified(w, `/api/training/worker/flash-mirror-file?run=${encodeURIComponent(run.run)}&rel=${encodeURIComponent(f.rel)}`, dest);
+      // The manifest must be the revision listed with these rungs: a newer one may say finished
+      // before this pass has its last rung or take.
+      ledger[f.rel] = await fetchVerified(w, `/api/training/worker/flash-mirror-file?run=${encodeURIComponent(run.run)}&rel=${encodeURIComponent(f.rel)}`, dest,
+        f.rel === 'hotstep-run.json' ? f : undefined);
       if (labels) keepLocalBlindLabels(dest, labels);
       writeLedger(dir, ledger);
       st.status.pendingFiles--; st.status.pendingBytes -= f.size;
-    } catch (err) { errors.push(`${run.run}/${f.rel}: ${errorText(err)}`); }
+    } catch (err) {
+      if ((err as { stale?: boolean }).stale) stale = true;
+      else errors.push(`${run.run}/${f.rel}: ${errorText(err)}`);
+    }
   }
-  return { counted: true, active: run.live || errors.length !== failedBefore };
+  return { counted: true, active: run.live || stale || errors.length !== failedBefore };
 }
 
 let started = false;

@@ -199,7 +199,8 @@ export const trainingQueries = {
     queryFn: ({ signal }) => api.getFlashStatus(id, { signal }),
     staleTime: 0,
     // A cancelled trainer is still saving after the job reads cancelled: poll until the server clears activeRun.
-    refetchInterval: pollWhile<FlashStatusResponse>(data => busy || !!data?.activeRun),
+    // A training worker's runs land here by the mirror with no job here: poll while one may arrive.
+    refetchInterval: pollWhile<FlashStatusResponse>(data => busy || !!data?.activeRun || !!data?.remoteActive),
   }),
   /** Takes of one HeartMuLa run; polls while the job runs or a take moves. */
   heartmulaPreviews: (worker: Worker, id: string, run: string, busy: boolean) => queryOptions({

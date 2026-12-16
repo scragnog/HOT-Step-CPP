@@ -12,8 +12,8 @@ import { readAbcSidecar } from './abcSidecar.js';
 import { missingYue2SheetModels, resolveYue2SheetModel } from './yue2Sheet.js';
 import path from 'node:path';
 import { flashPreviewSongs } from './flashPreview.js';
-import { flashMirrorLive, flashRunSummary, listFlashRuns, type FlashRunInfo } from './flashRuns.js';
-import { flashLatentEncoders, missingFlashModels } from './flashTrain.js';
+import { flashDatasetOnWorker, flashRunLiveOnWorker, flashRunSummary, listFlashRuns, type FlashRunInfo } from './flashRuns.js';
+import { flashLatentEncoders, missingFlashModels, resolveFlashDitModel } from './flashTrain.js';
 import { activeJobForDataset } from './labelingQueue.js';
 import type { TrainingDatasetRow } from './types.js';
 
@@ -48,8 +48,10 @@ export async function flashStatus(ds: TrainingDatasetRow): Promise<FlashStatusRe
     defaults: FLASH_RECIPE_DEFAULTS,
     previewDefaults: FLASH_PREVIEW_DEFAULTS,
     parallel: { minVramMb: FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, vramMb: mb, supported: mb !== null && mb >= FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB },
-    runs: listFlashRuns(ds.id).map(r => flashRunSummary(r, r.run === live || flashMirrorLive.has(r.run))),
+    runs: listFlashRuns(ds.id).map(r => flashRunSummary(r, r.run === live || flashRunLiveOnWorker(r.run))),
     activeRun: live,
+    remoteActive: flashDatasetOnWorker(ds.id),
+    ditModelInstalled: !!resolveFlashDitModel(),
     previewSongs: flashPreviewSongs(samples),
   };
 }

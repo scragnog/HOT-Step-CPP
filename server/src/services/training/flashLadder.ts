@@ -25,7 +25,7 @@ import { setYue2ReviewComplete, setYue2RunFinished, withYue2RunLock, yue2ReviewC
 import type { Yue2CleanupItem } from './yue2Cleanup.js';
 import { flashAdapterFile, flashAdapterRoot, flashDitRunDir } from './flashTrain.js';
 import {
-  flashBlindLabels, flashMirrorLive, lossAt, listFlashRuns, patchFlashManifest, readFlashLog, readFlashRun, thin, type FlashRunInfo,
+  flashBlindLabels, flashRunLiveOnWorker, lossAt, listFlashRuns, patchFlashManifest, readFlashLog, readFlashRun, thin, type FlashRunInfo,
 } from './flashRuns.js';
 import {
   extraSeed, flashPreviewDir, flashTakeDone, listFlashPreviews, renderFlashTake, resolveFlashPreviewPrompt, saveFlashTake,
@@ -70,7 +70,7 @@ function runOf(datasetId: string, runName: string) {
   if (!ds) throw fail(404, 'Dataset not found');
   const run = readFlashRun(runName);
   if (!run || run.manifest.datasetId !== ds.id) throw fail(404, 'No such training run for this dataset');
-  return { ds, run, running: liveFlashRun(ds.id) === run.run || flashMirrorLive.has(run.run) };
+  return { ds, run, running: liveFlashRun(ds.id) === run.run || flashRunLiveOnWorker(run.run) };
 }
 
 // ── the ladder ───────────────────────────────────────────────────────────
@@ -165,7 +165,7 @@ function chosenRef(run: FlashRunInfo, step: number): string {
 function otherRuns(dsId: string, keep: string): FlashRunInfo[] {
   const live = liveFlashRun(dsId);
   const linked = flashLinkedRef(dsId);
-  return listFlashRuns(dsId).filter(r => r.run !== keep && r.run !== live && !flashMirrorLive.has(r.run) && !yue2RunFinished(r.dir)
+  return listFlashRuns(dsId).filter(r => r.run !== keep && r.run !== live && !flashRunLiveOnWorker(r.run) && !yue2RunFinished(r.dir)
     && !(linked && r.steps.some(s => sameRef(linked, flashAdapterFile(r.dir, s)))));
 }
 const otherRunsItem = (runs: FlashRunInfo[]): Yue2CleanupItem =>

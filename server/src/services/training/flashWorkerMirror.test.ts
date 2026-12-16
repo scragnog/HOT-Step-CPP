@@ -17,10 +17,10 @@ process.env.ACESTEPCPP_ADAPTERS = path.join(root, 'adapters');
 const { initDb, closeDb } = await import('../../db/database.js');
 const repo = await import('./datasetsRepo.js');
 const { syncYue2Mirror } = await import('./yue2Mirror.js');
-const { flashMirrorLive, readFlashRun } = await import('./flashRuns.js');
+const { flashDatasetOnWorker, flashRunLiveOnWorker, readFlashRun } = await import('./flashRuns.js');
 const { flashDitRunDir, flashRunDir } = await import('./flashTrain.js');
 const { deleteFlashRun } = await import('./flashLadder.js');
-const { getDispatch, startDispatch, workerDatasetsDir, workerFlashMirrorFile, workerFlashMirrorManifest } = await import('./trainingWorkers.js');
+const { getDispatch, sameFlashRecipe, startDispatch, workerDatasetsDir, workerFlashMirrorFile, workerFlashMirrorManifest } = await import('./trainingWorkers.js');
 initDb();
 after(() => { closeDb(); fs.rmSync(root, { recursive: true, force: true }); });
 
@@ -66,6 +66,21 @@ test('the worker offers Flash runs of pushed datasets: complete rungs and takes,
     await assert.rejects(workerFlashMirrorFile(run, rel), /Not a mirrored file/);
   }
   await assert.rejects(workerFlashMirrorFile('local-20261216-230000', 'hotstep-run.json'), /Run not found/);
+
+  // Junctions are never followed: a previews folder or a DiT run folder that is one is left out.
+  const outside = path.join(root, 'outside');
+  put(path.join(outside, 'step000020.wav'), 'SECRET');
+  put(path.join(outside, 'step000020.wav.json'), '{}');
+  put(path.join(outside, 'adapter-step000030.safetensors'), 'SECRET');
+  put(path.join(outside, 'state-step000030.bin'), 'S');
+  fs.rmSync(path.join(lm, 'previews'), { recursive: true });
+  fs.symlinkSync(outside, path.join(lm, 'previews'), 'junction');
+  fs.rmSync(dit, { recursive: true });
+  fs.symlinkSync(outside, dit, 'junction');
+  const linked = workerFlashMirrorManifest()[0].files.map(f => f.rel);
+  assert.equal(linked.some(r => r.startsWith('previews/') || r.startsWith('dit/')), false, linked.join(','));
+  await assert.rejects(workerFlashMirrorFile(run, 'previews/step000020.wav'), /Not a mirrored file/);
+  await assert.rejects(workerFlashMirrorFile(run, 'dit/adapter-step000030.safetensors'), /Not a mirrored file/);
   fs.rmSync(path.join(root, 'adapters'), { recursive: true, force: true });
 });
 
@@ -74,12 +89,13 @@ test('the worker offers Flash runs of pushed datasets: complete rungs and takes,
 type FakeFile = { buf: Buffer; mtimeMs: number };
 interface FakeFlash { run: string; datasetId: string; live: boolean; files: Record<string, FakeFile> }
 
-async function fakeWorker(runs: FakeFlash[], fail = new Set<string>()) {
+async function fakeWorker(runs: FakeFlash[], fail = new Set<string>(), served: { mtime?: Record<string, number>; batches?: unknown[] } = {}) {
   const gets: string[] = [];
   const server = http.createServer((req, res) => {
     const u = new URL(req.url!, 'http://x');
     res.setHeader('content-type', 'application/json');
     if (u.pathname === '/api/training/worker/yue2-mirror' || u.pathname === '/api/training/worker/mm3-mirror') { res.end('{"runs":[]}'); return; }
+    if (u.pathname === '/api/training/yue2-batch') { res.end(JSON.stringify({ batches: served.batches ?? [] })); return; }
     if (u.pathname === '/api/training/worker/flash-mirror') {
       res.end(JSON.stringify({ runs: runs.map(r => ({ run: r.run, datasetId: r.datasetId, live: r.live,
         files: Object.entries(r.files).map(([rel, f]) => ({ rel, size: f.buf.length, mtimeMs: f.mtimeMs })) })) }));
@@ -92,7 +108,8 @@ async function fakeWorker(runs: FakeFlash[], fail = new Set<string>()) {
       if (!f || fail.has(rel)) { res.statusCode = 500; res.end('{}'); return; }
       res.setHeader('content-type', 'application/octet-stream');
       res.setHeader('x-sha256', sha(f.buf));
-      res.setHeader('x-mtime', String(f.mtimeMs));
+      // served.mtime: the file changed on the worker after it was listed.
+      res.setHeader('x-mtime', String(served.mtime?.[rel] ?? f.mtimeMs));
       res.end(f.buf);
       return;
     }
@@ -136,7 +153,7 @@ test('a Flash worker run lands in both adapter folders, manifest last, reads run
     const listed = readFlashRun(name);
     assert.deepEqual(listed?.steps, [10]);
     assert.deepEqual(listed?.stateSteps, []);
-    assert.equal(flashMirrorLive.get(name), 'FlashW');
+    assert.equal(flashRunLiveOnWorker(name), true);
 
     // A blind letter given here survives the worker's next manifest; the run ends there.
     const dir = flashRunDir(name);
@@ -148,7 +165,7 @@ test('a Flash worker run lands in both adapter folders, manifest last, reads run
     const merged = JSON.parse(fs.readFileSync(path.join(dir, 'hotstep-run.json'), 'utf8'));
     assert.equal(merged.outcome, 'finished');
     assert.deepEqual(merged.blindLabels, { 10: 'B' });
-    assert.equal(flashMirrorLive.has(name), false);
+    assert.equal(flashRunLiveOnWorker(name), false);
 
     // Deleted here: both folders go and no later pass brings them back.
     await deleteFlashRun('ds-album', name);
@@ -176,14 +193,19 @@ test('a Flash worker run whose name a run trained here already has is refused, n
 // ── Dispatch: preflight on the worker, then its batch without this PC's GPU ──
 
 test('a Flash dispatch checks the worker after the push and sends the batch without the GPU UUID of this PC', async () => {
-  for (const id of ['ok', 'nopack', 'noenc']) { put(path.join(root, 'src', id, 'a.wav'), 'A'); dataset(`ds-${id}`, id, path.join(root, 'src', id)); }
-  const status = (extra: Record<string, unknown>) => ({ trainable: true, missingModels: [], prepared: null,
+  for (const id of ['ok', 'nopack', 'noenc', 'nodit', 'join', 'other']) { put(path.join(root, 'src', id, 'a.wav'), 'A'); dataset(`ds-${id}`, id, path.join(root, 'src', id)); }
+  const status = (extra: Record<string, unknown>) => ({ trainable: true, missingModels: [], prepared: null, ditModelInstalled: true,
     latentEncoders: [{ id: 'flash-latent-encoder-roman-v2-f16', name: 'enc', installed: true }], ...extra });
   const statuses: Record<string, unknown> = {
     'ds-ok': status({}),
     'ds-nopack': status({ missingModels: ['flash-lm-bf16'] }),
     'ds-noenc': status({ latentEncoders: [{ id: 'flash-latent-encoder-roman-v2-f16', name: 'enc', installed: false }] }),
+    'ds-nodit': status({ ditModelInstalled: false }),
+    'ds-join': status({}),
+    'ds-other': status({}),
   };
+  // Once `foreign` is set, the worker runs someone else's Flash batch and refuses a new one.
+  let foreign: Record<string, unknown> | null = null;
   const batches: unknown[] = [];
   const server = http.createServer((req, res) => {
     const u = new URL(req.url!, 'http://x');
@@ -195,8 +217,10 @@ test('a Flash dispatch checks the worker after the push and sends the batch with
       if (u.pathname.startsWith('/api/training/worker/datasets/')) { res.end('{"ok":true}'); return; }
       const m = /^\/api\/training\/datasets\/([^/]+)\/flash$/.exec(u.pathname);
       if (m) { res.end(JSON.stringify(statuses[decodeURIComponent(m[1])])); return; }
+      if (u.pathname === '/api/training/flash-batch' && foreign) { res.statusCode = 409; res.end('{"error":"A batch is already running"}'); return; }
       if (u.pathname === '/api/training/flash-batch') { batches.push(JSON.parse(body)); res.end('{"batch":{"id":"b1"}}'); return; }
-      if (u.pathname === '/api/training/yue2-batch/b1/items') { batches.push(JSON.parse(body)); res.end('{"ok":true}'); return; }
+      if (u.pathname === '/api/training/yue2-batch' && req.method === 'GET') { res.end(JSON.stringify({ batches: foreign ? [{ id: 'f1', status: 'running', family: 'flash', recipe: foreign }] : [] })); return; }
+      if (u.pathname === '/api/training/yue2-batch/b1/items' || u.pathname === '/api/training/yue2-batch/f1/items') { batches.push({ to: u.pathname, ...JSON.parse(body) }); res.end('{"ok":true}'); return; }
       res.statusCode = 404; res.end('{}');
     });
   });
@@ -211,5 +235,83 @@ test('a Flash dispatch checks the worker after the push and sends the batch with
     assert.match(items[1].error ?? '', /latent encoder flash-latent-encoder-roman-v2-f16/);
     assert.equal(items[2].status, 'queued');
     assert.deepEqual(batches, [{ datasetIds: ['ds-ok'], recipe: { trainDit: true, recipe: { steps: 20, saveEvery: 10 }, prepare: { modelWrittenPlans: true } } }]);
+
+    // DiT requested, DiT weights missing there: refused before queueing.
+    const until = async () => { for (let i = 0; i < 300 && getDispatch(w.name)?.running !== false; i++) await new Promise(r => setTimeout(r, 10)); };
+    startDispatch(w, { family: 'flash', datasetIds: ['ds-nodit'], lyricTiming: false, recipe: { trainDit: true } });
+    await until();
+    assert.match(getDispatch(w.name)!.items[0].error ?? '', /no Flash DiT training weights/);
+
+    // Someone else's running Flash batch: joined only with the same recipe.
+    batches.length = 0;
+    foreign = { trainDit: true, recipe: { steps: 40, saveEvery: 10 } };
+    startDispatch(w, { family: 'flash', datasetIds: ['ds-other'], lyricTiming: false, recipe: { trainDit: true, recipe: { steps: 20, saveEvery: 10 } } });
+    await until();
+    assert.match(getDispatch(w.name)!.items[0].error ?? '', /another recipe/);
+    assert.deepEqual(batches, []);
+    startDispatch(w, { family: 'flash', datasetIds: ['ds-join'], lyricTiming: false, recipe: { gpuUuid: 'GPU-here', trainDit: true, recipe: { saveEvery: 10, steps: 40 } } });
+    await until();
+    assert.equal(getDispatch(w.name)!.items[0].status, 'queued');
+    assert.deepEqual(batches, [{ to: '/api/training/yue2-batch/f1/items', datasetIds: ['ds-join'] }]);
   } finally { server.closeAllConnections(); server.close(); }
+});
+
+test('a manifest newer than the listed rungs waits for the next pass; live state and a queued dataset come from the reply', async () => {
+  dataset('ds-next', 'next', path.join(root, 'src', 'next'));
+  const name = 'album-20261216-233000';
+  const run: FakeFlash = { run: name, datasetId: 'ds-album', live: true, files: {
+    'hotstep-run.json': file(manifest(name, 'ds-album')),
+    'adapter-step000010.safetensors': file('LM-10'),
+  } };
+  const served = { mtime: { 'hotstep-run.json': 5000 } as Record<string, number>,
+    batches: [{ family: 'flash', status: 'running', items: [{ datasetId: 'ds-album', status: 'running' }, { datasetId: 'ds-next', status: 'pending' }] }] };
+  const fake = await fakeWorker([run], new Set(), served);
+  const w = { name: 'StaleW', url: fake.url };
+  try {
+    const first = await syncYue2Mirror(w);
+    assert.equal(first.lastError, null);
+    assert.equal(first.pendingFiles, 1);
+    assert.equal(fs.existsSync(path.join(flashRunDir(name), 'hotstep-run.json')), false);
+    assert.equal(readFlashRun(name), null);
+    assert.equal(flashRunLiveOnWorker(name), true);
+    assert.equal(flashDatasetOnWorker('ds-next'), true);
+
+    served.mtime = {};
+    served.batches = [];
+    run.live = false;
+    const second = await syncYue2Mirror(w);
+    assert.equal(second.lastError, null);
+    assert.deepEqual(readFlashRun(name)?.steps, [10]);
+    assert.equal(flashDatasetOnWorker('ds-next'), false);
+    assert.equal(flashRunLiveOnWorker(name), false);
+  } finally { fake.close(); }
+});
+
+test('a linked run folder here is refused and nothing is written through it', async () => {
+  const name = 'album-20261216-234000';
+  const fake = await fakeWorker([{ run: name, datasetId: 'ds-album', live: false, files: {
+    'hotstep-run.json': file(manifest(name, 'ds-album')), 'previews/step000010.wav': file('W'), 'previews/step000010.wav.json': file('{}') } }]);
+  const w = { name: 'LinkW', url: fake.url };
+  const elsewhere = path.join(root, 'elsewhere');
+  fs.mkdirSync(elsewhere, { recursive: true });
+  try {
+    // The first pass claims the run; then its previews folder is swapped for a junction.
+    await syncYue2Mirror(w);
+    fs.rmSync(path.join(flashRunDir(name), 'previews'), { recursive: true, force: true });
+    fs.symlinkSync(elsewhere, path.join(flashRunDir(name), 'previews'), 'junction');
+    fake.gets.length = 0;
+    const ledger = path.join(flashRunDir(name), '.mirror.json');
+    fs.writeFileSync(ledger, '{}');
+    const s = await syncYue2Mirror(w);
+    assert.match(s.lastError ?? '', /is a link/);
+    assert.deepEqual(fake.gets, []);
+    assert.deepEqual(fs.readdirSync(elsewhere), []);
+  } finally { fake.close(); }
+});
+
+test('the recipe a joined Flash batch stores is compared without key order, the preview track or resumeRun', () => {
+  const sent = { trainDit: true, recipe: { steps: 20, saveEvery: 10 }, preview: { enabled: true, songId: 's1' }, resumeRun: 'x' };
+  assert.equal(sameFlashRecipe({ preview: { enabled: true }, recipe: { saveEvery: 10, steps: 20 }, trainDit: true }, sent), true);
+  assert.equal(sameFlashRecipe({ preview: { enabled: true }, recipe: { saveEvery: 10, steps: 40 }, trainDit: true }, sent), false);
+  assert.equal(sameFlashRecipe(undefined, sent), false);
 });
