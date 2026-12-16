@@ -145,3 +145,14 @@ test('a DiT run interrupted before its first save can start fresh without losing
     assert.equal(fs.readFileSync(path.join(out, 'adapter-step000250.safetensors'), 'utf8'), 'adapter');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('VRAM replay keeps only the latest reading without dropping steps', async () => {
+  const { publishFlashVram } = await import('./flashRunner.js');
+  const frames: string[] = [];
+  const job = { events: [{ type: 'metric', metric: 'step', ts: 1, step: 1, loss: 2 }], listeners: new Set([{ write: (frame: string) => frames.push(frame) }]) };
+  for (let i = 0; i < 2100; i++) publishFlashVram(job as never, i, 32000);
+  assert.equal(job.events.length, 2);
+  assert.equal(job.events[0].metric, 'step');
+  assert.equal((job.events[1] as { usedMb?: number }).usedMb, 2099);
+  assert.equal(frames.length, 2100);
+});

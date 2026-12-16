@@ -63,7 +63,7 @@ export async function runFlashDitStage(job: TrainingJob, o: FlashDitStageOptions
           ma5: Number(ev.avg), mode: 'flash-dit', lr: Number(ev.lr), stepMs: Number(ev.step_ms) });
         break;
       }
-      case 'checkpoint': pushEvent(job, { type: 'metric', metric: 'milestone', ts: Date.now(), step, loss: s.lastLoss, path: String(ev.adapter ?? '') }); break;
+      case 'checkpoint': break; // LM milestones own the LM chart's markers.
       case 'paused': s.pausedAt = step; s.resumeState = String(ev.resume ?? ''); break;
       case 'cancelled': s.resumeState = String(ev.resume ?? ''); break;
       case 'done': s.doneSeen = true; s.lastStep = step || s.lastStep; break;

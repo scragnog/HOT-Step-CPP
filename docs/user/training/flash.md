@@ -36,6 +36,8 @@ Each dataset card shows two chips: **Tokens** (prepared songs) and **LM adapter*
   Pick an installed encoder from the registry. The default is the stereo latent
   encoder V2. This preparation replaces the prior token corpus and records the
   encoder used. Preparing latents does not start training.
+  **Perform all stages** prepares latents when the default encoder is installed;
+  otherwise it prepares music tokens and model-written plans.
 
 On the Train card, **Train DiT alongside LM** is on by default. The trainers
 alternate at each save, using the same step budget and save interval; DiT uses

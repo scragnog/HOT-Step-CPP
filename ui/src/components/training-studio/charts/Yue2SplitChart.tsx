@@ -67,7 +67,7 @@ export const Yue2SplitChart: React.FC<Props> = ({ mode = 'joint', points, job, o
   });
   const labels = {
     loss: mode === 'mm3' || mode === 'flash' ? t('trainingStudio.split.loss', 'Loss') : t(mode === 'ar' ? 'trainingStudio.split.ce' : 'trainingStudio.split.decoderLoss', mode === 'ar' ? 'CE' : 'Decoder loss'),
-    arCe: mode === 'flash' ? 'Score loss' : t('trainingStudio.split.arCe', 'AR CE'), ema: 'EMA', cursorCe: t('trainingStudio.split.cursorCe', 'Cursor CE'),
+    arCe: mode === 'flash' ? t('trainingStudio.flash.scoreLoss', 'Score loss') : t('trainingStudio.split.arCe', 'AR CE'), ema: t('trainingStudio.flash.ema', 'EMA'), cursorCe: t('trainingStudio.split.cursorCe', 'Cursor CE'),
     arKl: t('trainingStudio.split.kl', 'KL vs base'), narMse: t('trainingStudio.split.decoderLoss', 'Decoder loss'),
     narRecon: t('trainingStudio.split.recon', 'Reconstruction'), narDrift: t('trainingStudio.split.drift', 'Drift'),
     eval: mode === 'joint' ? t('trainingStudio.split.gateCe', 'Held-out planner CE') : mode === 'mm3' ? t('trainingStudio.split.heldOut', 'Held-out loss') : t('trainingStudio.split.grammar', 'Token-grammar check'),

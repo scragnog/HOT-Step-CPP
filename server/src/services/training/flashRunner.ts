@@ -132,6 +132,15 @@ const consoleLog = (dir: string, line: string): void => {
   try { if (fs.existsSync(dir)) fs.appendFileSync(path.join(dir, 'train-console.log'), line + '\n'); } catch { /* a full disk must not kill a run */ }
 };
 
+/** Keep one VRAM sample in replay while still broadcasting every new reading. */
+export function publishFlashVram(job: TrainingJob, usedMb: number, totalMb: number): void {
+  for (let i = job.events.length - 1; i >= 0; i--) {
+    const event = job.events[i];
+    if (event.type === 'metric' && event.metric === 'vram') job.events.splice(i, 1);
+  }
+  pushEvent(job, { type: 'metric', metric: 'vram', ts: Date.now(), usedMb, totalMb });
+}
+
 export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
   const opts = job.opts as FlashTrainJobOpts | undefined;
   if (!opts?.runDir || !opts.manifest) { finishJob(job, 'failed', 'flash-train job is missing its run'); return; }
@@ -150,14 +159,14 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
     if (sampling || !active) return;
     sampling = true;
     const selected = buildGpuEnv(process.env, opts.gpuUuid).env.CUDA_VISIBLE_DEVICES?.split(',')[0];
-    execFile('nvidia-smi', ['--query-gpu=uuid,memory.used,memory.total', '--format=csv,noheader,nounits'], { timeout: 5000 }, (error, stdout) => {
+    execFile('nvidia-smi', ['--query-gpu=uuid,memory.used,memory.total', '--format=csv,noheader,nounits'], { timeout: 5000, windowsHide: true }, (error, stdout) => {
       sampling = false;
       if (error || !active) return;
       const rows = stdout.trim().split(/\r?\n/).map(line => line.split(',').map(part => part.trim()));
       const row = selected ? rows.find(parts => parts[0].toLowerCase() === selected.toLowerCase()) : rows.length === 1 ? rows[0] : undefined;
       if (!row) return;
       const usedMb = Number(row[1]), totalMb = Number(row[2]);
-      if (Number.isFinite(usedMb) && Number.isFinite(totalMb)) pushEvent(job, { type: 'metric', metric: 'vram', ts: Date.now(), usedMb, totalMb });
+      if (Number.isFinite(usedMb) && Number.isFinite(totalMb)) publishFlashVram(job, usedMb, totalMb);
     });
   };
   const vramTimer = setInterval(sampleVram, 5000);

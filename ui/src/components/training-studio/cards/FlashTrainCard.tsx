@@ -136,7 +136,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const live = busy && job?.kind === 'flash-train' && job.datasetId === datasetId;
   const msPerStep = trainStepSeries.slice(-20).map(p => p.stepMs).filter((ms): ms is number => typeof ms === 'number' && ms > 0);
   const last = trainStepSeries.at(-1);
-  const eta = live && last && msPerStep.length
+  const eta = live && !alongsideSelected && last && msPerStep.length
     ? trainingRunEta({ step: last.step, totalSteps: recipe.steps, msPerStep: msPerStep.reduce((a, b) => a + b, 0) / msPerStep.length, everySteps: 0, previews: [] }) : null;
   const shownRun = status.activeRun ?? (resumeRun || null);
   const ditRuns = status.runs.filter(r => !!r.dit);

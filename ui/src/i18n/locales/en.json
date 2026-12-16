@@ -1188,6 +1188,8 @@
     "trainingStudio.split.kl": "KL vs base",
     "trainingStudio.split.cursorCe": "Cursor CE",
     "trainingStudio.split.arCe": "AR CE",
+    "trainingStudio.flash.scoreLoss": "Score loss",
+    "trainingStudio.flash.ema": "EMA",
     "trainingStudio.split.gateCe": "Held-out planner CE",
     "trainingStudio.split.gateCeInfo": "Planner loss on held-out songs. The solid line is a five-reading trailing mean.",
     "trainingStudio.split.gateBest": "Smoothed planner best (window centre)",

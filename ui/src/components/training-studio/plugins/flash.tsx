@@ -64,8 +64,9 @@ function FlashPage({ context, review = false }: { context: TrainingRenderContext
       : context.section === 'prepare'
         ? <>
           <TrainingAllStagesCard description={t('trainingStudio.flash.allPrepare', 'Runs the preparation stage below. Training is on the Train page.')}
-            disabled={view.busy || !!view.prepareBlockedReason || !status.latentEncoders.some(e => e.id === FLASH_DEFAULT_LATENT_ENCODER && e.installed)}
-            onRun={() => view.onPrepare({ latentEncoderId: FLASH_DEFAULT_LATENT_ENCODER, modelWrittenPlans: true })} />
+            disabled={view.busy || !!view.prepareBlockedReason}
+            onRun={() => view.onPrepare({ modelWrittenPlans: true, ...(status.latentEncoders.some(e => e.id === FLASH_DEFAULT_LATENT_ENCODER && e.installed)
+              ? { latentEncoderId: FLASH_DEFAULT_LATENT_ENCODER } : {}) })} />
           <FlashPrepareCard key={view.scopeKey} datasetId={context.datasetId} status={status} busy={view.busy} preparing={view.preparing}
             blockedReason={view.prepareBlockedReason} onPrepare={view.onPrepare} />
         </>
