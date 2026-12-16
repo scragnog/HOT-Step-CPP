@@ -42,9 +42,23 @@ struct Request {
     int steps = flow_default_steps(sampler);  // flow_evaluations() gives the DiT passes
     int redo = 16;  // streaming: frames of the previous window denoised again (12, 16 or 32)
     std::string lora;  // LM adapter from ace-train flash-lm-train; empty runs the base LM untouched
-    float lora_scale = 1.0f;  // times the adapter's own alpha / rank
+    float lora_scale = 1.0f;  // master dial: times the adapter's own alpha / rank
+    FlashAdapterScales lora_dials;  // LM group and third dials; its master is unused (lora_scale is the master)
+    float lora_plan_scale = 1.0f;  // times the master for the plan and score stages: 0 writes them with the base LM
     std::string dit_lora;  // DiT adapter from ace-train flash-dit-train; empty runs the base DiT untouched
     float dit_lora_scale = 1.0f;
+    FlashAdapterScales dit_lora_dials;  // DiT group and third dials; master unused, as above
+
+    FlashAdapterScales lm_scales(float stage = 1.0f) const {
+        FlashAdapterScales s = lora_dials;
+        s.master = lora_scale * stage;
+        return s;
+    }
+    FlashAdapterScales dit_scales() const {
+        FlashAdapterScales s = dit_lora_dials;
+        s.master = dit_lora_scale;
+        return s;
+    }
     FlowHooks plugins;  // sampler plugins (flash-plugins.h); empty runs `sampler` on the native grid
 };
 
@@ -294,6 +308,8 @@ private:
         if (!req.lora.empty() && !flash_lm_load_lora(lm.get(), req.lora.c_str(), req.lora_scale)) {
             throw std::runtime_error("Could not load the Flash LM adapter");
         }
+        // The plan and score are written at the plan strength; the music below sets the full one. No reload.
+        flash_lm_set_lora_scales(lm.get(), req.lm_scales(req.lora_plan_scale));
         const int first = token_id("<|00000|>"), last = token_id("<|32767|>");
         const int eos = token_id("<|endoftext|>"), im_end = token_id("<|im_end|>");
         const auto recipe = [](const StageSampling & s, int allow_first, int allow_last, int block_first,
@@ -345,6 +361,7 @@ private:
             ? chat_prompt(later_caption, req.lyrics, false, req.plan_caption_prompt) + plan + "\n\n"
             : later_chat + plan + "\n<abc>\n" + (end == std::string::npos ? result.score + "\n</abc>" : score) + "\n\n";
 
+        flash_lm_set_lora_scales(lm.get(), req.lm_scales());
         if (before_music) before_music();
         progress(Stage::Music, 0, limit);
         // Only released ids reach the DiT (on_music) and the song: a held run never renders.
@@ -376,15 +393,17 @@ private:
     using DitPtr = std::unique_ptr<Dit, void (*)(Dit *)>;
     using DecoderPtr = std::unique_ptr<AudioDecoder, void (*)(AudioDecoder *)>;
 
-    static DitPtr load_dit(const char * path, const std::string & lora = {}, float lora_scale = 1.0f) {
+    static DitPtr load_dit(const char * path, const std::string & lora = {},
+                           const FlashAdapterScales & scales = FlashAdapterScales{}) {
         DitPtr dit(new Dit{}, [](Dit * model) {
             dit_free(model);
             delete model;
         });
         dit_load(dit.get(), path);
-        if (!lora.empty() && !dit_load_lora(dit.get(), lora.c_str(), lora_scale)) {
+        if (!lora.empty() && !dit_load_lora(dit.get(), lora.c_str(), scales.master)) {
             throw std::runtime_error("Could not load the Flash DiT adapter");
         }
+        if (!lora.empty()) dit_set_lora_scales(dit.get(), scales);
         return dit;
     }
 
@@ -414,7 +433,7 @@ private:
         std::vector<float> pcm;
         auto open = [&] {
             check_cancel();
-            dit = load_dit(dit_path, req.dit_lora, req.dit_lora_scale);
+            dit = load_dit(dit_path, req.dit_lora, req.dit_scales());
             check_cancel();
             decoder = load_decoder(decoder_path);
             check_cancel();
@@ -448,7 +467,7 @@ private:
     }
 
     std::vector<float> denoise(const Request & req, const Plan & plan, const std::vector<int32_t> & music, const char * path) {
-        auto dit = load_dit(path, req.dit_lora, req.dit_lora_scale);
+        auto dit = load_dit(path, req.dit_lora, req.dit_scales());
         check_cancel();
         DitRequest request{};
         encode_condition(dit.get(), req, plan, request.prompt, request.lyric);

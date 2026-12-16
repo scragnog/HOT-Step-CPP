@@ -19,6 +19,7 @@
 #include "../gguf-weights.h"
 #include "../graph-arena.h"
 #include "../safetensors.h"
+#include "flash-adapter-scales.h"
 #include "flash-safetensors.h"
 #include "../static-graph.h"
 #include "gguf.h"
@@ -62,9 +63,14 @@ static bool flash_lora_slot_on(bool recurrent, int slot) {
 }
 
 struct FlashLoraPair {
-    ggml_tensor * a = nullptr;  // [in, r]
-    ggml_tensor * b = nullptr;  // [r, out]
+    ggml_tensor * a     = nullptr;  // [in, r]
+    ggml_tensor * b     = nullptr;  // [r, out]
+    float         scale = 0.0f;     // this slot's strength now (flash_lm_set_lora_scales); 0 skips the pair
 };
+
+static FlashAdapterGroup flash_lora_slot_group(int slot) {
+    return slot >= FLASH_LORA_FFN_GATE ? FLASH_GROUP_MLP : slot <= FLASH_LORA_SSM_OUT ? FLASH_GROUP_DELTA : FLASH_GROUP_ATTN;
+}
 
 struct FlashLMLayer {
     bool          recurrent;
@@ -111,7 +117,8 @@ struct FlashLM {
     GraphArena    arena_prefill, arena_decode;
     FlashLMDecode dec;
 
-    float                 lora_scale;
+    float                 lora_base;   // the adapter file's alpha / rank
+    FlashAdapterScales    lora_dials;  // master, group and third dials the pairs' scales were filled from
     ggml_context *        lora_ctx;
     ggml_backend_buffer_t lora_buf;
 };
@@ -348,6 +355,38 @@ static ggml_tensor * flash_lm_lora_base(const FlashLMLayer & L, int slot) {
     return w[slot];
 }
 
+// Fill every pair's strength from the dials: master x group x third, where the third is the owning
+// block's ordinal among the blocks that own pairs (the later core visits alias their first visit).
+static void flash_lm_fill_lora_scales(FlashLM * m) {
+    const int core_end = m->loop_start + m->loop_length * m->loop_depth;
+    const int n_owners = m->n_layer - m->loop_length * (m->loop_depth - 1);
+    for (int il = 0; il < m->n_layer; il++) {
+        const bool visit = il >= m->loop_start + m->loop_length && il < core_end;
+        const int  owner = visit ? m->loop_start + (il - m->loop_start) % m->loop_length : il;
+        const int  ord   = owner < m->loop_start + m->loop_length ? owner : owner - m->loop_length * (m->loop_depth - 1);
+        for (int s = 0; s < FLASH_LORA_SLOTS; s++) {
+            FlashLoraPair & p = m->layers[il].lora[s];
+            if (p.a) {
+                p.scale = flash_adapter_effective(m->lora_base, m->lora_dials, flash_lora_slot_group(s), ord, n_owners);
+            }
+        }
+    }
+}
+
+// Change the dials of a loaded adapter without reloading it. The decode graph holds the strengths as
+// constants, so it is dropped when they change; prefill graphs are built per call.
+static void flash_lm_set_lora_scales(FlashLM * m, const FlashAdapterScales & dials) {
+    if (!m->lora_buf || dials == m->lora_dials) {
+        return;
+    }
+    m->lora_dials = dials;
+    flash_lm_fill_lora_scales(m);
+    if (m->dec.graph.galloc || m->dec.graph.sched_allocated) {
+        static_graph_release(&m->dec.graph, m->sched);
+    }
+    m->dec.built = false;
+}
+
 // Load an adapter written by ace-train flash-lm-train and run it beside the weights, scaled
 // by its lora.scale (alpha / rank) times `multiplier`. Pairs the file lacks stay off. Runs
 // in the graph rather than merging: W in bf16 would round away most of a LoRA delta.
@@ -417,18 +456,21 @@ static bool flash_lm_load_lora(FlashLM * m, const char * path, float multiplier)
         ggml_backend_tensor_set(p.a, w.a, 0, ggml_nbytes(p.a));
         ggml_backend_tensor_set(p.b, w.b, 0, ggml_nbytes(p.b));
     }
-    m->lora_scale = *scale * multiplier;  // before st_close unmaps it
+    m->lora_base         = *scale;  // before st_close unmaps it
+    m->lora_dials        = {};
+    m->lora_dials.master = multiplier;
     st_close(&st);
     for (int il = m->loop_start + m->loop_length; il < core_end && il < m->n_layer; il++) {
         memcpy(m->layers[il].lora, m->layers[m->loop_start + (il - m->loop_start) % m->loop_length].lora,
                sizeof(m->layers[il].lora));
     }
+    flash_lm_fill_lora_scales(m);
     if (m->dec.graph.galloc || m->dec.graph.sched_allocated) {
         static_graph_release(&m->dec.graph, m->sched);
     }
     m->dec.built = false;
     fprintf(stderr, "[Flash-LM] adapter %s: %zu pairs, rank %lld, scale %g\n", path, want.size(),
-            (long long) want[0].r, m->lora_scale);
+            (long long) want[0].r, m->lora_base * multiplier);
     return true;
 }
 
@@ -437,8 +479,8 @@ static ggml_tensor * flash_lm_mm(ggml_context * ctx, const FlashLM * m, const Fl
                                  ggml_tensor * w, ggml_tensor * x) {
     ggml_tensor *         y = ggml_mul_mat(ctx, w, x);
     const FlashLoraPair & p = L.lora[slot];
-    if (p.a) {
-        y = ggml_add(ctx, y, ggml_scale(ctx, ggml_mul_mat(ctx, p.b, ggml_mul_mat(ctx, p.a, x)), m->lora_scale));
+    if (p.a && p.scale != 0.0f) {
+        y = ggml_add(ctx, y, ggml_scale(ctx, ggml_mul_mat(ctx, p.b, ggml_mul_mat(ctx, p.a, x)), p.scale));
     }
     return y;
 }

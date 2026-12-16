@@ -135,6 +135,18 @@ static bool request_number(yyjson_val * object, const char * key, double low, do
     return true;
 }
 
+// <prefix>attn, delta, mlp, early, mid and late: the group and depth-third dials, each 0 to 2, 1 when absent.
+static void parse_adapter_dials(yyjson_val * root, const std::string & prefix, FlashAdapterScales & dials) {
+    struct { const char * name; float * dst; } fields[] = {
+        { "attn", &dials.attn }, { "delta", &dials.delta }, { "mlp", &dials.mlp },
+        { "early", &dials.early }, { "mid", &dials.mid }, { "late", &dials.late },
+    };
+    for (const auto & field : fields) {
+        double value;
+        if (request_number(root, (prefix + field.name).c_str(), 0, 2, false, value)) *field.dst = (float) value;
+    }
+}
+
 // {"plan": {...}, "abc": {...}, "music": {...}}, each stage and field optional; upstream's ranges.
 static void parse_sampling(yyjson_val * sampling, Request & request) {
     if (!yyjson_is_obj(sampling)) throw std::runtime_error("Flash sampling must be an object");
@@ -258,9 +270,12 @@ static Request parse_request(const std::string & body, MM3PluginSel * plugins = 
     request.lora = request_text(root, "lora", 4096);
     double lora_scale;
     if (request_number(root, "lora_scale", 0, 2, false, lora_scale)) request.lora_scale = (float) lora_scale;
+    parse_adapter_dials(root, "lora_scale_", request.lora_dials);
+    if (request_number(root, "lora_plan_scale", 0, 1, false, lora_scale)) request.lora_plan_scale = (float) lora_scale;
     request.dit_lora = request_text(root, "dit_lora", 4096);
     double dit_lora_scale;
     if (request_number(root, "dit_lora_scale", 0, 2, false, dit_lora_scale)) request.dit_lora_scale = (float) dit_lora_scale;
+    parse_adapter_dials(root, "dit_lora_scale_", request.dit_lora_dials);
     if (auto * sampling = yyjson_obj_get(root, "sampling")) parse_sampling(sampling, request);
     if (auto * abc = yyjson_obj_get(root, "abc")) {
         if (!yyjson_is_bool(abc)) throw std::runtime_error("Flash abc must be true or false");

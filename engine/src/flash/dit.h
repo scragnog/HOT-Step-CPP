@@ -23,6 +23,7 @@
 #include "../gguf-weights.h"
 #include "../safetensors.h"
 #include "../weight-ctx.h"
+#include "flash-adapter-scales.h"
 #include "flash-safetensors.h"
 #include "gguf.h"
 
@@ -70,7 +71,13 @@ struct DitLayer {
     struct ggml_tensor *qkv, *z, *a, *b, *out, *conv, *dt_bias, *decay, *gdn_norm;
     // Inference adapter pair per FLASH_DIT_LORA_* slot: A [in, r], B [r, out]; null without an adapter.
     struct ggml_tensor *lora_a[FLASH_DIT_LORA_SLOTS], *lora_b[FLASH_DIT_LORA_SLOTS];
+    // This slot's strength now (dit_set_lora_scales); 0 skips the pair.
+    float lora_scale[FLASH_DIT_LORA_SLOTS];
 };
+
+static FlashAdapterGroup dit_lora_group(int slot) {
+    return slot >= FLASH_DIT_LORA_GATE ? FLASH_GROUP_MLP : slot >= FLASH_DIT_LORA_Q ? FLASH_GROUP_ATTN : FLASH_GROUP_DELTA;
+}
 
 // The weight a LoRA slot adapts, or null where the layer has none.
 static ggml_tensor * dit_lora_weight(const DitLayer & l, int slot) {
@@ -106,7 +113,8 @@ struct Dit {
     WeightCtx            weights;
 
     // Backbone adapter from ace-train flash-dit-train, run beside the weights (see dit_load_lora).
-    float                 lora_scale;
+    float                 lora_base;   // the adapter file's alpha / rank
+    FlashAdapterScales    lora_dials;  // master, group and third dials the pairs' strengths were filled from
     ggml_context *        lora_ctx;
     ggml_backend_buffer_t lora_buf;
 
@@ -295,6 +303,29 @@ static void dit_load(Dit * m, const char * path, const char * expected_refiner =
     m->evaluations      = 0;
 }
 
+// Fill every pair's strength from the dials: master x group x third, the third by backbone layer.
+static void dit_fill_lora_scales(Dit * m) {
+    const int n = (int) m->backbone.layers.size();
+    for (int il = 0; il < n; il++) {
+        DitLayer & l = m->backbone.layers[il];
+        for (int s = 0; s < FLASH_DIT_LORA_SLOTS; s++) {
+            if (l.lora_a[s]) {
+                l.lora_scale[s] = flash_adapter_effective(m->lora_base, m->lora_dials, dit_lora_group(s), il, n);
+            }
+        }
+    }
+}
+
+// Change the dials of a loaded adapter; the next evaluation rebuilds the backbone graph.
+static void dit_set_lora_scales(Dit * m, const FlashAdapterScales & dials) {
+    if (!m->lora_buf || dials == m->lora_dials) {
+        return;
+    }
+    m->lora_dials = dials;
+    dit_fill_lora_scales(m);
+    m->graph_audio = -1;
+}
+
 // Load a backbone adapter written by ace-train flash-dit-train and run it beside the weights,
 // scaled by its lora.scale (alpha / rank) times `multiplier`. Pairs the file lacks stay off. It
 // runs in the graph rather than merging: W in F16 or a quantized type would round away most of
@@ -372,11 +403,14 @@ static bool dit_load_lora(Dit * m, const char * path, float multiplier) {
         ggml_backend_tensor_set(l.lora_a[w.slot], w.a, 0, ggml_nbytes(l.lora_a[w.slot]));
         ggml_backend_tensor_set(l.lora_b[w.slot], w.b, 0, ggml_nbytes(l.lora_b[w.slot]));
     }
-    m->lora_scale = *scale * multiplier;  // before st_close unmaps it
+    m->lora_base         = *scale;  // before st_close unmaps it
+    m->lora_dials        = {};
+    m->lora_dials.master = multiplier;
     st_close(&st);
+    dit_fill_lora_scales(m);
     m->graph_audio = -1;                  // the next evaluation rebuilds the graph with the pairs
     fprintf(stderr, "[DiT] adapter %s: %zu pairs, rank %lld, scale %g\n", path, want.size(), (long long) want[0].r,
-            m->lora_scale);
+            m->lora_base * multiplier);
     return true;
 }
 
@@ -399,10 +433,10 @@ static struct ggml_tensor * dit_linear(struct ggml_context * ctx,
 static ggml_tensor * dit_mm(ggml_context * ctx, const Dit * m, const DitLayer & l, int slot, ggml_tensor * w,
                             ggml_tensor * x) {
     ggml_tensor * y = ggml_mul_mat(ctx, w, x);
-    if (l.lora_a[slot]) {
+    if (l.lora_a[slot] && l.lora_scale[slot] != 0.0f) {
         y = ggml_add(ctx, y,
                      ggml_scale(ctx, ggml_mul_mat(ctx, l.lora_b[slot], ggml_mul_mat(ctx, l.lora_a[slot], x)),
-                                m->lora_scale));
+                                l.lora_scale[slot]));
     }
     return y;
 }
