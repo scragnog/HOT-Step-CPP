@@ -1156,6 +1156,12 @@ if(BUILD_TESTING)
     target_link_libraries(flash-given-plan-test PRIVATE yyjson)
     add_test(NAME flash-given-plan COMMAND flash-given-plan-test)
 
+    # Flash lyric/caption marks and the music-stage repeat guard (flash-contract.h): no models.
+    add_executable(flash-input-guard-test tests/test-flash-input-guard.cpp)
+    link_ggml_backends(flash-input-guard-test)
+    target_link_libraries(flash-input-guard-test PRIVATE yyjson)
+    add_test(NAME flash-input-guard COMMAND flash-input-guard-test)
+
     # MM3 planning-stage VRAM ladder (mm3-vram-fit.h): pure arithmetic.
     add_executable(mm3-vram-fit-test tests/test-mm3-vram-fit.cpp)
     add_test(NAME mm3-vram-fit COMMAND mm3-vram-fit-test)

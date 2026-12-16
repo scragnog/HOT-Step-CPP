@@ -191,12 +191,16 @@ private:
         }
     }
 
+    // `tokens` resumes a stage: those ids follow the prefix and count towards its penalty window, and
+    // `limit` counts only new tokens. `on_token` returning false stops the stage after that token.
     std::vector<int> sample(FlashLM & lm, const std::string & prefix, const FlashRecipe & recipe,
                             Stage stage, std::string * text, const char * end, int limit, uint64_t seed,
-                            const std::function<void(int)> & on_token = nullptr) {
+                            const std::function<bool(int)> & on_token = nullptr, std::vector<int> tokens = {}) {
         check_cancel();
         flash_lm_reset(&lm);
         auto ids = flash_tokenizer_encode(&tokenizer, prefix);
+        ids.insert(ids.end(), tokens.begin(), tokens.end());
+        const int resumed = (int) tokens.size();
         int first, count;
         flash_output_range(recipe, lm.n_vocab, &first, &count);
         std::vector<float> logits(count);
@@ -215,7 +219,6 @@ private:
         last_stop = -1, last_limit = limit;
         std::mt19937_64 random(seed);
         FlashDistribution distribution;
-        std::vector<int> tokens;
         for (int i = 0; i < limit; ++i) {
             check_cancel();
             flash_distribution(lm.n_vocab, recipe, logits.data(), first, count, tokens, distribution);
@@ -236,8 +239,8 @@ private:
                 break;
             }
             tokens.push_back(id);
-            if (on_token) on_token(id);
-            if (i % 16 == 0) progress(stage, i + 1, limit);
+            if (i % 16 == 0) progress(stage, resumed + i + 1, resumed + limit);
+            if (on_token && !on_token(id)) break;
             if (i + 1 < limit && !flash_lm_decode(&lm, &id, 1, first, count, logits.data())) {
                 throw std::runtime_error("Flash LM decode failed");
             }
@@ -287,7 +290,7 @@ private:
             plan.replace(duration.offset, duration.length, duration_text(seconds));
         }
         result.plan.duration = seconds;
-        if (result.plan.caption.empty()) result.plan.caption = trim(req.caption);
+        if (result.plan.caption.empty()) result.plan.caption = trim(strip_bom(req.caption));
 
         std::string score;
         size_t end = std::string::npos;
@@ -303,10 +306,19 @@ private:
 
         if (before_music) before_music();
         progress(Stage::Music, 0, limit);
-        const auto ids = sample(*lm, music_prefix, musician, Stage::Music, nullptr, nullptr, limit, req.seed + 1,
-                                on_music ? std::function<void(int)>([&](int id) { on_music(id - first); }) : nullptr);
+        // Only released ids reach the DiT (on_music) and the song: a held run never renders.
+        int wanted = limit;
+        const auto ids = guarded_music(
+            repeat_limit(req.music_sampling.penalty, req.music_sampling.window), req.seed + 1,
+            [&](uint64_t seed, std::vector<int> resume, const std::function<bool(int)> & push) {
+                wanted = limit - (int) resume.size();
+                sample(*lm, music_prefix, musician, Stage::Music, nullptr, nullptr, wanted, seed, push, std::move(resume));
+            },
+            [&](int id) {
+                if (on_music) on_music(id - first);
+            });
         if (ids.empty()) throw std::runtime_error("Flash LM returned no music tokens");
-        result.music_end = last_stop >= 0 ? tokenizer.bpe.id_to_str.at(last_stop) : last_limit < limit ? "context" : "length";
+        result.music_end = last_stop >= 0 ? tokenizer.bpe.id_to_str.at(last_stop) : last_limit < wanted ? "context" : "length";
         std::vector<int32_t> music;
         music.reserve(ids.size());
         for (int id : ids) music.push_back(id - first);

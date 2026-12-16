@@ -1,6 +1,6 @@
 #pragma once
 // Whole-song stage and conditioning protocol adapted from ACE Music v1 Flash
-// (acemusic/lm/{contract,conditions,stages}.py at dd00bae).
+// (acemusic/lm/{contract,conditions,stages}.py at dd00bae; the input marks and the repeat guard at 5498bfe).
 // Copyright ACE Music. Licensed under the Apache License, Version 2.0.
 // https://www.apache.org/licenses/LICENSE-2.0
 
@@ -12,10 +12,12 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <locale>
 #include <map>
 #include <regex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,18 +37,46 @@ static std::string trim(std::string_view text) {
     return std::string(text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1));
 }
 
+// Upstream _strip_line_marks (acemusic/lm/contract.py): whitespace and the BOM, zero-width and
+// BiDi marks a paste leaves at a line's ends, so a pasted "empty" lyric still reads as instrumental.
+static std::string strip_line_marks(const std::string & line) {
+    size_t first = std::string::npos, last = 0;
+    for (size_t offset = 0; offset < line.size();) {
+        int length = 1;
+        const int cp = utf8_codepoint(line.c_str() + offset, &length);
+        const bool mark = cp == ' ' || cp == '\t' || cp == '\r' || cp == '\n' || cp == 0xFEFF || cp == 0x061C ||
+                          (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069);
+        if (!mark) {
+            if (first == std::string::npos) first = offset;
+            last = std::min(offset + length, line.size());
+        }
+        offset += length;
+    }
+    return first == std::string::npos ? std::string{} : line.substr(first, last - first);
+}
+
 static bool instrumental(const std::string & lyrics) {
-    size_t pos = 0;
-    while ((pos = lyrics.find_first_not_of(" \t\r\n", pos)) != std::string::npos) {
-        if (lyrics[pos++] != '[') return false;
-        const auto end = lyrics.find_first_of("]\r\n", pos);
-        if (end == std::string::npos || lyrics[end] != ']') return false;
-        pos = end + 1;
+    std::istringstream lines(lyrics);
+    for (std::string line; std::getline(lines, line);) {
+        const std::string text = strip_line_marks(line);
+        size_t pos = 0;
+        while ((pos = text.find_first_not_of(" \t\r\n", pos)) != std::string::npos) {
+            if (text[pos++] != '[') return false;
+            const auto end = text.find_first_of("]\r\n", pos);
+            if (end == std::string::npos || text[end] != ']') return false;
+            pos = end + 1;
+        }
     }
     return true;
 }
 
-static std::string chat_prompt(const std::string & caption, const std::string & lyrics, bool abc) {
+static std::string strip_bom(std::string text) {
+    while (text.rfind("\xEF\xBB\xBF", 0) == 0) text.erase(0, 3);
+    return text;
+}
+
+static std::string chat_prompt(const std::string & caption, const std::string & raw_lyrics, bool abc) {
+    const std::string lyrics = strip_bom(raw_lyrics);
     std::string normalized;
     for (size_t i = 0; i < lyrics.size(); ++i) {
         if (lyrics[i] != '\r') normalized += lyrics[i];
@@ -59,7 +89,7 @@ static std::string chat_prompt(const std::string & caption, const std::string & 
         std::istringstream lines(normalized);
         for (std::string line; std::getline(lines, line);) lyric += trim(line) + "\n";
     }
-    std::string user = "# Caption\n" + trim(caption) + "\n\n# Lyric\n" + lyric;
+    std::string user = "# Caption\n" + trim(strip_bom(caption)) + "\n\n# Lyric\n" + lyric;
     // Upstream slices Unicode code points, not UTF-8 bytes.
     size_t offset = 0;
     for (int n = 0; offset < user.size() && n < 4096; ++n) {
@@ -229,6 +259,62 @@ static std::string caption_condition(const Plan & plan) {
         "\n\n# Metas\n- bpm: " + value(plan.bpm) + "\n- timesignature: " + value(plan.metre) +
         "\n- keyscale: " + value(plan.key) + "\n- duration: " + duration_text(std::ceil(plan.duration)) +
         " seconds\n<|endoftext|>\n";
+}
+
+// Upstream RepeatGuard (acemusic/lm/stages.py, #17). A long run of one music id despite a
+// repetition penalty suggests a stalled sampler. The guard holds the stage's trailing run of one
+// id back from the DiT until another id follows it, and trips once the run reaches `limit`.
+struct RepeatGuard {
+    size_t limit;
+    std::vector<int> held;
+    bool tripped = false;
+
+    // False once tripped: the stage stops there and the held run is dropped.
+    template <class Release> bool push(int id, Release && release) {
+        if (!held.empty() && id != held.back()) {
+            for (int h : held) release(h);
+            held.clear();
+        }
+        held.push_back(id);
+        tripped = held.size() >= limit;
+        return !tripped;
+    }
+};
+
+// 16 with a repetition penalty; without one a model may hold a code for a while, so ten seconds.
+static size_t repeat_limit(double penalty, int window) {
+    return penalty > 1 && window > 0 ? 16 : 10 * token_rate;
+}
+
+constexpr int repeat_recoveries = 3;  // per song, then the render fails
+
+// The music stage under a RepeatGuard. `sample(seed, resume, push)` samples on from the music
+// prefix plus the released ids `resume`, passes each token to `push` and stops when it returns
+// false. A tripped run is dropped and the stage goes on from the last released token with the next
+// seed. A run still held when the stage ends by itself is music like any other. `release` sees
+// each id once it is kept, in order; the return holds them all.
+template <class Sample, class Release>
+static std::vector<int> guarded_music(size_t limit, uint64_t seed, Sample && sample, Release && release) {
+    std::vector<int> kept;
+    const auto keep = [&](int id) {
+        kept.push_back(id);
+        release(id);
+    };
+    for (int recoveries = 0;; ++recoveries) {
+        RepeatGuard guard{ limit };
+        sample(seed + recoveries, std::vector<int>(kept), [&](int id) { return guard.push(id, keep); });
+        if (!guard.tripped) {
+            for (int id : guard.held) keep(id);
+            return kept;
+        }
+        const std::string message = "the language model wrote token " + std::to_string(guard.held.back()) + " " +
+            std::to_string(guard.held.size()) + " times in a row after " + std::to_string(kept.size()) + " music tokens";
+        if (recoveries == repeat_recoveries) {
+            throw std::runtime_error("Flash: " + message + ", " + std::to_string(recoveries + 1) +
+                                     " times in this song; restarting the music stage did not help");
+        }
+        fprintf(stderr, "[Flash] WARNING: %s; the music stage goes on from before that run\n", message.c_str());
+    }
 }
 
 }  // namespace flash

@@ -59,6 +59,16 @@ fields use these defaults:
 
 Upstream's 1-20 guidance scale is not ported: upstream's own Flash DiT rejects
 any scale other than 1 and has no unconditional branch.
+
+Two upstream safeguards are ported from `5498bfe`. The music stage holds back
+its trailing run of one token from the DiT and the song until a different token
+follows. A run of 16 (music penalty above 1 with a window), or 10 seconds of
+tokens without a penalty, is dropped: the stage goes on from the last released
+token with the next seed and logs `[Flash] WARNING`. The fourth such run in one
+song fails the render. A byte-order mark, zero-width or BiDi mark at a lyric
+line's ends no longer stops an empty-looking lyric from counting as
+instrumental, and a leading byte-order mark is removed from the caption and the
+lyrics.
 The shared `/job` endpoints report progress, return a 48 kHz stereo WAV and
 handle cancellation. The completed status contains the plan (with the LM, DiT
 and decoder file names that rendered it under `models`) and the ABC score
