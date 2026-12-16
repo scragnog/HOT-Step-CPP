@@ -37,7 +37,8 @@ records model and input hashes. Give each shard its own output directory;
 SSH when the worker cannot mount the data drive. The worker keeps window data
 in memory; the controller verifies the transfer and writes the results locally.
 `translator_real_pairs.py` checks and combines their reports using the same
-holdout configuration. The E2 path is
+holdout configuration. `--skip-silent` omits staged PCM windows whose samples
+are all zero, and prints their IDs. The E2 path is
 `translator_e2_stage.py`, YuE2 preprocess, `translator_eval_pairs.py`, then
 `translator_eval.py`. The trainer, refinement runner and E2 path still need a
 full GPU run before their scores can be used as a gate.

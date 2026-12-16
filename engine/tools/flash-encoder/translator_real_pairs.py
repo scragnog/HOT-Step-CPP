@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import wave
 
 import numpy as np
 from translator_pilot import digest
@@ -12,6 +13,7 @@ def main():
     for name in ('selection', 'audio', 'preprocess', 'out', 'exclude-albums'):
         p.add_argument('--' + name, type=Path, required=True)
     p.add_argument('--refined', type=Path, action='append', required=True, help='refinement output directory; repeat for shards')
+    p.add_argument('--skip-silent', action='store_true', help='omit digitally silent staged windows')
     a = p.parse_args()
     selection = [json.loads(line) for line in a.selection.read_text(encoding='utf-8-sig').splitlines() if line.strip()]
     meta = json.loads(a.preprocess.read_text(encoding='utf-8-sig'))
@@ -57,6 +59,18 @@ def main():
         if (Path(src['source']).resolve(strict=True) != staged or digest(staged) != record['audio_sha256']
                 or digest(target) != record['latent_sha256']):
             raise ValueError(f'Staged audio or refined target changed: {key}')
+        if a.skip_silent:
+            with wave.open(str(staged), 'rb') as audio:
+                if (audio.getsampwidth(), audio.getnchannels()) != (2, 2):
+                    raise ValueError(f'Expected stereo PCM16: {key}')
+                silent = True
+                while block := audio.readframes(262144):
+                    if np.any(np.frombuffer(block, dtype='<i2')):
+                        silent = False
+                        break
+            if silent:
+                print(f'Skipping digitally silent window: {key}', flush=True)
+                continue
         flash = np.load(target, mmap_mode='r', allow_pickle=False)
         if frames != 1500 or flash.shape != (frames, 128) or raw.stat().st_size != frames * 64 * 4:
             raise ValueError(f'Unaligned real pair: {key}')
