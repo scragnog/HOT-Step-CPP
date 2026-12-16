@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { createScoreController, reportScorePlaybackError, scoreSynthOptions, withBundledScorePrograms } from '@/utils/abc/abcScorePlayback';
 import { pollWhile } from '@/queries/contract';
 import { useReload } from '@/queries/training-runs/hooks';
 import { runQueries } from '@/queries/training-runs/queries';
@@ -536,9 +537,8 @@ function Yue2SheetPreview({ datasetId, reloadKey, live }: { datasetId: string; r
   // Render the score and wire the transport once a lead sheet comes back.
   // abcjs's SynthController builds its own play/pause/progress UI inside
   // audioControlRef; the first Play click is the user gesture the browser
-  // needs before it lets an AudioContext make sound, and that click also
-  // triggers abcjs's own soundfont fetch from its default CDN
-  // (https://paulrosen.github.io/abcjs/soundfont/) — nothing bundled here.
+  // needs before it lets an AudioContext make sound. It loads bundled samples
+  // on that click.
   useEffect(() => {
     // `open` too: collapsing the section keeps this component mounted, and the
     // synth plays on its own AudioContext until it is told to stop.
@@ -557,7 +557,7 @@ function Yue2SheetPreview({ datasetId, reloadKey, live }: { datasetId: string; r
     let synthControl: InstanceType<typeof abcjs.synth.SynthController> | null = null;
     if (audioControlRef.current && abcjs.synth.supportsAudio() && tunes[0]) {
       audioControlRef.current.innerHTML = '';
-      synthControl = new abcjs.synth.SynthController();
+      synthControl = createScoreController();
       // Follow the playback: abcjs calls onEvent per note with the SVG
       // elements it drew for it (add_classes above), so we tint those and
       // keep them in view inside the scrolling paper.
@@ -577,7 +577,7 @@ function Yue2SheetPreview({ datasetId, reloadKey, live }: { datasetId: string; r
         displayLoop: false, displayRestart: true, displayPlay: true,
         displayProgress: true, displayWarp: false,
       });
-      synthControl.setTune(tunes[0], false).catch(() => { /* score still renders without audio */ });
+      void synthControl.setTune(withBundledScorePrograms(tunes[0]), false, scoreSynthOptions).catch(reportScorePlaybackError);
     }
     // Switching track, collapsing the preview or unmounting all land here.
     return () => { try { synthControl?.pause(); } catch { /* nothing was playing */ } };

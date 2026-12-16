@@ -13,6 +13,7 @@ test('production policy: scripts and connections stay on this origin', () => {
   const p = contentSecurityPolicy();
   assert.deepEqual(directive(p, 'script-src'), ["'self'", "'wasm-unsafe-eval'"]);
   assert.deepEqual(directive(p, 'connect-src'), ["'self'"]);
+  assert.deepEqual(directive(p, 'media-src'), ["'self'", 'data:', 'blob:']);
   assert.deepEqual(directive(p, 'default-src'), ["'self'"]);
   assert.deepEqual(directive(p, 'object-src'), ["'none'"]);
   assert.deepEqual(directive(p, 'report-uri'), [CSP_REPORT_PATH]);

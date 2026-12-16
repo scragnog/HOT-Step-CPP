@@ -15,6 +15,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { createScoreController, reportScorePlaybackError, scoreSynthOptions, withBundledScorePrograms } from '@/utils/abc/abcScorePlayback';
 import { AlertTriangle, CheckCircle2, Download, Loader2, Minimize2, RefreshCw, X } from 'lucide-react';
 import abcjs from 'abcjs';
 import 'abcjs/abcjs-audio.css';
@@ -101,7 +102,7 @@ export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onCo
     }
     if (!tunes?.[0] || !audioRef.current || !abcjs.synth.supportsAudio()) return;
     audioRef.current.innerHTML = '';
-    const control = new abcjs.synth.SynthController();
+    const control = createScoreController();
     const box = scoreRef.current.parentElement;
     let lit: Element[] = [];
     control.load(audioRef.current, {
@@ -114,7 +115,7 @@ export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onCo
       },
       onFinished() { lit.forEach(el => el.classList.remove('abcjs-highlight')); lit = []; },
     }, { displayLoop: false, displayRestart: true, displayPlay: true, displayProgress: true, displayWarp: false });
-    control.setTune(tunes[0], false).catch(() => { /* the score still renders without audio */ });
+    void control.setTune(withBundledScorePrograms(tunes[0]), false, scoreSynthOptions).catch(reportScorePlaybackError);
     // Continue/Cancel/Retry all close or replace the sheet; the synth keeps
     // playing on its own AudioContext unless it is told to stop.
     return () => { try { control.pause(); } catch { /* nothing was playing */ } };

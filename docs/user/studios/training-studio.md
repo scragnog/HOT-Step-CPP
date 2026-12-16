@@ -126,7 +126,9 @@ The **Tensor-core unlock** status uses the boot loader log on single-4090 Window
 
 Open **Workers** beside **Train on**. An idle worker marked **Behind** can receive an update from this PC. The update sends a Git bundle through the token-protected worker API, discards the worker checkout's tracked local changes while preserving its patched ggml submodule, installs server or UI dependencies only when their lockfiles changed, builds the UI, and rebuilds the engine only when files under `engine/` changed. If the bundle changes the recorded ggml commit, the update checks out that commit, replays every training patch in name order, and checks the engine hooks before building. Progress and build output appear in the worker row. The launcher restarts the worker when all steps finish. Updates stop if a job is running or queued. **Diverged** means the worker has commits this PC cannot advance from; resolve that history before updating. A worker running an older version without the update endpoint needs a one-time bootstrap.
 
-YuE2 lead sheets are also saved as plain-text `<stem>.abc` files next to the
+The YuE2 lead-sheet player uses samples from the installed app and works offline.
+It shows an error if a sample fails to load. Lead sheets are also saved as plain-text
+`<stem>.abc` files next to the
 dataset audio and its metadata sidecar. A later lead-sheet stage reuses these
 scores instead of transcribing those tracks again; a forced transcription
 replaces a score only when it produces usable ABC. Clearing prepared caches or

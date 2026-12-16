@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import abcjs from 'abcjs';
+import { reportScorePlaybackError, scoreSynthOptions, withBundledScorePrograms } from '@/utils/abc/abcScorePlayback';
 import { withChoirVocal } from '@/utils/abc/abcChoirVocal';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { barTimes, spanSeconds } from '@/components/cover-studio/build/prepareView';
@@ -86,7 +87,7 @@ export function useSectionPlayer(abc: string, recordingUrl: string) {
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
     audio.current?.pause();
-    void synth.current?.ready.then(s => { try { s.stop(); } catch { /* never started */ } });
+    void synth.current?.ready.then(s => { try { s.stop(); } catch { /* never started */ } }, () => {});
     setPlaying(null);
   };
   useEffect(() => stop, [abc, recordingUrl]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -95,7 +96,11 @@ export function useSectionPlayer(abc: string, recordingUrl: string) {
     if (synth.current?.abc !== abc) {
       const tune = abcjs.renderAbc(document.createElement('div'), withChoirVocal(abc), {})[0];
       const s = new abcjs.synth.CreateSynth();
-      synth.current = { abc, ready: s.init({ visualObj: tune }).then(() => s.prime()).then(() => s) };
+      const ready = s.init({
+        visualObj: withBundledScorePrograms(tune),
+        options: scoreSynthOptions,
+      }).then(() => s.prime()).then(() => s);
+      synth.current = { abc, ready };
     }
     return synth.current.ready;
   };
@@ -111,7 +116,15 @@ export function useSectionPlayer(abc: string, recordingUrl: string) {
     const w = window_(from, to, false);
     if (!w || !abcjs.synth.supportsAudio()) return;
     const mine = run.current;
-    const s = await primed();
+    let s: Synth;
+    try {
+      s = await primed();
+    } catch (error) {
+      if (run.current !== mine) return;
+      synth.current = null;
+      reportScorePlaybackError(error);
+      return;
+    }
     if (run.current !== mine) return;
     const begin = () => { s.start(); s.seek(w.from, 'seconds'); };
     begin();

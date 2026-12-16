@@ -1,0 +1,10 @@
+FluidR3 GM lead-sheet preview samples
+
+SoundFont by Frank Wen. The piano, choir aahs and percussion MP3 samples
+are distributed under Creative Commons Attribution 3.0 Unported.
+https://creativecommons.org/licenses/by/3.0/
+
+The MP3s are redistributed unchanged from the FluidR3_GM directory in
+Paul Rosen's fork of Gleitz's MIDI.js Soundfonts project.
+https://github.com/paulrosen/midi-js-soundfonts/tree/cbd6b6f6d1af89ebfb69402860741288f08ff8b7/FluidR3_GM
+https://github.com/gleitz/midi-js-soundfonts#soundfonts-available

@@ -4,13 +4,14 @@ import 'abcjs/abcjs-audio.css';
 import { useTranslation } from 'react-i18next';
 import { followNoteInBox } from '@/utils/abc/abcFollow';
 import { abcSectionMarks, sectionAtChar, sectionColours, withBarNumbers } from '@/utils/abc/abcSections';
+import { createScoreController, reportScorePlaybackError, scoreSynthOptions, withBundledScorePrograms } from '@/utils/abc/abcScorePlayback';
 import { withChoirVocal } from '@/utils/abc/abcChoirVocal';
 import { downloadAbcMidi } from '@/utils/abc/abcMidi';
 import { barAtChar, barRanges } from '@/utils/abc/abcSectionMove';
 import { AbcChart } from '@/components/cover-studio/lyrics/AbcChart';
 import { MusicXmlImport } from '@/components/cover-studio/lyrics/MusicXmlImport';
 import { Toggle } from '@/components/shared/controls/Toggle';
-import { startPlayer, stopPlayer, type AbcPlayer, type ScoreRange } from './prepareView';
+import { isSounding, startPlayer, stopPlayer, type AbcPlayer, type ScoreRange } from './prepareView';
 import type { Yue2CoverJob, Yue2CoverReadiness } from '@/services/yue2CoverApi';
 
 interface Props {
@@ -334,10 +335,15 @@ export const Yue2CoverScore: React.FC<Props> = p => {
       if (!current) return;
       // seek() only moves a player that is sounding; a stopped or paused one is started first.
       await startPlayer(current);
+      if (!isSounding(current)) {
+        endRange();
+        setPlayingBar(null);
+        return;
+      }
       current.seek(start.milliseconds / 1000, 'seconds');
     };
     if (!audioRef.current || !abcjs.synth.supportsAudio()) return;
-    const synth = control = new abcjs.synth.SynthController();
+    const synth = control = createScoreController();
     // Report a section once, when playback crosses into it.
     const marks = abcSectionMarks(abc);
     let section = -1, playingNow: number | null = null;
@@ -363,7 +369,9 @@ export const Yue2CoverScore: React.FC<Props> = p => {
         if (range?.loop) void playRangeRef.current(range); else endRange();
       },
     }, { displayLoop: false, displayRestart: true, displayPlay: true, displayProgress: true, displayWarp: false });
-    void synth.setTune(tunes[0], false, click ? BAR_CLICK : {}).catch(() => {});
+    void synth.setTune(withBundledScorePrograms(tunes[0]), false, {
+      ...scoreSynthOptions, ...(click ? BAR_CLICK : {}),
+    }).catch(reportScorePlaybackError);
     return () => { range = null; try { synth.pause(); } catch { /* the player was never started */ } onPlayingRef.current(false); };
   }, [p.abc, p.sourceMode, p.sourceKey, p.readOnly, click]);
 

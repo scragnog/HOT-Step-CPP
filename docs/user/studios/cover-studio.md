@@ -354,7 +354,10 @@ Cover Studio draft to resume the workflow.
    it, click a chord to edit or clear it, use **+ chord** to add one at the start
    of a bar, and click the tempo to change it (20 to 300 BPM). Those edits count
    as structure edits too. The lead sheet's player sounds the Vocal voice on a
-   choir patch so it stands apart from the piano Ins line. **MIDI**, beside the ABC/Chart
+   choir patch so it stands apart from the piano Ins line. The installed app supplies
+   the samples for the score and bar click, so playback works offline. The preview
+   plays other MIDI programs on piano and shows an error if a sample fails to load.
+   **MIDI**, beside the ABC/Chart
    switch, downloads the score as a MIDI file: the vocal and instrumental lines as
    separate tracks and the chord symbols as a comping track, at the score's tempo
    and meter, for a DAW or notation app.

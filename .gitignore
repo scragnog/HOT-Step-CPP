@@ -62,6 +62,7 @@ engine/.clangd
 *.wav
 !noise_samples/*.wav
 *.mp3
+!ui/public/soundfonts/fluidr3-gm-cbd6b6f/**/*.mp3
 *.flac
 *.ogg
 *.aac
