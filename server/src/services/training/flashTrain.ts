@@ -10,7 +10,7 @@ import path from 'node:path';
 import { config, PORTABLE_MODE, PROJECT_ROOT } from '../../config.js';
 import {
   FLASH_ADAPTER_DIR, FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS,
-  flashSaveEveryFor, flashStepsForPasses,
+  FLASH_LEGACY_ABC_SETTINGS, FLASH_PRESET_PASSES, flashSaveEveryFor, flashStepsForPasses,
   type FlashPreviewOptions, type FlashRecipe,
 } from '../../contracts/flashTraining.js';
 import { datasetDir } from './paths.js';
@@ -104,10 +104,14 @@ function num(input: Record<string, unknown>, key: keyof typeof RANGES, fallback:
 
 /** The request's recipe, validated, with the T2 defaults filled in. Steps default to ten passes over
  *  the prepared tokens (`tokens`), else the contract's flat default; saveEvery to a quarter of the steps. */
-export function resolveFlashRecipe(input: unknown, prepared?: { tokens: number; hasTopK: boolean; songs: number } | null): FlashRecipe {
+export function resolveFlashRecipe(input: unknown, prepared?: { tokens: number; hasTopK: boolean; songs: number; hasAbc?: boolean } | null): FlashRecipe {
   const b = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
   const window = num(b, 'window', FLASH_RECIPE_DEFAULTS.window);
-  const defaultSteps = prepared && prepared.tokens > 0 ? flashStepsForPasses(prepared.tokens, window, 10) : FLASH_RECIPE_DEFAULTS.steps;
+  const scoreEvery = num(b, 'scoreEvery', FLASH_RECIPE_DEFAULTS.scoreEvery);
+  if (scoreEvery === 1) throw new Error('scoreEvery must be 0 (off) or at least 2, so music steps remain');
+  const defaultSteps = prepared && prepared.tokens > 0
+    ? flashStepsForPasses(prepared.tokens, window, FLASH_PRESET_PASSES.balanced, prepared.hasAbc ? scoreEvery : 0)
+    : FLASH_RECIPE_DEFAULTS.steps;
   const steps = num(b, 'steps', defaultSteps);
   const saveEvery = num(b, 'saveEvery', Math.min(steps, flashSaveEveryFor(steps)));
   if (saveEvery > steps) throw new Error('saveEvery cannot exceed steps');
@@ -118,8 +122,6 @@ export function resolveFlashRecipe(input: unknown, prepared?: { tokens: number; 
   if (targets === 'soft' && prepared && !prepared.hasTopK) throw new Error('Soft targets need the head\'s top-8 files; prepare the dataset again');
   const holdout = num(b, 'holdout', FLASH_RECIPE_DEFAULTS.holdout);
   if (prepared && prepared.songs > 0 && holdout >= prepared.songs) throw new Error(`holdout must leave at least one of the ${prepared.songs} songs to train on`);
-  const scoreEvery = num(b, 'scoreEvery', FLASH_RECIPE_DEFAULTS.scoreEvery);
-  if (scoreEvery === 1) throw new Error('scoreEvery must be 0 (off) or at least 2, so music steps remain');
   return {
     steps, saveEvery, rank: num(b, 'rank', FLASH_RECIPE_DEFAULTS.rank), alpha: num(b, 'alpha', FLASH_RECIPE_DEFAULTS.alpha),
     learningRate: num(b, 'learningRate', FLASH_RECIPE_DEFAULTS.learningRate), weightDecay: num(b, 'weightDecay', FLASH_RECIPE_DEFAULTS.weightDecay),
@@ -193,7 +195,7 @@ export function buildFlashTrainArgs(o: {
     '--lr', String(r.learningRate), '--wd', String(r.weightDecay), '--warmup', String(r.warmup),
     '--steps', String(r.steps), '--save-every', String(r.saveEvery), '--window', String(r.window),
     '--depth', String(r.depth), '--seed', String(r.seed),
-    '--abc-dropout', String(r.abcDropout ?? FLASH_RECIPE_DEFAULTS.abcDropout), '--score-every', String(r.scoreEvery ?? FLASH_RECIPE_DEFAULTS.scoreEvery)];
+    '--abc-dropout', String(r.abcDropout ?? FLASH_LEGACY_ABC_SETTINGS.abcDropout), '--score-every', String(r.scoreEvery ?? FLASH_LEGACY_ABC_SETTINGS.scoreEvery)];
   if (r.targets === 'soft') args.push('--soft');
   if (o.resumeState) args.push('--resume', o.resumeState);
   if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS, type FlashStatusResponse } from '../../../../../server/src/contracts/flashTraining';
 import {
-  flashActivePreset, flashChanged, flashDefaults, flashPresetEdits, flashPreviewMode, flashRecipeError, flashRecipeOf, flashTrainRequest,
+  flashActivePreset, flashChanged, flashDefaults, flashPassesForSteps, flashPresetEdits, flashPreviewMode, flashRecipeError, flashRecipeOf, flashTrainRequest,
 } from './flashRecipe';
 
-const prepared = { songs: 13, tokens: 50_897, hasTopK: true, preparedAt: 'T', stale: false };
+const prepared = { songs: 13, tokens: 50_897, hasTopK: true, hasAbc: false, preparedAt: 'T', stale: false };
 const status = (p: typeof prepared | null = prepared, supported = true): Pick<FlashStatusResponse, 'defaults' | 'prepared' | 'parallel'> =>
   ({ defaults: FLASH_RECIPE_DEFAULTS, prepared: p, parallel: { minVramMb: 20480, vramMb: 32768, supported } });
 
@@ -31,6 +31,20 @@ test('Fast, Balanced and Thorough are 5, 10 and 15 passes, and the form recognis
   const r = flashRecipeOf(status(), flashPresetEdits('thorough', 50_897, 512));
   assert.equal(flashActivePreset(r, 50_897), 'thorough');
   assert.equal(flashActivePreset(flashRecipeOf(status(), { steps: 1000 }), 50_897), null);
+});
+
+test('a scored album budgets score steps and shows the music passes', () => {
+  const scored = status({ ...prepared, hasAbc: true });
+  const recipe = flashRecipeOf(scored, {});
+  assert.equal(recipe.steps, 1242);
+  assert.equal(recipe.saveEvery, 300);
+  assert.equal(flashActivePreset(recipe, prepared.tokens, recipe.scoreEvery), 'balanced');
+  assert.equal(flashPassesForSteps(prepared.tokens, recipe.window, recipe.steps, recipe.scoreEvery),
+    flashPassesForSteps(prepared.tokens, recipe.window, 994));
+  assert.equal(flashPresetEdits('thorough', prepared.tokens, recipe.window, recipe.scoreEvery).steps, 1863);
+  assert.equal(flashRecipeOf(scored, { scoreEvery: 0 }).steps, 994);
+  assert.equal(flashRecipeOf(scored, { scoreEvery: 2 }).steps, 1988);
+  assert.equal(flashRecipeOf(scored, { steps: 1000 }).steps, 1000);
 });
 
 test('editing steps alone moves the save interval with it; an edited interval stays', () => {

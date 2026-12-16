@@ -62,22 +62,23 @@ export interface FlashRecipe {
   /** `soft` passes `--soft` and needs the head's top-8 files from flash-prepare. */
   targets: FlashTargets;
   /** Chance a music step trains a song that has an ABC score without it, as YuE2's ABC dropout.
-   *  A song without a score always trains without one. Default 1 (scores never in the prefix,
-   *  training as before scores) until a listening test settles it; YuE2 and upstream use 0.5. */
+   *  Default 0.5. A song without a score always trains without one. */
   abcDropout?: number;
   /** Every n-th step trains a song's score text instead of its music; 0 = never. Absent on runs
-   *  from before scores (0, as the default until a listening test). Both only act on a corpus prepared with scores. */
+   *  from before score training. The default for new runs is 5. */
   scoreEvery?: number;
 }
 
 export const FLASH_RECIPE_DEFAULTS: Required<FlashRecipe> = {
   steps: 1000, saveEvery: 250, rank: 32, alpha: 32, learningRate: 8e-5, weightDecay: 0,
-  warmup: 25, window: 512, depth: 2, seed: 1, holdout: 0, targets: 'hard', abcDropout: 1, scoreEvery: 0,
+  warmup: 25, window: 512, depth: 2, seed: 1, holdout: 0, targets: 'hard', abcDropout: 0.5, scoreEvery: 5,
 };
 
-/** Steps are derived from passes over the prepared tokens: steps = passes * tokens / window,
- *  clamped. Balanced (10 passes) is the recipe that passed by ear on two albums; Fast and
- *  Thorough are unheard and say so. */
+/** Score settings for saved recipes that predate ABC training. */
+export const FLASH_LEGACY_ABC_SETTINGS = { abcDropout: 1, scoreEvery: 0 } as const;
+
+/** Derived total steps are clamped after allowing for score steps. Balanced targets
+ *  10 music passes, the recipe that passed by ear on two albums. */
 export const FLASH_STEP_LIMITS = { min: 300, max: 3000 } as const;
 export const FLASH_PRESET_IDS = ['fast', 'balanced', 'thorough'] as const;
 export type FlashPresetId = typeof FLASH_PRESET_IDS[number];
@@ -85,14 +86,18 @@ export const FLASH_PRESET_PASSES: Record<FlashPresetId, number> = { fast: 5, bal
 export const FLASH_PRESET_HEARD: Record<FlashPresetId, boolean> = { fast: false, balanced: true, thorough: false };
 
 /** Steps for a number of passes over `tokens` prepared tokens, clamped to FLASH_STEP_LIMITS. */
-export function flashStepsForPasses(tokens: number, window: number, passes: number): number {
+export function flashStepsForPasses(tokens: number, window: number, passes: number, scoreEvery = 0): number {
   const perPass = Math.max(1, tokens / Math.max(1, window));
-  return Math.min(FLASH_STEP_LIMITS.max, Math.max(FLASH_STEP_LIMITS.min, Math.round(passes * perPass)));
+  const musicSteps = Math.round(passes * perPass);
+  // The trainer schedules a score step at each multiple of scoreEvery.
+  const steps = scoreEvery >= 2 ? Math.floor(musicSteps * scoreEvery / (scoreEvery - 1)) : musicSteps;
+  return Math.min(FLASH_STEP_LIMITS.max, Math.max(FLASH_STEP_LIMITS.min, steps));
 }
 
 /** Passes a step count is, for the label beside the field; null when nothing is prepared. */
-export function flashPassesForSteps(tokens: number, window: number, steps: number): number | null {
-  return tokens > 0 && window > 0 ? steps * window / tokens : null;
+export function flashPassesForSteps(tokens: number, window: number, steps: number, scoreEvery = 0): number | null {
+  const musicSteps = scoreEvery >= 2 ? steps - Math.floor(steps / scoreEvery) : steps;
+  return tokens > 0 && window > 0 ? musicSteps * window / tokens : null;
 }
 
 /** A quarter of the steps, rounded to 25, at least 25. */
@@ -152,6 +157,8 @@ export interface FlashPreparedCorpus {
   tokens: number;
   /** True when the head's top-8 files exist, so soft targets can run. */
   hasTopK: boolean;
+  /** True when at least one manifest row carries an ABC score. */
+  hasAbc: boolean;
   /** Encoder registry id when every song has a latent from the same encoder. */
   latentEncoderId?: string;
   preparedAt: string;

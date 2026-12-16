@@ -18,6 +18,19 @@ test('the T2 recipe is the default, and steps follow ten passes over the prepare
   assert.equal(flashPassesForSteps(0, 512, 100), null);
 });
 
+test('derived budgets on scored corpora preserve music steps within the total step limits', () => {
+  const prepared = { tokens: 64_358, hasTopK: true, hasAbc: true, songs: 13 };
+  const recipe = resolveFlashRecipe({}, prepared);
+  assert.equal(recipe.steps, 1571);
+  assert.equal(recipe.steps - Math.floor(recipe.steps / recipe.scoreEvery!), 1257);
+  assert.equal(recipe.saveEvery, flashSaveEveryFor(recipe.steps));
+  assert.equal(resolveFlashRecipe({ scoreEvery: 0 }, prepared).steps, 1257);
+  assert.equal(resolveFlashRecipe({ scoreEvery: 2 }, prepared).steps, 2514);
+  assert.equal(resolveFlashRecipe({ steps: 1257 }, prepared).steps, 1257);
+  assert.equal(resolveFlashRecipe({}, { ...prepared, tokens: 10_000 }).steps, 300);
+  assert.equal(resolveFlashRecipe({}, { ...prepared, tokens: 130_000 }).steps, 3000);
+});
+
 test('every field is range checked; soft targets need the top-8 files; a hold-out cannot take every song', () => {
   assert.throws(() => resolveFlashRecipe({ rank: 0 }), /rank/);
   assert.throws(() => resolveFlashRecipe({ rank: 1.5 }), /rank/);
@@ -86,11 +99,12 @@ test('argv carries every recipe flag, soft targets, the resume state and the pau
   assert.ok(!plain.includes('--soft') && !plain.includes('--resume') && !plain.includes('--pause-at'));
   const scored = buildFlashTrainArgs({ lm: 'l', corpus: 'c', out: 'o', recipe: { ...FLASH_RECIPE_DEFAULTS, abcDropout: 0.25, scoreEvery: 0 } });
   assert.deepEqual(['--abc-dropout', '--score-every'].map(f => scored[scored.indexOf(f) + 1]), ['0.25', '0']);
-  // Until a listening test, a new run trains as before scores; one stored before scores resumes the same way.
+  assert.deepEqual(['--abc-dropout', '--score-every'].map(f => plain[plain.indexOf(f) + 1]), ['0.5', '5']);
+  // Recipes saved before ABC training keep their original settings on resume.
   const { abcDropout: _a, scoreEvery: _s, ...old } = FLASH_RECIPE_DEFAULTS;
   const resumed = buildFlashTrainArgs({ lm: 'l', corpus: 'c', out: 'o', recipe: old });
   assert.deepEqual(['--abc-dropout', '--score-every'].map(f => resumed[resumed.indexOf(f) + 1]), ['1', '0']);
-  assert.deepEqual([FLASH_RECIPE_DEFAULTS.abcDropout, FLASH_RECIPE_DEFAULTS.scoreEvery], [1, 0]);
+  assert.deepEqual([FLASH_RECIPE_DEFAULTS.abcDropout, FLASH_RECIPE_DEFAULTS.scoreEvery], [0.5, 5]);
 });
 
 test('prepare argv keeps its defaults and can add model-written plans and latents independently', () => {

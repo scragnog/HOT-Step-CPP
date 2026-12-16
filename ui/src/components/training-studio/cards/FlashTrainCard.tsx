@@ -8,7 +8,7 @@ import { Loader2, Play } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe,
+  FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe,
 } from '../../../../../server/src/contracts/flashTraining';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
@@ -66,10 +66,12 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
 
   const saved = status.runs.find(run => run.run === resumeRun);
   const resuming = !!saved;
-  const defaults = flashDefaults(status, resuming ? saved.recipe.window : edits.window);
+  const defaults = flashDefaults(status, resuming ? saved.recipe.window : edits.window,
+    resuming ? saved.recipe.scoreEvery ?? FLASH_LEGACY_ABC_SETTINGS.scoreEvery : edits.scoreEvery);
   // A resumed run keeps its saved recipe: only the step budget and the save interval can move.
   const recipe: FlashRecipe = resuming
-    ? { ...saved.recipe, steps: edits.steps ?? saved.recipe.steps, saveEvery: edits.saveEvery ?? saved.recipe.saveEvery }
+    ? { ...saved.recipe, abcDropout: saved.recipe.abcDropout ?? FLASH_LEGACY_ABC_SETTINGS.abcDropout,
+      scoreEvery: saved.recipe.scoreEvery ?? FLASH_LEGACY_ABC_SETTINGS.scoreEvery, steps: edits.steps ?? saved.recipe.steps, saveEvery: edits.saveEvery ?? saved.recipe.saveEvery }
     : flashRecipeOf(status, edits);
   const preview: FlashPreviewOptions = { ...status.previewDefaults, ...previewEdits, ...(resuming ? {
     adapterScale: saved.preview.adapterScale, seed: saved.preview.seed,
@@ -88,8 +90,9 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const setPreview = (patch: PreviewEdits) => setPreviewEdits(previous => ({ ...previous, ...patch }));
   const resetPreview = (key: keyof FlashPreviewOptions) => () => setPreviewEdits(previous => { const next = { ...previous }; delete next[key]; return next; });
   const previewEdited = (key: keyof FlashPreviewOptions) => !locked && !(resuming && ['adapterScale', 'seed', 'songId', 'baseline'].includes(key)) && previewEdits[key] !== undefined && previewEdits[key] !== status.previewDefaults[key];
-  const activePreset = flashActivePreset(recipe, tokens);
-  const passes = flashPassesForSteps(tokens, recipe.window, recipe.steps);
+  const scoreEvery = status.prepared?.hasAbc ? recipe.scoreEvery ?? 0 : 0;
+  const activePreset = flashActivePreset(recipe, tokens, scoreEvery);
+  const passes = flashPassesForSteps(tokens, recipe.window, recipe.steps, scoreEvery);
   const changed = flashChanged(recipe, defaults);
   const start = () => view.onTrain({ ...flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined, resumeRun: resumeRun || undefined }), ...(!resuming && trainDit ? { trainDit: true } : {}) });
 
@@ -145,7 +148,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
           info={t('trainingStudio.flash.presetInfo', 'A preset sets the step budget as passes over the prepared album and leaves the other settings alone. Balanced, 10 passes, is the recipe that passed by ear on two real albums. Fast and Thorough have not been heard yet.')} />
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2">
           {FLASH_PRESET_IDS.map(id => <TrainingPresetChoice key={id} disabled={recipeLocked || tokens <= 0} selected={activePreset === id}
-            onClick={() => setEdits(previous => ({ ...previous, ...flashPresetEdits(id, tokens, recipe.window) }))}>
+            onClick={() => setEdits(previous => ({ ...previous, ...flashPresetEdits(id, tokens, recipe.window, scoreEvery) }))}>
             <span className="text-base font-bold">{t(`trainingStudio.flash.preset.${id}`, id[0].toUpperCase() + id.slice(1))}</span>
             <span className="text-xs text-zinc-500">{t('trainingStudio.flash.presetPasses', '{{n}} passes', { n: FLASH_PRESET_PASSES[id] })}</span>
             {!FLASH_PRESET_HEARD[id] && <span className="text-[10px] text-amber-600 dark:text-amber-400">{t('trainingStudio.flash.unheard', 'not heard yet')}</span>}

@@ -81,7 +81,7 @@ test('Flash prepare hands each song its ABC sidecar at the plan tempo, ending in
 });
 
 test('a score rewritten while the prepare runs leaves the corpus stale', async () => {
-  const { writeFlashDatasetJson, writeFlashSource, flashPrepared } = await import('./flashPrepare.js');
+  const { writeFlashDatasetJson, writeFlashSource, flashPrepared, readFlashCorpus } = await import('./flashPrepare.js');
   const { flashCorpusDir } = await import('./flashTrain.js');
   const audio = path.join(root, 'racing.flac');
   fs.writeFileSync(audio, 'not audio');
@@ -99,7 +99,11 @@ test('a score rewritten while the prepare runs leaves the corpus stale', async (
   // The score changes after Prepare read it and before the run finishes.
   fs.writeFileSync(path.join(root, 'racing.abc'), 'X:1\nK:C\nG4|\n', 'utf8');
   fs.mkdirSync(flashCorpusDir('fixture-race'), { recursive: true });
-  fs.writeFileSync(path.join(flashCorpusDir('fixture-race'), 'manifest.jsonl'), '{"id":"a01","n_tokens":100}\n');
+  const manifest = path.join(flashCorpusDir('fixture-race'), 'manifest.jsonl');
+  fs.writeFileSync(manifest, '{"id":"a01","n_tokens":100}\n');
+  assert.equal(readFlashCorpus('fixture-race')?.hasAbc, false);
+  fs.appendFileSync(manifest, JSON.stringify({ id: 'a02', n_tokens: 100, abc: 'X:1\nK:C\nC4|\n\n' }) + '\n');
+  assert.equal(readFlashCorpus('fixture-race')?.hasAbc, true);
   writeFlashSource('fixture-race', list.source);
   assert.equal(flashPrepared('fixture-race', [sample])?.stale, true);
   // And the score it was prepared with reads as current.

@@ -70,10 +70,12 @@ Choose a **preset**, check the **Training GPU**, and press **Start training**.
 | Balanced | 10 | Yes: the recipe that beat the base model by ear on two real albums |
 | Thorough | 15 | Not heard yet |
 
-A pass is every prepared token once, so the step count follows the size of the
-album: ten passes over 13 songs is about 1,000 steps, ten passes over a discography
-is the cap of 3,000. The Steps field shows the passes beside it. **Save every**
-defaults to a quarter of the steps; each save is a rung.
+A music pass is the equivalent of training on every prepared music token once.
+Ten passes over a typical 13-song album take about 1,000 music steps. With ABC
+scores and the default score interval, Training Studio budgets about 1,250 total
+steps for the same music coverage. Derived budgets are capped at 3,000 total
+steps. The Steps field shows the estimated music passes. **Save every** defaults
+to a quarter of the total steps.
 
 Under **Advanced** every setting the trainer has is shown, with the recipe that
 passed as the default: alpha, weight decay, warm-up, window (tokens per step),
@@ -86,13 +88,11 @@ opposite way to the ear, and each held-out song is one fewer to learn from. You 
 save your own presets and share them as files.
 
 Two settings act only on tracks prepared with an ABC score. **ABC dropout** is the chance
-a step trains such a track without its score; a track with no score always trains
-without. **Score step every** makes every nth step train a track's score text
-instead of its music, so a score the model writes for itself follows the album.
-Until a listening test settles them, the defaults (dropout 1, score steps 0) train
-exactly as before scores; YuE2 and upstream use a dropout of 0.5, and the test arm
-used 0.5 with a score step every 5. Score steps add about 2 GB of
-video memory.
+a music step trains such a track without its score. The default is 0.5. A track
+with no score always trains without one. **Score step every** trains on score
+text every fifth step by default. This combination scored highest in a blind
+listening test. Set the interval to 0 to turn score steps off. Score steps add
+about 2 GB of video memory.
 
 **Stop and save** finishes the step in flight, saves a resume state and stops. Pick
 the run under **Resume a previous run** to continue it with the same recipe and the

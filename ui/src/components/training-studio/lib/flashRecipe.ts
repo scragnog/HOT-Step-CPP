@@ -12,7 +12,7 @@ export type FlashNumericKey = Exclude<keyof FlashRecipe, 'targets' | 'depth'>;
 /** Every numeric flag `flash-lm-train` has. The server stays authoritative; these bounds only stop typos. */
 export const FLASH_FIELDS: ReadonlyArray<{ key: FlashNumericKey; label: string; info: string; min: number; max: number; step: number }> = [
   { key: 'steps', label: 'Steps', min: 1, max: 100_000, step: 1,
-    info: 'Optimizer steps. Each step trains one window of tokens from a random song, so a pass over the album is roughly its token count divided by the window. More steps take longer and can memorise the songs.' },
+    info: 'Optimizer steps. Each step trains a window of music or score tokens. Music passes count only the music steps. More steps take longer and can memorise the songs.' },
   { key: 'saveEvery', label: 'Save every', min: 1, max: 100_000, step: 1,
     info: 'Save an adapter (a rung) and a resume state every this many steps. Every rung gets a preview take when previews are on. Each resume state is about 375 MB at rank 32.' },
   { key: 'rank', label: 'Rank', min: 1, max: 256, step: 1,
@@ -32,38 +32,40 @@ export const FLASH_FIELDS: ReadonlyArray<{ key: FlashNumericKey; label: string; 
   { key: 'holdout', label: 'Hold-out songs', min: 0, max: 100, step: 1,
     info: 'Songs kept out of training to read a held-out loss. 0 trains on every song. On two real albums the held-out loss ranked rungs the opposite way to the ear, and each held-out song is one fewer to learn from.' },
   { key: 'abcDropout', label: 'ABC dropout', min: 0, max: 1, step: 0.05,
-    info: "Chance a song with an ABC score trains without it on a music step. A song with no score always trains without one. The default 1 keeps scores out until a listening test settles it; 0.5 is upstream's and YuE2's split, and lowering it leans more on the score. Only a dataset prepared with ABC sidecars has scores." },
+    info: "Chance a song with an ABC score trains without it on a music step. A song with no score always trains without one. The default 0.5 trains with the score on half of those music steps. Only a dataset prepared with ABC sidecars has scores." },
   { key: 'scoreEvery', label: 'Score step every', min: 0, max: 1000, step: 1,
-    info: "Every this many steps, train a song's ABC score instead of its music, so a score the model writes itself follows the album. 0 is off (the default until a listening test); otherwise at least 2." },
+    info: "Every this many steps, train a song's ABC score instead of its music, so a score the model writes itself follows the album. The default is 5. Set it to 0 to turn score steps off." },
 ];
 
 export type FlashEdits = Partial<FlashRecipe>;
 
 /** The form with nothing edited: the T2 recipe, with steps and save-every sized to the prepared album (Balanced: 10 passes). */
-export function flashDefaults(status: Pick<FlashStatusResponse, 'defaults' | 'prepared'>, window: number = status.defaults.window): FlashRecipe {
+export function flashDefaults(status: Pick<FlashStatusResponse, 'defaults' | 'prepared'>, window = status.defaults.window, scoreEvery = status.defaults.scoreEvery): FlashRecipe {
   const tokens = status.prepared?.tokens ?? 0;
-  const steps = tokens > 0 ? flashStepsForPasses(tokens, window, FLASH_PRESET_PASSES.balanced) : status.defaults.steps;
+  const steps = tokens > 0
+    ? flashStepsForPasses(tokens, window, FLASH_PRESET_PASSES.balanced, status.prepared?.hasAbc ? scoreEvery : 0)
+    : status.defaults.steps;
   return { ...status.defaults, steps, saveEvery: flashSaveEveryFor(steps) };
 }
 
 /** Defaults, then the edits. A step count edited without a save interval keeps the interval a quarter of it. */
 export function flashRecipeOf(status: Pick<FlashStatusResponse, 'defaults' | 'prepared'>, edits: FlashEdits): FlashRecipe {
-  const base = flashDefaults(status, edits.window);
+  const base = flashDefaults(status, edits.window, edits.scoreEvery);
   const merged = { ...base, ...edits };
   return edits.steps !== undefined && edits.saveEvery === undefined ? { ...merged, saveEvery: flashSaveEveryFor(merged.steps) } : merged;
 }
 
 /** A preset sets the budget in passes over the prepared tokens and leaves every other setting alone. */
-export function flashPresetEdits(id: FlashPresetId, tokens: number, window: number): FlashEdits {
-  const steps = tokens > 0 ? flashStepsForPasses(tokens, window, FLASH_PRESET_PASSES[id]) : 0;
+export function flashPresetEdits(id: FlashPresetId, tokens: number, window: number, scoreEvery = 0): FlashEdits {
+  const steps = tokens > 0 ? flashStepsForPasses(tokens, window, FLASH_PRESET_PASSES[id], scoreEvery) : 0;
   return steps ? { steps, saveEvery: flashSaveEveryFor(steps) } : {};
 }
 
 /** Which preset the recipe's step count is, if any. */
-export function flashActivePreset(recipe: FlashRecipe, tokens: number): FlashPresetId | null {
+export function flashActivePreset(recipe: FlashRecipe, tokens: number, scoreEvery = 0): FlashPresetId | null {
   if (tokens <= 0) return null;
   for (const id of ['fast', 'balanced', 'thorough'] as const) {
-    if (flashStepsForPasses(tokens, recipe.window, FLASH_PRESET_PASSES[id]) === recipe.steps) return id;
+    if (flashStepsForPasses(tokens, recipe.window, FLASH_PRESET_PASSES[id], scoreEvery) === recipe.steps) return id;
   }
   return null;
 }
