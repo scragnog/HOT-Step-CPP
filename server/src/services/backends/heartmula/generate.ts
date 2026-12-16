@@ -16,6 +16,7 @@ import type { GenerationJob } from '../../generation/jobTypes.js';
 import type { GenerationContext, GenerationOutcome, BackendModelSelection } from '../types.js';
 import { heartmulaAdapterInfo, heartmulaPick, withHeartmulaTrigger } from './models.js';
 import { heartmulaStageText } from './progress.js';
+import { samplerPlugins } from '../samplerPlugins.js';
 
 function number(value: unknown, name: string, fallback: number, min: number, max: number, integer = false): number {
   if (value === undefined) return fallback;
@@ -29,25 +30,6 @@ function seed(value: unknown, name: string): number | string | undefined {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
   if (typeof value === 'string' && /^\d+$/.test(value) && BigInt(value) <= 0xffffffffffffffffn) return value;
   throw new Error(`${name} must be a non-negative safe integer or uint64 decimal string`);
-}
-
-/** The shared solver/scheduler/guidance picks, only while this backend's toggle is on: the
- *  pickers always hold ACE's defaults (euler + APG), so forwarding them unasked would move
- *  every render off the native decode. */
-function samplerPlugins(params: Readonly<Record<string, unknown>>): Partial<HeartmulaRequest> {
-  if (params.samplerPluginsEnabled !== true) return {};
-  const out: Partial<HeartmulaRequest> = {};
-  for (const [from, to] of [['inferMethod', 'infer_method'], ['scheduler', 'scheduler'], ['guidanceMode', 'guidance_mode']] as const) {
-    if (typeof params[from] === 'string' && params[from]) out[to] = params[from] as string;
-  }
-  if (!Object.keys(out).length) return {};
-  out.flow_shift = number(params.heartmulaFlowShift, 'schedule shift', 1, 0.01, 20);
-  const apg = Number(params.apgNormThreshold);
-  if (params.apgNormThreshold !== undefined && Number.isFinite(apg) && apg >= 0 && apg <= 100) out.apg_norm_threshold = apg;
-  if (params.pluginParams && typeof params.pluginParams === 'object' && Object.keys(params.pluginParams).length) {
-    out.plugin_params = params.pluginParams as Record<string, unknown>;
-  }
-  return out;
 }
 
 /** MuLaCover's duration limit in the engine (/heartmula/props cover_max_duration_s). */
@@ -119,7 +101,7 @@ export function mapHeartmulaRequest(params: Readonly<Record<string, unknown>>, m
     cfg_scale: number(params.heartmulaCfgScale, 'cfg scale', 1.5, 1, 10),
     codec_steps: number(params.heartmulaCodecSteps, 'codec steps', 10, 1, 100, true),
     codec_guidance: number(params.heartmulaCodecGuidance, 'codec guidance', 1.25, 1, 10),
-    ...samplerPlugins(params),
+    ...samplerPlugins(params, 'heartmulaFlowShift', { guidance: true }),
     ...(cover ? { rolls: rolls! } : {}),
   };
 }

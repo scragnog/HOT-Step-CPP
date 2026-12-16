@@ -4,7 +4,7 @@ Companion to [SKILL.md](SKILL.md). All line references verified 2026-10-23 again
 
 ## 1. Full-loop solvers (`owns_loop = true`)
 
-For solvers that need to control the entire sampling iteration (adaptive dispatch, velocity caching, SDE restarts, ping-pong ancestral sampling). Set `owns_loop = true` in the `solver` table and define `sample()` instead of `step()`. Called via `lua_call_solver_loop` (`engine/src/lua-plugin.h:853-937`) from the ACE full-loop branch at `hot-step-sampler.h:1014-1205`; the SA3 and YuE2 NAR bridges call it too (MM3 refuses it).
+For solvers that need to control the entire sampling iteration (adaptive dispatch, velocity caching, SDE restarts, ping-pong ancestral sampling). Set `owns_loop = true` in the `solver` table and define `sample()` instead of `step()`. Called via `lua_call_solver_loop` (`engine/src/lua-plugin.h:853-937`) from the ACE full-loop branch at `hot-step-sampler.h:1014-1205`; the SA3, YuE2 NAR and Flash bridges call it too (MM3 refuses it).
 
 ```lua
 function sample(xt, vt_buf, schedule, n, model_fn)
@@ -132,7 +132,7 @@ Consequences worth internalizing:
 
 1. **Old module-return examples** (`return { ..., step = function(...) }`, `x:get(i)` / `x:set(i,v)`, a `schedule()` returning a table) still circulate in community files and were in `plugins/README.md` until 2026-09-25. The real API is a global `solver = {...}` table plus a global `function step(xt, vt, t_curr, t_prev, n)` using `xt[i]` indexing. Every shipped plugin uses the real style.
 2. **`transform` is dead in the UI**: extracted (`lua-plugin.h:396`), serialized (`lua-plugin-registry.h:281`), typed (`ui/src/types/pluginTypes.ts`), never applied by `PluginControls.tsx`.
-3. **`shift` is not a UI value**: ACE and SA3 back-calculate it from the upstream schedule's second timestep and clamp it (`<0.5 → 1.0`, `>10 → 3.0`, `engine/src/sampler-schedule.h:62-75`); MM3 passes the request's `flow_shift`, YuE2 passes 1.0.
+3. **`shift` is not a UI value**: ACE and SA3 back-calculate it from the upstream schedule's second timestep and clamp it (`<0.5 → 1.0`, `>10 → 3.0`, `engine/src/sampler-schedule.h:62-75`); MM3 and Flash pass the request's `flow_shift`, and YuE2 passes 1.0.
 4. **`docs/dev/plugins-authoring.md` was rewritten against the code on 2026-10-23** and now documents the full-loop `sample()`/`on_step` contract (`lua-plugin.h:853`), the postprocess `process()` contract (`lua-plugin.h:1162`), the user-root override and the per-backend differences. Earlier gaps listed here (shift "from UI", no full-loop or postprocess section, a Quick Start that said a matching user plugin is skipped) are fixed there.
 5. **Global naming split**: solvers get `step_index`; guidance (`guide()` and `post_step()`) gets `step_idx`. Two names, same concept: do not mix them up across plugin types.
 

@@ -14,6 +14,7 @@ import type { GenerationJob } from '../../generation/jobTypes.js';
 import { runPostProcessingChain, scoreRawTracks, type TrackQualityScores } from '../../generation/postProcessing.js';
 import { logGeneration } from '../../logger.js';
 import { engineSupportsFlashTraining } from '../../training/aceTrain.js';
+import { samplerPlugins } from '../samplerPlugins.js';
 import type {
   BackendCapabilities, BackendExtensionParam, BackendModelSelection, EngineBackend, GenerationArtifact, GenerationContext,
   GenerationOutcome, ResolvedRequest,
@@ -117,7 +118,7 @@ const REDO = ['12', '16', '32'];
 
 export const flashExtensions: BackendExtensionParam[] = [
   {
-    key: 'flashSampler', label: 'Solver', type: 'select', default: DEFAULT_SAMPLER,
+    key: 'flashSampler', label: 'Native solver', type: 'select', default: DEFAULT_SAMPLER,
     options: [
       { value: 'ab3', label: 'AB3' },
       { value: 'midpoint', label: 'Midpoint' },
@@ -125,12 +126,21 @@ export const flashExtensions: BackendExtensionParam[] = [
     ],
     hint: 'Midpoint defaults to 16 steps and runs 32 DiT passes per window. '
       + 'For faster renders, AB3 defaults to 15 steps and runs 16 passes per window. '
-      + 'Euler is the first-order solver.',
+      + 'Euler is the first-order solver. A selected Lua solver takes over the denoising loop.',
   },
   {
     key: 'flashSteps', label: 'DiT steps', type: 'slider', default: 0, min: 0, max: 100, step: 1,
     hint: '0 uses the solver\'s own count: 15 for AB3, 16 for midpoint and Euler. DiT passes per window are '
       + 'AB3 steps + 1, midpoint 2 x steps, Euler steps.',
+  },
+  {
+    key: 'samplerPluginsEnabled', type: 'toggle', label: 'Sampler Plugins', default: false,
+    hint: 'Use Lua solvers and schedulers for Flash denoising. Choose Native in the plugin solver picker to use the native solver above.',
+  },
+  {
+    key: 'flashFlowShift', label: 'Schedule shift', type: 'slider', default: 1, min: 0.1, max: 10, step: 0.05,
+    visible_when: { key: 'samplerPluginsEnabled', equals: 'true' },
+    hint: 'Shift passed to the selected scheduler plugin. 1 leaves its curve as written.',
   },
   {
     key: 'flashStream', type: 'toggle', label: 'Play While Rendering', default: true,
@@ -195,7 +205,7 @@ async function capabilities(): Promise<BackendCapabilities> {
       modelsMissingHint: 'the Flash LM, DiT and decoder GGUFs',
     },
     features: {
-      models: true, lm: false, plugins: false, samplerPlugins: false,
+      models: true, lm: false, plugins: false, samplerPlugins: true,
       adapters: false, lmAdapters: true, lmAdapterSelectable: false, lmAdapterCatalogue: true,
       postProcess: true, stableStep: false, whisper: false, lyricTimestamps: false,
       forcedAlignment: false, cover: true, repaint: false, lego: false, extract: false,
@@ -277,9 +287,18 @@ export function flashOptions(input: Readonly<Record<string, unknown>>, adapters 
   if (!REDO.includes(redo)) throw new Error('Flash seam redo must be 12, 16 or 32 frames');
   const abc = input.flashAbc ?? true;
   if (typeof abc !== 'boolean') throw new Error('Flash score writing must be on or off');
+  const pluginsEnabled = input.samplerPluginsEnabled ?? false;
+  if (typeof pluginsEnabled !== 'boolean') throw new Error('Flash sampler plugins must be on or off');
+  const plugins = samplerPlugins(input, 'flashFlowShift');
+  if (Array.isArray(plugins.plugin_params)) throw new Error('Flash plugin params must be an object');
   const flashCover = flashCoverInput(input.flashCover);
   const options: Record<string, unknown> = {
     ...flashPlanOptions(input),
+    samplerPluginsEnabled: pluginsEnabled, flashFlowShift: plugins.flow_shift ?? 1,
+    ...(plugins.flow_shift !== undefined ? {
+      samplerPluginRequest: plugins, inferMethod: plugins.infer_method ?? '', scheduler: plugins.scheduler ?? '',
+      pluginParams: plugins.plugin_params,
+    } : {}),
     ...(flashCover ? { flashCover } : {}),
     flashDepth: depth, flashStream: stream, flashSampler: sampler, flashSteps: knob(input, 'flashSteps'),
     flashRedo: redo, flashAbc: flashCover ? true : abc, flashLmAdapter: adapter, flashLmAdapterScale: scale, flashDitAdapter: ditAdapter, flashDitAdapterScale: ditScale,
@@ -324,7 +343,9 @@ function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedReque
 async function generate(job: GenerationJob, ctx: GenerationContext): Promise<GenerationOutcome> {
   const started = performance.now();
   const { caption, lyrics, duration, seed: requestedSeed, title: inputTitle } = ctx.envelope.common;
-  const knobs = (ctx.envelope.options.flash ?? {}) as Record<string, unknown>;
+  const { samplerPluginRequest, ...knobs } = (ctx.envelope.options.flash ?? {}) as Record<string, unknown> & {
+    samplerPluginRequest?: ReturnType<typeof samplerPlugins>;
+  };
   const adapter = typeof knobs.flashLmAdapter === 'string' ? knobs.flashLmAdapter : '';
   if (adapter && !flashAdapters().includes(adapter)) throw new Error('Flash LM adapter is no longer installed');
   const ditAdapter = typeof knobs.flashDitAdapter === 'string' ? knobs.flashDitAdapter : '';
@@ -350,6 +371,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     lora: adapter || undefined, lora_scale: adapter ? knobs.flashLmAdapterScale ?? 1 : undefined,
     dit_lora: ditAdapter || undefined, dit_lora_scale: ditAdapter ? knobs.flashDitAdapterScale ?? 1 : undefined,
     abc: knobs.flashAbc === undefined ? undefined : knobs.flashAbc !== false,
+    ...samplerPluginRequest,
     sampler: knobs.flashSampler,
     steps: knobs.flashSteps || undefined,  // 0: the solver's own count
     redo: knobs.flashRedo === undefined ? undefined : Number(knobs.flashRedo),

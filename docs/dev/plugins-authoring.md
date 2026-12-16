@@ -139,7 +139,7 @@ end
 velocity the main loop computes. `vt` is a snapshot taken before the step, so it
 still holds the original velocity after `model_fn` overwrites `vt_buf`.
 
-ACE and MM3 never call `step()` for the final step: the engine finishes with its own
+ACE, MM3 and Flash never call `step()` for the final step: the engine finishes with its own
 update to `t = 0` (`x0 = xt - vt * t_curr`). SA3 and YuE2 call `step()` for every
 step, the last one with `t_prev = 0`. YuE2 passes no `model_fn`, so it refuses
 `needs_model` solvers unless they own the loop.
@@ -222,7 +222,7 @@ the final step to `0.0` itself, so produce `num_steps` values, not `num_steps + 
 
 `shift` is not a UI value on every backend. ACE and SA3 back-calculate it from
 their own default schedule (a value below 0.5 becomes 1.0 and one above 10 becomes
-3.0), MM3 passes the request's `flow_shift`, and YuE2 passes 1.0.
+3.0), MM3 and Flash pass the request's `flow_shift`, and YuE2 passes 1.0.
 
 On ACE a request may also name `power:4.00`: a name with a colon falls back to the
 plugin named before the colon. `karras` is an alias for `sgm_uniform`, and
@@ -601,15 +601,15 @@ Note the two spellings: solvers get `step_index`, guidance gets `step_idx`.
 Every call (solver step, scheduler, guidance, postprocess) also gets a
 `model_context` global with info about which backend is currently running:
 
-| Field | Type | ACE | MM3 | SA3 | YuE2 | HeartMuLa |
-|-------|------|-----|-----|-----|------|-----------|
-| `native_sr` | int | 48000 | 44100 | 44100 | 48000 | 48000 |
-| `latent_fps` | int | 25 | the flow latent rate, read from the model (about 86) | 10 | 25 | 25 |
-| `latent_channels` | int | 64 | the DiT's input channels, read from the model | 256 | 64 | 256 |
-| `model_id` | string | `"ace"` | `"mm3"` | `"sa3"` | `"yue2"` | `"heartmula"` |
-| `latent_rms` | float | 2.0 | 2.35 (range 1.76-3.14) | 0.685 | 0.935 for postprocess, 2.0 on the NAR path | 2.0 (default, not measured) |
-| `engine_renoise` | bool | false | false | true while SA3's pingpong re-noise wraps a per-step Lua solver | false | false |
-| `yue2` | table | nil | nil | nil | the song plan, NAR solvers and schedulers only (below) | nil |
+| Field | Type | ACE | MM3 | SA3 | YuE2 | HeartMuLa | Flash |
+|-------|------|-----|-----|-----|------|-----------|-------|
+| `native_sr` | int | 48000 | 44100 | 44100 | 48000 | 48000 | 48000 |
+| `latent_fps` | int | 25 | the flow latent rate, read from the model (about 86) | 10 | 25 | 25 | 25 |
+| `latent_channels` | int | 64 | the DiT's input channels, read from the model | 256 | 64 | 256 | 128 |
+| `model_id` | string | `"ace"` | `"mm3"` | `"sa3"` | `"yue2"` | `"heartmula"` | `"flash"` |
+| `latent_rms` | float | 2.0 | 2.35 (range 1.76-3.14) | 0.685 | 0.935 for postprocess, 2.0 on the NAR path | 2.0 (default, not measured) | 0.41337 |
+| `engine_renoise` | bool | false | false | true while SA3's pingpong re-noise wraps a per-step Lua solver | false | false | false |
+| `yue2` | table | nil | nil | nil | the song plan, NAR solvers and schedulers only (below) | nil | nil |
 
 `latent_rms` is roughly how "loud" that model's native latent space runs.
 A rms-target slider tuned against ACE's ~2.0 and pointed at SA3 unchanged
@@ -725,6 +725,13 @@ lists them.
 | MM3 flow stage | `step()` only; full-loop falls back to native Euler | yes | `guide()` and `post_step()` | no |
 | SA3 (`/sa3-refine`, `/sa3-synth`) | `step()`; full-loop only with `sampler=euler` | yes | `guide()` and `post_step()`, conditional prediction only | yes |
 | YuE2 NAR | allowlisted `step()` (single-eval) and full-loop solvers | allowlisted | no | yes (VAE stage) |
+| Flash DiT | `step()` and full-loop | yes | no | no |
+
+Flash names its Lua plugins through `infer_method` and `scheduler` on
+`POST /flash/synth`. The solver sees time-major `[frames][128]` latents
+and time descending from 1 to 0. Streaming starts a fresh solve per window,
+pins held overlap rows during velocity evaluations and applies the seam fade
+after the solve. Flash dispatches solver and scheduler plugins only.
 
 MM3 denoises a song as a run of independent windows and starts each one at
 `step_index` 0, so a stateful plugin resets per window. The MM3 solver picker in

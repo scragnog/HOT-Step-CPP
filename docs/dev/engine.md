@@ -62,8 +62,14 @@ After the plan closes, a replacement caption updates the plan text and the DiT c
 When `plan_caption_prompt` is enabled, the replacement also goes into the score and music
 chat prompts. The original caption still starts the planning stage.
 
-Upstream's 1-20 guidance scale is not ported: upstream's own Flash DiT rejects
-any scale other than 1 and has no unconditional branch.
+Flash supports Lua step and full-loop solvers and scheduler plugins in both
+render modes. A selected Lua solver replaces `sampler`. A scheduler can also
+supply the time grid for a native solver. Each streaming window starts a
+fresh solve, so step history resets at its first step.
+
+The shipped Flash GGUF omits the learned null embeddings for caption and
+lyrics. Upstream's MLX backend uses them in a second DiT pass for CFG or APG.
+HOT-Step's Flash build runs at guidance scale 1.
 
 Two upstream safeguards are ported from `5498bfe`. The music stage holds back
 its trailing run of one token from the DiT and the song until a different token

@@ -654,9 +654,16 @@ files (the default LM is now the installed Q8_0 one). Bad values are a 400.
 | `sampling` | upstream's recipe | `{"plan": {...}, "abc": {...}, "music": {...}}`, each stage and field optional: `temperature` 0.05 to 2, `top_k` 1 to 1000, `top_p` 0.01 to 1, `penalty` 1 to 2, `window` 0 to 100. Defaults: plan 1.0 / 30 / 0.9 / 1.0 / 0, abc 0.7 / 30 / 0.9 / 1.005 / 100, music 1.0 / 100 / 0.95 / 1.2 / 50 |
 | `abc` | `true` | `false` skips writing an ABC score |
 | `score` | absent | Use this ABC verbatim for the music stage and skip score sampling. Requires a K: header and a complete bar, at most 32,768 UTF-8 bytes and 8,192 Flash tokens, without model delimiters |
-| `sampler` | `midpoint` | `ab3`, `midpoint` or `euler` |
+| `sampler` | `midpoint` | `ab3`, `midpoint` or `euler`. Sets the default step count even with a Lua solver |
+| `infer_method` | native | Lua step or full-loop solver name. A recognised name replaces the native sampler |
+| `scheduler` | native | Lua scheduler name. Its time grid works with either a native or Lua solver |
+| `flow_shift` | 1 | Scheduler shift from 0.01 to 20 |
+| `plugin_params` | empty | Lua plugin parameters keyed as `pluginName:paramKey` |
 | `steps` | 15 for `ab3`, 16 otherwise | 1 to 100 solver intervals. DiT forwards: AB3 steps + 1, midpoint 2 x steps, Euler steps |
 | `redo` | 16 | 12, 16 or 32 overlap frames denoised again per streaming window |
+
+Omit both plugin names to keep native sampling. An unknown name logs a
+warning and falls back to the native solver or time grid for that field.
 
 The completed job status carries `flash_plan` (`bpm`, `keyscale`, `timesignature`,
 `duration`, `language`, `caption`, `music_end`, and `models` with the LM, DiT and decoder file names that rendered it) and

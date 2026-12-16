@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { flashAdapters, flashExtensions, flashOptions } from './index.js';
+import { flashAdapters, flashBackend, flashExtensions, flashOptions } from './index.js';
 
 const header = fs.readFileSync(fileURLToPath(new URL('../../../../../engine/src/flash/flash-pipeline.h', import.meta.url)), 'utf8');
 
@@ -80,6 +80,31 @@ test('flashOptions fills defaults and rejects out-of-range knobs', () => {
   ]) {
     assert.throws(() => flashOptions(bad), /Flash/, JSON.stringify(bad));
   }
+});
+
+test('Flash advertises opt-in solver and scheduler plugins for both render modes', async () => {
+  assert.equal((await flashBackend.capabilities()).features.samplerPlugins, true);
+  const picks = {
+    inferMethod: 'heun', scheduler: 'power', flashFlowShift: 1.5,
+    guidanceMode: 'apg', apgNormThreshold: 2.5, pluginParams: { 'power:exponent': '2' },
+  };
+  assert.deepEqual(flashOptions(picks), flashOptions({}));
+  for (const flashStream of [true, false]) {
+    const options = flashOptions({ ...picks, samplerPluginsEnabled: true, flashStream });
+    assert.deepEqual(options.samplerPluginRequest, {
+      infer_method: 'heun', scheduler: 'power', flow_shift: 1.5, plugin_params: picks.pluginParams,
+    });
+    assert.equal(options.inferMethod, 'heun');
+    assert.equal(options.flashFlowShift, 1.5);
+  }
+  assert.deepEqual(flashOptions({ ...picks, inferMethod: '', samplerPluginsEnabled: true }).samplerPluginRequest, {
+    scheduler: 'power', flow_shift: 1.5, plugin_params: picks.pluginParams,
+  });
+  assert.equal(flashOptions({
+    ...picks, inferMethod: '', scheduler: '', samplerPluginsEnabled: true,
+  }).samplerPluginRequest, undefined);
+  assert.throws(() => flashOptions({ ...picks, samplerPluginsEnabled: true, flashFlowShift: 0 }), /schedule shift/);
+  assert.throws(() => flashOptions({ ...picks, samplerPluginsEnabled: true, pluginParams: ['1'] }), /plugin params/);
 });
 
 test('Flash cover retains the transformed input and ignores the stored output score', () => {

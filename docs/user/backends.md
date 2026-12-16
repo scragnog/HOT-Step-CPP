@@ -608,7 +608,7 @@ with only tags count as instrumental.
 
 The **Generation** dropdown:
 
-- **Solver** defaults to Midpoint at 16 steps, which runs 32 DiT passes per
+- **Native solver** defaults to Midpoint at 16 steps, which runs 32 DiT passes per
   window. Choose AB3 at 15 steps for a faster render with 16 passes per window.
   In a 40-second test on an RTX 5090, Midpoint added about 0.6 seconds to the
   median render without streaming and 0.4 seconds with streaming. Playback kept
@@ -621,7 +621,12 @@ The **Generation** dropdown:
   same seed gives slightly different audio either way.
 - **Seam redo** (12, 16 or 32 frames, default 16; streaming only) is how many overlap
   frames each window denoises again before it crossfades into the last one.
-- Guidance (CFG) is not offered: upstream's Flash DiT runs at guidance 1 only.
+- **Sampler Plugins**, off by default, adds Lua **Solver** and **Schedule**
+  pickers for both render modes. A Lua solver takes over denoising, and a Lua
+  schedule can also run with the native solver. Choose **Native** in either
+  picker to use Flash's built-in choice. **Schedule shift** is passed to the
+  chosen scheduler, with 1 leaving its curve as written. Flash runs at
+  guidance scale 1.
 
 The **LM** dropdown:
 
