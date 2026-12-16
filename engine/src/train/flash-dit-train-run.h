@@ -30,6 +30,11 @@
 //   {"stage":"paused","step":n,"resume":state path}     exit 0
 //   {"stage":"cancelled","step":n,"resume":state path or null before any step}  exit 130
 //   {"stage":"done","step":n}                           exit 0
+// --stats-every N (0, the default, adds nothing) adds to every dit event the flow time "t" (the
+// mean over --accum windows), and every Nth step "grad_norm" (global L2 norm of the step's
+// summed gradient) and "adapter_norm" (of every factor, after the update); the norms go to
+// train_log.jsonl too. FLASH_TRAIN_PROFILE=1 prints a per-step profile at the end
+// (flash-lm-train-stack.h), the first step left out as warm-up.
 // ponytail: every song's text encoding stays in memory (fine for an album, a few MB a song);
 // stream them if a run ever covers thousands of songs.
 
@@ -57,6 +62,7 @@ struct FlashDitSong {
 struct FlashDitArgs {
     std::string dit, lm, corpus, out, match, device, resume;  // device empty: the best one
     int         rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 768, accum = 1, pause_at = 0;
+    int         stats_every = 0;
     float       alpha = 16.0f, lr = 1e-4f, wd = 0.0f;
     uint64_t    seed = 1;
 };
@@ -66,12 +72,14 @@ static void flash_dit_usage() {
             "usage: ace-train flash-dit-train --dit <dit.gguf> --lm <lm.gguf> --corpus <dir> --out <dir> [--match <text>]\n"
             "         [--rank 16] [--alpha 16] [--lr 1e-4] [--wd 0] [--steps 2000] [--save-every 250]\n"
             "         [--warmup 50] [--window 768] [--accum 1] [--seed 1]\n"
-            "         [--device <name>] [--pause-at N] [--resume <state-stepN.bin>]\n"
+            "         [--device <name>] [--pause-at N] [--resume <state-stepN.bin>] [--stats-every N]\n"
             "  --lm gives the tokenizer. --match keeps the songs whose caption contains the text.\n"
             "  --device picks a ggml device (CUDA0, Vulkan0, MTL0, CPU; --backend is the old name);\n"
             "  default the best one. --pause-at N saves at step N and exits 0. --resume continues from a\n"
             "  saved state with the same recipe, weights and songs; --out defaults to the state's folder.\n"
-            "  <out>/STOP or Ctrl+C saves after the current step and exits 130.\n");
+            "  <out>/STOP or Ctrl+C saves after the current step and exits 130.\n"
+            "  --stats-every N adds the flow time to every step event, and the gradient and adapter\n"
+            "  norms every N steps (0 = off).\n");
 }
 
 // Float32 [frames, 128] .npy in C order: a transposed or Fortran-order file of the same size
@@ -121,6 +129,7 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         else if (!strcmp(k, "--device") || !strcmp(k, "--backend")) g.device = next(k);
         else if (!strcmp(k, "--pause-at")) g.pause_at = atoi(next(k));
         else if (!strcmp(k, "--resume")) g.resume = next(k);
+        else if (!strcmp(k, "--stats-every")) g.stats_every = atoi(next(k));
         else {
             fprintf(stderr, "flash-dit-train: unknown argument %s\n", k);
             flash_dit_usage();
@@ -134,7 +143,8 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         }
     }
     if (g.dit.empty() || g.lm.empty() || g.corpus.empty() || g.out.empty() || g.rank < 1 || g.steps < 1 ||
-        g.save_every < 1 || g.window < 8 || g.accum < 1 || g.alpha <= 0.0f || g.pause_at < 0) {
+        g.save_every < 1 || g.window < 8 || g.accum < 1 || g.alpha <= 0.0f || g.pause_at < 0 ||
+        g.stats_every < 0) {
         flash_dit_usage();
         return 2;
     }
@@ -429,6 +439,7 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         return 1;
     };
     auto finish = [&](int code) {
+        flash_train_prof_print();
         if (logf) {
             fclose(logf);
         }
@@ -482,16 +493,22 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         if (stop_requested()) {
             return cancel(step - 1);
         }
+        flash_train_prof().step.clear();  // the save before it is not the step's
         Timer t;
         flash_dit_adapter_zero_grad(&a);
-        double loss_sum = 0;
+        double loss_sum = 0, time_sum = 0;
         char   which[96] = "";
         for (int k = 0; k < g.accum; k++) {
             const FlashDitSong & s = songs[rng() % songs.size()];
             const int            n = (int) s.tokens.size(), A = std::min(g.window, n);
             const int            o = (int) (rng() % (uint64_t) (n - A + 1));
             std::vector<float>   latents;
-            if (!flash_dit_read_latents(s.latents, (size_t) n, &latents)) {
+            bool                 read_ok;
+            {
+                FlashProfScope ps("latents read");
+                read_ok = flash_dit_read_latents(s.latents, (size_t) n, &latents);
+            }
+            if (!read_ok) {
                 fprintf(stderr, "flash-dit-train: %s: latents are not [%d, 128] float32\n", s.id.c_str(), n);
                 return 1;
             }
@@ -515,6 +532,7 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
                 return 1;
             }
             loss_sum += loss;
+            time_sum += time;
             snprintf(which, sizeof(which), "%s@%d t=%.2f", s.id.c_str(), o, time);
         }
         const float loss = (float) (loss_sum / g.accum);
@@ -536,14 +554,27 @@ static int cmd_flash_dit_train(int argc, char ** argv) {
         }
         ggml_backend_synchronize(be);
         ema = step == 1 ? loss : 0.98 * ema + 0.02 * loss;
+        // --stats-every: the event's extra keys (ev) and the log line's (norms; "last" has t)
+        char ev[128] = "", norms[96] = "";
+        if (g.stats_every > 0) {
+            if (step % g.stats_every == 0) {
+                float gn = 0, an = 0;
+                if (!flash_train_norms(&x, params, grads, &gn, &an)) {
+                    return fail("stats");
+                }
+                snprintf(norms, sizeof(norms), ",\"grad_norm\":%.6g,\"adapter_norm\":%.6g", gn, an);
+            }
+            snprintf(ev, sizeof(ev), ",\"t\":%.4f%s", time_sum / g.accum, norms);
+        }
         const double ms = t.ms();
+        flash_train_prof_step("dit", ms, step > start + 1);
         printf("step %d/%d loss %.4f (avg %.4f) lr %.2e last %s %.0f ms\n", step, g.steps, loss, ema, lr, which, ms);
-        printf("{\"stage\":\"dit\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"avg\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f}\n",
-               step, g.steps, loss, ema, lr, ms);
+        printf("{\"stage\":\"dit\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"avg\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f%s}\n",
+               step, g.steps, loss, ema, lr, ms, ev);
         fflush(stdout);
         if (logf) {
-            fprintf(logf, "{\"step\": %d, \"loss\": %.6f, \"lr\": %.3e, \"last\": \"%s\", \"ms\": %.0f}\n", step, loss, lr,
-                    which, ms);
+            fprintf(logf, "{\"step\": %d, \"loss\": %.6f, \"lr\": %.3e, \"last\": \"%s\", \"ms\": %.0f%s}\n", step, loss, lr,
+                    which, ms, norms);
             fflush(logf);
         }
         const bool cadence = step % g.save_every == 0 || step == g.steps;

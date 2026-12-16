@@ -57,6 +57,11 @@
 //   {"stage":"paused","step":n,"resume":state path}     exit 0
 //   {"stage":"cancelled","step":n,"resume":state path or null before any step}  exit 130
 //   {"stage":"done","step":n}                           exit 0
+// --stats-every N (0, the default, adds nothing) adds to every lm and score event the window's
+// "prefix" (tokens before it) and to lm events "abc" (trained after its score), and every Nth
+// step "grad_norm" (global L2 norm of the step's gradient) and "adapter_norm" (of every
+// factor, after the update); the norms go to train_log.jsonl too. FLASH_TRAIN_PROFILE=1 prints
+// a per-step profile (flash-lm-train-stack.h) at the end, the first step left out as warm-up.
 
 #include "../flash/flash-contract.h"
 #include "../flash/flash-lm-train-stack.h"
@@ -407,7 +412,7 @@ static bool flash_train_state_load(const std::string & path, const std::string &
 struct FlashTrainArgs {
     std::string lm, corpus, out, match, resume, device;
     int         holdout = 3, rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 512, chunk = 1024;
-    int         depth = 2, pause_at = 0, score_every = 5, score_window = 256;
+    int         depth = 2, pause_at = 0, score_every = 5, score_window = 256, stats_every = 0;
     bool        soft  = false;
     float       alpha = 16.0f, lr = 1e-4f, wd = 0.0f, abc_dropout = 0.5f;
     uint64_t    seed  = 1;
@@ -419,7 +424,7 @@ static void flash_train_usage() {
             "         [--holdout 3] [--rank 16] [--alpha 16] [--lr 1e-4] [--wd 0] [--steps 2000]\n"
             "         [--save-every 250] [--warmup 50] [--window 512] [--chunk 1024] [--depth 2] [--seed 1]\n"
             "         [--soft] [--abc-dropout 0.5] [--score-every 5] [--score-window 256]\n"
-            "         [--device <name>] [--pause-at N] [--resume <state-stepN.bin>]\n"
+            "         [--device <name>] [--pause-at N] [--resume <state-stepN.bin>] [--stats-every N]\n"
             "  --match keeps the songs whose caption contains the text; the last --holdout of them\n"
             "  by id stay out of training and are listed in <out>/songs.json for the listening test;\n"
             "  their cross-entropy prints at the start and at every save.\n"
@@ -431,7 +436,9 @@ static void flash_train_usage() {
             "  --device picks a ggml device (CUDA0, Vulkan0, MTL0, CPU); default the best one.\n"
             "  --pause-at N saves at step N and exits 0. --resume continues from a saved state with the\n"
             "  same recipe and songs; --out defaults to the state's folder. <out>/STOP or Ctrl+C saves\n"
-            "  after the current step and exits 130.\n");
+            "  after the current step and exits 130.\n"
+            "  --stats-every N adds prefix and abc to every step event, and the gradient and adapter\n"
+            "  norms every N steps (0 = off).\n");
 }
 
 static int cmd_flash_lm_train(int argc, char ** argv) {
@@ -468,6 +475,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         else if (!strcmp(k, "--device")) g.device = next(k);
         else if (!strcmp(k, "--pause-at")) g.pause_at = atoi(next(k));
         else if (!strcmp(k, "--resume")) g.resume = next(k);
+        else if (!strcmp(k, "--stats-every")) g.stats_every = atoi(next(k));
         else {
             fprintf(stderr, "flash-lm-train: unknown argument %s\n", k);
             flash_train_usage();
@@ -482,7 +490,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
     }
     if (g.lm.empty() || g.corpus.empty() || g.out.empty() || g.rank < 1 || g.steps < 1 || g.save_every < 1 ||
         g.window < 2 || g.chunk < 1 || g.holdout < 0 || g.pause_at < 0 || !(g.abc_dropout >= 0.0f && g.abc_dropout <= 1.0f) ||
-        g.score_every < 0 || g.score_every == 1 || g.score_window < 2) {
+        g.score_every < 0 || g.score_every == 1 || g.score_window < 2 || g.stats_every < 0) {
         flash_train_usage();
         return 2;
     }
@@ -999,6 +1007,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         return 1;
     }
     auto finish = [&](int code) {
+        flash_train_prof_print();
         if (logf) {
             fclose(logf);
         }
@@ -1054,6 +1063,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         if (stop_requested()) {
             return cancel(step - 1);
         }
+        flash_train_prof().step.clear();  // the save and held-out pass before it are not the step's
         Timer t;
         // A score step trains a window of a song's score over every row, as the score stage
         // samples it; a music step a window of its music, after the score on the coin's say.
@@ -1110,27 +1120,41 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
             }
         }
         ggml_backend_synchronize(be);
+        // --stats-every: the event's extra keys (ev) and the log line's (norms; it has the rest)
+        char ev[160] = "", norms[96] = "";
+        if (g.stats_every > 0) {
+            if (step % g.stats_every == 0) {
+                float gn = 0, an = 0;
+                if (!flash_train_norms(&x, params, grads, &gn, &an)) {
+                    return fail("stats");
+                }
+                snprintf(norms, sizeof(norms), ",\"grad_norm\":%.6g,\"adapter_norm\":%.6g", gn, an);
+            }
+            snprintf(ev, sizeof(ev), ",\"prefix\":%d%s%s", P, score_step ? "" : with_abc ? ",\"abc\":true" : ",\"abc\":false",
+                     norms);
+        }
         const double ms = t.ms();
+        flash_train_prof_step(score_step ? "score" : "music", ms, step > start + 1);
         if (score_step) {
             // Its own event and log key: the loss average and the app's loss chart stay music only.
             printf("score step %d/%d loss %.4f lr %.2e song %s prefix %d %.0f ms\n", step, g.steps, loss, lr, s.id.c_str(), P,
                    ms);
-            printf("{\"stage\":\"score\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f}\n", step,
-                   g.steps, loss, lr, ms);
+            printf("{\"stage\":\"score\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f%s}\n", step,
+                   g.steps, loss, lr, ms, ev);
             if (logf) {
-                fprintf(logf, "{\"step\": %d, \"score_loss\": %.6f, \"lr\": %.3e, \"song\": \"%s\", \"prefix\": %d, \"ms\": %.0f}\n",
-                        step, loss, lr, s.id.c_str(), P, ms);
+                fprintf(logf, "{\"step\": %d, \"score_loss\": %.6f, \"lr\": %.3e, \"song\": \"%s\", \"prefix\": %d, \"ms\": %.0f%s}\n",
+                        step, loss, lr, s.id.c_str(), P, ms, norms);
             }
         } else {
             // Step 1 is always a music step (--score-every is 0 or at least 2).
             ema = step == 1 ? loss : 0.98 * ema + 0.02 * loss;
             printf("step %d/%d loss %.4f (avg %.4f) lr %.2e song %s%s prefix %d %.0f ms\n", step, g.steps, loss, ema, lr,
                    s.id.c_str(), with_abc ? " with its score" : "", P, ms);
-            printf("{\"stage\":\"lm\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"avg\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f}\n",
-                   step, g.steps, loss, ema, lr, ms);
+            printf("{\"stage\":\"lm\",\"step\":%d,\"total\":%d,\"loss\":%.6f,\"avg\":%.6f,\"lr\":%.3e,\"step_ms\":%.0f%s}\n",
+                   step, g.steps, loss, ema, lr, ms, ev);
             if (logf) {
-                fprintf(logf, "{\"step\": %d, \"loss\": %.6f, \"lr\": %.3e, \"song\": \"%s\", \"prefix\": %d, \"ms\": %.0f%s}\n",
-                        step, loss, lr, s.id.c_str(), P, ms, with_abc ? ", \"abc\": true" : "");
+                fprintf(logf, "{\"step\": %d, \"loss\": %.6f, \"lr\": %.3e, \"song\": \"%s\", \"prefix\": %d, \"ms\": %.0f%s%s}\n",
+                        step, loss, lr, s.id.c_str(), P, ms, with_abc ? ", \"abc\": true" : "", norms);
             }
         }
         fflush(stdout);

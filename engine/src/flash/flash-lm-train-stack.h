@@ -17,17 +17,90 @@
 // K/V in the window's prefix canvases. Nothing differentiates through them.
 
 #include "../safetensors.h"
+#include "../timer.h"
 #include "../train/st-write.h"
 #include "flash-lm-train-graph.h"
 #include "ggml-alloc.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <initializer_list>
+#include <map>
 #include <string>
 #include <vector>
 
 #define FLASH_TRAIN_NODES 32768
+
+// ---------------------------------------------------------------------------------------
+// Step profile, on when FLASH_TRAIN_PROFILE is set: wall time per bucket, per step. Each
+// graph compute is timed by its label (layer kind and direction) and synchronised; "graph
+// check + alloc" is the supports_op walk and the allocator; the rest are host work (window
+// buffers, label rows, gradient zeroing). The run loop owns the steps (flash_train_prof_step).
+// Off, it costs one bool test per call and nothing else changes.
+
+struct FlashTrainProf {
+    bool                                            on = getenv("FLASH_TRAIN_PROFILE") != nullptr;
+    std::map<std::string, double>                   step;  // this step's buckets
+    std::map<std::string, std::map<std::string, double>> sum;  // per step kind, over the counted steps
+    std::map<std::string, int>                      steps;
+    std::map<std::string, double>                   wall;
+};
+
+static FlashTrainProf & flash_train_prof() {
+    static FlashTrainProf p;
+    return p;
+}
+
+struct FlashProfScope {
+    const char * key;
+    Timer        t;
+    explicit FlashProfScope(const char * k) : key(k) {}
+    ~FlashProfScope() {
+        if (flash_train_prof().on) {
+            flash_train_prof().step[key] += t.ms();
+        }
+    }
+};
+
+// End of a step of `kind` that took `ms`: fold its buckets in (unless `count` is false, for
+// the warm-up step) and start the next.
+static void flash_train_prof_step(const char * kind, double ms, bool count) {
+    FlashTrainProf & p = flash_train_prof();
+    if (!p.on) {
+        return;
+    }
+    if (count) {
+        for (const auto & b : p.step) {
+            p.sum[kind][b.first] += b.second;
+        }
+        p.steps[kind]++;
+        p.wall[kind] += ms;
+    }
+    p.step.clear();
+}
+
+// One table per step kind: mean ms per step for each bucket and its share of the step.
+static void flash_train_prof_print() {
+    FlashTrainProf & p = flash_train_prof();
+    for (const auto & k : p.sum) {
+        const int    n    = p.steps[k.first];
+        const double wall = p.wall[k.first] / n;
+        double       seen = 0;
+        printf("profile %s: %d steps, mean %.1f ms a step\n", k.first.c_str(), n, wall);
+        std::vector<std::pair<double, std::string>> rows;
+        for (const auto & b : k.second) {
+            rows.push_back({ b.second / n, b.first });
+            seen += b.second / n;
+        }
+        rows.push_back({ wall - seen, "unmeasured (graph build, host)" });
+        std::sort(rows.rbegin(), rows.rend());
+        for (const auto & r : rows) {
+            printf("  %-34s %9.1f ms %5.1f%%\n", r.second.c_str(), r.first, 100.0 * r.first / wall);
+        }
+    }
+    fflush(stdout);
+}
 
 // Weights only, on one backend: no cache, no scheduler. f32 converts every weight to F32
 // (the parity gates run this way); otherwise the GGUF's own types.
@@ -297,6 +370,7 @@ static bool flash_train_adapter_save(const FlashTrainAdapter * a, const FlashLM 
 }
 
 static void flash_train_adapter_zero_grad(FlashTrainAdapter * a) {
+    FlashProfScope ps("zero grad");
     for (auto & L : a->grad) {
         for (auto & p : L.f) {
             if (p.a) {
@@ -377,6 +451,7 @@ struct FlashTrainWindow {
 };
 
 static void flash_train_window_free(FlashTrainWindow * w) {
+    FlashProfScope ps("window free");
     if (w->buf) {
         ggml_backend_buffer_free(w->buf);
     }
@@ -395,6 +470,7 @@ static ggml_tensor * flash_train_h(const FlashTrainWindow * w, int i) {
 // window with a head also gets labels, for flash_train_window_loss (held-out loss).
 static bool flash_train_window_init(FlashTrainWindow * w, const FlashLM * m, ggml_backend_t backend, int n, int prefix,
                                     bool keep, bool backward, const FlashTrainHead * head = nullptr) {
+    FlashProfScope ps("window init");
     *w        = {};
     w->n      = n;
     w->prefix = prefix;
@@ -465,6 +541,7 @@ static bool flash_train_window_init(FlashTrainWindow * w, const FlashLM * m, ggm
 static bool flash_train_window_set(FlashTrainWindow * w, const FlashLM * m, const int32_t * tokens,
                                    const int32_t * targets, const int32_t * soft_ids = nullptr,
                                    const float * soft_p = nullptr, int k = 0) {
+    FlashProfScope ps("tokens + label upload");
     auto row = [&](int id) { return id < 0 || id >= m->n_vocab ? -1 : w->head ? w->head->row[id] : id; };
     for (int t = 0; t < w->n; t++) {
         if (tokens[t] < 0 || tokens[t] >= m->n_vocab || (targets && row(targets[t]) < 0)) {
@@ -559,7 +636,9 @@ static bool flash_train_supported(FlashTrainExec * x, ggml_cgraph * gf, const ch
     return true;
 }
 
+// what: the label errors and the step profile use.
 static bool flash_train_compute(FlashTrainExec * x, ggml_cgraph * gf, bool backward, const char * what) {
+    Timer tc;
     if (!flash_train_supported(x, gf, what)) {
         return false;
     }
@@ -576,10 +655,46 @@ static bool flash_train_compute(FlashTrainExec * x, ggml_cgraph * gf, bool backw
     if (backward) {
         ggml_graph_reset(gf);  // loss gradient 1, accumulators 0
     }
+    FlashTrainProf & prof = flash_train_prof();
+    if (prof.on) {
+        prof.step["graph check + alloc"] += tc.ms();
+    }
+    FlashProfScope ps(what);
     if (ggml_backend_graph_compute(x->backend, gf) != GGML_STATUS_SUCCESS) {
         x->error = std::string(what) + ": compute failed";
         return false;
     }
+    if (prof.on) {
+        ggml_backend_synchronize(x->backend);
+    }
+    return true;
+}
+
+// --stats-every: the global L2 norms of the gradient sums and of the adapter factors, in one
+// graph. Reads only; the step's tensors are left as they were.
+static bool flash_train_norms(FlashTrainExec * x, const std::vector<ggml_tensor *> & params,
+                              const std::vector<ggml_tensor *> & grads, float * grad_norm, float * adapter_norm) {
+    FlashTrainCtx c;
+    ggml_cgraph * gf  = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, false);
+    auto          sum = [&](const std::vector<ggml_tensor *> & ts) {
+        ggml_tensor * s = nullptr;
+        for (ggml_tensor * t : ts) {
+            ggml_tensor * one = ggml_sum(c.ctx, ggml_sqr(c.ctx, t));
+            s                 = s ? ggml_add(c.ctx, s, one) : one;
+        }
+        ggml_set_output(s);
+        ggml_build_forward_expand(gf, s);
+        return s;
+    };
+    ggml_tensor * g = sum(grads), *p = sum(params);
+    if (!flash_train_compute(x, gf, false, "stats norms")) {
+        return false;
+    }
+    float gv = 0, pv = 0;
+    ggml_backend_tensor_get(g, &gv, 0, sizeof(float));
+    ggml_backend_tensor_get(p, &pv, 0, sizeof(float));
+    *grad_norm    = sqrtf(gv);
+    *adapter_norm = sqrtf(pv);
     return true;
 }
 
@@ -663,7 +778,11 @@ static bool flash_train_forward(FlashTrainExec * x, const FlashLM * m, const Fla
                 ggml_build_forward_expand(gf, ggml_cpy(c.ctx, v, dst.v));
             }
         }
-        if (!flash_train_compute(x, gf, false, "layer forward")) {
+        // the profile's buckets: detached prefix or trained window, delta or attention layer
+        const bool  delta = m->layers[il].recurrent;
+        const char * what = w->keep ? (delta ? "window delta forward" : "window attention forward") :
+                                      (delta ? "prefix delta forward" : "prefix attention forward");
+        if (!flash_train_compute(x, gf, false, what)) {
             return false;
         }
     }
@@ -741,7 +860,8 @@ static bool flash_train_backward(FlashTrainExec * x, const FlashLM * m, FlashTra
                 x->error = "layer backward: a parameter has no gradient";
                 return false;
             }
-            if (!flash_train_compute(x, gf, true, "layer backward")) {
+            if (!flash_train_compute(x, gf, true,
+                                     m->layers[il].recurrent ? "delta layer backward" : "attention layer backward")) {
                 return false;
             }
         }

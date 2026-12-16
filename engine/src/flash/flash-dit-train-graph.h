@@ -308,6 +308,7 @@ static bool flash_dit_adapter_save(const FlashDitAdapter * a, const char * path)
 }
 
 static void flash_dit_adapter_zero_grad(FlashDitAdapter * a) {
+    FlashProfScope ps("zero grad");
     for (auto & layer : a->grad) {
         for (FlashLoraPair & p : layer) {
             if (p.a) {
@@ -338,6 +339,7 @@ struct FlashDitWindow {
 };
 
 static void flash_dit_window_free(FlashDitWindow * w) {
+    FlashProfScope ps("window free");
     if (w->buf) {
         ggml_backend_buffer_free(w->buf);
     }
@@ -349,6 +351,7 @@ static void flash_dit_window_free(FlashDitWindow * w) {
 
 static bool flash_dit_window_init(FlashDitWindow * w, const FlashDitTrain * m, ggml_backend_t backend, int prompt,
                                   int lyric, int audio) {
+    FlashProfScope ps("window init");
     *w             = {};
     w->prompt      = prompt;
     w->lyric       = lyric;
@@ -413,6 +416,7 @@ static float flash_dit_sample_time(std::mt19937 & rng, FlashDitTimeLaw law) {
 static bool flash_dit_window_set(FlashDitWindow * w, const FlashDitTrain * m, const float * prompt_h,
                                  const float * lyric_h, const int32_t * codes, const float * x0, const float * noise,
                                  float time) {
+    FlashProfScope ps("inputs upload");
     const int A = w->audio;
     for (int i = 0; i < A; i++) {
         if (codes[i] < 0 || codes[i] >= m->music_embed->ne[1]) {
@@ -639,7 +643,7 @@ static bool flash_dit_forward(FlashTrainExec * x, const FlashDitTrain * m, const
         FlashTrainCtx c;
         ggml_cgraph * gf = ggml_new_graph_custom(c.ctx, FLASH_TRAIN_NODES, false);
         ggml_build_forward_expand(gf, ggml_cpy(c.ctx, flash_dt_layer(m, a, c.ctx, i, w->h[i], w), w->h[i + 1]));
-        if (!flash_dt_compute(x, gf, false, "layer forward")) {
+        if (!flash_dt_compute(x, gf, false, m->t.layers[i].q ? "attention layer forward" : "delta layer forward")) {
             return false;
         }
     }
@@ -703,7 +707,7 @@ static bool flash_dit_backward(FlashTrainExec * x, const FlashDitTrain * m, Flas
             x->error = "layer backward: a parameter has no gradient";
             return false;
         }
-        if (!flash_dt_compute(x, gf, true, "layer backward")) {
+        if (!flash_dt_compute(x, gf, true, m->t.layers[i].q ? "attention layer backward" : "delta layer backward")) {
             return false;
         }
         cur ^= 1;
