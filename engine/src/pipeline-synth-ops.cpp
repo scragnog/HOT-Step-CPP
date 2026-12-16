@@ -1238,22 +1238,54 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
     // Bias the repaint region's initial noise toward a reference latent (an
     // earlier section) so a repeated section follows its harmonic shape. Only
     // the repaint zone is touched; the post-gen splice still preserves the rest.
+    //
+    // The start must stay N(0,1): x = sqrt(1-w^2) * noise + w * z, where z is
+    // the seed standardised per channel (zero mean, unit std over its frames).
+    // The seed loops when the region is longer than it. A plain (1-w)/w blend
+    // of the raw latent, holding the last frame past the seed's end, shrank the
+    // noise and carried the clean latent's channel means into t=1, and the DiT
+    // returned near-silence (GH #443: -60 to -80 dB after the seam at w=0.4,
+    // against about -18 dB unseeded).
     if (s.is_repaint && g_hotstep_params.seed_strength > 0.0f &&
         !g_hotstep_params.seed_latents.empty() && s.repaint_t1 > s.repaint_t0 &&
         (int) s.noise.size() >= batch_n * s.T * 64) {
-        const std::vector<float> & seed = g_hotstep_params.seed_latents;
-        const int   Oc     = 64;
-        const int   seed_T = (int) (seed.size() / Oc);
-        float       w      = g_hotstep_params.seed_strength > 1.0f ? 1.0f : g_hotstep_params.seed_strength;
-        const int   region = s.repaint_t1 - s.repaint_t0;
+        const std::vector<float> & seed   = g_hotstep_params.seed_latents;
+        const int                  Oc     = 64;
+        const int                  seed_T = (int) (seed.size() / Oc);
+        const float                w      = g_hotstep_params.seed_strength > 1.0f ? 1.0f : g_hotstep_params.seed_strength;
+        const float                a      = sqrtf(1.0f - w * w);
+        const int                  region = s.repaint_t1 - s.repaint_t0;
+        std::vector<double>        mu(Oc, 0.0), var(Oc, 0.0);
+        for (int f = 0; f < seed_T; f++) {
+            for (int ch = 0; ch < Oc; ch++) {
+                mu[ch] += seed[(size_t) f * Oc + ch];
+            }
+        }
+        for (int ch = 0; ch < Oc; ch++) {
+            mu[ch] /= seed_T;
+        }
+        for (int f = 0; f < seed_T; f++) {
+            for (int ch = 0; ch < Oc; ch++) {
+                const double d = seed[(size_t) f * Oc + ch] - mu[ch];
+                var[ch] += d * d;
+            }
+        }
+        std::vector<float> z(seed.size());
+        for (int ch = 0; ch < Oc; ch++) {
+            const double sd  = sqrt(var[ch] / seed_T);
+            const double inv = sd > 1e-6 ? 1.0 / sd : 0.0;  // a constant channel adds nothing
+            for (int f = 0; f < seed_T; f++) {
+                z[(size_t) f * Oc + ch] = (float) ((seed[(size_t) f * Oc + ch] - mu[ch]) * inv);
+            }
+        }
         for (int b = 0; b < batch_n; b++) {
             for (int r = 0; r < region; r++) {
                 const int t = s.repaint_t0 + r;
                 if (t < 0 || t >= s.T) continue;
-                const int sf = (r < seed_T) ? r : (seed_T > 0 ? seed_T - 1 : 0);
+                const float * zf = z.data() + (size_t) (r % seed_T) * Oc;
                 for (int ch = 0; ch < Oc; ch++) {
                     const size_t idx = ((size_t) b * s.T + t) * Oc + ch;
-                    s.noise[idx] = (1.0f - w) * s.noise[idx] + w * seed[(size_t) sf * Oc + ch];
+                    s.noise[idx]     = a * s.noise[idx] + w * zf[ch];
                 }
             }
         }
