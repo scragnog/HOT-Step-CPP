@@ -130,7 +130,7 @@ test('a DiT run interrupted before its first save can start fresh without losing
   const out = path.join(root, 'run');
   const { runFlashDitStage } = await import('./flashDitRunner.js');
   const job = { status: 'cancelled', controller: new AbortController() } as never;
-  const options = { out, corpus: '', dit: '', lm: '', lmAdapter: '', depth: 2,
+  const options = { out, corpus: '', dit: '', lm: '', lmAdapter: '', depth: 2, recipe: { steps: 2000, saveEvery: 250 }, target: 250,
     preview: { enabled: false, parallel: false, baseline: false, adapterScale: 1, seed: 1 } };
   try {
     fs.mkdirSync(out);

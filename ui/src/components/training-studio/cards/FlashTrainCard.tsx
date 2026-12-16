@@ -5,7 +5,7 @@
 // here, the commands and the status come from useFlashController.
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, Play } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   FLASH_HOT_APPROVED, FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe,
@@ -31,6 +31,9 @@ import { useTrainingStore } from '@/stores/trainingStore';
 import { setBackendParamFor } from '@/stores/globalParamsStore';
 import { formatMB } from '@/utils/training/yue2AdapterSize';
 import { TrainingRunPanel } from './Yue2StageCard';
+import { jobStreamUrl, type TrainingStreamEvent } from '@/services/trainingApi';
+import { subscribeEventSource } from '@/services/sharedEventSource';
+import type { Yue2Point } from '@/components/training-studio/lib/yue2ChartData';
 
 const INPUT = 'w-full px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 outline-none focus:border-amber-500/50 focus:ring-1 focus:ring-amber-500/20 disabled:opacity-50';
 const BUTTON = 'px-4 py-2 rounded-lg text-xs font-semibold bg-amber-500 text-black hover:bg-amber-400 disabled:opacity-40 flex items-center gap-2';
@@ -50,9 +53,27 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const [previewEdits, setPreviewEdits] = usePersistedState<PreviewEdits>(`hs-flash-preview-edits:${datasetId}`, {});
   const [gpuUuid, setGpuUuid] = usePersistedState<string>(`hs-flash-gpu:${datasetId}`, '');
   const [resumeRun, setResumeRun] = useState('');
-  const [trainDit, setTrainDit] = useState(false);
+  const [trainDit, setTrainDit] = useState(true);
   const [ditRun, setDitRun] = useState('');
   const job = useActiveTrainingJob();
+  const worker = useTrainingStore(s => s.trainingWorker);
+  const [flashCharts, setFlashCharts] = useState<{ lm: Yue2Point[]; dit: Yue2Point[]; vram?: number }>({ lm: [], dit: [] });
+  useEffect(() => {
+    setFlashCharts({ lm: [], dit: [] });
+    if (!job || job.kind !== 'flash-train' || job.datasetId !== datasetId || !['queued', 'running'].includes(job.status)) return;
+    return subscribeEventSource(jobStreamUrl(job.id, { worker }), { message: data => {
+      try {
+        const ev = JSON.parse(data) as TrainingStreamEvent;
+        if (ev.type !== 'metric') return;
+        if (ev.metric === 'vram') { setFlashCharts(old => ({ ...old, vram: ev.usedMb })); return; }
+        if (ev.metric !== 'step' || typeof ev.step !== 'number' || !['flash-lm', 'flash-score', 'flash-dit'].includes(ev.mode ?? '')) return;
+        const key = ev.mode === 'flash-dit' ? 'dit' : 'lm';
+        const point: Yue2Point = { step: ev.step, ep: ev.step, loss: ev.mode === 'flash-dit' ? ev.narMse : ev.loss,
+          arCe: ev.arCe, ma5: ev.ma5, lr: ev.lr, stepMs: ev.stepMs };
+        setFlashCharts(old => ({ ...old, [key]: [...old[key].filter(p => p.step !== point.step), point].sort((a, b) => a.step - b.step).slice(-2000) }));
+      } catch { /* Ignore malformed stream frames. */ }
+    } });
+  }, [job?.id, job?.kind, job?.datasetId, job?.status, datasetId, worker]);
   const trainStepSeries = useTrainingStore(s => s.trainStepSeries);
   const trainMilestones = useTrainingStore(s => s.trainMilestones);
   const trainEvalSeries = useTrainingStore(s => s.trainEvalSeries);
@@ -81,7 +102,8 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const tokens = status.prepared?.tokens ?? 0;
   const locked = busy;
   const recipeLocked = busy || resuming;
-  const mode = flashPreviewMode(status, preview);
+  const alongsideSelected = resuming ? !!saved.dit : trainDit;
+  const mode = alongsideSelected && preview.enabled ? 'pause' : flashPreviewMode(status, preview);
   const problem = flashRecipeError(recipe, preview);
   const ready = !!status.prepared && status.prepared.songs > 0 && !status.prepared.stale;
   const resumable = !resuming || (saved.resumable && saved.state !== 'running');
@@ -197,9 +219,9 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
       </details>
 
       <div className="mt-4 space-y-1">
-        <Toggle accent="amber" disabled={busy || resuming} checked={resuming ? !!saved.dit : trainDit} defaultValue={false} onChange={setTrainDit}
-          label={t('trainingStudio.flash.trainDit', 'Train DiT after the LM')}
-          info={t('trainingStudio.flash.trainDitInfo', 'Train a second adapter on the prepared latents.')} />
+        <Toggle accent="amber" disabled={busy || resuming} checked={resuming ? !!saved.dit : trainDit} defaultValue={true} onChange={setTrainDit}
+          label={t('trainingStudio.flash.trainDitAlongside', 'Train DiT alongside LM')} />
+        {(resuming ? !!saved.dit : trainDit) && <p className="text-xs text-zinc-500">{t('trainingStudio.flash.ditTimeEstimate', 'DiT adds about {{minutes}} minutes at 4 seconds per step, plus model loading and previews.', { minutes: Math.ceil(recipe.steps * 4 / 60) })}</p>}
         {trainDit && !resuming && !status.prepared?.latentEncoderId && <p className="text-xs text-amber-600">{t('trainingStudio.flash.ditNeedsLatents', 'Prepare DiT latents for every song first.')}</p>}
       </div>
 
@@ -212,7 +234,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
           ? t('trainingStudio.flash.modeParallel', 'Previews render beside training: this card has room for both ({{gb}} GB or more).', { gb: flashParallelNeedGb })
           : mode === 'pause'
             ? t('trainingStudio.flash.modePause', 'Previews pause training at each rung: it saves, stops, the rung renders, and training resumes exactly where it left off. {{why}}', {
-              why: preview.parallel ? t('trainingStudio.flash.modeNoRoom', 'This card has {{have}} of the {{need}} GB needed to render beside training.', {
+              why: preview.parallel && !alongsideSelected ? t('trainingStudio.flash.modeNoRoom', 'This card has {{have}} of the {{need}} GB needed to render beside training.', {
                 have: status.parallel.vramMb === null ? '?' : Math.round(status.parallel.vramMb / 1024), need: flashParallelNeedGb }) : '' })
             : t('trainingStudio.flash.modeOff', 'No previews: rungs are saved and can be rendered from the ladder afterwards.')}</p>}>
         {resuming && <p className="text-[11px] text-zinc-500 col-span-full">{t('trainingStudio.flash.resumePinned', 'A resumed run keeps the preview seed, strength, track and base take it started with, so its rungs stay comparable. Only whether previews run, and whether they run beside training, can change.')}</p>}
@@ -238,7 +260,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
         <Toggle accent="amber" disabled={locked || resuming} checked={preview.baseline} defaultValue={FLASH_PREVIEW_DEFAULTS.baseline} onChange={baseline => setPreview({ baseline })}
           label={t('trainingStudio.flash.previewBaseline', 'Render the base model first')}
           info={t('trainingStudio.flash.previewBaselineInfo', 'One take with no adapter at the same seed, so every rung has something to be compared with. Every score so far was relative to the base.')} />
-        <Toggle accent="amber" disabled={locked} checked={preview.parallel} defaultValue={FLASH_PREVIEW_DEFAULTS.parallel} onChange={parallel => setPreview({ parallel })}
+        <Toggle accent="amber" disabled={locked || alongsideSelected} checked={alongsideSelected ? false : preview.parallel} defaultValue={FLASH_PREVIEW_DEFAULTS.parallel} onChange={parallel => setPreview({ parallel })}
           label={t('trainingStudio.flash.previewParallel', 'Render beside training when the card has room')}
           info={t('trainingStudio.flash.previewParallelInfo', 'Off pauses training for each preview even on a big card. Both modes give the same rungs; pausing is slower but uses less memory.')} />
       </TrainingPreviewSettings>
@@ -261,9 +283,12 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
         {!live && run && <span className="text-[11px] text-zinc-600 dark:text-zinc-400">{run.state} · {run.step}/{run.steps}</span>}
       </div>
       {view.error && <p role="alert" className="mt-2 text-xs text-red-500">{view.error}</p>}
-      {live && trainStepSeries.length > 1 && <div className="mt-3" aria-live="polite">
-        <Yue2SplitChart mode="mm3" points={trainStepSeries.map(s => ({ ...s, ep: s.step }))} milestones={trainMilestones}
-          evals={trainEvalSeries.map(e => ({ ep: e.step, loss: e.loss }))} totalSteps={recipe.steps} />
+      {live && (flashCharts.lm.length > 0 || flashCharts.dit.length > 0) && <div className="mt-3" aria-live="polite">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div><h4 className="text-xs font-semibold">LM</h4><Yue2SplitChart mode="flash" points={flashCharts.lm} milestones={trainMilestones}
+            evals={trainEvalSeries.map(e => ({ ep: e.step, loss: e.loss }))} totalSteps={recipe.steps} vramMb={flashCharts.vram} /></div>
+          {(resuming ? !!saved.dit : trainDit) && <div><h4 className="text-xs font-semibold">DiT</h4><Yue2SplitChart mode="flash" points={flashCharts.dit} totalSteps={recipe.steps} vramMb={flashCharts.vram} /></div>}
+        </div>
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] tabular-nums text-zinc-500">{eta && <TrainingEtaLine eta={eta} />}</div>
       </div>}
       {live && jobLog.length > 0 && <details className="mt-2">

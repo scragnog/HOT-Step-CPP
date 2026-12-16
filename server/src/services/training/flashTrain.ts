@@ -204,11 +204,11 @@ export function buildFlashTrainArgs(o: {
 
 export const FLASH_DIT_RECIPE = { rank: 16, alpha: 16, learningRate: 0.0001, weightDecay: 0, warmup: 50, steps: 2000, saveEvery: 250, window: 768, accum: 1, seed: 1 } as const;
 
-export function buildFlashDitTrainArgs(o: { dit: string; lm: string; corpus: string; out: string; resumeState?: string; pauseAt?: number }): string[] {
+export function buildFlashDitTrainArgs(o: { dit: string; lm: string; corpus: string; out: string; recipe?: Pick<FlashRecipe, 'steps' | 'saveEvery'>; resumeState?: string; pauseAt?: number }): string[] {
   const r = FLASH_DIT_RECIPE;
   const args = ['flash-dit-train', '--dit', o.dit, '--lm', o.lm, '--corpus', o.corpus, '--out', o.out,
     '--rank', String(r.rank), '--alpha', String(r.alpha), '--lr', String(r.learningRate), '--wd', String(r.weightDecay),
-    '--warmup', String(r.warmup), '--steps', String(r.steps), '--save-every', String(r.saveEvery), '--window', String(r.window),
+    '--warmup', String(r.warmup), '--steps', String(o.recipe?.steps ?? r.steps), '--save-every', String(o.recipe?.saveEvery ?? r.saveEvery), '--window', String(r.window),
     '--accum', String(r.accum), '--seed', String(r.seed)];
   if (o.resumeState) args.push('--resume', o.resumeState);
   if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));

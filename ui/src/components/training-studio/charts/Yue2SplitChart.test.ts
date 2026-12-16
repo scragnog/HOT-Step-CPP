@@ -9,6 +9,12 @@ import { TrainingChart } from './TrainingChart';
 
 await i18n.use(initReactI18next).init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
+test('Flash exposes its score, EMA, learning rate and pace series', () => {
+  const points = [1, 2, 3].map(step => ({ step, ep: step, loss: step, arCe: step / 2, ma5: step / 3, lr: 0.001, stepMs: 4000 }));
+  const html = renderToStaticMarkup(createElement(Yue2SplitChart, { mode: 'flash', points }));
+  for (const label of ['Score loss', 'EMA', 'Learning rate', 's / step']) assert.ok(html.includes(label), label);
+});
+
 test('a single reconstruction sample draws a dot and old AR fields remain missing', () => {
   const html = renderToStaticMarkup(createElement(Yue2SplitChart, { points: [{ step: 20, ep: 20, loss: 9, narRecon: .4 }] }));
   assert.match(html, /Reconstruction/);

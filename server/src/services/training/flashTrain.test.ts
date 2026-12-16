@@ -138,4 +138,7 @@ test('DiT trainer receives its models, recipe and resume boundary', () => {
   assert.equal(args[0], 'flash-dit-train');
   assert.deepEqual(['--dit', '--lm', '--corpus', '--out', '--rank', '--steps', '--save-every', '--resume', '--pause-at'].map(value),
     ['dit.gguf', 'lm.gguf', 'corpus', 'out', '16', '2000', '250', 'out/state-step000250.bin', '500']);
+  const paired = buildFlashDitTrainArgs({ dit: 'd', lm: 'l', corpus: 'c', out: 'o', recipe: { steps: 1234, saveEvery: 100 } });
+  const pairedValue = (flag: string) => paired[paired.indexOf(flag) + 1];
+  assert.deepEqual(['--rank', '--steps', '--save-every'].map(pairedValue), ['16', '1234', '100']);
 });

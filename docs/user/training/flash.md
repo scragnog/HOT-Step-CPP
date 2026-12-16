@@ -3,7 +3,7 @@
 Train a LoRA adapter for the language model of ACE Music Flash from your own
 labelled songs in [Training Studio](../studios/training-studio.md). The language
 model writes the music tokens a song is made of; the adapter nudges it towards the
-style of your album. The Flash DiT and decoder stay as they are. Training is
+style of your album. You can also train a DiT adapter alongside it. Training is
 native: no Python runs at any point. Every saved adapter appears in the Flash LM
 adapter picker, see [Adapters](../adapters.md).
 
@@ -37,11 +37,13 @@ Each dataset card shows two chips: **Tokens** (prepared songs) and **LM adapter*
   encoder V2. This preparation replaces the prior token corpus and records the
   encoder used. Preparing latents does not start training.
 
-On the Train card, **Train DiT after the LM** is off by default. When enabled, a
-second adapter trains after the LM finishes. Its checkpoints appear beneath the
-LM ladder. Previews use the last LM checkpoint with each DiT checkpoint, and
-training pauses for each preview. A stopped run can be resumed from the saved stage. DiT adapters are
-stored under `flash-dit-adapters/`, separately from the LM run folder.
+On the Train card, **Train DiT alongside LM** is on by default. The trainers
+alternate at each save, using the same step budget and save interval; DiT uses
+rank 16. Each preview pairs the LM and DiT checkpoints at the same step. DiT
+adds roughly four seconds per step, plus model loading and preview time. The
+separate LM and DiT charts show loss and other selectable metrics. A stopped run
+can resume from its saved states. DiT adapters are stored under
+`flash-dit-adapters/`, separately from the LM run folder.
 - Labelled tracks: each song needs its caption and lyrics. A track marked
   excluded is skipped.
 - About 8 GB of video memory to train, plus 6 GB if previews render beside

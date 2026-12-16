@@ -18,6 +18,7 @@ import { queryManager } from '@/queries/invalidation';
 import { trainingQueries } from '@/queries/training-data/queries';
 import { useTrainingStore } from '@/stores/trainingStore';
 import { flashChips, flashReadiness } from './chips';
+import { FLASH_DEFAULT_LATENT_ENCODER } from '../../../../../server/src/contracts/flashTraining';
 
 // eslint-disable-next-line react-refresh/only-export-components -- The registry exports the plug-in; the page is private to it.
 function FlashPage({ context, review = false }: { context: TrainingRenderContext; review?: boolean }) {
@@ -63,7 +64,8 @@ function FlashPage({ context, review = false }: { context: TrainingRenderContext
       : context.section === 'prepare'
         ? <>
           <TrainingAllStagesCard description={t('trainingStudio.flash.allPrepare', 'Runs the preparation stage below. Training is on the Train page.')}
-            disabled={view.busy || !!view.prepareBlockedReason} onRun={() => view.onPrepare()} />
+            disabled={view.busy || !!view.prepareBlockedReason || !status.latentEncoders.some(e => e.id === FLASH_DEFAULT_LATENT_ENCODER && e.installed)}
+            onRun={() => view.onPrepare({ latentEncoderId: FLASH_DEFAULT_LATENT_ENCODER, modelWrittenPlans: true })} />
           <FlashPrepareCard key={view.scopeKey} datasetId={context.datasetId} status={status} busy={view.busy} preparing={view.preparing}
             blockedReason={view.prepareBlockedReason} onPrepare={view.onPrepare} />
         </>

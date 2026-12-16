@@ -14,6 +14,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
 import { config } from '../../config.js';
 import { buildGpuEnv } from '../gpuDevices.js';
 import type { FlashPrepareRequest, FlashPreviewOptions, FlashRecipe } from '../../contracts/flashTraining.js';
@@ -137,11 +138,29 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
   const dir = opts.runDir;
   let recipe: FlashRecipe = opts.manifest.recipe;
   const preview: FlashPreviewOptions = opts.manifest.preview;
-  const mode = opts.previewMode;
+  const alongside = !!opts.manifest.dit;
+  const mode = alongside ? (preview.enabled ? 'pause' : 'off') : opts.previewMode;
   let prompt: FlashPreviewPrompt | undefined = opts.manifest.previewPrompt;
   const st: FlashState = { fatalMessage: '', doneSeen: false, lastStep: 0, totalSteps: recipe.steps, loaded: false, pausedAt: 0, resumeState: '', cancelledAt: 0 };
   job.total = recipe.steps; job.done = 0; job.cleanupPending = true;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
+  let sampling = false;
+  let active = true;
+  const sampleVram = () => {
+    if (sampling || !active) return;
+    sampling = true;
+    const selected = buildGpuEnv(process.env, opts.gpuUuid).env.CUDA_VISIBLE_DEVICES?.split(',')[0];
+    execFile('nvidia-smi', ['--query-gpu=uuid,memory.used,memory.total', '--format=csv,noheader,nounits'], { timeout: 5000 }, (error, stdout) => {
+      sampling = false;
+      if (error || !active) return;
+      const rows = stdout.trim().split(/\r?\n/).map(line => line.split(',').map(part => part.trim()));
+      const row = selected ? rows.find(parts => parts[0].toLowerCase() === selected.toLowerCase()) : rows.length === 1 ? rows[0] : undefined;
+      if (!row) return;
+      const usedMb = Number(row[1]), totalMb = Number(row[2]);
+      if (Number.isFinite(usedMb) && Number.isFinite(totalMb)) pushEvent(job, { type: 'metric', metric: 'vram', ts: Date.now(), usedMb, totalMb });
+    });
+  };
+  const vramTimer = setInterval(sampleVram, 5000);
   job.cancelChild = () => {
     requestFlashStop(job, dir);
     // The save is 375 MB at rank 32; a trainer that has not exited by now is hung.
@@ -190,11 +209,14 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
         log(job, 'info', `Training ${ev.songs} song(s)${Number(ev.holdout) ? ` (+${ev.holdout} held out)` : ''} on ${ev.device}, ${s.totalSteps} steps from step ${step}.`);
         break;
       }
-      case 'lm': {
+      case 'lm':
+      case 'score': {
         const loss = Number(ev.loss);
         if (!Number.isFinite(loss)) { s.fatalMessage ||= 'The trainer reported a non-finite loss'; break; }
         s.lastStep = step; s.lastLoss = loss;
-        pushEvent(job, { type: 'metric', metric: 'step', ts: Date.now(), step, totalSteps: s.totalSteps, loss, lr: Number(ev.lr), stepMs: Number(ev.step_ms) });
+        pushEvent(job, { type: 'metric', metric: 'step', ts: Date.now(), step, totalSteps: s.totalSteps,
+          ...(ev.stage === 'score' ? { arCe: loss, mode: 'flash-score' } : { loss, ma5: Number(ev.avg), mode: 'flash-lm' }),
+          lr: Number(ev.lr), stepMs: Number(ev.step_ms) });
         job.done = step; emitProgress(job);
         break;
       }
@@ -240,6 +262,17 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
     log(job, 'info', `${opts.resume ? 'Resuming' : 'Starting'}: ${recipe.steps} steps at rank ${recipe.rank}, a save every ${recipe.saveEvery}`
       + `${prompt && mode !== 'off' ? `, a full-song preview at every save (${mode === 'parallel' ? 'beside training' : 'pausing training'}).` : ', no previews.'}`);
 
+    const ditModel = alongside ? resolveFlashDitModel() : undefined;
+    if (alongside && !ditModel) throw new Error('The Flash DiT model is missing; install the Flash DiT Training Pack');
+    const runDit = async (step: number) => {
+      if (!ditModel) return true;
+      const ditManifest = { ...opts.manifest.dit!, state: 'running' as const };
+      patchFlashManifest(dir, { dit: ditManifest });
+      const done = await runFlashDitStage(job, { out: flashDitRunDir(opts.run), corpus, dit: ditModel, lm: models.lm,
+        lmAdapter: flashAdapterFile(dir, step), prompt, preview, depth: recipe.depth, gpuUuid: opts.gpuUuid, recipe, target: step });
+      if (!done) patchFlashManifest(dir, { outcome: 'stopped', dit: { ...ditManifest, state: 'pending' } });
+      return done;
+    };
     const lmAlreadyDone = opts.resume && Math.max(0, ...flashAdapterSteps(dir)) >= recipe.steps;
     if (!lmAlreadyDone) {
     // The base model once, while the engine is up and before the trainer takes the card. Held in
@@ -268,7 +301,7 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
           }, { label: 'flash base preview', family: 'flash' }));
         } catch (err: any) { if (!isCancelled(job)) log(job, 'warn', `Base preview failed; training goes on: ${err?.message || err}`); }
       }
-      for (const step of owed) {
+      for (const step of alongside ? [] : owed) {
         if (mode === 'parallel') previewChain = previewChain.then(() => renderRung(step));
         else await renderRung(step);
       }
@@ -276,9 +309,14 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
     let resumeState = opts.resume ? flashStateFile(dir, Math.max(0, ...flashStateSteps(dir))) : undefined;
     if (opts.resume && (!resumeState || !fs.existsSync(resumeState))) throw new Error('The run has no saved state to resume from');
     let from = opts.resume ? Math.max(0, ...flashStateSteps(dir)) : 0;
+    if (alongside && opts.resume) {
+      for (const step of flashAdapterSteps(dir).filter(s => s <= from)) {
+        if (!await runDit(step)) return;
+      }
+    }
     for (;;) {
       if (isCancelled(job)) break;
-      const pauseAt = mode === 'pause' ? nextFlashPause(from, recipe.saveEvery, recipe.steps) : 0;
+      const pauseAt = alongside || mode === 'pause' ? nextFlashPause(from, recipe.saveEvery, recipe.steps) : 0;
       st.loaded = false; st.pausedAt = 0; st.resumeState = ''; st.cancelledAt = 0; loaded.delete(job.id);
       await runYue2AceTrain(job, 'flash-train', buildFlashTrainArgs({ lm: models.lm, corpus, out: dir, recipe, resumeState, pauseAt }),
         YUE2_IDLE_MS, () => null, onLine, st, gpuEnv(opts.gpuUuid), mode !== 'parallel', [0, 130], false);
@@ -286,7 +324,8 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
       if (isCancelled(job) || st.exitCode === 130) break;
       if (st.pausedAt > 0) {
         // The engine is back up (runYue2AceTrain's finally): render the rung, then the next segment stops it again.
-        await renderRung(st.pausedAt);
+        if (alongside) { if (!await runDit(st.pausedAt)) return; }
+        else await renderRung(st.pausedAt);
         resumeState = st.resumeState || flashStateFile(dir, st.pausedAt);
         from = st.pausedAt;
         continue;
@@ -301,25 +340,17 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
     }
     if (!st.doneSeen) throw new Error(st.fatalMessage || 'The trainer ended without finishing');
     // Pause mode: the last rung renders now that the engine is up (parallel mode queued it at its checkpoint).
-    if (mode === 'pause') await renderRung(recipe.steps);
+    if (alongside) { if (!await runDit(recipe.steps)) return; }
+    else if (mode === 'pause') await renderRung(recipe.steps);
     if (isCancelled(job)) { patchFlashManifest(dir, { outcome: opts.manifest.dit ? 'stopped' : 'finished' }); return; }
     }
-    if (lmAlreadyDone && prompt && mode !== 'off') {
+    if (lmAlreadyDone && !alongside && prompt && mode !== 'off') {
       for (const step of flashAdapterSteps(dir)) await renderRung(step);
       if (isCancelled(job)) { patchFlashManifest(dir, { outcome: 'stopped' }); return; }
     }
     if (opts.manifest.dit) {
-      const dit = resolveFlashDitModel();
-      if (!dit) throw new Error('The Flash DiT model is missing; install the Flash DiT Training Pack');
-      const lastLm = Math.max(0, ...flashAdapterSteps(dir));
-      if (!lastLm) throw new Error('The LM stage has no saved adapter for DiT previews');
-      const ditManifest = { ...opts.manifest.dit, state: 'running' as const };
-      patchFlashManifest(dir, { dit: ditManifest });
-      log(job, 'info', 'Starting the Flash DiT stage. Previews pause training at each checkpoint.');
-      const done = await runFlashDitStage(job, { out: flashDitRunDir(opts.run), corpus, dit, lm: models.lm,
-        lmAdapter: flashAdapterFile(dir, lastLm), prompt, preview, depth: recipe.depth, gpuUuid: opts.gpuUuid });
-      if (!done) { patchFlashManifest(dir, { outcome: 'stopped', dit: { ...ditManifest, state: 'pending' } }); return; }
-      patchFlashManifest(dir, { dit: { ...ditManifest, state: 'finished' } });
+      if (lmAlreadyDone) for (const step of flashAdapterSteps(dir)) { if (!await runDit(step)) return; }
+      patchFlashManifest(dir, { dit: { ...opts.manifest.dit, state: 'finished' } });
     }
     patchFlashManifest(dir, { outcome: 'finished' });
     finishJob(job, 'done');
@@ -331,6 +362,8 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
     if (fs.existsSync(dir)) patchFlashManifest(dir, { outcome: isCancelled(job) ? 'stopped' : 'failed', ...(isCancelled(job) ? {} : { error: message }) });
     if (!isCancelled(job)) finishJob(job, 'failed', message);
   } finally {
+    active = false;
+    clearInterval(vramTimer);
     clearTimeout(killTimer);
     loaded.delete(job.id);
     job.cancelChild = undefined;

@@ -6,10 +6,10 @@ import { randomUUID } from 'node:crypto';
 import { buildGpuEnv } from '../gpuDevices.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
 import { evictOtherFamilies } from '../generation/residency.js';
-import { buildFlashDitTrainArgs, FLASH_DIT_RECIPE, flashAdapterFile, flashStateFile, nextFlashPause } from './flashTrain.js';
+import { buildFlashDitTrainArgs, flashAdapterFile, flashStateFile } from './flashTrain.js';
 import { flashAdapterSteps, flashStateSteps, type FlashPreviewPrompt } from './flashRuns.js';
 import { flashTakeDone, renderFlashTake, saveFlashTake } from './flashPreview.js';
-import type { FlashPreviewOptions } from '../../contracts/flashTraining.js';
+import type { FlashPreviewOptions, FlashRecipe } from '../../contracts/flashTraining.js';
 import { emitProgress, isCancelled, killJobChild, pushEvent, type TrainingJob } from './labelingQueue.js';
 import { runYue2AceTrain, YUE2_IDLE_MS, type RelayState } from './yue2TrainRunner.js';
 
@@ -17,12 +17,14 @@ interface DitState extends RelayState { loaded: boolean; pausedAt: number; resum
 export interface FlashDitStageOptions {
   out: string; corpus: string; dit: string; lm: string; lmAdapter: string;
   prompt?: FlashPreviewPrompt; preview: FlashPreviewOptions; depth: number; gpuUuid?: string;
+  recipe: Pick<FlashRecipe, 'steps' | 'saveEvery'>; target: number;
 }
 
 /** Returns false on stop. A later call picks up the newest saved state and owed previews. */
 export async function runFlashDitStage(job: TrainingJob, o: FlashDitStageOptions): Promise<boolean> {
-  const st: DitState = { fatalMessage: '', doneSeen: false, lastStep: 0, totalSteps: FLASH_DIT_RECIPE.steps, loaded: false, pausedAt: 0, resumeState: '' };
+  const st: DitState = { fatalMessage: '', doneSeen: false, lastStep: 0, totalSteps: o.recipe.steps, loaded: false, pausedAt: 0, resumeState: '' };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const previousCancel = job.cancelChild;
   job.cancelChild = () => {
     if (!st.loaded) { killJobChild(job); return; }
     try { fs.writeFileSync(path.join(o.out, 'STOP'), 'x\n'); } catch { killJobChild(job); }
@@ -52,12 +54,13 @@ export async function runFlashDitStage(job: TrainingJob, o: FlashDitStageOptions
     try { ev = JSON.parse(line); } catch { return; }
     const step = Number(ev.step);
     switch (ev.stage) {
-      case 'load': s.loaded = true; job.phase = 'training'; job.total = Number(ev.total) || FLASH_DIT_RECIPE.steps; job.done = step || 0; emitProgress(job); break;
+      case 'load': s.loaded = true; job.phase = 'training'; job.total = Number(ev.total) || o.recipe.steps; job.done = step || 0; emitProgress(job); break;
       case 'dit': {
         const loss = Number(ev.loss);
         if (!Number.isFinite(loss)) { s.fatalMessage ||= 'The DiT trainer reported a non-finite loss'; break; }
         s.lastStep = step; s.lastLoss = loss; job.done = step; emitProgress(job);
-        pushEvent(job, { type: 'metric', metric: 'step', ts: Date.now(), step, totalSteps: job.total, loss, lr: Number(ev.lr), stepMs: Number(ev.step_ms) });
+        pushEvent(job, { type: 'metric', metric: 'step', ts: Date.now(), step, totalSteps: job.total, narMse: loss,
+          ma5: Number(ev.avg), mode: 'flash-dit', lr: Number(ev.lr), stepMs: Number(ev.step_ms) });
         break;
       }
       case 'checkpoint': pushEvent(job, { type: 'metric', metric: 'milestone', ts: Date.now(), step, loss: s.lastLoss, path: String(ev.adapter ?? '') }); break;
@@ -75,11 +78,10 @@ export async function runFlashDitStage(job: TrainingJob, o: FlashDitStageOptions
       // The trainer claims a fresh directory itself. Preserve the interrupted run's logs.
       fs.renameSync(o.out, `${o.out}.interrupted-${randomUUID()}`);
     }
-    for (const step of flashAdapterSteps(o.out)) await render(step);
-    if (from >= FLASH_DIT_RECIPE.steps) return !isCancelled(job);
+    if (from >= o.target) { if (flashAdapterSteps(o.out).includes(o.target)) await render(o.target); return !isCancelled(job); }
     for (;;) {
       if (isCancelled(job)) return false;
-      const pauseAt = o.preview.enabled ? nextFlashPause(from, FLASH_DIT_RECIPE.saveEvery, FLASH_DIT_RECIPE.steps) : 0;
+      const pauseAt = o.target < o.recipe.steps ? o.target : 0;
       st.loaded = false; st.pausedAt = 0; st.resumeState = ''; st.doneSeen = false;
       const env = { ...buildGpuEnv(process.env, o.gpuUuid).env, NVIDIA_TF32_OVERRIDE: '0' };
       await runYue2AceTrain(job, 'flash-train', buildFlashDitTrainArgs({ ...o, resumeState, pauseAt }),
@@ -89,11 +91,12 @@ export async function runFlashDitStage(job: TrainingJob, o: FlashDitStageOptions
       if (st.pausedAt) {
         await render(st.pausedAt);
         from = st.pausedAt; resumeState = st.resumeState || flashStateFile(o.out, from);
+        if (from >= o.target) return !isCancelled(job);
         continue;
       }
       if (!st.doneSeen) throw new Error(st.fatalMessage || 'The DiT trainer ended without finishing');
-      await render(FLASH_DIT_RECIPE.steps);
+      await render(o.recipe.steps);
       return !isCancelled(job);
     }
-  } finally { clearTimeout(timer); job.cancelChild = undefined; }
+  } finally { clearTimeout(timer); job.cancelChild = previousCancel; }
 }
