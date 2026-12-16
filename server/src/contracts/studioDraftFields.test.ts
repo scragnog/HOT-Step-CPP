@@ -25,7 +25,7 @@ const RECORDED: Record<string, string[]> = {
     'cover-studio-coveringBand', 'cover-studio-buildSessionId', 'cover-studio-draftName', 'cover-studio-sa3Adapter'],
   'cover|n,': ['cover-studio-audioCoverStrength', 'cover-studio-bpmCorrection', 'cover-studio-coverNoiseStrength', 'cover-studio-pitchShift',
     'cover-studio-sepLevel', 'cover-studio-tempoScale', 'cover-studio-coverBpm',
-    'cover-studio-coverKeyShift', 'cover-studio-coverCfgScale', 'cover-studio-heartmulaSeed', 'cover-studio-sa3Transform', 'cover-studio-sa3Seed'],
+    'cover-studio-coverKeyShift', 'cover-studio-flashVocalOctave', 'cover-studio-coverCfgScale', 'cover-studio-heartmulaSeed', 'cover-studio-sa3Transform', 'cover-studio-sa3Seed'],
   'cover|n,null,': ['cover-studio-bpmOverride', 'cover-studio-selectedArtistId',
     'cover-studio-selectedYue2ArtistId', 'cover-studio-selectedYue2LyricsSetId'],
   'cover|b,': ['cover-studio-coverInstrumental', 'cover-studio-datasetAnalysis', 'cover-studio-noFsq',

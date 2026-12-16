@@ -249,6 +249,7 @@ const CMAKE = path.join(REPO_ROOT, 'engine', 'CMakeLists.txt');
 /** Tools that exist for development and are deliberately not distributed. */
 const DEV_ONLY = new Set([
   'sa3-ggml-test', 'moss-ggml-test', 'bs-roformer-test', 'mdx23c-test',
+  'flash-corpus',   // The server names the output folder and runs ace-train flash-prepare.
   'ace-synth', 'ace-lm', 'ace-understand',   // CLI equivalents of what ace-server does in-process
 ]);
 

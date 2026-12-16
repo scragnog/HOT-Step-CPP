@@ -48,7 +48,7 @@ test('the latch is per engine: restoring one worker leaves another latched', asy
 });
 
 test('a refused probe while the engine is suspended fails at once, without retry or warning', async () => {
-  const { stopAceServer, restartAceServer } = await import('./aceEngineProcess.js');
+  const { stopAceServer } = await import('./aceEngineProcess.js');
   const real = globalThis.fetch;
   const realWarn = console.warn;
   let calls = 0;
@@ -66,6 +66,6 @@ test('a refused probe while the engine is suspended fails at once, without retry
   } finally {
     console.warn = realWarn;
     globalThis.fetch = real;
-    void restartAceServer().catch(() => {});
+    // The test file runs in its own process. Leave the engine suspended so cleanup never starts a real child.
   }
 });
