@@ -26,7 +26,7 @@ struct StageSampling {
 };
 
 struct Request {
-    std::string caption, lyrics;
+    std::string caption, lyrics, score;
     std::string keyscale, timesignature, language, plan_caption;
     double bpm = 0, duration = 0;
     bool plan_caption_prompt = false;
@@ -268,8 +268,14 @@ private:
                                  const std::function<void(int32_t)> & on_music = nullptr) {
         progress(Stage::Plan, 0, 0);
         check_cancel();
+        const bool use_abc = req.abc || !req.score.empty();
+        if (!req.score.empty()) {
+            const auto count = flash_tokenizer_encode(&tokenizer, req.score).size();
+            if (count > score_limit) throw std::runtime_error("Flash score exceeds the 8192-token limit");
+            fprintf(stderr, "[Flash] Given score: %zu tokens\n", count);
+        }
         const auto & later_caption = req.plan_caption_prompt ? req.plan_caption : req.caption;
-        const std::string later_chat = chat_prompt(later_caption, req.lyrics, req.abc, req.plan_caption_prompt);
+        const std::string later_chat = chat_prompt(later_caption, req.lyrics, use_abc, req.plan_caption_prompt);
         const int limit = req.duration ? (int) std::floor(req.duration * token_rate) : max_music_tokens;
         // Reserve the requested music tokens plus the prompt, plan and score.
         // Upstream's C++ backend runs this LM at its trained 24,576-token context (backend/cpp/lm.py).
@@ -294,7 +300,7 @@ private:
         const FlashRecipe musician = recipe(req.music_sampling, first, last, -1, -1, {eos, im_end});
 
         // Without a score the whole conversation says use_abc: false, as upstream's does.
-        const std::string chat = req.plan_caption_prompt ? chat_prompt(req.caption, req.lyrics, req.abc) : later_chat;
+        const std::string chat = req.plan_caption_prompt ? chat_prompt(req.caption, req.lyrics, use_abc) : later_chat;
         std::map<std::string, std::string> given;
         if (req.duration) given["duration"] = duration_text(req.duration);
         if (req.bpm) given["bpm"] = duration_text(req.bpm);
@@ -321,7 +327,9 @@ private:
 
         std::string score;
         size_t end = std::string::npos;
-        if (req.abc) {
+        if (!req.score.empty()) {
+            result.score = req.score;
+        } else if (use_abc) {
             progress(Stage::Score, 0, 0);
             sample(*lm, later_chat + plan + "\n<abc>\n", scorer, Stage::Score, &score, "</abc>", score_limit, req.seed);
             end = score.find("</abc>");

@@ -237,6 +237,13 @@ static Request parse_request(const std::string & body) {
         if (!yyjson_is_bool(abc)) throw std::runtime_error("Flash abc must be true or false");
         request.abc = yyjson_get_bool(abc);
     }
+    if (yyjson_obj_get(root, "score")) {
+        request.score = request_text(root, "score", 32768);
+        if (has_model_marker(request.score) || request.score.find("<abc>") != std::string::npos ||
+            request.score.find("</abc>") != std::string::npos || recover_score(request.score + "\n").empty()) {
+            throw std::runtime_error("Flash score needs a K: header and a complete bar without model markers");
+        }
+    }
     if (yyjson_obj_get(root, "sampler")) {
         request.sampler = request_text(root, "sampler", 16);
         if (request.sampler != "ab3" && request.sampler != "midpoint" && request.sampler != "euler") {
