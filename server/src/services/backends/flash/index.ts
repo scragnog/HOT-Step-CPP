@@ -12,7 +12,7 @@ import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.
 import { flashCoverInput } from './cover.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
 import { runPostProcessingChain, scoreRawTracks, type TrackQualityScores } from '../../generation/postProcessing.js';
-import { logGeneration } from '../../logger.js';
+import { startGenerationLog, logGeneration, logGenerationParams, finishGenerationLog, failGenerationLog } from '../../logger.js';
 import { engineSupportsFlashTraining } from '../../training/aceTrain.js';
 import { samplerPlugins } from '../samplerPlugins.js';
 import type {
@@ -376,6 +376,9 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     steps: knobs.flashSteps || undefined,  // 0: the solver's own count
     redo: knobs.flashRedo === undefined ? undefined : Number(knobs.flashRedo),
   };
+  startGenerationLog(job.id, 'flash');
+  logGenerationParams(job.id, wire);
+  logGeneration(job.id, 'INFO', `Flash parameters: ${JSON.stringify(wire)}`);
   ctx.signal.throwIfAborted();
   ctx.attempt.effective.seed = seed;
   job.status = 'synth_running';
@@ -538,8 +541,11 @@ export const flashBackend: EngineBackend = {
   resolveRequest,
   async generate(job, ctx) {
     try {
-      return await generate(job, ctx);
+      const outcome = await generate(job, ctx);
+      finishGenerationLog(job.id, 'flash');
+      return outcome;
     } catch (error) {
+      failGenerationLog(job.id, error instanceof Error ? error.message : String(error), 'flash');
       if (!ctx.signal.aborted && job.status !== 'cancelled'
           && !(error instanceof Error && error.message.startsWith('Cancelled'))) throw error;
       job.status = 'cancelled';
