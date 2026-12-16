@@ -91,6 +91,10 @@ adapter panels, and a section the backend has no use for says so
 instead of showing ACE-Step controls that would do nothing. Everything below
 describes the ACE-Step 1.5 layout. For the others, see [Backends](backends.md).
 
+Flash displays its selected solver's default DiT step count until you override it.
+When a sampler plugin solver is selected, the native solver control is hidden;
+choose Native in the plugin picker to use it again.
+
 In Create with YuE2 selected, the Caption source picker can use tracks from a linked
 training dataset. The tags below it come from those captions; clicking one switches
 to Custom and adds or removes that phrase from your style description.

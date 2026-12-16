@@ -613,8 +613,8 @@ The **Generation** dropdown:
   In a 40-second test on an RTX 5090, Midpoint added about 0.6 seconds to the
   median render without streaming and 0.4 seconds with streaming. Playback kept
   up in all three Midpoint streaming runs. Euler is the first-order solver.
-- **DiT steps** (default 0) uses the solver's own count at 0: 15 for AB3, 16 for
-  midpoint and Euler. Up to 100.
+- **DiT steps** shows the solver's default count until changed: 15 for AB3, 16 for
+  midpoint and Euler. Reset returns to the solver default; an override can be up to 100.
 - **Play While Rendering** (on by default) starts playback while the language model
   is still writing, so audio begins after the first 30-second window. It keeps all
   three models in VRAM at once. Turn it off to render the whole song in one pass; the
@@ -622,7 +622,7 @@ The **Generation** dropdown:
 - **Seam redo** (12, 16 or 32 frames, default 16; streaming only) is how many overlap
   frames each window denoises again before it crossfades into the last one.
 - **Sampler Plugins**, off by default, adds Lua **Solver** and **Schedule**
-  pickers for both render modes. A Lua solver takes over denoising, and a Lua
+  pickers for both render modes. A Lua solver takes over denoising and hides the native solver control; a Lua
   schedule can also run with the native solver. Choose **Native** in either
   picker to use Flash's built-in choice. **Schedule shift** is passed to the
   chosen scheduler, with 1 leaving its curve as written. Flash runs at

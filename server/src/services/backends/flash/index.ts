@@ -113,24 +113,23 @@ const FIELDS: readonly (readonly [Field, string, string, number, number, number,
 ];
 const samplingKey = (stage: string, field: string) => `flash${stage}${field}`;
 const SAMPLERS = ['ab3', 'midpoint', 'euler'] as const;
+// Mirrors flow_default_steps in engine/src/flash/dit-generate.h.
+const SOLVER_STEPS = { ab3: 15, midpoint: 16, euler: 16 } as const;
 const DEFAULT_SAMPLER = 'midpoint';
 const REDO = ['12', '16', '32'];
 
 export const flashExtensions: BackendExtensionParam[] = [
   {
     key: 'flashSampler', label: 'Native solver', type: 'select', default: DEFAULT_SAMPLER,
-    options: [
-      { value: 'ab3', label: 'AB3' },
-      { value: 'midpoint', label: 'Midpoint' },
-      { value: 'euler', label: 'Euler' },
-    ],
-    hint: 'Midpoint defaults to 16 steps and runs 32 DiT passes per window. '
-      + 'For faster renders, AB3 defaults to 15 steps and runs 16 passes per window. '
+    options: ([['ab3', 'AB3'], ['midpoint', 'Midpoint'], ['euler', 'Euler']] as const)
+      .map(([value, label]) => ({ value, label, default_steps: SOLVER_STEPS[value] })),
+    hint: `Midpoint defaults to ${SOLVER_STEPS.midpoint} steps and runs ${SOLVER_STEPS.midpoint * 2} DiT passes per window. `
+      + `For faster renders, AB3 defaults to ${SOLVER_STEPS.ab3} steps and runs ${SOLVER_STEPS.ab3 + 1} passes per window. `
       + 'Euler is the first-order solver. A selected Lua solver takes over the denoising loop.',
   },
   {
     key: 'flashSteps', label: 'DiT steps', type: 'slider', default: 0, min: 0, max: 100, step: 1,
-    hint: '0 uses the solver\'s own count: 15 for AB3, 16 for midpoint and Euler. DiT passes per window are '
+    hint: `0 uses the solver's own count: ${SOLVER_STEPS.ab3} for AB3, ${SOLVER_STEPS.midpoint} for midpoint and ${SOLVER_STEPS.euler} for Euler. DiT passes per window are `
       + 'AB3 steps + 1, midpoint 2 x steps, Euler steps.',
   },
   {

@@ -80,6 +80,21 @@ export const BackendExtensionControls: React.FC<{
         // nothing to reset to.
         const showReset = p.default !== undefined && value !== p.default;
         const resetParam = () => gp.setBackendParam?.(p.key, p.default);
+        if (capabilities?.backend === 'flash' && p.key === 'flashSteps' && Number(value) === 0) {
+          const solver = all.find(d => d.key === 'flashSampler');
+          const selected = gp.backendParams?.flashSampler ?? solver?.default;
+          const option = solver?.options?.find(o => o.value === selected) as { default_steps?: number } | undefined;
+          return (
+            <div key={p.key}>
+              <div className="flex items-center justify-between min-h-6 mb-1.5">
+                <ParamLabel label={p.label} info={p.hint} className="text-xs font-medium text-zinc-500 uppercase tracking-wider" />
+                <span className="text-xs text-zinc-600 dark:text-zinc-400 font-mono">{option?.default_steps ?? '—'} (default)</span>
+              </div>
+              <input type="range" value={0} min={p.min ?? 0} max={p.max ?? 100} step={p.step ?? 1}
+                aria-label={p.label} onChange={e => gp.setBackendParam?.(p.key, Number(e.target.value))} className="w-full" />
+            </div>
+          );
+        }
         if (p.type === 'slider') {
           return (
             <div key={p.key}>

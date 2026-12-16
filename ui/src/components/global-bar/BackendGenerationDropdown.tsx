@@ -37,7 +37,7 @@ import {
 
 export const BackendGenerationDropdown: React.FC = () => {
   const gp = useGlobalParamsStore(useShallow(s => ({
-    backendParams: s.backendParams, randomSeed: s.randomSeed, seed: s.seed,
+    backendParams: s.backendParams, inferMethod: s.inferMethod, randomSeed: s.randomSeed, seed: s.seed,
   })));
   const { capabilities } = useCapabilities();
 
@@ -53,7 +53,8 @@ export const BackendGenerationDropdown: React.FC = () => {
         />
       )}
 
-      <BackendExtensionControls group="generation" accentColor="sky" />
+      <BackendExtensionControls group="generation" accentColor="sky"
+        hide={capabilities?.backend === 'flash' && gp.backendParams?.samplerPluginsEnabled && gp.inferMethod ? ['flashSampler'] : undefined} />
 
       {/* Shared Lua sampler plugins, for a backend that runs them but does not
           render ACE's GenerationDropdown. Two conditions, both necessary: the
