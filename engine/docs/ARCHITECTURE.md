@@ -652,7 +652,8 @@ files (the default LM is now the installed Q8_0 one). Bad values are a 400.
 | `lm`, `dit`, `decoder` | engine default | File names from `GET /flash/props`. The default is the first listed: a Q8_0 LM (by its `general.file_type`) when installed, otherwise the largest file of each kind |
 | `lora`, `lora_scale` | empty, 1 | Flash LM adapter safetensors path and strength from 0 to 2; applies to both streaming and non-streaming jobs |
 | `sampling` | upstream's recipe | `{"plan": {...}, "abc": {...}, "music": {...}}`, each stage and field optional: `temperature` 0.05 to 2, `top_k` 1 to 1000, `top_p` 0.01 to 1, `penalty` 1 to 2, `window` 0 to 100. Defaults: plan 1.0 / 30 / 0.9 / 1.0 / 0, abc 0.7 / 30 / 0.9 / 1.005 / 100, music 1.0 / 100 / 0.95 / 1.2 / 50 |
-| `abc` | `true` | `false` skips the ABC score and sends `use_abc: false` |
+| `abc` | `true` | `false` skips writing an ABC score |
+| `score` | absent | Use this ABC verbatim for the music stage and skip score sampling. Requires a K: header and a complete bar, at most 32,768 UTF-8 bytes and 8,192 Flash tokens, without model delimiters |
 | `sampler` | `midpoint` | `ab3`, `midpoint` or `euler` |
 | `steps` | 15 for `ab3`, 16 otherwise | 1 to 100 solver intervals. DiT forwards: AB3 steps + 1, midpoint 2 x steps, Euler steps |
 | `redo` | 16 | 12, 16 or 32 overlap frames denoised again per streaming window |

@@ -646,8 +646,10 @@ score.
 Flash accepts one LM adapter per generation in the Adapters section. Place Flash LM
 `.safetensors` files under `<adapters>/flash-lm-adapters/`, up to three subfolders deep;
 the strength runs from 0 to 2. Training Studio trains Flash LM adapters from a labelled album folder on CUDA engines
-and saves every rung in that folder, so each shows in the picker; see [Flash LM training](training/flash.md). Flash has no post-processing, Cover Studio or other studios yet; the
-sidebar lists only what it can use. Install the "ACE Music v1 Flash" pack from the
+and saves every rung in that folder, so each shows in the picker. See [Flash LM training](training/flash.md).
+[Cover Studio](studios/cover-studio.md#ace-music-flash-lead-sheet-cover) uses the approved
+lead sheet from an uploaded recording and lets you shift its key and vocal octave.
+Install the "ACE Music v1 Flash" pack from the
 Model Manager. It needs the language model, the DiT and the decoder, about 10.4 GB.
 Two smaller packs quantize the language model and the DiT: "(Q8_0)", about 6.9 GB
 and closest to the full pack, and "(Q4_K_M)", about 5.1 GB, which drifts further

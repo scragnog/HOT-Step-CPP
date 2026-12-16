@@ -234,6 +234,8 @@ AI-assisted lyric writing from a learned style profile, plus caption-based sound
 
 Re-style a recording with ACE-Step's audio-conditioned cover or YuE2's reviewed
 lead-sheet workflow, reusing dataset metadata and scores when available.
+ACE Music Flash uses an approved ABC score from a recording, with key and
+vocal octave shifts.
 Stable Audio 3 audio transform with caption, Transform strength, seed and an optional DoRA adapter; instrumental output from the full source.
 MiniMax-Music3 covers show target artists and albums with assigned MM3 adapters, with track captions or a Custom caption.
 

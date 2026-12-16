@@ -15,7 +15,7 @@ source choice; MuScriptor and dettato chords are estimates.
 
 ## Where to find it
 
-Sidebar: **Cover Studio**, listed while ACE-Step 1.5, YuE2, Stable Audio 3 or HeartMuLa is the
+Sidebar: **Cover Studio**, listed while ACE-Step 1.5, YuE2, Stable Audio 3, HeartMuLa, MiniMax-Music3 or ACE Music Flash is the
 active backend. Each offers a different workflow. On backends without covers,
 switching away while Cover Studio is open moves the app to Custom-Gen. You need to be signed in to upload
 a source track. The [engine picker](../backends.md#switching-backends) appears once a second
@@ -24,7 +24,7 @@ have to make.
 
 ## Lead-sheet sources in Prepare
 
-YuE2 and HeartMuLa have the same **Lead-sheet source** picker in Prepare.
+YuE2, HeartMuLa and Flash have the same **Lead-sheet source** picker in Prepare.
 Unavailable sources stay selectable; the score panel says what is missing.
 
 | Source | What needs installing |
@@ -87,6 +87,18 @@ includes the HeartMuLa codec and tokenizer. A render needs the MuLaCover model
 files and the Qwen3 Embedding BF16 text encoder; without them you can prepare and save drafts, and a submitted
 render reports which file is missing.
 Submission errors remain visible beside Generate cover and in the queue.
+
+## ACE Music Flash lead-sheet cover
+
+1. Select ACE Music Flash, open Cover Studio and upload a recording.
+2. Use Prepare to transcribe the recording, review the score, and confirm
+   the lyrics or choose Instrumental. Approve the score.
+3. Enter a caption for the new arrangement. **Key shift** moves the score by
+   up to 12 semitones in either direction. **Vocal octave** moves only the
+   vocal melody, by up to two octaves in either direction.
+4. Select **Generate Cover**. Flash uses the score's tempo, key and metre
+   where the ABC headers provide them. The render targets the source
+   recording's duration, up to 600 seconds.
 
 ## Stable Audio 3 audio transform
 
