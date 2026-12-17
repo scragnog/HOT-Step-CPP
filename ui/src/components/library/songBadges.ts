@@ -1,4 +1,4 @@
-import type { Song } from '@/types';
+import type { Song, SongParams } from '@/types';
 import { songBackend } from '@/components/details/songFacts';
 
 export interface SongBadge {
@@ -6,14 +6,16 @@ export interface SongBadge {
   value: string;
 }
 
-function params(song: Song): Record<string, any> {
-  return song.generationParams || song.generation_params || {};
+function params(song: Song): SongParams {
+  return (song.generationParams || song.generation_params || {}) as SongParams;
 }
 
 export function coverTag(song: Song): string {
   const gp = params(song);
-  return (gp.source === 'cover-studio' || (songBackend(song) === 'yue2' && gp.yue2Cover)) && typeof gp.artistName === 'string'
-    ? gp.artistName.trim() : '';
+  return (gp.source === 'cover-studio' || (songBackend(song) === 'yue2' && gp.yue2Cover)) &&
+    typeof gp.artistName === 'string'
+    ? gp.artistName.trim()
+    : '';
 }
 
 /** Read only the selected backend's parameters; global panels retain other backends' values. */
@@ -21,15 +23,23 @@ export function buildSongBadges(song: Song): SongBadge[] {
   const gp = params(song);
   const badges: SongBadge[] = [];
   const add = (label: SongBadge['label'], value: unknown) => {
-    if (typeof value === 'number' && Number.isFinite(value)) badges.push({ label, value: String(Number(value.toFixed(3))) });
+    if (typeof value === 'number' && Number.isFinite(value))
+      badges.push({ label, value: String(Number(value.toFixed(3))) });
     else if (typeof value === 'string' && value.trim()) badges.push({ label, value: value.trim() });
   };
-  const pretty = (value: unknown) => typeof value === 'string'
-    ? value.replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : value;
+  const pretty = (value: unknown) =>
+    typeof value === 'string'
+      ? value.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+      : value;
   const quant = (model: unknown) => {
     if (typeof model !== 'string') return;
     const filename = model.split(/[\\/]/).pop() || '';
-    add('quant', filename.match(/(?:^|[-_.])(BF16|F16|F32|Q\d(?:_[A-Z0-9]+)*)(?=[-_.]|$)/i)?.[1]?.toUpperCase());
+    add(
+      'quant',
+      filename
+        .match(/(?:^|[-_.])(BF16|F16|F32|Q\d(?:_[A-Z0-9]+)*)(?=[-_.]|$)/i)?.[1]
+        ?.toUpperCase(),
+    );
   };
   switch (songBackend(song)) {
     case 'yue2':
@@ -39,7 +49,8 @@ export function buildSongBadges(song: Song): SongBadge[] {
     case 'minimax-m3':
       add('cfg', gp.mm3?.cfg_flow ?? gp.mm3Request?.cfg_flow);
       if (gp.mm3LmAdapter) add('scale', gp.mm3LmAdapterScale);
-      if (gp.mm3PlankPath && gp.mm3PlankSemanticOnly) add('bias', gp.mm3ForceBias === '' ? 'pin' : gp.mm3ForceBias);
+      if (gp.mm3PlankPath && gp.mm3PlankSemanticOnly)
+        add('bias', gp.mm3ForceBias === '' ? 'pin' : gp.mm3ForceBias);
       if (Number(gp.mm3A2aStrength) > 0) add('sound', gp.mm3A2aStrength);
       quant(gp.mm3Request?.model);
       break;

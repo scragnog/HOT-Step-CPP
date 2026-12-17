@@ -23,17 +23,20 @@ import {
   discardRestoredQueue,
 } from '@/stores/audioGenQueueStore';
 import { useAuth } from '@/context/AuthContext';
+import { Z } from '@/constants/zLayers';
 
 export const RestoredQueueBanner: React.FC = () => {
   const { token } = useAuth();
-  const count = useAudioGenQueueSelector(s => s.awaitingResume);
+  const count = useAudioGenQueueSelector((s) => s.awaitingResume);
 
   if (count === 0) return null;
 
   return (
-    <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] max-w-[92vw]">
-      <div className="flex items-center gap-3 px-4 py-3 rounded-xl border border-amber-500/30
-                      bg-white/95 dark:bg-zinc-900/95 backdrop-blur shadow-2xl shadow-black/40">
+    <div className={`fixed bottom-24 left-1/2 -translate-x-1/2 ${Z.overChrome} max-w-[92vw]`}>
+      <div
+        className="flex items-center gap-3 px-4 py-3 rounded-xl border border-amber-500/30
+                      bg-white/95 dark:bg-zinc-900/95 backdrop-blur shadow-2xl shadow-black/40"
+      >
         <ListRestart size={18} className="flex-shrink-0 text-amber-400" />
         <div className="min-w-0">
           <div className="text-sm text-zinc-800 dark:text-zinc-100">

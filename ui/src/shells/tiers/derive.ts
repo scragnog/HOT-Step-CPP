@@ -18,6 +18,7 @@ export * from './derive/messages.ts';
 export * from './derive/view.ts';
 export * from './derive/desk.ts';
 export * from './derive/models.ts';
+export * from './derive/models/pedals.ts';
 export * from './derive/controls.ts';
 export * from './derive/containers.ts';
 export * from './derive/readouts.ts';

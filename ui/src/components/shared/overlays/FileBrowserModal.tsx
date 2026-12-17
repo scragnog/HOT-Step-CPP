@@ -6,12 +6,12 @@
 
 import React, { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { createPortal } from 'react-dom';
 import { Folder, FileText, ChevronUp, X, Loader2 } from 'lucide-react';
+import { Modal } from './Modal';
 import { browseOptions } from '@/queries/shell-queue/settings';
 import type { BrowseEntry } from '@/types';
 import { formatBytes } from '@/utils/format/format';
-import { readString } from '@/utils/storage/storageJson';
+import { readString, writeString } from '@/utils/storage/storageJson';
 
 interface FileBrowserModalProps {
   /** Controls visibility */
@@ -40,11 +40,17 @@ function getLastDir(filter?: string): string {
 
 function saveLastDir(dir: string, filter?: string): void {
   const key = filter ? `${STORAGE_KEY_PREFIX}-${filter}` : STORAGE_KEY_PREFIX;
-  try { localStorage.setItem(key, dir); } catch { /* ignore */ }
+  writeString(key, dir);
 }
 
 export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
-  open, onClose, onSelect, mode, startPath, filter, title,
+  open,
+  onClose,
+  onSelect,
+  mode,
+  startPath,
+  filter,
+  title,
 }) => {
   // The directory being browsed; changing it drives the query. Query handles
   // cancellation of stale navigations and loading/error state automatically.
@@ -58,22 +64,33 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
     enabled: open && currentDir !== null,
   });
 
-  // Sync the displayed path and persist it when a listing lands.
+  // Sync the displayed path when a listing lands (the server returns its
+  // canonical form). Render-time, keyed on that path, so the box never shows
+  // the raw request after the answer is already here.
+  const listingDir = browseQuery.data?.current ?? null;
+  const [syncedDir, setSyncedDir] = useState<string | null>(null);
+  if (listingDir !== null && listingDir !== syncedDir) {
+    setSyncedDir(listingDir);
+    setPathInput(listingDir);
+  }
+  // Persisting is a write, not a render decision, so it stays in an effect.
   useEffect(() => {
-    if (browseQuery.data) {
-      setPathInput(browseQuery.data.current);
-      saveLastDir(browseQuery.data.current, filter);
-    }
-  }, [browseQuery.data, filter]);
+    if (listingDir !== null) saveLastDir(listingDir, filter);
+  }, [listingDir, filter]);
 
-  // Load initial directory when modal opens
-  useEffect(() => {
-    if (open) {
+  // Seed the browse directory whenever the modal opens for a given
+  // (start path, filter) pair. Render-time, keyed on that pair; closing resets
+  // the marker so reopening re-seeds.
+  const openKey = open ? `${startPath ?? ''}|${filter ?? ''}` : null;
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
+  if (openKey !== openedFor) {
+    setOpenedFor(openKey);
+    if (openKey !== null) {
       const dir = startPath || getLastDir(filter) || '';
       setCurrentDir(dir);
       setPathInput(dir);
     }
-  }, [open, startPath, filter]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   if (!open) return null;
 
@@ -82,7 +99,10 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
   const error = browseQuery.error?.message ?? null;
   const displayDir = browseQuery.data?.current ?? currentDir ?? '';
 
-  const navigateTo = (dir: string) => { setCurrentDir(dir); setPathInput(dir); };
+  const navigateTo = (dir: string) => {
+    setCurrentDir(dir);
+    setPathInput(dir);
+  };
 
   const handleEntryClick = (entry: BrowseEntry) => {
     if (entry.type === 'dir') {
@@ -105,57 +125,39 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
     }
   };
 
-  return createPortal(
-    <div
-      data-portal-layer
-      className="fixed inset-0 z-[70] flex items-center justify-center"
-      style={{ background: 'rgba(0, 0, 0, 0.5)', backdropFilter: 'blur(4px)' }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+  return (
+    <Modal
+      onClose={onClose}
+      labelledBy="file-browser-title"
+      panelClassName="flex flex-col overflow-hidden w-[540px] max-w-full max-h-[70vh]"
     >
-      <div
-        className="flex flex-col overflow-hidden"
-        style={{
-          width: '540px',
-          maxHeight: '70vh',
-          background: '#18181b',
-          borderRadius: '12px',
-          border: '1px solid rgba(255, 255, 255, 0.1)',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
-        }}
-      >
         {/* Header */}
-        <div
-          className="flex items-center justify-between px-4 py-3"
-          style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.05)' }}
-        >
-          <h3 className="text-sm font-semibold text-white">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-white/5">
+          <h3 id="file-browser-title" className="text-sm font-semibold text-zinc-900 dark:text-white">
             {title || (mode === 'file' ? 'Select File' : 'Select Folder')}
           </h3>
           <button
             onClick={onClose}
-            className="text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:text-zinc-300 transition-colors"
+            className="text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors"
+            aria-label="Close"
           >
             <X size={16} />
           </button>
         </div>
 
         {/* Path bar */}
-        <form
-          onSubmit={handlePathSubmit}
-          className="px-4 py-2"
-          style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.05)' }}
-        >
+        <form onSubmit={handlePathSubmit} className="px-4 py-2 border-b border-zinc-200 dark:border-white/5">
           <div className="flex gap-2">
             <input
               type="text"
               value={pathInput}
               onChange={(e) => setPathInput(e.target.value)}
               placeholder="Enter path..."
-              className="flex-1 bg-zinc-200 dark:bg-black/20 border border-zinc-300 dark:border-white/10 rounded-lg px-3 py-1.5 text-xs text-white placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-pink-500 font-mono"
+              className="flex-1 bg-zinc-50 dark:bg-black/20 border border-zinc-300 dark:border-white/10 rounded-lg px-3 py-1.5 text-xs text-zinc-900 dark:text-white placeholder-zinc-500 dark:placeholder-zinc-600 focus:outline-none focus:border-pink-500 font-mono"
             />
             <button
               type="submit"
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:bg-zinc-700 transition-colors"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors"
             >
               Go
             </button>
@@ -163,16 +165,12 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
         </form>
 
         {/* Error */}
-        {error && (
-          <div className="px-4 py-2 text-xs text-red-400 bg-red-900/20">
-            {error}
-          </div>
-        )}
+        {error && <div className="px-4 py-2 text-xs text-red-400 bg-red-900/20">{error}</div>}
 
         {/* File list */}
-        <div className="flex-1 overflow-y-auto" style={{ minHeight: '200px', maxHeight: '400px' }}>
+        <div className="flex-1 overflow-y-auto min-h-[200px] max-h-[400px]">
           {loading ? (
-            <div className="flex items-center justify-center py-12 text-zinc-600 dark:text-zinc-400">
+            <div className="flex h-full min-h-[200px] items-center justify-center text-zinc-600 dark:text-zinc-400">
               <Loader2 size={20} className="animate-spin mr-2" />
               <span className="text-xs">Loading...</span>
             </div>
@@ -182,43 +180,46 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                 <button
                   key={entry.path}
                   onClick={() => handleEntryClick(entry)}
-                  className="w-full flex items-center gap-3 px-4 py-2 text-left hover:bg-white/5 transition-colors group"
-                  style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.02)' }}
+                  className="w-full flex items-center gap-3 px-4 py-2 text-left hover:bg-white/5 transition-colors group border-b border-white/[0.02]"
                 >
                   {entry.type === 'dir' ? (
                     entry.name === '..' ? (
-                      <ChevronUp size={16} className="text-zinc-600 dark:text-zinc-400 flex-shrink-0" />
+                      <ChevronUp
+                        size={16}
+                        className="text-zinc-600 dark:text-zinc-400 flex-shrink-0"
+                      />
                     ) : (
                       <Folder size={16} className="text-amber-500 flex-shrink-0" />
                     )
                   ) : (
                     <FileText size={16} className="text-pink-500 flex-shrink-0" />
                   )}
-                  <span className={`text-xs truncate flex-1 ${
-                    entry.type === 'dir'
-                      ? 'text-zinc-700 dark:text-zinc-300 font-medium'
-                      : 'text-zinc-600 dark:text-zinc-400'
-                  }`}>
+                  <span
+                    className={`text-xs truncate flex-1 ${
+                      entry.type === 'dir'
+                        ? 'text-zinc-700 dark:text-zinc-300 font-medium'
+                        : 'text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
                     {entry.name}
                   </span>
                   {entry.type === 'file' && entry.size != null && (
-                    <span className="text-zinc-500 flex-shrink-0" style={{ fontSize: '10px' }}>
+                    <span className="text-zinc-500 flex-shrink-0 text-[10px]">
                       {formatBytes(entry.size, { zero: '' })}
                     </span>
                   )}
                   {entry.type === 'file' && mode === 'file' && (
-                    <span
-                      className="font-semibold text-pink-500 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0"
-                      style={{ fontSize: '10px' }}
-                    >
+                    <span className="font-semibold text-pink-500 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0 text-[10px]">
                       Select
                     </span>
                   )}
                 </button>
               ))}
               {entries.length === 0 && !loading && (
-                <div className="py-8 text-center text-xs text-zinc-600 dark:text-zinc-400">
-                  {filter === 'adapters' ? 'No .safetensors files found' : 'No matching files found'}
+                <div className="flex h-full min-h-[160px] items-center justify-center py-8 text-center text-xs text-zinc-600 dark:text-zinc-400">
+                  {filter === 'adapters'
+                    ? 'No .safetensors files found'
+                    : 'No matching files found'}
                 </div>
               )}
             </div>
@@ -226,17 +227,10 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div
-          className="flex items-center justify-between px-4 py-3"
-          style={{
-            borderTop: '1px solid rgba(255, 255, 255, 0.05)',
-            background: 'rgba(0, 0, 0, 0.2)',
-          }}
-        >
+        <div className="flex items-center justify-between px-4 py-3 border-t border-zinc-200 dark:border-white/5 bg-zinc-100 dark:bg-black/20">
           <span
-            className="text-zinc-500 truncate font-mono"
-            style={{ fontSize: '10px', maxWidth: '60%' }}
-            title={displayDir}
+            className="text-zinc-500 truncate font-mono text-[10px] max-w-[60%]"
+            data-tooltip={displayDir}
           >
             {displayDir}
           </span>
@@ -257,8 +251,6 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>,
-    document.body
+    </Modal>
   );
 };

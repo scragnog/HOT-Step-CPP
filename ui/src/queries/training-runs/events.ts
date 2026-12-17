@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import * as api from '@/services/trainingApi';
 import { bridgeEvents, type BridgeOptions } from '@/queries/sseBridge';
-import { resourceKey, scopeOf, SHARED } from '@/queries/keys';
+import { AREA_PREFIX, resourceKey, scopeOf, SHARED } from '@/queries/keys';
 import type { Worker } from './queries';
 import { trainingQueries } from '@/queries/training-data/queries';
 import { jobFrameUpdate } from './jobFrame';
@@ -10,16 +10,21 @@ import { queryManager } from '@/queries/invalidation';
 import { ApiError, HttpStatus } from '@/services/apiError';
 
 export function invalidateRunReads(client: QueryClient, worker: Worker) {
-  return queryManager.filter(client, { queryKey: ['hs'], predicate: q =>
-    (q.queryKey[1] === SHARED.preparation || q.queryKey[1] === SHARED.preparationJob ||
-      String(q.queryKey[1]).startsWith('training-runs/') || String(q.queryKey[1]).startsWith('training-data/')) &&
-    (scopeOf(q.queryKey)?.worker === undefined || scopeOf(q.queryKey)?.worker === worker) });
+  return queryManager.filter(client, {
+    queryKey: ['hs'],
+    predicate: (q) =>
+      (q.queryKey[1] === SHARED.preparation ||
+        q.queryKey[1] === SHARED.preparationJob ||
+        String(q.queryKey[1]).startsWith(AREA_PREFIX.trainingRuns) ||
+        String(q.queryKey[1]).startsWith(AREA_PREFIX.trainingData)) &&
+      (scopeOf(q.queryKey)?.worker === undefined || scopeOf(q.queryKey)?.worker === worker),
+  });
 }
 
 /** One terminal rule for a job status, shared with the hook and the cards. */
 const terminal = (event: api.TrainingStreamEvent): boolean => {
-  const status = event.type === 'status' ? event.status
-    : event.type === 'job' ? event.job.status : undefined;
+  const status =
+    event.type === 'status' ? event.status : event.type === 'job' ? event.job.status : undefined;
   return api.isTerminalStatus(status);
 };
 
@@ -34,15 +39,19 @@ export interface RunBridgeOptions {
  * This bridge refreshes snapshots, updates the job cache and, for the active
  * job projection, feeds the store's sample/log/preview/metric reducers. It
  * cannot submit a job or audition. */
-export function bridgeRunEvents(client: QueryClient, jobId: string, worker: Worker,
+export function bridgeRunEvents(
+  client: QueryClient,
+  jobId: string,
+  worker: Worker,
   subscribe?: BridgeOptions<api.TrainingStreamEvent>['subscribe'],
-  options: RunBridgeOptions = {}) {
+  options: RunBridgeOptions = {},
+) {
   const jobKey = trainingQueries.job(worker, jobId).queryKey;
   const projection = options.projectStore === true;
   return bridgeEvents<api.TrainingStreamEvent>(client, {
     url: api.jobStreamUrl(jobId, { worker }),
     subscribe,
-    onMessage: event => {
+    onMessage: (event) => {
       if (!projection) return;
       const store = useTrainingStore.getState();
       if (store.trainingWorker === worker && store.activeJobId === jobId) {
@@ -63,32 +72,57 @@ export function bridgeRunEvents(client: QueryClient, jobId: string, worker: Work
         // ApiError carries the status; a bare Error cannot say the job is gone.
         // Anything but a definite 404 is transient, and the poll can recover.
         if (!(err instanceof ApiError) || err.status !== HttpStatus.notFound) return;
-        client.setQueryData(jobKey, old => {
+        client.setQueryData(jobKey, (old) => {
           if (!old) return old;
           const prev = old as api.TrainingJobSummary;
           if (api.isTerminalStatus(prev.status)) return old; // already terminal
-          return { ...prev, status: 'failed' as const,
-            error: 'Job lost — the server restarted' };
+          return { ...prev, status: 'failed' as const, error: 'Job lost — the server restarted' };
         });
       });
     },
     reconnectInvalidate: [
-      resourceKey(SHARED.preparation), resourceKey(SHARED.preparationJob),
+      resourceKey(SHARED.preparation),
+      resourceKey(SHARED.preparationJob),
       resourceKey('training-data/job', { worker }, jobId),
-      ...['mm3-status', 'yue2-status', 'ar-status', 'optimise', 'prepare', 'sources', 'source', 'jobs']
-        .map(name => resourceKey(`training-runs/${name}`, { worker })),
-      ...['joint-runs', 'mm3-runs', 'nar-runs', 'ar-runs', 'previews', 'review', 'ladder', 'scores', 'album']
-        .map(name => resourceKey(`training-runs/${name}`)),
+      ...[
+        'mm3-status',
+        'yue2-status',
+        'ar-status',
+        'optimise',
+        'prepare',
+        'sources',
+        'source',
+        'jobs',
+      ].map((name) => resourceKey(`training-runs/${name}`, { worker })),
+      ...[
+        'joint-runs',
+        'mm3-runs',
+        'nar-runs',
+        'ar-runs',
+        'previews',
+        'review',
+        'ladder',
+        'scores',
+        'album',
+      ].map((name) => resourceKey(`training-runs/${name}`)),
     ],
-    map: event => {
+    map: (event) => {
       if (!event) return undefined;
       const update = jobFrameUpdate(event);
       const done = terminal(event);
       if (!update && !done) return undefined;
       return {
         ...(update ? { update: [{ key: jobKey, apply: update }] } : {}),
-        ...(done ? { once: { id: `training-runs:${worker ?? 'local'}:${jobId}:terminal`,
-          run: () => { void invalidateRunReads(client, worker); } } } : {}),
+        ...(done
+          ? {
+              once: {
+                id: `training-runs:${worker ?? 'local'}:${jobId}:terminal`,
+                run: () => {
+                  void invalidateRunReads(client, worker);
+                },
+              },
+            }
+          : {}),
       };
     },
   });

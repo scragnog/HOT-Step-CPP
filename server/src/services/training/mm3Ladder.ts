@@ -8,7 +8,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { engineReady } from '../../engineState.js';
 import { isEngineSuspended } from '../aceEngineProcess.js';
 import { restoreMm3Selection } from '../backends/minimax/index.js';

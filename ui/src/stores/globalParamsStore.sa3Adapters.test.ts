@@ -2,17 +2,29 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import test from 'node:test';
 
-register('data:text/javascript,' + encodeURIComponent(
-  'export async function load(url, ctx, next) { if (url.endsWith(".css")) return { format: "module", source: "export default {}", shortCircuit: true }; return next(url, ctx); }'));
-const storage = new Map<string, string>([['hs-sa3Adapters', JSON.stringify([
-  { name: 'legacy-disabled', enabled: false, scale: 1 },
-  { name: 'legacy-first', enabled: true, scale: 0.7 },
-  { name: 'legacy-second', enabled: true, scale: 1 },
-])]]);
-Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-  getItem: (key: string) => storage.get(key) ?? null,
-  setItem: (key: string, value: string) => storage.set(key, value),
-} });
+register(
+  'data:text/javascript,' +
+    encodeURIComponent(
+      'export async function load(url, ctx, next) { if (url.endsWith(".css")) return { format: "module", source: "export default {}", shortCircuit: true }; return next(url, ctx); }',
+    ),
+);
+const storage = new Map<string, string>([
+  [
+    'hs-sa3Adapters',
+    JSON.stringify([
+      { name: 'legacy-disabled', enabled: false, scale: 1 },
+      { name: 'legacy-first', enabled: true, scale: 0.7 },
+      { name: 'legacy-second', enabled: true, scale: 1 },
+    ]),
+  ],
+]);
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  },
+});
 const { useGlobalParamsStore } = await import('./globalParamsStore');
 const { useBackendStore } = await import('./backendStore');
 

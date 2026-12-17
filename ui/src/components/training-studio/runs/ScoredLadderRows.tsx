@@ -6,7 +6,8 @@
 import React, { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckpointLadder } from './CheckpointLadder';
-import { plainOverall, RungScoreRow, type RungPatch } from './LadderReview';
+import { RungScoreRow, type RungPatch } from './LadderReview';
+import { plainOverall } from './ladderScoring';
 import type { PreviewTake } from '@/components/training-studio/panels/TrainingPreviewPanel';
 
 /** What a ladder's takes, scores and checkpoints need, whichever family trained the run. */

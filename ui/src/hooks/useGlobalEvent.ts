@@ -25,7 +25,9 @@ export function useGlobalEvent<K extends keyof GlobalEventMap>(
 ): void {
   const { enabled = true, capture = false, target = 'window' } = options;
   const handlerRef = useRef(handler);
-  useEffect(() => { handlerRef.current = handler; });
+  useEffect(() => {
+    handlerRef.current = handler;
+  });
   useEffect(() => {
     if (!enabled) return;
     const el: Window | Document = target === 'document' ? document : window;

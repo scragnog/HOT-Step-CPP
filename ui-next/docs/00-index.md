@@ -40,7 +40,7 @@ one day supplies parameter lists, [08](08-open-questions.md) question 1 says wha
 ## The pages
 
 | Page | What it answers |
-| --- | --- |
+|---|---|
 | [01-parts-inventory.md](01-parts-inventory.md) | Which parts a definition may name, what each edits, reads and takes, what a bespoke part is given, and the other lists a definition draws from |
 | [02-definition-format.md](02-definition-format.md) | The format, field by field with real examples, the saved records, and the choices behind it |
 | [03-definitions-coverage.md](03-definitions-coverage.md) | Every module, pedal and side unit: how much of each is data, and what is handled differently from the concept |

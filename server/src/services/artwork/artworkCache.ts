@@ -130,19 +130,27 @@ export async function getArtwork(
   const hit = readCached(url, dir);
   if (hit) return hit;
   let u = parseArtworkUrl(url);
-  // One deadline for DNS, every redirect hop and the body reads.
-  const signal = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS);
-  for (let hop = 0; ; hop++) {
-    const r = await fetchOnce(u, opts.lookup ?? safeLookup, signal);
-    if (r.status === 200) {
-      fs.mkdirSync(dir, { recursive: true });
-      const file = path.join(dir, `${keyOf(url)}.${EXT_BY_TYPE[r.type]}`);
-      fs.writeFileSync(file + '.tmp', r.body);
-      fs.renameSync(file + '.tmp', file);
-      pruneCache(dir);
-      return { file, type: r.type };
+  // One deadline for DNS, every redirect hop and the body reads. A ref'd timer
+  // (rather than AbortSignal.timeout, whose timer is unref'd) keeps the process
+  // alive until the deadline fires even when nothing else is pending.
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), opts.timeoutMs ?? TIMEOUT_MS);
+  const signal = ac.signal;
+  try {
+    for (let hop = 0; ; hop++) {
+      const r = await fetchOnce(u, opts.lookup ?? safeLookup, signal);
+      if (r.status === 200) {
+        fs.mkdirSync(dir, { recursive: true });
+        const file = path.join(dir, `${keyOf(url)}.${EXT_BY_TYPE[r.type]}`);
+        fs.writeFileSync(file + '.tmp', r.body);
+        fs.renameSync(file + '.tmp', file);
+        pruneCache(dir);
+        return { file, type: r.type };
+      }
+      if (hop >= MAX_REDIRECTS || !r.location) throw new ArtworkError(502, 'Too many redirects');
+      u = parseArtworkUrl(new URL(r.location, u).toString());
     }
-    if (hop >= MAX_REDIRECTS || !r.location) throw new ArtworkError(502, 'Too many redirects');
-    u = parseArtworkUrl(new URL(r.location, u).toString());
+  } finally {
+    clearTimeout(timer);
   }
 }

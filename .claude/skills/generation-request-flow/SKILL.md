@@ -69,11 +69,11 @@ The **only** whitelist allowed is the LM-output list (those 8 fields, which are 
 ## The pipeline at a glance
 
 ```
-UI: CreatePanel → App.tsx handleGenerate               [ui/src/App.tsx:705]
-  getGlobalParams() + content + app settings, camelCase [ui/src/stores/globalParamsStore.ts:741, types.ts:108]
-  → enqueueSimpleGen()                                   [ui/src/stores/audioGenQueueStore.ts:1424]
+UI: CreatePanel → App.tsx handleGenerate               [ui/src/App.tsx:231]
+  getGlobalParams() + content + app settings, camelCase [ui/src/stores/params/derived.ts:10, types.ts:108]
+  → enqueueSimpleGen()                                   [ui/src/stores/audioGenQueueStore.ts:121]
       POST /api/resolve/preview (CreateIntent → exact body) unless GENERATION_INTENT_PATH=old [server/src/routes/resolve.ts]
-      then POST /api/audio-queue/items (server queue) or POST /api/generate (browser queue)
+      then POST /api/audio-queue/items (server queue; no browser executor)
   → submitGeneration(): 503/401/409/400 checks, intent resolve [server/src/routes/generate.ts:344]
   → buildEnvelope(): backend + resolved request frozen   [server/src/services/generation/envelope.ts:99]
   → enqueueGeneration() → runOnGpuLane(), one GPU owner  [generate.ts:191, services/generation/gpuLane.ts:78]
@@ -96,7 +96,7 @@ Engine port 8085 is set in [server/src/config.ts:217](../../../server/src/config
 
 A new param must be threaded through every layer below. Missing any one = silent default.
 
-1. **UI state:** add to `ui/src/stores/globalParamsStore.ts` (persisted per-field to localStorage under an `hs-*` key; solver/scheduler/guidance/plugin/backend picks are per backend through `BACKEND_SCOPED_FIELDS` and `scopedKey()`, :219-249) and include it in `getGlobalParams()` (:741). Watch the conditional gating there: many params are sent only when their mode is active (e.g. `apgMomentum` only when `guidanceMode === 'apg'`, :878). Add the field to `GenerationParams` in `ui/src/types.ts:108`. The visible controls for engine knobs live in `ui/src/components/global-bar/` (`GlobalParamBar.tsx`, `GenerationDropdown.tsx`); grep an existing knob's setter to find the right spot.
+1. **UI state:** add it to `ui/src/stores/params/model.ts` (`GLOBAL_PARAM_DEFAULTS` is the server contract), `initialState.ts` (persisted per-field to localStorage under an `hs-*` key), `actions.ts` and `derived.ts` (`buildGlobalParams()` at :10 is the single assembly point, exposed through the `globalParamsStore.ts` facade as `getGlobalParams()`). Solver/scheduler/guidance/plugin/backend picks are per backend through `BACKEND_SCOPED_FIELDS` and `scopedKey()` (`params/persist.ts:38,71`). Watch the conditional gating in `derived.ts`: many params are sent only when their mode is active (e.g. `apgMomentum` only when `guidanceMode === 'apg'`, :213). Add the field to `GenerationParams` in `ui/src/types.ts:108`. The visible controls for engine knobs live in `ui/src/components/global-bar/` (`GlobalParamBar.tsx`, `GenerationDropdown.tsx`); grep an existing knob's setter to find the right spot.
 2. **Node defaults mirror:** `POST /api/generate` also accepts a compact `generation-intent/1` body, which Node expands with `GENERATION_DEFAULTS` + `resolveGenerationParams()` in `server/src/services/generation/defaults.ts` (:4, :155), a copy of the `getGlobalParams()` gating. Add the default and the same gate there, and list the key in `server/src/contracts/generationControls.ts` (documented in [docs/dev/frontend-create-controls.md](../../../docs/dev/frontend-create-controls.md)). `intent.golden.test.ts` replays captured bodies against it.
 3. **Node translate:** map camelCase → snake_case in `server/src/services/generation/translateParams.ts`. Use `!== undefined` guards for fields where `0`/`false` is meaningful: a truthy guard (`if (params.foo)`) silently drops legitimate zeros.
 4. **Node wire type:** add the snake_case field to the `AceRequest` interface in `server/src/services/aceClient.ts:84` (this interface is the Node-side canonical superset: C++ struct fields + sideband).
@@ -109,10 +109,10 @@ A new param must be threaded through every layer below. Missing any one = silent
 
 | Path | Role |
 |---|---|
-| `ui/src/stores/globalParamsStore.ts` | Zustand store for all engine knobs; `getGlobalParams()` (:741) is the single assembly point with mode-conditional gating |
+| `ui/src/stores/globalParamsStore.ts`, `ui/src/stores/params/` | Zustand store for all engine knobs (facade + `params/{model,initialState,actions,derived,persist,scopes}.ts`); `buildGlobalParams()` (`params/derived.ts:10`, exposed as `getGlobalParams()`) is the single assembly point with mode-conditional gating |
 | `ui/src/types.ts:108` | `GenerationParams`: canonical camelCase UI shape (~150 fields, incl. post-processing-only fields that never reach the engine) |
-| `ui/src/App.tsx:705` | `handleGenerate`: merges global params + Create-tab content + app settings, enqueues via `enqueueSimpleGen` |
-| `ui/src/stores/audioGenQueueStore.ts:1424` | `enqueueSimpleGen`: resolve preview, then the server audio queue or a direct submit plus status polling |
+| `ui/src/App.tsx:231` | `handleGenerate`: merges global params + Create-tab content + app settings, enqueues via `enqueueSimpleGen` |
+| `ui/src/stores/audioGenQueueStore.ts:121` | `enqueueSimpleGen`: resolve preview, then enqueue on the server audio queue |
 | `ui/src/services/api.ts:181` | `generateApi`: resolve preview/path, POST `/generate`, status, cancel, queue, reset |
 | `server/src/routes/resolve.ts` | `GET /api/resolve/path`, `POST /api/resolve/preview` (Create and written-song intents → exact `/api/generate` body) |
 | `server/src/routes/generate.ts` | Queue and endpoints: `submitGeneration` (:344), `enqueueGeneration` retry loop (:191), `runGeneration` (:156), status/cancel/queue/reset, MM3 stream pipe, STORM streams |
@@ -135,7 +135,7 @@ A new param must be threaded through every layer below. Missing any one = silent
 
 1. **The LM echo** (see gotcha section above): THE classic.
 2. **yyjson int-vs-float trap**: fixed for every current field (`7cb013f5`), but any new numeric field read with `yyjson_get_real()` turns whole-number JSON values into `0.0`. Use `yyjson_get_num`.
-3. **UI-side gating** in `getGlobalParams()` (globalParamsStore.ts:741-1006) and its server mirror `resolveGenerationParams()` (defaults.ts:155): params are conditionally `undefined` based on mode/toggles. A stale `advancedAdapters=false` suppresses a persisted adapter stack (globalParamsStore.ts:751). If a param "never arrives," check the gate here first, in both copies.
+3. **UI-side gating** in `buildGlobalParams()` (`stores/params/derived.ts:10-420`) and its server mirror `resolveGenerationParams()` (defaults.ts:155): params are conditionally `undefined` based on mode/toggles. A stale `advancedAdapters=false` suppresses a persisted adapter stack (`derived.ts:29`). If a param "never arrives," check the gate here first, in both copies.
 4. **translateParams falsy guards**: `if (params.bpm)` / `if (params.inferenceSteps)` / `if (params.batchSize)` intentionally drop 0 ("LM fills it in"), and `duration` is sent only when `> 0` (the UI's Auto is -1). A new field copied with a truthy guard drops legitimate `0`/`false`. Use `!== undefined` where 0 matters.
 5. **Trigger word destroyed by the LM's CoT caption**: `translateParams` injects it (:287-299), the LM's chain-of-thought caption replaces the whole caption, and ace/generate.ts re-injects it (:331-353) on both cache-hit and fresh paths. Both passes resolve triggers the same way (`resolveAdapterTriggers` in `triggerWords.ts`: a manual override, then the trigger embedded in the adapter's safetensors metadata, then the filename fallback the UI sends when "use filename" is on) and skip a trigger already present. Re-injection needs a resolved trigger AND at least one adapter path (DiT stack, `loraPath` or `lmAdapter`); triggers with no adapter log `[Trigger] "…" configured but no adapter is loaded — skipping re-injection` (:352). Debugging "adapter trigger missing from caption" starts here.
 6. **LM cache staleness**: only the LM fields are cached/restored, keyed by `computeLmCacheKey` (lmCache.ts:26-70). If you add an LM-affecting param, it MUST go into that key or stale audio codes get served for new settings. DiT/adapter params are deliberately excluded from key and value.
@@ -180,7 +180,7 @@ Engine `task_type` (request.h:180, docs in engine/docs/ARCHITECTURE.md): `text2m
 - **VALIDATED (auto-shift fork behavior):** when `shift == -1`, this fork computes adaptive shift from duration + steps (hot-step-server.cpp:1586-1606). `shift == 0` keeps upstream's auto (3.0 turbo, 1.0 otherwise).
 - **VALIDATED (DiT batch clamp):** `synth_batch_size` expands per-seed variants; total clamped to DiT max **9** (hot-step-server.cpp:1274-1285). Node avoids engine `multipart/mixed` results by submitting one track per `/synth` call.
 - **VALIDATED (retry scope):** the queue retries only errors thrown out of `backend.generate()` (generate.ts:203-263). `runAceGeneration` catches its own pipeline failures (stalls, timeouts, engine failures) and marks the job failed, so those are not retried even though the ACE policy says `maxAttempts: 2`.
-- **UNVALIDATED / HYPOTHESIS (basin re-base):** the β·(S−T) nudge for cross-base LoKR adapters is plumbed end-to-end (globalParamsStore.ts:854 → translateParams.ts:273 → ServerFields :717 → g_hotstep_params :1502-1514) and works in merge and runtime mode, but its effectiveness is unproven. **Invariant (VALIDATED): the nudge applies to the FIRST adapter of a stack only** (`dit.h:791-792`: `rb_src = (si == 0) ? rebase_source : nullptr`; runtime mode `adapter-runtime.h:1091`); one nudge per stack, never per adapter. Any plumbing change that makes rebase per-adapter is a bug (issue #72).
+- **UNVALIDATED / HYPOTHESIS (basin re-base):** the β·(S−T) nudge for cross-base LoKR adapters is plumbed end-to-end (`stores/params/derived.ts:173-174` → translateParams.ts:273 → ServerFields :717 → g_hotstep_params :1502-1514) and works in merge and runtime mode, but its effectiveness is unproven. **Invariant (VALIDATED): the nudge applies to the FIRST adapter of a stack only** (`dit.h:791-792`: `rb_src = (si == 0) ? rebase_source : nullptr`; runtime mode `adapter-runtime.h:1091`); one nudge per stack, never per adapter. Any plumbing change that makes rebase per-adapter is a bug (issue #72).
 
 ## Useful commands (PowerShell)
 

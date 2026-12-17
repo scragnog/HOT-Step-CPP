@@ -1,0 +1,196 @@
+// paramProfileGroups.ts — the store fields a profile captures, grouped by domain.
+//
+// Split out of paramProfiles.ts: this table is the single source of truth for
+// collect/apply and the profile inspector, and it grows when a knob is added,
+// not when the code that reads it changes.
+
+import type { GlobalParamsState } from '@/stores/globalParamsStore';
+
+export type ParamGroup = { title: string; fields: (keyof GlobalParamsState)[]; ace?: true };
+
+// ── Store fields captured in a profile, grouped by domain ──
+// Everything that affects generation. Deliberately excluded: adaptersOpen
+// (accordion UI state) and adapterFolder (browse location preference).
+// localStorage key is `hs-<field>` unless overridden in FIELD_KEY_OVERRIDES.
+// This grouping is the single source of truth for collect/apply AND the
+// profile inspector, so a field added here shows up in every path at once.
+// `ace`: the group is ACE-Step's own (its DiT, adapters and LM), so a profile
+// saved on another engine leaves it out.
+export const PARAM_GROUPS: ParamGroup[] = [
+  {
+    title: 'Models',
+    ace: true,
+    fields: ['ditModel', 'lmModel', 'vaeModel', 'embeddingModel'],
+  },
+  {
+    title: 'Seed & Batch',
+    fields: ['seed', 'randomSeed', 'batchSize'],
+  },
+  {
+    title: 'Adapters',
+    ace: true,
+    fields: [
+      'adapter',
+      'adapterScale',
+      'adapterStack',
+      'adapterStackMode',
+      'adapterStackBudget',
+      'adapterSectionAlignAt',
+      'adapterSectionIsolation',
+      'adapterMode',
+      'adapterRuntimeQuant',
+      'adapterMergeLowVram',
+      'adapterGroupScales',
+      'rebaseSource',
+      'rebaseBeta',
+      'advancedAdapters',
+    ],
+  },
+  {
+    title: 'DiT Sampling',
+    ace: true,
+    fields: [
+      'inferenceSteps',
+      'guidanceScale',
+      'cfgIntervalStart',
+      'cfgIntervalEnd',
+      'retakeSeed',
+      'retakeVariance',
+      'cfgCutoffRatio',
+      'lmCfgCutoffRatio',
+      'cacheRatio',
+      'shift',
+      'inferMethod',
+      'scheduler',
+      'guidanceMode',
+      'storkSubsteps',
+      'beatStability',
+      'frequencyDamping',
+      'temporalSmoothing',
+      'apgMomentum',
+      'apgNormThreshold',
+      'dcwEnabled',
+      'dcwMode',
+      'dcwLowScaler',
+      'dcwHighScaler',
+      'latentShift',
+      'latentRescale',
+      'customTimesteps',
+      'denoiseStrength',
+      'denoiseSmoothing',
+      'denoiseMix',
+      'lssStrength',
+      'lssVarThresh',
+      'lssDcRemove',
+      'pluginParams',
+    ],
+  },
+  {
+    // Backend-declared knobs (capabilities().extensions), e.g. the YuE2 NAR
+    // solver/scheduler, CADS and plan-strength sliders. Per backend, like
+    // pluginParams. Merged on apply (see applyProfileData), so a profile
+    // saved before this group existed leaves the live knobs untouched.
+    title: 'Backend Knobs',
+    fields: ['backendParams'],
+  },
+  {
+    title: 'LM / Thinking',
+    ace: true,
+    fields: [
+      'lmSeed',
+      'lmSeedFollowsDit',
+      'skipLm',
+      'skipLrc',
+      'useCotCaption',
+      'lmTemperature',
+      'lmCfgScale',
+      'lmTopK',
+      'lmTopP',
+      'lmMinP',
+      'lmCfgMinP',
+      'lmCfgLogprob',
+      'lmCfgRescale',
+      'lmNegativePrompt',
+      'lmCodesStrength',
+      'lmCodesMode',
+      'lmCodesSteps',
+    ],
+  },
+  {
+    title: 'Post-Processing',
+    fields: [
+      'postProcessingEnabled',
+      'spectralLifterEnabled',
+      'slDenoiseStrength',
+      'slNoiseFloor',
+      'slHfMix',
+      'slTransientBoost',
+      'slShimmerReduction',
+      'masteringEnabled',
+      'masteringReference',
+      'timbreReference',
+      'timbreAudioPath',
+      'timbreReferenceStrength',
+      'vocalNaturalizerEnabled',
+      'gainOffsetDb',
+      'naturalizeAmount',
+      'natVibratoRate',
+      'natVibratoDepth',
+      'natFormantStrength',
+      'natMetallicReduction',
+      'natQuantizationMask',
+      'natTransitionSmooth',
+      'ppVaeReencode',
+      'ppVaeBlend',
+      'mm3RefinerEnabled',
+      'mm3RefinerSteps',
+      'mm3RefinerWindowSeconds',
+      'mm3RefinerOverlapSeconds',
+      'mm3RefinerMix',
+      'stableStepOn',
+      'stableStepStrength',
+      'stableStepBackend',
+      'stableStepAdapters',
+      'stableStepPreserveDynamics',
+      'stableStepVocalPpVae',
+      'stableStepVocalTrimDb',
+      'stableStepBlendMode',
+      'stableStepCrossoverHz',
+      'stableStepCrossoverWidthHz',
+      'stableStepMix',
+      'stableStepSeed',
+      'stableStepSeedFollowsDit',
+      'stableStepSteps',
+      'stableStepSolver',
+      'stableStepScheduler',
+      'stableStepGuidanceMode',
+      'stableStepGuidanceScale',
+      'postprocessEnabled',
+      'postprocessPlugin',
+      'lufsEnabled',
+      'lufsPreset',
+      'lufsTarget',
+      'lufsCeilingDb',
+      'autoTrimEnabled',
+      'durationBuffer',
+      'autoTrimFadeMs',
+    ],
+  },
+  {
+    title: 'Extras',
+    fields: [
+      'coverArtEnabled',
+      'coverArtSubject',
+      'qualityEvalEnabled',
+      'qualityEvalTarget',
+      'whisperLyricsEnabled',
+      'whisperModel',
+      'whisperLanguage',
+      'whisperBeamSize',
+      'whisperIsolateVocals',
+      'yue2AlignLyrics',
+    ],
+  },
+];
+
+export const PROFILE_FIELDS: (keyof GlobalParamsState)[] = PARAM_GROUPS.flatMap((g) => g.fields);

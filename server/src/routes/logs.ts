@@ -81,7 +81,10 @@ router.get('/', (req: Request, res: Response) => {
   countPresence(req);
 
   // Send backlog
-  const afterId = req.query.after ? parseInt(req.query.after as string, 10) : -1;
+  const afterParam = parseInt(String(req.query.after ?? ''), 10);
+  // A malformed cursor replays the whole buffer; `line.id > NaN` is never true,
+  // which used to hand the client an empty backlog instead.
+  const afterId = Number.isSafeInteger(afterParam) ? afterParam : -1;
   for (const line of lines) {
     if (line.id > afterId) {
       res.write(`data: ${JSON.stringify(line)}\n\n`);

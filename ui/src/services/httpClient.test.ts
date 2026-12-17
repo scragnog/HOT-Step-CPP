@@ -9,11 +9,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import i18n from '@/i18n';
 
-type FakeResponse = { ok: boolean; status: number; statusText: string; headers: Headers; json: () => Promise<any> };
+/** Assigning a fake transport to a lib global without widening the global type. */
+const globals = globalThis as unknown as { fetch: unknown };
+
+type FakeResponse = {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  headers: Headers;
+  json: () => Promise<unknown>;
+};
 function jsonResponse(status: number, body: unknown): FakeResponse {
   // The axios adapter reads res.headers (toJSON/forEach), so fakes carry a
   // real, if empty, Headers object like fetch always provides.
-  return { ok: status >= 200 && status < 300, status, statusText: 'x', headers: new Headers(), json: async () => body };
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: 'x',
+    headers: new Headers(),
+    json: async () => body,
+  };
 }
 
 class FakeXhr {
@@ -21,7 +36,8 @@ class FakeXhr {
   status = 0;
   responseText = '';
   upload = {
-    onprogress: null as ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null,
+    onprogress: null as
+      ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null,
     onload: null as (() => void) | null,
   };
   onload: (() => void) | null = null;
@@ -29,12 +45,29 @@ class FakeXhr {
   onabort: (() => void) | null = null;
   private headers: Record<string, string> = {};
   private aborted = false;
-  constructor(public method?: string, public url?: string) { FakeXhr.made.push(this); }
-  open(method: string, url: string) { this.method = method; this.url = url; }
-  setRequestHeader(k: string, v: string) { this.headers[k] = v; }
-  getHeader(k: string) { return this.headers[k]; }
-  abort() { this.aborted = true; this.onabort?.(); }
-  send(_form: FormData) { /* resolved explicitly by the test */ }
+  constructor(
+    public method?: string,
+    public url?: string,
+  ) {
+    FakeXhr.made.push(this);
+  }
+  open(method: string, url: string) {
+    this.method = method;
+    this.url = url;
+  }
+  setRequestHeader(k: string, v: string) {
+    this.headers[k] = v;
+  }
+  getHeader(k: string) {
+    return this.headers[k];
+  }
+  abort() {
+    this.aborted = true;
+    this.onabort?.();
+  }
+  send(_form: FormData) {
+    /* resolved explicitly by the test */
+  }
   respond(status: number, body: unknown) {
     if (this.aborted) return;
     this.status = status;
@@ -51,12 +84,16 @@ const { setAuthToken } = await import('./axiosClient');
  *  the same pairing site AuthProvider owns in the app. */
 async function withToken<T>(token: string, fn: () => Promise<T>): Promise<T> {
   setAuthToken(token);
-  try { return await fn(); } finally { setAuthToken(null); }
+  try {
+    return await fn();
+  } finally {
+    setAuthToken(null);
+  }
 }
 
 test('get returns the parsed body and sends the bearer from the auth session', async () => {
   const calls: { url: string; headers: Record<string, string> }[] = [];
-  (globalThis as any).fetch = async (url: string, init: RequestInit) => {
+  globals.fetch = async (url: string, init: RequestInit) => {
     calls.push({ url, headers: init.headers as Record<string, string> });
     return jsonResponse(200, { ok: true });
   };
@@ -68,9 +105,11 @@ test('get returns the parsed body and sends the bearer from the auth session', a
 });
 
 test('post sends JSON with the exact content type and no auth header when no session is set', async () => {
-  let seenBody = '', seenHeaders: Record<string, string> = {};
-  (globalThis as any).fetch = async (_url: string, init: RequestInit) => {
-    seenBody = init.body as string; seenHeaders = init.headers as Record<string, string>;
+  let seenBody = '',
+    seenHeaders: Record<string, string> = {};
+  globals.fetch = async (_url: string, init: RequestInit) => {
+    seenBody = init.body as string;
+    seenHeaders = init.headers as Record<string, string>;
     return jsonResponse(200, { created: true });
   };
   const client = new ApiClient({ baseUrl: '/api/custom' });
@@ -81,7 +120,8 @@ test('post sends JSON with the exact content type and no auth header when no ses
 });
 
 test('a non-OK response throws ApiError carrying status, body and revision/reason', async () => {
-  (globalThis as any).fetch = async () => jsonResponse(409, { error: 'stale', currentRevision: 5, reason: 'conflict' });
+  globals.fetch = async () =>
+    jsonResponse(409, { error: 'stale', currentRevision: 5, reason: 'conflict' });
   const client = new ApiClient();
   await assert.rejects(
     () => client.patch('/documents/1', { a: 1 }),
@@ -97,21 +137,35 @@ test('a non-OK response throws ApiError carrying status, body and revision/reaso
 });
 
 test('a non-JSON error body still throws, falling back to a status-mapped message', async () => {
-  (globalThis as any).fetch = async () => ({ ok: false, status: 500, statusText: 'Boom', headers: new Headers(), json: async () => { throw new Error('not json'); } });
-  const client = new ApiClient();
-  await assert.rejects(() => client.get('/x'), (err: unknown) => {
-    assert.ok(err instanceof ApiError);
-    assert.equal(err.status, 500);
-    // The message is the localized fallback for unmapped statuses — no raw
-    // status code reaches the user (api.error.* in the locale files).
-    assert.equal(err.message, i18n.t('api.error.serverError'));
-    return true;
+  globals.fetch = async () => ({
+    ok: false,
+    status: 500,
+    statusText: 'Boom',
+    headers: new Headers(),
+    json: async () => {
+      throw new Error('not json');
+    },
   });
+  const client = new ApiClient();
+  await assert.rejects(
+    () => client.get('/x'),
+    (err: unknown) => {
+      assert.ok(err instanceof ApiError);
+      assert.equal(err.status, 500);
+      // The message is the localized fallback for unmapped statuses — no raw
+      // status code reaches the user (api.error.* in the locale files).
+      assert.equal(err.message, i18n.t('api.error.serverError'));
+      return true;
+    },
+  );
 });
 
 test('delete passes the auth header and no body', async () => {
   let seenInit: RequestInit = {};
-  (globalThis as any).fetch = async (_url: string, init: RequestInit) => { seenInit = init; return jsonResponse(200, { ok: true }); };
+  globals.fetch = async (_url: string, init: RequestInit) => {
+    seenInit = init;
+    return jsonResponse(200, { ok: true });
+  };
   const client = new ApiClient();
   await withToken('t', () => client.delete('/songs/1'));
   assert.equal(seenInit.method, 'DELETE');
@@ -128,7 +182,8 @@ test('upload sends fields before files, reports progress, and resolves the parse
   setAuthToken('tok');
   try {
     const result = client.upload<{ ok: boolean }>('/import', [{ field: 'audio', file }], {
-      fields: { description: 'd' }, onProgress: f => progress.push(f),
+      fields: { description: 'd' },
+      onProgress: (f) => progress.push(f),
     });
     const xhr = FakeXhr.made.at(-1)!;
     assert.equal(xhr.method, 'POST');
@@ -138,7 +193,9 @@ test('upload sends fields before files, reports progress, and resolves the parse
     xhr.respond(200, { ok: true });
     assert.deepEqual(await result, { ok: true });
     assert.deepEqual(progress, [0.5]);
-  } finally { setAuthToken(null); }
+  } finally {
+    setAuthToken(null);
+  }
 });
 
 test('upload rejects with ApiError on a non-2xx response, carrying currentRevision/reason', async () => {
@@ -171,22 +228,29 @@ test('upload rejects instead of hanging when a non-2xx body is JSON null or not 
 
 test('upload times out on silence, not on total length: steady progress outlives the limit', async () => {
   const client = new ApiClient();
-  const result = client.upload<{ ok: boolean }>('/import', [{ field: 'audio', file: new File([], 'a.wav') }], { timeout: 40 });
+  const result = client.upload<{ ok: boolean }>(
+    '/import',
+    [{ field: 'audio', file: new File([], 'a.wav') }],
+    { timeout: 40 },
+  );
   const xhr = FakeXhr.made.at(-1)!;
   for (let i = 1; i <= 5; i++) {
-    await new Promise(r => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 20));
     xhr.upload.onprogress?.({ lengthComputable: true, loaded: i, total: 5 });
   }
   // Body sent: the server's processing time is not capped.
   xhr.upload.onload?.();
-  await new Promise(r => setTimeout(r, 60));
+  await new Promise((r) => setTimeout(r, 60));
   xhr.respond(200, { ok: true });
   assert.deepEqual(await result, { ok: true });
 });
 
 test('a stalled upload rejects as unreachable instead of hanging', async () => {
   const client = new ApiClient();
-  const result = client.upload('/import', [{ field: 'audio', file: new File([], 'a.wav') }], { timeout: 30, silent: true });
+  const result = client.upload('/import', [{ field: 'audio', file: new File([], 'a.wav') }], {
+    timeout: 30,
+    silent: true,
+  });
   await assert.rejects(result, (err: unknown) => {
     assert.ok(err instanceof ApiError);
     assert.equal(err.status, 0);
@@ -199,7 +263,9 @@ test('aborting the signal before send rejects without touching the fake XHR tran
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(
-    client.upload('/import', [{ field: 'audio', file: new File([], 'a.wav') }], { signal: controller.signal }),
+    client.upload('/import', [{ field: 'audio', file: new File([], 'a.wav') }], {
+      signal: controller.signal,
+    }),
     /Aborted/,
   );
 });
@@ -228,11 +294,16 @@ function fakeReader(frames: string[]) {
   let i = 0;
   const log: string[] = [];
   const reader = {
-    read: async () => i < frames.length
-      ? { value: encoder.encode(frames[i++]), done: false }
-      : { value: undefined, done: true },
-    cancel: async () => { log.push('cancel'); },
-    releaseLock: () => { log.push('releaseLock'); },
+    read: async () =>
+      i < frames.length
+        ? { value: encoder.encode(frames[i++]), done: false }
+        : { value: undefined, done: true },
+    cancel: async () => {
+      log.push('cancel');
+    },
+    releaseLock: () => {
+      log.push('releaseLock');
+    },
   };
   return { body: { getReader: () => reader }, log };
 }
@@ -241,13 +312,15 @@ test('streamEvents sends the bearer token in a header, parses frames, and resolv
   const frames = ['data: {"n":1}\n\n', 'data: {"n":2}\n\n'];
   const fake = fakeReader(frames);
   let sent: { url: string; headers: Record<string, string> } | undefined;
-  (globalThis as any).fetch = async (url: string, init: RequestInit) => {
+  globals.fetch = async (url: string, init: RequestInit) => {
     sent = { url, headers: init.headers as Record<string, string> };
     return { ok: true, status: 200, statusText: 'x', body: fake.body, json: async () => ({}) };
   };
   const client = new ApiClient();
   const seen: string[] = [];
-  await withToken('tok', () => client.streamEvents('/workflows/jobs/1/events', d => seen.push(d)));
+  await withToken('tok', () =>
+    client.streamEvents('/workflows/jobs/1/events', (d) => seen.push(d)),
+  );
   assert.equal(sent?.headers.Authorization, 'Bearer tok');
   assert.equal(sent?.url, '/api/workflows/jobs/1/events');
   assert.deepEqual(seen, ['{"n":1}', '{"n":2}']);
@@ -258,18 +331,37 @@ test('streamEvents sends the bearer token in a header, parses frames, and resolv
 
 test('a throwing onData still cancels the reader and releases its lock, instead of leaking an open connection', async () => {
   const fake = fakeReader(['data: {"n":1}\n\n', 'data: {"n":2}\n\n']);
-  (globalThis as any).fetch = async () => ({ ok: true, status: 200, statusText: 'x', body: fake.body, json: async () => ({}) });
+  globals.fetch = async () => ({
+    ok: true,
+    status: 200,
+    statusText: 'x',
+    body: fake.body,
+    json: async () => ({}),
+  });
   const client = new ApiClient();
   await assert.rejects(
-    client.streamEvents('/workflows/jobs/1/events', () => { throw new Error('bad frame'); }),
+    client.streamEvents('/workflows/jobs/1/events', () => {
+      throw new Error('bad frame');
+    }),
     /bad frame/,
   );
   assert.deepEqual(fake.log, ['cancel', 'releaseLock']);
 });
 
 test('streamEvents rejects with ApiError on a non-OK response instead of reading a stream', async () => {
-  (globalThis as any).fetch = async () => ({ ok: false, status: 401, statusText: 'x', json: async () => ({ error: 'Unauthorized' }) });
+  globals.fetch = async () => ({
+    ok: false,
+    status: 401,
+    statusText: 'x',
+    json: async () => ({ error: 'Unauthorized' }),
+  });
   const client = new ApiClient();
-  await assert.rejects(client.streamEvents('/workflows/jobs/1/events', () => {}),
-    (err: unknown) => { assert.ok(err instanceof ApiError); assert.equal(err.status, 401); return true; });
+  await assert.rejects(
+    client.streamEvents('/workflows/jobs/1/events', () => {}),
+    (err: unknown) => {
+      assert.ok(err instanceof ApiError);
+      assert.equal(err.status, 401);
+      return true;
+    },
+  );
 });

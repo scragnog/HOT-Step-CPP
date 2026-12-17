@@ -12,7 +12,7 @@
 //   - payload: the domain's own body (recipe, preparation, review), defined
 //     and versioned by the slice that owns it, not here.
 
-import { z } from 'zod/v4';
+import { z } from 'zod';
 
 export const TRAINING_SNAPSHOT_VERSION = 1;
 

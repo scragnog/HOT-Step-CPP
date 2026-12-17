@@ -1,3 +1,5 @@
+import { clamp01 } from './clamp';
+
 /**
  * format.ts — the display formatting rules the studios share.
  *
@@ -25,11 +27,17 @@ const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
  *  units, where it carries information; none at or above a hundred, so a 150 MB
  *  file does not read `150.0 MB`. `zero` replaces the answer for a missing or
  *  non-positive size when a caller wants a dash or a blank there. */
-export function formatBytes(bytes: number | null | undefined, opts: { zero?: string } = {}): string {
+export function formatBytes(
+  bytes: number | null | undefined,
+  opts: { zero?: string } = {},
+): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return opts.zero ?? '0 B';
   let value = bytes;
   let unit = 0;
-  while (value >= 1024 && unit < BYTE_UNITS.length - 1) { value /= 1024; unit += 1; }
+  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
   const decimals = unit === 0 ? 0 : value < 10 ? 1 : value < 100 ? 1 : 0;
   return `${value.toFixed(decimals)} ${BYTE_UNITS[unit]}`;
 }
@@ -53,7 +61,7 @@ export function formatClockFine(seconds: number): string {
  *  ratio clamps, so a broken progress value cannot render `NaN%` or `-3%`. */
 export function formatPercent(ratio: number, decimals = 0): string {
   if (!Number.isFinite(ratio)) return '0%';
-  const pct = Math.min(100, Math.max(0, ratio * 100));
+  const pct = clamp01(ratio) * 100;
   return decimals === 0 ? `${Math.round(pct)}%` : `${pct.toFixed(decimals)}%`;
 }
 

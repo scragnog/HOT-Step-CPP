@@ -48,6 +48,28 @@
 #include <vector>
 
 #include "minimax/mm3-dit-graph.h"   // mm3_dit_ln, mm3_dit_attn_f32, weights, config
+#include "train/flash-prec.h"         // dit_flash_probe / resolved precision
+
+// ── Attention mode (flash-attn-training skill §2/§3) ───────────────────────
+//
+// MM3_DIT_ATTN_EXACT is the shipped graph (manual mul_mat -> soft_max_ext ->
+// mul_mat) and the default. MM3_DIT_ATTN_FLASH routes self-attention through
+// the fused GGML_OP_FLASH_ATTN_TRAIN/_BACK pair with no mask (bidirectional,
+// like the AS DiT's full-attention layers). Mode is gated at the attention
+// call site only, so exact mode emits the byte-identical graph it emitted
+// before the flag existed.
+enum MM3DitAttnMode { MM3_DIT_ATTN_EXACT = 0, MM3_DIT_ATTN_FLASH = 1 };
+
+// Drop-in for mm3_dit_attn_f32: same arguments, same [D,Nh,S,B] result view
+// (ggml_flash_attn_train_get_o is contiguous in the layout the reshape_2d
+// after the block expects). q/k/v arrive as permuted [D,S,Nh,1] views and are
+// passed without ggml_cont — only nb[0] must be the element size.
+static ggml_tensor * mm3_dt_attn_flash(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v,
+                                       float scale, ggml_prec prec) {
+    ggml_tensor * packed = ggml_flash_attn_train(ctx, q, k, v, NULL, scale);
+    ggml_flash_attn_train_set_prec(packed, prec);
+    return ggml_flash_attn_train_get_o(ctx, packed);
+}
 
 // ── LoRA sites ──────────────────────────────────────────────────────────────
 
@@ -170,7 +192,8 @@ static ggml_tensor * mm3_dt_ln(ggml_context * ctx, ggml_tensor * x, ggml_tensor 
 
 static ggml_tensor * mm3_dt_block(ggml_context * ctx, const MM3DitConfig & c, const MM3DitBlock & w,
                                   const MM3TrainBlockAdapters & ad, ggml_tensor * h,
-                                  ggml_tensor * positions) {
+                                  ggml_tensor * positions, bool attn_flash = false,
+                                  ggml_prec attn_prec = GGML_PREC_DEFAULT) {
     const int64_t E  = (int64_t) c.embedding_length;
     const int64_t D  = (int64_t) c.head_dim;
     const int64_t Nh = (int64_t) c.head_count;
@@ -199,9 +222,10 @@ static ggml_tensor * mm3_dt_block(ggml_context * ctx, const MM3DitConfig & c, co
     k = ggml_permute(ctx, k, 0, 2, 1, 3);
     v = ggml_permute(ctx, v, 0, 2, 1, 3);
 
-    // ALWAYS the manual path: flash-attn has no backward. The retained [S,S,Nh]
-    // softmax output is the S^2 term in the VRAM model.
-    ggml_tensor * attn = mm3_dit_attn_f32(ctx, q, k, v, 1.0f / sqrtf((float) D));
+    // Mode is tested here and nowhere else: the exact arm is the original
+    // manual chain node for node.
+    ggml_tensor * attn = attn_flash ? mm3_dt_attn_flash(ctx, q, k, v, 1.0f / sqrtf((float) D), attn_prec)
+                                    : mm3_dit_attn_f32(ctx, q, k, v, 1.0f / sqrtf((float) D));
     attn               = ggml_reshape_2d(ctx, attn, Nh * D, S);
     h                  = ggml_add(ctx, h, mm3_dt_linear(ctx, w.attn_output, attn, ad.attn_out));
 
@@ -241,6 +265,9 @@ struct MM3TrainInputs {
     // writes into this canvas replace it; ACC has a proper backward.
     ggml_tensor * seq_zeros = nullptr;
     ggml_tensor * vtarget   = nullptr;  // [S, 128]   velocity target, torch order
+    // --attn exact|flash|flash-f32 (defaults = exact, byte-identical)
+    MM3DitAttnMode attn_mode     = MM3_DIT_ATTN_EXACT;
+    ggml_prec      attn_prec_req = GGML_PREC_DEFAULT;
 };
 
 // ── Full trainable forward: returns predicted velocity [128, S] ─────────────
@@ -330,8 +357,9 @@ static ggml_tensor * mm3_dt_stack(ggml_context * ctx, const MM3Model & m, const 
                                   const MM3TrainInputs & in, ggml_tensor * h, int lo, int hi) {
     const MM3DitConfig &  c = m.synth_cfg.dit;
     const MM3DitWeights & w = m.synth.dit;
+    const bool      flash = in.attn_mode == MM3_DIT_ATTN_FLASH;
     for (int i = lo; i < hi; i++) {
-        h = mm3_dt_block(ctx, c, w.blk[(size_t) i], ad.blk[(size_t) i], h, in.positions);
+        h = mm3_dt_block(ctx, c, w.blk[(size_t) i], ad.blk[(size_t) i], h, in.positions, flash, in.attn_prec_req);
     }
     return h;
 }

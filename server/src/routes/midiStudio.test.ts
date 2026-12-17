@@ -1,3 +1,4 @@
+// @needs-memory — spawns a fixture child process per case; it does not share the machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

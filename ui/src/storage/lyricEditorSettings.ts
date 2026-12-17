@@ -22,19 +22,29 @@ import { createVersionedStore, type VersionedStore } from './versionedStore';
 export interface RealignSettings {
   /** Copy word offsets from an earlier occurrence of the same line. */
   repeats: boolean;
+  /** Re-place a doubtful word from the same word in other sections with a
+   *  matching sound profile. */
+  stats: boolean;
   /** Shorten a tail that runs into the next onset or over silence. */
   cutBack: boolean;
   /** Move a low-confidence onset onto a voiced rise nearby. */
   snap: boolean;
+  /** Move a flagged lead onset onto a note onset from the ABC score. */
+  noteSnap: boolean;
   /** Push a word that starts before the previous one ends. */
   monotonic: boolean;
+  /** Full re-align only: crop-align each unique line, then reuse it for repeats. */
+  uniqueRefine: boolean;
 }
 
 export const DEFAULT_REALIGN_SETTINGS: RealignSettings = {
   repeats: true,
+  stats: true,
   cutBack: true,
   snap: true,
+  noteSnap: true,
   monotonic: true,
+  uniqueRefine: false,
 };
 
 const REALIGN_VERSION = 1;
@@ -50,16 +60,19 @@ function realignStore(scope: string): VersionedStore<RealignSettings> {
     // Every field is optional in what is stored: a key written by an older
     // build, or a partly-written one, is filled from the defaults rather than
     // rejected wholesale.
-    migrate: value => {
+    migrate: (value) => {
       if (!value || typeof value !== 'object') return null;
       const raw = value as Record<string, unknown>;
       const pick = (key: keyof RealignSettings) =>
-        (typeof raw[key] === 'boolean' ? raw[key] : DEFAULT_REALIGN_SETTINGS[key]);
+        typeof raw[key] === 'boolean' ? raw[key] : DEFAULT_REALIGN_SETTINGS[key];
       return {
         repeats: pick('repeats'),
+        stats: pick('stats'),
         cutBack: pick('cutBack'),
         snap: pick('snap'),
+        noteSnap: pick('noteSnap'),
         monotonic: pick('monotonic'),
+        uniqueRefine: pick('uniqueRefine'),
       };
     },
   });
@@ -95,8 +108,12 @@ function flagPreference(namespace: string, legacyKey: string): BooleanPref {
     migrate: asBoolean,
   });
   return {
-    read(fallback) { return store.read() ?? fallback; },
-    write(value) { store.write(value); },
+    read(fallback) {
+      return store.read() ?? fallback;
+    },
+    write(value) {
+      store.write(value);
+    },
   };
 }
 
@@ -104,7 +121,7 @@ const zoomStore = createVersionedStore<number>({
   namespace: 'lyric-editor-zoom',
   version: 1,
   legacyKeys: ['hs-lyricEditorZoom'],
-  migrate: value => {
+  migrate: (value) => {
     const zoom = typeof value === 'number' ? value : Number(value);
     return Number.isFinite(zoom) && zoom > 0 ? zoom : null;
   },
@@ -118,7 +135,11 @@ export const editorPrefs = {
   follow: flagPreference('lyric-editor-follow', 'hs-lyricEditorFollow'),
   autosave: flagPreference('lyric-editor-autosave', 'hs-lyricEditorAutosave'),
   zoom: {
-    read(fallback: number) { return zoomStore.read() ?? fallback; },
-    write(value: number) { zoomStore.write(value); },
+    read(fallback: number) {
+      return zoomStore.read() ?? fallback;
+    },
+    write(value: number) {
+      zoomStore.write(value);
+    },
   },
 };

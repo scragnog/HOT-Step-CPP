@@ -13,11 +13,12 @@
 export function scopeFromAudioUrl(audioUrl: string): string {
   const path = audioUrl.split(/[?#]/, 1)[0] || audioUrl;
   const base = path.split('/').pop() || 'track';
-  const readable = base
-    .replace(/\.[a-z0-9]{1,8}$/i, '')
-    .replace(/[^a-z0-9._-]+/gi, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48) || 'track';
+  const readable =
+    base
+      .replace(/\.[a-z0-9]{1,8}$/i, '')
+      .replace(/[^a-z0-9._-]+/gi, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'track';
   return `${readable}-${hash32(path).toString(36)}`;
 }
 

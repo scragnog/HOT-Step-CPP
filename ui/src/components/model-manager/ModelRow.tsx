@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { DownloadProgressBar } from './DownloadProgressBar';
 import type { RegistryFile, DownloadJob } from '@/types';
 import { formatBytes } from '@/utils/format/format';
+import { IconButton } from '@/components/shared/controls/IconButton';
 
 interface Props {
   file: RegistryFile;
@@ -27,10 +28,22 @@ const quantColors: Record<string, string> = {
   MXFP4: 'bg-pink-500/15 text-pink-400 border-pink-500/20',
 };
 
-export const ModelRow: React.FC<Props> = ({ file, downloadJob, onDownload, onCancel, onResume, onDelete }) => {
+export const ModelRow: React.FC<Props> = ({
+  file,
+  downloadJob,
+  onDownload,
+  onCancel,
+  onResume,
+  onDelete,
+}) => {
   const { t } = useTranslation();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const isDownloading = downloadJob && (downloadJob.status === 'downloading' || downloadJob.status === 'queued' || downloadJob.status === 'paused' || downloadJob.status === 'failed');
+  const isDownloading =
+    downloadJob &&
+    (downloadJob.status === 'downloading' ||
+      downloadJob.status === 'queued' ||
+      downloadJob.status === 'paused' ||
+      downloadJob.status === 'failed');
 
   return (
     <div className="group rounded-xl border border-zinc-200 dark:border-white/5 bg-zinc-100/30 dark:bg-zinc-800/30 hover:bg-zinc-100 dark:bg-zinc-800/60 hover:border-zinc-300 dark:border-white/10 transition-all p-3">
@@ -39,9 +52,13 @@ export const ModelRow: React.FC<Props> = ({ file, downloadJob, onDownload, onCan
         {/* Name + quant badge */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-0.5">
-            <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">{file.displayName}</span>
+            <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
+              {file.displayName}
+            </span>
             {file.quant && (
-              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${quantColors[file.quant] || 'bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-400 border-zinc-600'}`}>
+              <span
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${quantColors[file.quant] || 'bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-400 border-zinc-600'}`}
+              >
                 {file.quant}
               </span>
             )}
@@ -65,12 +82,19 @@ export const ModelRow: React.FC<Props> = ({ file, downloadJob, onDownload, onCan
             <>
               {confirmDelete ? (
                 <div className="flex items-center gap-1">
-                  <button onClick={() => { onDelete(file.muscriptorModel ? file.id : file.filename); setConfirmDelete(false); }}
-                    className="text-[10px] px-2 py-1 rounded bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors">
+                  <button
+                    onClick={() => {
+                      onDelete(file.muscriptorModel ? file.id : file.filename);
+                      setConfirmDelete(false);
+                    }}
+                    className="text-[10px] px-2 py-1 rounded bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors"
+                  >
                     {t('common.delete')}
                   </button>
-                  <button onClick={() => setConfirmDelete(false)}
-                    className="text-[10px] px-2 py-1 rounded bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-600 transition-colors">
+                  <button
+                    onClick={() => setConfirmDelete(false)}
+                    className="text-[10px] px-2 py-1 rounded bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-600 transition-colors"
+                  >
                     {t('common.cancel')}
                   </button>
                 </div>
@@ -80,24 +104,35 @@ export const ModelRow: React.FC<Props> = ({ file, downloadJob, onDownload, onCan
                     <CheckCircle size={12} />
                     <span className="text-[10px]">{t('models.installed')}</span>
                   </span>
-                  <button onClick={() => setConfirmDelete(true)} title={t('models.deleteModel')}
-                    className="p-1 rounded-lg text-zinc-600 hover:text-red-400 hover:bg-white/5 transition-colors opacity-0 group-hover:opacity-100">
+                  <IconButton
+                    label={t('models.deleteModel')}
+                    hint={t(
+                      'models.deleteModelHint',
+                      'Removes this file from disk. It can be downloaded again from the catalogue.',
+                    )}
+                    onClick={() => setConfirmDelete(true)}
+                    className="p-1 rounded-lg text-zinc-600 hover:text-red-400 hover:bg-white/5 transition-colors opacity-0 group-hover:opacity-100"
+                  >
                     <Trash2 size={12} />
-                  </button>
+                  </IconButton>
                 </>
               )}
             </>
           )}
           {file.outdated && !isDownloading && (
-            <button onClick={() => onDownload(file.id)} title={t('models.updateAvailable')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 text-white text-xs font-medium hover:from-amber-400 hover:to-amber-500 transition-all shadow-lg shadow-amber-500/10">
+            <button
+              onClick={() => onDownload(file.id)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 text-white text-xs font-medium hover:from-amber-400 hover:to-amber-500 transition-all shadow-lg shadow-amber-500/10"
+            >
               <Download size={12} />
               {t('models.update')}
             </button>
           )}
           {!file.installed && !isDownloading && (
-            <button onClick={() => onDownload(file.id)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-pink-500 to-pink-600 text-white text-xs font-medium hover:from-pink-400 hover:to-pink-500 transition-all shadow-lg shadow-pink-500/10">
+            <button
+              onClick={() => onDownload(file.id)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-pink-500 to-pink-600 text-white text-xs font-medium hover:from-pink-400 hover:to-pink-500 transition-all shadow-lg shadow-pink-500/10"
+            >
               <Download size={12} />
               {t('models.download')}
             </button>

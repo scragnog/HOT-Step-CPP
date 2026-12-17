@@ -23,8 +23,14 @@
 //     says so rather than letting the dropdown imply more than it delivers.
 
 import React from 'react';
-import { useGlobalParams } from '@/context/GlobalParamsContext';
+import { useGlobalParamsSlice, paramReset } from '@/stores/globalParamsStore';
 import { usePluginRegistry } from '@/hooks/usePluginRegistry';
+import {
+  NATIVE_SAMPLER,
+  guidanceOptions,
+  schedulerOptions,
+  solverOptions,
+} from './sampler/options';
 import { PluginControls } from './PluginControls';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { EditableSlider } from '@/components/shared/controls/EditableSlider';
@@ -33,10 +39,10 @@ import { GLOBAL_PARAM_DEFAULTS } from '@/stores/globalParamsStore';
 import { isPresent } from '@/utils/guards';
 
 // Registered plugin names for the SA3 Clean preset (verified against plugins/).
-const SA3_CLEAN_SOLVER    = 'md_wasserstein_flow_v121';
+const SA3_CLEAN_SOLVER = 'md_wasserstein_flow_v121';
 const SA3_CLEAN_SCHEDULER = 'md_psychoacoustic';
-const SA3_CLEAN_GUIDANCE  = 'md_phase_inversion';
-const SA3_CLEAN_STEPS     = 24;
+const SA3_CLEAN_GUIDANCE = 'md_phase_inversion';
+const SA3_CLEAN_STEPS = 24;
 // Engine-registered name for Bucket Brigade guidance.
 const BUCKET_BRIGADE_NAME = 'md_bucket_brigade';
 
@@ -45,10 +51,26 @@ const BUCKET_BRIGADE_NAME = 'md_bucket_brigade';
 // inside). Every StyledSelect here shares it.
 const ACCENT = 'sky' as const;
 
-const NATIVE = '';
+// The SA3 sampler fields this panel drives — not the generation-side sampler.
+const SA3_KEYS = [
+  'inferMethod',
+  'pluginParams',
+  'resetPluginParams',
+  'setPluginParam',
+  'stableStepSolver',
+  'stableStepScheduler',
+  'stableStepGuidanceMode',
+  'stableStepSteps',
+  'stableStepGuidanceScale',
+  'setStableStepSolver',
+  'setStableStepScheduler',
+  'setStableStepGuidanceMode',
+  'setStableStepSteps',
+  'setStableStepGuidanceScale',
+] as const;
 
 export const Sa3SamplerControls: React.FC = () => {
-  const gp = useGlobalParams() as any;
+  const gp = useGlobalParamsSlice(SA3_KEYS);
   const { registry, findSolver, findScheduler, findGuidance } = usePluginRegistry();
 
   const solvers = registry.solvers ?? [];
@@ -59,9 +81,6 @@ export const Sa3SamplerControls: React.FC = () => {
   const schedMeta = findScheduler(gp.stableStepScheduler);
   const guideMeta = findGuidance(gp.stableStepGuidanceMode);
 
-  const singleNfe = solvers.filter((s: any) => (s.nfe ?? 1) === 1);
-  const multiNfe = solvers.filter((s: any) => (s.nfe ?? 1) > 1);
-
   // A picker's hover card is the selected plugin's own description plus
   // whatever caveat that selection earns. These used to be stacked paragraphs
   // under the <select> — three of them at once, in the deepest nested panel in
@@ -71,18 +90,22 @@ export const Sa3SamplerControls: React.FC = () => {
 
   const solverInfo = join(
     solverMeta?.description,
-    gp.stableStepSolver && 'A solver replaces the ping-pong re-noise rather than stacking with it, so the refine becomes deterministic in that stage.',
-    (solverMeta?.nfe ?? 1) > 1 && 'Multi-evaluation solvers run extra forward passes per step; the refine scales roughly with NFE.',
+    gp.stableStepSolver &&
+      'A solver replaces the ping-pong re-noise rather than stacking with it, so the refine becomes deterministic in that stage.',
+    (solverMeta?.nfe ?? 1) > 1 &&
+      'Multi-evaluation solvers run extra forward passes per step; the refine scales roughly with NFE.',
   );
 
   const schedInfo = join(
     schedMeta?.description,
-    gp.stableStepScheduler && 'Schedulers are written for full denoising, starting at 1.0. The refine only partly re-noises, so the curve is rescaled onto the refine strength — its shape is kept, its starting point is not.',
+    gp.stableStepScheduler &&
+      'Schedulers are written for full denoising, starting at 1.0. The refine only partly re-noises, so the curve is rescaled onto the refine strength — its shape is kept, its starting point is not.',
   );
 
   const guideInfo = join(
     guideMeta?.description,
-    gp.stableStepGuidanceMode && 'SA3 has no unconditional branch (it was trained without CFG), so guidance runs with the conditional prediction as both inputs. APG-style modes pass straight through unchanged; only plugins that enhance the conditional prediction on its own do anything here.',
+    gp.stableStepGuidanceMode &&
+      'SA3 has no unconditional branch (it was trained without CFG), so guidance runs with the conditional prediction as both inputs. APG-style modes pass straight through unchanged; only plugins that enhance the conditional prediction on its own do anything here.',
   );
 
   const applyCleanPreset = () => {
@@ -98,9 +121,12 @@ export const Sa3SamplerControls: React.FC = () => {
     <div className="space-y-3 pt-1">
       {/* SA3 Clean preset */}
       <div className="flex items-center justify-between">
-        <ParamLabel label="Preset" underline={false}
+        <ParamLabel
+          label="Preset"
+          underline={false}
           className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider"
-          info="SA3 Clean: Wasserstein Flow solver, Psychoacoustic scheduler, Phase Inversion guidance, 24 steps. A tested combination that sounds clean on SA3 refine." />
+          info="SA3 Clean: Wasserstein Flow solver, Psychoacoustic scheduler, Phase Inversion guidance, 24 steps. A tested combination that sounds clean on SA3 refine."
+        />
         <button
           type="button"
           onClick={applyCleanPreset}
@@ -113,33 +139,45 @@ export const Sa3SamplerControls: React.FC = () => {
       <EditableSlider
         label="Refine steps"
         value={gp.stableStepSteps}
-        min={1} max={64} step={1}
+        min={1}
+        max={64}
+        step={1}
         onChange={gp.setStableStepSteps}
         defaultValue={GLOBAL_PARAM_DEFAULTS.stableStepSteps}
         tooltip="Sampler steps for the refine. 8 is the tuned default; more steps cost time roughly linearly."
       />
 
-      <ParamLabel label="Refine Sampler" underline={false}
+      <ParamLabel
+        label="Refine Sampler"
+        underline={false}
         className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider"
-        info={"The same solver, scheduler and guidance plugins the generation sampler uses, "
-          + "applied to the StableStep refine. Leaving a picker on Native keeps the original "
-          + "tested path. These picks are separate from the Generation dropdown's."} />
+        info={
+          'The same solver, scheduler and guidance plugins the generation sampler uses, ' +
+          'applied to the StableStep refine. Leaving a picker on Native keeps the original ' +
+          "tested path. These picks are separate from the Generation dropdown's."
+        }
+      />
 
       {/* Solver */}
       <div>
-        <ParamLabel label="Refine solver" info={solverInfo} rootClassName="flex mb-1.5"
+        <ParamLabel
+          label="Refine solver"
+          info={solverInfo}
+          rootClassName="flex mb-1.5"
           className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
-          onReset={gp.stableStepSolver !== GLOBAL_PARAM_DEFAULTS.stableStepSolver ? () => gp.setStableStepSolver(GLOBAL_PARAM_DEFAULTS.stableStepSolver) : undefined} />
+          onReset={paramReset('stableStepSolver')}
+        />
         <StyledSelect
           accent={ACCENT}
           className="w-full"
-          value={gp.stableStepSolver ?? NATIVE}
+          value={gp.stableStepSolver ?? NATIVE_SAMPLER}
           onChange={(v: string) => gp.setStableStepSolver(v)}
-          options={[
-            { value: NATIVE, label: 'Native (ping-pong)' },
-            ...singleNfe.map((s: any) => ({ value: s.name, label: s.display, hint: '1 NFE' })),
-            ...multiNfe.map((s: any) => ({ value: s.name, label: s.display, hint: `${s.nfe} NFE` })),
-          ]}
+          // Owns-loop solvers stay listed here; sa3-refine.h swaps them for
+          // native ping-pong instead of letting them drive the loop.
+          options={solverOptions('Native (ping-pong)', solvers, {
+            nfe: 'hint',
+            allowOwnsLoop: true,
+          })}
         />
       </div>
 
@@ -157,18 +195,19 @@ export const Sa3SamplerControls: React.FC = () => {
 
       {/* Scheduler */}
       <div>
-        <ParamLabel label="Refine schedule" info={schedInfo} rootClassName="flex mb-1.5"
+        <ParamLabel
+          label="Refine schedule"
+          info={schedInfo}
+          rootClassName="flex mb-1.5"
           className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
-          onReset={gp.stableStepScheduler !== GLOBAL_PARAM_DEFAULTS.stableStepScheduler ? () => gp.setStableStepScheduler(GLOBAL_PARAM_DEFAULTS.stableStepScheduler) : undefined} />
+          onReset={paramReset('stableStepScheduler')}
+        />
         <StyledSelect
           accent={ACCENT}
           className="w-full"
-          value={gp.stableStepScheduler ?? NATIVE}
+          value={gp.stableStepScheduler ?? NATIVE_SAMPLER}
           onChange={(v: string) => gp.setStableStepScheduler(v)}
-          options={[
-            { value: NATIVE, label: 'Native (SA3 LogSNR)' },
-            ...schedulers.map((s: any) => ({ value: s.name, label: s.display })),
-          ]}
+          options={schedulerOptions('Native (SA3 LogSNR)', schedulers)}
         />
       </div>
 
@@ -186,18 +225,19 @@ export const Sa3SamplerControls: React.FC = () => {
 
       {/* Guidance */}
       <div>
-        <ParamLabel label="Refine guidance" info={guideInfo} rootClassName="flex mb-1.5"
+        <ParamLabel
+          label="Refine guidance"
+          info={guideInfo}
+          rootClassName="flex mb-1.5"
           className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
-          onReset={gp.stableStepGuidanceMode !== GLOBAL_PARAM_DEFAULTS.stableStepGuidanceMode ? () => gp.setStableStepGuidanceMode(GLOBAL_PARAM_DEFAULTS.stableStepGuidanceMode) : undefined} />
+          onReset={paramReset('stableStepGuidanceMode')}
+        />
         <StyledSelect
           accent={ACCENT}
           className="w-full"
-          value={gp.stableStepGuidanceMode ?? NATIVE}
+          value={gp.stableStepGuidanceMode ?? NATIVE_SAMPLER}
           onChange={(v: string) => gp.setStableStepGuidanceMode(v)}
-          options={[
-            { value: NATIVE, label: 'None' },
-            ...guidance.map((g: any) => ({ value: g.name, label: g.display })),
-          ]}
+          options={guidanceOptions('None', guidance)}
         />
       </div>
 
@@ -211,7 +251,9 @@ export const Sa3SamplerControls: React.FC = () => {
         <EditableSlider
           label="Refine guidance scale"
           value={gp.stableStepGuidanceScale}
-          min={1.0} max={10.0} step={0.1}
+          min={1.0}
+          max={10.0}
+          step={0.1}
           onChange={gp.setStableStepGuidanceScale}
           defaultValue={GLOBAL_PARAM_DEFAULTS.stableStepGuidanceScale}
           tooltip="Passed to the guidance plugin. 1.0 disables guidance entirely."

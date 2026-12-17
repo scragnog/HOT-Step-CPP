@@ -1,3 +1,4 @@
+import { logDebug, logWarn } from '@/utils/log';
 import { readMedia } from '../services/mediaTransport';
 // discoStore.ts — Disco mode state + multi-stem beat detection engine.
 //
@@ -16,17 +17,25 @@ import { readMedia } from '../services/mediaTransport';
 //   2. SNARE  — crack/flash → full-viewport white flash
 //   3. HI-HAT — shimmer → floating particles
 
-import { useSyncExternalStore, useRef, useCallback } from 'react';
-import { writeJson } from '@/utils/storage/storageJson';
+import { useStoreSelector } from './externalStore';
+import { createVersionedStore } from '@/storage/versionedStore';
 import { formatDecimal } from '@/utils/format/format';
+import { clamp01 } from '@/utils/format/clamp';
+import {
+  getEnergyAtTime,
+  readFallbackEnergy,
+  registerAudioMotion,
+  unregisterAudioMotion,
+} from './disco/analysis';
+export { registerAudioMotion, unregisterAudioMotion };
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
 interface DiscoState {
   discoMode: boolean;
-  kickPulse: number;     // 0.0–1.0
-  snarePulse: number;    // 0.0–1.0
-  hihatEnergy: number;   // 0.0–1.0 (continuous)
+  kickPulse: number; // 0.0–1.0
+  snarePulse: number; // 0.0–1.0
+  hihatEnergy: number; // 0.0–1.0 (continuous)
   discoDataLoaded: boolean;
 }
 
@@ -42,18 +51,29 @@ interface DiscoData {
 
 // ── localStorage ─────────────────────────────────────────────────────────────
 
-const DISCO_PREFS_KEY = 'disco-prefs';
+// Versioned through `storage/versionedStore`: today's key is `disco-prefs:1`,
+// and the unversioned value older builds wrote is migrated once.
+interface DiscoPrefs {
+  discoMode: boolean;
+}
+
+const discoPrefs = createVersionedStore<DiscoPrefs>({
+  namespace: 'disco-prefs',
+  version: 1,
+  legacyKeys: ['disco-prefs'],
+  migrate: (value) => {
+    if (!value || typeof value !== 'object') return null;
+    const { discoMode } = value as { discoMode?: unknown };
+    return typeof discoMode === 'boolean' ? { discoMode } : null;
+  },
+});
 
 function loadDiscoPrefs(): { discoMode: boolean } {
-  try {
-    const raw = localStorage.getItem(DISCO_PREFS_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch { /* ignore */ }
-  return { discoMode: false };
+  return discoPrefs.read() ?? { discoMode: false };
 }
 
 function saveDiscoPrefs(discoMode: boolean): void {
-  writeJson(DISCO_PREFS_KEY, { discoMode });
+  discoPrefs.write({ discoMode });
 }
 
 // ── Disco Data Management ────────────────────────────────────────────────────
@@ -64,14 +84,6 @@ let _discoDataUrl = '';
 // Track main player state
 let _mainCurrentTime = 0;
 
-/** Look up normalised energy at a given time */
-function getEnergyAtTime(energyArray: number[] | undefined, fps: number, timeSec: number): number {
-  if (!energyArray || energyArray.length === 0) return -1;
-  const idx = Math.floor(timeSec * fps);
-  if (idx < 0 || idx >= energyArray.length) return 0;
-  return energyArray[idx];
-}
-
 /** Load disco data JSON from server */
 function loadDiscoData(url: string): void {
   if (url === _discoDataUrl) return;
@@ -80,14 +92,14 @@ function loadDiscoData(url: string): void {
   if (!url) {
     _discoData = null;
     setState({ discoDataLoaded: false });
-    console.log('[Disco] Disco data unloaded');
+    logDebug('discoStore', 'Disco data unloaded');
     return;
   }
 
-  console.log(`[Disco] Loading disco data: ${url}`);
+  logDebug('discoStore', `Loading disco data: ${url}`);
 
   readMedia(url)
-    .then(res => {
+    .then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     })
@@ -95,11 +107,18 @@ function loadDiscoData(url: string): void {
       if (_discoDataUrl !== url) return; // URL changed while loading
       _discoData = data;
       setState({ discoDataLoaded: true });
-      const totalWindows = Math.max(data.kick?.length || 0, data.snare?.length || 0, data.hihat?.length || 0);
-      console.log(`[Disco] Disco data ready: ${totalWindows} windows, ${data.duration?.toFixed(1)}s, fps=${data.fps}`);
+      const totalWindows = Math.max(
+        data.kick?.length || 0,
+        data.snare?.length || 0,
+        data.hihat?.length || 0,
+      );
+      logDebug(
+        'discoStore',
+        `Disco data ready: ${totalWindows} windows, ${data.duration?.toFixed(1)}s, fps=${data.fps}`,
+      );
     })
-    .catch(err => {
-      console.warn('[Disco] Disco data load failed:', err);
+    .catch((err) => {
+      logWarn('discoStore', 'Disco data load failed:', err);
       _discoData = null;
       setState({ discoDataLoaded: false });
     });
@@ -139,43 +158,6 @@ export function syncKickStem(action: 'play' | 'pause' | 'seek', time?: number): 
   syncStems(action, time);
 }
 
-// ── Audio: Full Mix Fallback ─────────────────────────────────────────────────
-
-let _fallbackAnalyser: AnalyserNode | null = null;
-let _fallbackFreqData: Uint8Array<ArrayBuffer> | null = null;
-let _fallbackBinStart = 0;
-let _fallbackBinEnd = 0;
-
-export function registerAudioMotion(instance: any): void {
-  try {
-    const ctx: AudioContext = instance.audioCtx;
-    _fallbackAnalyser = ctx.createAnalyser();
-    _fallbackAnalyser.fftSize = 2048;
-    _fallbackAnalyser.smoothingTimeConstant = 0.15;
-    const sources = instance.connectedSources;
-    if (sources?.[0]) sources[0].connect(_fallbackAnalyser);
-    _fallbackFreqData = new Uint8Array(_fallbackAnalyser.frequencyBinCount);
-    const binHz = ctx.sampleRate / _fallbackAnalyser.fftSize;
-    _fallbackBinStart = Math.floor(50 / binHz);
-    _fallbackBinEnd = Math.ceil(180 / binHz);
-  } catch { /* non-fatal */ }
-}
-
-export function unregisterAudioMotion(): void {
-  _fallbackAnalyser = null;
-  _fallbackFreqData = null;
-}
-
-function readFallbackEnergy(): number {
-  if (!_fallbackAnalyser || !_fallbackFreqData) return 0;
-  _fallbackAnalyser.getByteFrequencyData(_fallbackFreqData);
-  let sum = 0, count = 0;
-  for (let i = _fallbackBinStart; i <= _fallbackBinEnd && i < _fallbackFreqData.length; i++) {
-    sum += _fallbackFreqData[i]; count++;
-  }
-  return count > 0 ? (sum / count) / 255 : 0;
-}
-
 // ── State ────────────────────────────────────────────────────────────────────
 
 const prefs = loadDiscoPrefs();
@@ -191,7 +173,9 @@ let _state: DiscoState = {
 // ── Reactivity (useSyncExternalStore) ────────────────────────────────────────
 
 const _listeners = new Set<() => void>();
-function notify(): void { _listeners.forEach(cb => cb()); }
+function notify(): void {
+  _listeners.forEach((cb) => cb());
+}
 function setState(updates: Partial<DiscoState>): void {
   _state = { ..._state, ...updates };
   notify();
@@ -200,6 +184,7 @@ function subscribe(cb: () => void): () => void {
   _listeners.add(cb);
   return () => _listeners.delete(cb);
 }
+const getSnapshot = () => _state;
 
 // ── Beat Detection Loop ──────────────────────────────────────────────────────
 
@@ -217,7 +202,7 @@ const KICK_ATTACK = 0.7;
 const KICK_DECAY = 0.88;
 
 // Snare: threshold detection (snappier than kick)
-const SNARE_THRESHOLD = 0.10;
+const SNARE_THRESHOLD = 0.1;
 const SNARE_ATTACK = 0.8;
 const SNARE_DECAY = 0.82;
 
@@ -260,14 +245,16 @@ function beatDetectionLoop(): void {
   } else {
     // Fallback: use full mix for kick detection
     const raw = readFallbackEnergy();
-    if (raw < _rollingMin) _rollingMin = raw; else _rollingMin += FB_MIN_DECAY;
-    if (raw > _rollingMax) _rollingMax = raw; else _rollingMax -= FB_MAX_DECAY;
+    if (raw < _rollingMin) _rollingMin = raw;
+    else _rollingMin += FB_MIN_DECAY;
+    if (raw > _rollingMax) _rollingMax = raw;
+    else _rollingMax -= FB_MAX_DECAY;
     if (_rollingMax - _rollingMin < FB_MIN_RANGE) {
       const mid = (_rollingMax + _rollingMin) / 2;
       _rollingMin = mid - FB_MIN_RANGE / 2;
       _rollingMax = mid + FB_MIN_RANGE / 2;
     }
-    const norm = Math.max(0, Math.min(1, (raw - _rollingMin) / (_rollingMax - _rollingMin)));
+    const norm = clamp01((raw - _rollingMin) / (_rollingMax - _rollingMin));
     if (norm > _kickPulse) _kickPulse += (norm - _kickPulse) * FB_ATTACK;
     else _kickPulse *= FB_DECAY;
   }
@@ -302,7 +289,10 @@ function beatDetectionLoop(): void {
   _debugFrameCount++;
   if (_debugFrameCount % 30 === 0) {
     const mode = usingDiscoData ? 'DISCO' : 'FALLBACK';
-    console.log(`[Disco] [${mode}] t=${formatDecimal(t, 2)}s kick=${_kickPulse.toFixed(3)} snare=${_snarePulse.toFixed(3)} hihat=${_hihatSmoothed.toFixed(3)}`);
+    logDebug(
+      'discoStore',
+      `[${mode}] t=${formatDecimal(t, 2)}s kick=${_kickPulse.toFixed(3)} snare=${_snarePulse.toFixed(3)} hihat=${_hihatSmoothed.toFixed(3)}`,
+    );
   }
 
   // Notify subscribers if anything changed
@@ -369,29 +359,20 @@ export function setDiscoPlaying(isPlaying: boolean): void {
 // ── React Hooks ──────────────────────────────────────────────────────────────
 
 export function useDiscoSelector<T>(selector: (state: DiscoState) => T): T {
-  const selectorRef = useRef(selector);
-  selectorRef.current = selector;
-  const selectedRef = useRef<T>(selector(_state));
-  const getSelectedSnapshot = useCallback(() => {
-    const next = selectorRef.current(_state);
-    if (Object.is(selectedRef.current, next)) return selectedRef.current;
-    selectedRef.current = next;
-    return next;
-  }, []);
-  return useSyncExternalStore(subscribe, getSelectedSnapshot);
+  return useStoreSelector(subscribe, getSnapshot, selector);
 }
 
 /** Legacy alias — returns kickPulse */
 export function usePulseIntensity(): number {
-  return useDiscoSelector(s => s.kickPulse);
+  return useDiscoSelector((s) => s.kickPulse);
 }
 
 export function useDiscoMode(): boolean {
-  return useDiscoSelector(s => s.discoMode);
+  return useDiscoSelector((s) => s.discoMode);
 }
 
 export function useDiscoDataLoaded(): boolean {
-  return useDiscoSelector(s => s.discoDataLoaded);
+  return useDiscoSelector((s) => s.discoDataLoaded);
 }
 
 /** @deprecated Use useDiscoDataLoaded instead */
@@ -400,9 +381,9 @@ export function useKickStemLoaded(): boolean {
 }
 
 export function useSnarePulse(): number {
-  return useDiscoSelector(s => s.snarePulse);
+  return useDiscoSelector((s) => s.snarePulse);
 }
 
 export function useHihatEnergy(): number {
-  return useDiscoSelector(s => s.hihatEnergy);
+  return useDiscoSelector((s) => s.hihatEnergy);
 }

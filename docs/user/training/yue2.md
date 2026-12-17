@@ -51,8 +51,10 @@ On the **Codes** card, **Tokenizer** picks the real-audio tokenizer that makes t
 
 "Perform all stages" sends one accepted preparation command. The server captures the dataset and source revisions, selected worker, stage list and (for the joint card) the visible form before preparation begins; preparation-only ends without starting a trainer. Direct **Start joint training** also submits a captured operation with the clicked form, recipe version and worker, plus the dataset and source revisions. It runs only the joint stage. The server refuses a conflicting active pipeline or changed source; a repeat with the same admission key returns the same operation. Only one start is accepted at a time per dataset, even from two browsers. The operation keeps running after you close the Training Studio — reopen the dataset's Prepare or Train page to see the latest command and each stage's status, with Pause, Resume, Cancel and explicit Retry for a failed or interrupted command. The preflight skip list above the button is advisory; the server checks current artifacts before each stage, and a changed dataset or source stops the accepted command rather than running against stale data. A form edit after pressing a button does not change its captured command. If the server restarts, the run waits for an explicit retry; it does not start another training job on its own.
 
-How many tracks: the app warns below 10 files.
-<!-- TODO(verify): no track-count guidance specific to YuE2 joint training was found in code or skills. -->
+How many tracks: the app warns below 10 files. Joint training has no separate
+minimum; the validated adapter runs used 14 tracks and the audit's worked
+example is a 15-track album, while Dataset-Calibrated Training scales a run by
+the album's audio minutes rather than its track count.
 
 ## Optimise (optional)
 
@@ -181,13 +183,13 @@ For joint runs, the AR panel starts with **AR CE**, **KL vs base** and the confi
 | Grad norm | Overall gradient size before clipping. Spikes flag an unstable update. |
 | Token-grammar check | Validation on the minted token pack. It should stay roughly flat; rising means token-grammar damage. |
 
-An AR-only run starts with **CE**, **Token-grammar check** and **Grad norm** selected. A NAR-only run starts with **Decoder loss** and **Grad norm** selected. Learning rate is under More for both. In joint runs, Grad norm is one global value for both sides and appears once below the pair. The stats line also shows the step count, **Pace** in seconds per step and **VRAM** when recorded.
+The card starts joint runs only. An AR-only or NAR-only run is started from the API (`POST /api/training/datasets/<id>/yue2-ar-train` and `.../yue2-nar-train`), and its chart starts with **CE**, **Token-grammar check** and **Grad norm** (AR) or **Decoder loss** and **Grad norm** (NAR). Learning rate is under More for both. In joint runs, Grad norm is one global value for both sides and appears once below the pair. The stats line also shows the step count, **Pace** in seconds per step and **VRAM** when recorded.
 
 The KL stop curve uses the saved run's settings. Its label is **KL mean (N readings)** for the configured mean window, or **KL trend (30 readings)** for the fitted trend. Refine can show a partial mean after five readings while that window fills. A KL target line appears for KL stop mode. Loss stop mode instead shows **Composite loss stop mean** and its target below the pair; that combined loss is separate from AR CE.
 
 In an AR-only run the NAR panel says "Stage 2 not trained in this run"; a NAR-only run shows the reverse. When the planner freezes, **Planner frozen** marks where its lines end while the NAR chart continues. Older runs missing a metric say "Not recorded for this run"; the chart does not invent earlier values.
 
-The separate AR and NAR cards' **Whole-run mean** averages the run's logged losses. Checkpoint loss labels still average up to 20 logged steps ending at that checkpoint. Use these diagnostics to spot changes during training, then listen to the checkpoint previews to choose an adapter.
+**Whole-run mean** on the joint card averages the run's logged losses. Checkpoint loss labels still average up to 20 logged steps ending at that checkpoint. Use these diagnostics to spot changes during training, then listen to the checkpoint previews to choose an adapter.
 
 ## Training on another PC
 
@@ -278,7 +280,7 @@ The Caption source control, in Lyric Studio and in Create, picks the style capti
 - Joint Training is new. Native and reference calculations differ by documented rounding, and audio quality from it is still being qualified by ear.
 - A planner pushed too far decays late in the song: looping outros, lost diction. The point where that starts varies by album, which is why refinement is a listening ladder.
 - The decoder carries likeness and the planner carries structure. A run that stops the planner early can still sound like the artist and fall apart late in the song, and the reverse.
-- On Windows, the Stop button ends the trainer process at once. Only checkpoints already saved survive it.
+- Stop asks for confirmation first. On Windows it then ends the trainer process at once, so only checkpoints already saved survive it.
 
 ## Related
 
@@ -287,7 +289,4 @@ The Caption source control, in Lyric Studio and in Create, picks the style capti
 - [Backends](../backends.md)
 - [Getting higher quality output](../quality.md)
 - [Training internals](../../dev/training-internals.md)
-
-## Release storage
-
-Training defaults to `<data folder>/library/training`; models and adapters remain in the shared data folder across app upgrades. External folder overrides stay external. See [Data folder and upgrades](../data-folder.md).
+- [Data folder and upgrades](../data-folder.md#what-lives-there)

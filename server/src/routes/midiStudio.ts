@@ -677,7 +677,10 @@ router.post('/:jobId/abc', async (req: Request, res: Response) => {
   const dir = jobDir(jobId);
   let opts: MidiExportOptions = {};
   try { opts = JSON.parse(fs.readFileSync(path.join(dir, '_meta.json'), 'utf-8')).export || {}; } catch { /* detected grid */ }
-  const ins = Number(req.body?.ins);
+  // `ins` is optional and is a General MIDI program (0-127). `Number(undefined)`
+  // is NaN, which reached the exported ABC as `%%MIDI program NaN`.
+  const insRaw = Number(req.body?.ins);
+  const ins = Number.isInteger(insRaw) && insRaw >= 0 && insRaw <= 127 ? insRaw : undefined;
   try {
     res.json(await exportMidiAbc(dir, opts, ins, !!req.body?.melodyOnly));
   } catch (err: any) {

@@ -8,8 +8,7 @@
 // `ace-settings`. See routes/preferences.ts for why these routes skip auth
 // entirely, matching routes/vst.ts.
 
-import { z } from 'zod/v4';
-
+import { z } from 'zod';
 
 export const metadataMeasurementDeviceSchema = z.enum(['auto', 'gpu', 'cpu']);
 export type MetadataMeasurementDevice = z.infer<typeof metadataMeasurementDeviceSchema>;
@@ -38,14 +37,16 @@ export type MetadataMeasurementJobStatus =
 
 // ── VST chain presets (named snapshots of the VST3 post-processing chain) ──
 
-export const vstChainPresetEntrySchema = z.object({
-  uid: z.string().min(1),
-  name: z.string(),
-  vendor: z.string(),
-  path: z.string(),
-  enabled: z.boolean(),
-  statePath: z.string(),
-}).passthrough(); // an entry's unknown extra fields (e.g. future plugin metadata) survive a round trip
+export const vstChainPresetEntrySchema = z
+  .object({
+    uid: z.string().min(1),
+    name: z.string(),
+    vendor: z.string(),
+    path: z.string(),
+    enabled: z.boolean(),
+    statePath: z.string(),
+  })
+  .passthrough(); // an entry's unknown extra fields (e.g. future plugin metadata) survive a round trip
 
 export const vstChainPresetBodySchema = z.object({
   name: z.string().min(1).max(200),
@@ -108,28 +109,30 @@ export interface ResolveYue2PresetResult {
 // an older or newer client's extra fields survive, matching today's direct
 // localStorage readers (they already tolerate missing fields).
 
-export const stormTuningBodySchema = z.object({
-  seed: z.number().optional(),
-  seedLock: z.boolean().optional(),
-  autoExpand: z.boolean().optional(),
-  lss: z.number().optional(),
-  xfade: z.number().optional(),
-  maxbuf: z.number().optional(),
-  stiffness: z.number().optional(),
-  lbLambda: z.number().optional(),
-  lbSnr: z.number().optional(),
-  rkOrder: z.union([z.string(), z.number()]).optional(),
-  cacheDepth: z.number().optional(),
-  cacheRatio: z.number().optional(),
-  cfgCutoff: z.number().optional(),
-  inferMethod: z.string().optional(),
-  scheduler: z.string().optional(),
-  guidanceMode: z.string().optional(),
-  solverExtra: z.record(z.string(), z.union([z.number(), z.string()])).optional(),
-  schedulerExtra: z.record(z.string(), z.union([z.number(), z.string()])).optional(),
-  guiderExtra: z.record(z.string(), z.union([z.number(), z.string()])).optional(),
-  pageMode: z.string().optional(),
-}).passthrough();
+export const stormTuningBodySchema = z
+  .object({
+    seed: z.number().optional(),
+    seedLock: z.boolean().optional(),
+    autoExpand: z.boolean().optional(),
+    lss: z.number().optional(),
+    xfade: z.number().optional(),
+    maxbuf: z.number().optional(),
+    stiffness: z.number().optional(),
+    lbLambda: z.number().optional(),
+    lbSnr: z.number().optional(),
+    rkOrder: z.union([z.string(), z.number()]).optional(),
+    cacheDepth: z.number().optional(),
+    cacheRatio: z.number().optional(),
+    cfgCutoff: z.number().optional(),
+    inferMethod: z.string().optional(),
+    scheduler: z.string().optional(),
+    guidanceMode: z.string().optional(),
+    solverExtra: z.record(z.string(), z.union([z.number(), z.string()])).optional(),
+    schedulerExtra: z.record(z.string(), z.union([z.number(), z.string()])).optional(),
+    guiderExtra: z.record(z.string(), z.union([z.number(), z.string()])).optional(),
+    pageMode: z.string().optional(),
+  })
+  .passthrough();
 export type StormTuningBody = z.infer<typeof stormTuningBodySchema>;
 
 /** The lead-sheet transcriber every SheetSage pass uses (YuE2 covers, the AR
@@ -147,7 +150,7 @@ export type SheetTranscriberBody = z.infer<typeof sheetTranscriberBodySchema>;
  *  a cover's Follow-source guide. Chosen at the tokenize stage and in the YuE2
  *  cover panel. */
 export const YUE2_TOKENIZER_IDS = ['v9', 'wannabe-v1', 'wannabe-v2', 'wannabe-v3'] as const;
-export type Yue2TokenizerId = typeof YUE2_TOKENIZER_IDS[number];
+export type Yue2TokenizerId = (typeof YUE2_TOKENIZER_IDS)[number];
 export const yue2TokenizerBodySchema = z.object({
   training: z.enum(YUE2_TOKENIZER_IDS),
   cover: z.enum(YUE2_TOKENIZER_IDS),
@@ -160,7 +163,10 @@ export type Yue2TokenizerBody = z.infer<typeof yue2TokenizerBodySchema>;
 export const createPreferenceSchema = z.object({ body: z.unknown() });
 
 /** PUT /api/preferences/:family/:id */
-export const updatePreferenceSchema = z.object({ expectedRevision: z.number().int().min(1), body: z.unknown() });
+export const updatePreferenceSchema = z.object({
+  expectedRevision: z.number().int().min(1),
+  body: z.unknown(),
+});
 
 /** One browser value to import, keyed by the exact source key and a hash of
  *  its serialized content (see ui/src/services/preferencesApi.ts). A named
@@ -177,7 +183,9 @@ export const importPreferenceItemSchema = z.object({
 });
 export type ImportPreferenceItem = z.infer<typeof importPreferenceItemSchema>;
 
-export const importPreferenceBatchSchema = z.object({ items: z.array(importPreferenceItemSchema).max(500) });
+export const importPreferenceBatchSchema = z.object({
+  items: z.array(importPreferenceItemSchema).max(500),
+});
 
 /** Result of one item of an import batch. */
 export interface ImportPreferenceResult {

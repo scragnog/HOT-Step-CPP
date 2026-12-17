@@ -2,29 +2,76 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createYue2Prepare, PREPARE_DRAFT_KEY } from '@/components/cover-studio/build/useYue2Prepare';
+import {
+  createYue2Prepare,
+  PREPARE_DRAFT_KEY,
+} from '@/components/cover-studio/build/useYue2Prepare';
 import { PrepareLyrics } from './PrepareLyrics';
 import { PrepareStructure } from './PrepareStructure';
 import type { Prepare } from '@/components/cover-studio/build/prepareView';
 
 const ABC = [
-  'X:1', 'M:4/4', 'L:1/8', 'Q:1/4=120', 'K:C',
-  '% intro', 'V:Vocal', 'Z4|', 'V:Ins', '"C"C8|"F"F8|"G"G8|"C"C8|',
-  '% verse', 'V:Vocal', 'C2D2E2F2|G8|', 'V:Ins', '"C"C8|"G"G8|',
-  '% chorus', 'V:Vocal', 'c8|B8|', 'V:Ins', '"F"F8|"G"G8|',
-  '% chorus', 'V:Vocal', 'c8|B8|', 'V:Ins', '"F"F8|"G"G8|',
+  'X:1',
+  'M:4/4',
+  'L:1/8',
+  'Q:1/4=120',
+  'K:C',
+  '% intro',
+  'V:Vocal',
+  'Z4|',
+  'V:Ins',
+  '"C"C8|"F"F8|"G"G8|"C"C8|',
+  '% verse',
+  'V:Vocal',
+  'C2D2E2F2|G8|',
+  'V:Ins',
+  '"C"C8|"G"G8|',
+  '% chorus',
+  'V:Vocal',
+  'c8|B8|',
+  'V:Ins',
+  '"F"F8|"G"G8|',
+  '% chorus',
+  'V:Vocal',
+  'c8|B8|',
+  'V:Ins',
+  '"F"F8|"G"G8|',
 ].join('\n');
 const PASTE = '[Verse 1]\none two three\nfour five six\n\n[Chorus]\nseven eight\nnine ten\n';
 
 // What useYue2Prepare hands a view, around the synchronous controller.
-const view = (c: ReturnType<typeof createYue2Prepare>): Prepare => ({
-  ...c.getSnapshot(), ...c, canUndo: c.canUndo, canRedo: c.canRedo,
-  recordingSeekAvailable: false, recordingAlignmentAvailable: false, draftFields: {},
-}) as unknown as Prepare;
-const html = (c: ReturnType<typeof createYue2Prepare>, tab: 'structure' | 'lyrics') => renderToStaticMarkup(tab === 'structure'
-  ? React.createElement(PrepareStructure, { prep: view(c), sourceAudioUrl: '', scorePlaying: false, onPlayScore: () => {}, onHighlight: () => {}, onConfirmed: () => {} })
-  : React.createElement(PrepareLyrics, { prep: view(c), lyrics: PASTE, onLyricsText: () => {}, suggest: () => Promise.reject(new Error('no')),
-    scorePlaying: false, onPlayScore: () => {}, activeSection: null, wide: true }));
+const view = (c: ReturnType<typeof createYue2Prepare>): Prepare =>
+  ({
+    ...c.getSnapshot(),
+    ...c,
+    canUndo: c.canUndo,
+    canRedo: c.canRedo,
+    recordingSeekAvailable: false,
+    recordingAlignmentAvailable: false,
+    draftFields: {},
+  }) as unknown as Prepare;
+const html = (c: ReturnType<typeof createYue2Prepare>, tab: 'structure' | 'lyrics') =>
+  renderToStaticMarkup(
+    tab === 'structure'
+      ? React.createElement(PrepareStructure, {
+          prep: view(c),
+          sourceAudioUrl: '',
+          scorePlaying: false,
+          onPlayScore: () => {},
+          onHighlight: () => {},
+          onConfirmed: () => {},
+        })
+      : React.createElement(PrepareLyrics, {
+          prep: view(c),
+          lyrics: PASTE,
+          onLyricsText: () => {},
+          suggest: () => Promise.reject(new Error('no')),
+          scorePlaying: false,
+          onPlayScore: () => {},
+          activeSection: null,
+          wide: true,
+        }),
+  );
 
 test('the structure step shows every section with its bars, and the confirm button', () => {
   const c = createYue2Prepare({ sourceKey: 'k', abc: ABC, lyrics: PASTE });
@@ -68,7 +115,11 @@ test('the lyrics step lists every pasted block and every section, and the Ready 
   out = html(c, 'lyrics');
   assert.match(out, /cover\.prepare\.ready\.title/);
   assert.match(out, /one two three/);
-  assert.equal((out.match(/seven eight/g) ?? []).length, 2, 'both choruses are in the ready preview');
+  assert.equal(
+    (out.match(/seven eight/g) ?? []).length,
+    2,
+    'both choruses are in the ready preview',
+  );
 });
 
 test('an editing structure locks the lyrics view', () => {
@@ -93,8 +144,16 @@ test('a score that replaces the preparation can be undone: the previous document
   assert.notEqual(c.getSnapshot().doc.abc, before.doc.abc);
   assert.deepEqual(c.getSnapshot().doc.assignments, {});
   // Restore brings back the sections, the assignment, the confirmation and the cuts.
-  assert.ok(c.restoreDraft({ [PREPARE_DRAFT_KEY]: aside.doc, 'cover-studio-scoreCuts': aside.cuts, 'cover-studio-sheetAbc': aside.doc.abc },
-    { sourceKey: 'k', abc: aside.doc.abc, lyrics: PASTE }));
+  assert.ok(
+    c.restoreDraft(
+      {
+        [PREPARE_DRAFT_KEY]: aside.doc,
+        'cover-studio-scoreCuts': aside.cuts,
+        'cover-studio-sheetAbc': aside.doc.abc,
+      },
+      { sourceKey: 'k', abc: aside.doc.abc, lyrics: PASTE },
+    ),
+  );
   assert.deepEqual(c.getSnapshot().doc, before.doc);
   assert.deepEqual(c.getSnapshot().cuts, before.cuts);
 });

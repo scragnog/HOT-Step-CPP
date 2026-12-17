@@ -61,7 +61,9 @@ export const StreamWaveform: React.FC<StreamWaveformProps> = ({ height = 56 }) =
     // moving the moment the render ends.
     const total = Math.max(s.expected, s.received, 0.001);
     const mid = height / 2;
-    const barW = 2, gap = 1, step = barW + gap;
+    const barW = 2,
+      gap = 1,
+      step = barW + gap;
     const bars = Math.floor(cssW / step);
 
     const grad = ctx.createLinearGradient(0, 0, cssW, 0);
@@ -117,25 +119,25 @@ export const StreamWaveform: React.FC<StreamWaveformProps> = ({ height = 56 }) =
       info="The stream only contains the audio rendered so far, so a click jumps to that point in what exists. Clicking past the newest audio takes you to the newest audio, because seeking into silence is not useful."
       rootClassName="w-full flex"
     >
-    <div
-      ref={wrapRef}
-      className="relative w-full cursor-pointer select-none"
-      style={{ height }}
-      onClick={(e) => {
-        const wrap = wrapRef.current;
-        if (!wrap) return;
-        const rect = wrap.getBoundingClientRect();
-        const frac = (e.clientX - rect.left) / rect.width;
-        const total = Math.max(s.expected, s.received, 0.001);
-        // Seeking past the render is meaningless — the store clamps, and the
-        // click reads as "take me to the newest audio", which is what a user
-        // clicking into the unrendered region actually wants.
-        mm3StreamSeek(frac * total);
-      }}
-      aria-label="Seek in the stream"
-    >
-      <canvas ref={canvasRef} className="block w-full" />
-    </div>
+      <div
+        ref={wrapRef}
+        className="relative w-full cursor-pointer select-none"
+        style={{ height }}
+        onClick={(e) => {
+          const wrap = wrapRef.current;
+          if (!wrap) return;
+          const rect = wrap.getBoundingClientRect();
+          const frac = (e.clientX - rect.left) / rect.width;
+          const total = Math.max(s.expected, s.received, 0.001);
+          // Seeking past the render is meaningless — the store clamps, and the
+          // click reads as "take me to the newest audio", which is what a user
+          // clicking into the unrendered region actually wants.
+          mm3StreamSeek(frac * total);
+        }}
+        aria-label="Seek in the stream"
+      >
+        <canvas ref={canvasRef} className="block w-full" />
+      </div>
     </ParamLabel>
   );
 };

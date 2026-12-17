@@ -35,7 +35,7 @@ const ownerOf = (ix: Index, key: string): Definition | undefined => ix.params.ge
 /** What a step calls a parameter: its undoName, its words on the desk, with its owner's name first when another
  *  parameter on the engine prints the same words; a pedal's or unit's switch is the pedal or unit. */
 export function stepName(ix: Index, key: string, desk: Desk): Msg {
-  const { p, d } = ix.params.get(key)!;
+  const { d } = ix.params.get(key)!;
   const w = paramWords(ix, key, desk);
   if (w.undoName) return w.undoName;
   const label = w.label.en!, own = nameOn(d, desk.engine), ownMsg = defName(d, desk);
@@ -53,7 +53,6 @@ export function stepName(ix: Index, key: string, desk: Desk): Msg {
   const said = lc.startsWith(own.toLowerCase()) || own.toLowerCase().endsWith(' ' + lc);
   if (said && same > 1 && own.toLowerCase().endsWith(' ' + lc)) return ownMsg;
   return same > 1 && !said ? msg('name.owned', { owner: ownMsg, label: w.label }) : w.label;
-  void p;
 }
 /** A definition's name on the desk's engine, as a message. */
 export const defName = (d: Definition, desk: Desk): Msg => {

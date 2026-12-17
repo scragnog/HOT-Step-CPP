@@ -1,10 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import abcjs from 'abcjs';
+import { readStringOrNull, writeString } from '@/utils/storage/storageJson';
 import 'abcjs/abcjs-audio.css';
 import { useTranslation } from 'react-i18next';
 import { followNoteInBox } from '@/utils/abc/abcFollow';
 import { abcSectionMarks, sectionAtChar, sectionColours, withBarNumbers } from '@/utils/abc/abcSections';
-import { createScoreController, reportScorePlaybackError, scoreSynthOptions, withBundledScorePrograms } from '@/utils/abc/abcScorePlayback';
+import {
+  createScoreController,
+  reportScorePlaybackError,
+  scoreSynthOptions,
+  withBundledScorePrograms,
+} from '@/utils/abc/abcScorePlayback';
 import { withChoirVocal } from '@/utils/abc/abcChoirVocal';
 import { downloadAbcMidi } from '@/utils/abc/abcMidi';
 import { barAtChar, barRanges } from '@/utils/abc/abcSectionMove';
@@ -12,7 +18,7 @@ import { AbcChart } from '@/components/cover-studio/lyrics/AbcChart';
 import { MusicXmlImport } from '@/components/cover-studio/lyrics/MusicXmlImport';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { isSounding, startPlayer, stopPlayer, type AbcPlayer, type ScoreRange } from './prepareView';
-import type { Yue2CoverJob, Yue2CoverReadiness } from '@/services/yue2CoverApi';
+import type { Yue2CoverReadiness } from '@/services/yue2CoverApi';
 
 interface Props {
   height: number;
@@ -21,7 +27,6 @@ interface Props {
   sourceReady: boolean;
   sourceMode: 'audio' | 'musicxml';
   readiness: Yue2CoverReadiness | null;
-  job: Yue2CoverJob | null;
   preparing: boolean;
   error: string;
   abc: string;
@@ -70,7 +75,7 @@ function markSections(tune: Tune, abc: string, host: HTMLElement, onPick: (index
   type Item = { startChar?: number; abselem?: { elemset?: Array<SVGElement | null> } };
   for (const line of tune.lines ?? [])
     for (const staff of line.staff ?? [])
-      for (const voice of (staff.voices ?? []) as unknown as Item[][])
+      for (const voice of (staff.voices ?? []) as Item[][])
         for (const item of voice) {
           if (typeof item.startChar !== 'number') continue;
           const index = sectionAtChar(marks, item.startChar);
@@ -110,18 +115,23 @@ function markSections(tune: Tune, abc: string, host: HTMLElement, onPick: (index
         const at = toSvg(e);
         g.setAttribute('transform', `translate(${at.x - origin.x} ${at.y - origin.y})`);
       };
-      const up = (e: PointerEvent) => {
-        window.removeEventListener('pointermove', move);
-        window.removeEventListener('pointerup', up);
+      const onPointer = (e: PointerEvent) => {
+        g.removeEventListener('pointermove', move);
+        g.removeEventListener('pointerup', onPointer);
+        g.removeEventListener('pointercancel', onPointer);
+        if (g.hasPointerCapture?.(down.pointerId)) g.releasePointerCapture?.(down.pointerId);
         g.removeAttribute('transform');
+        if (e.type === 'pointercancel') return;
         if (!dragging || !onMove) { onPick(index); return; }
         const at = toSvg(e);
         const char = dropChar(events, x + at.x - origin.x, start.top! + start.height! / 2 + at.y - origin.y);
         const bar = char === null ? null : barAtChar(abc, char);
         if (bar !== null) onMove(index, bar);
       };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
+      g.addEventListener('pointermove', move);
+      g.addEventListener('pointerup', onPointer);
+      g.addEventListener('pointercancel', onPointer);
+      g.setPointerCapture?.(down.pointerId);
     });
     const rule = document.createElementNS(ns, 'line');
     Object.entries({ x1: x, x2: x, y1: start.top, y2: start.top + start.height, stroke: colours[index], 'stroke-width': 2 })
@@ -177,10 +187,10 @@ export const Yue2CoverScore: React.FC<Props> = p => {
   const stopRangeRef = useRef<() => void>(() => {});
   // The left pane shows the raw ABC or the same score as a song chart.
   const [view, setView] = useState<'abc' | 'chart'>(() =>
-    localStorage.getItem('cover-studio-abcView') === 'chart' ? 'chart' : 'abc');
-  useEffect(() => { localStorage.setItem('cover-studio-abcView', view); }, [view]);
-  const [click, setClick] = useState(() => localStorage.getItem('cover-studio-barClick') !== 'off');
-  useEffect(() => { localStorage.setItem('cover-studio-barClick', click ? 'on' : 'off'); }, [click]);
+    readStringOrNull('cover-studio-abcView') === 'chart' ? 'chart' : 'abc');
+  useEffect(() => { writeString('cover-studio-abcView', view); }, [view]);
+  const [click, setClick] = useState(() => readStringOrNull('cover-studio-barClick') !== 'off');
+  useEffect(() => { writeString('cover-studio-barClick', click ? 'on' : 'off'); }, [click]);
   const [playingBar, setPlayingBar] = useState<number | null>(null);
   const onSectionRef = useRef(p.onSection);
   const onMoveRef = useRef(p.onMoveSection);
@@ -202,7 +212,7 @@ export const Yue2CoverScore: React.FC<Props> = p => {
     highlightRef.current = firstBar === undefined || lastBar === undefined ? null : [firstBar, lastBar];
     applyHighlightRef.current();
   }, [firstBar, lastBar]);
-  const busy = p.preparing || p.job?.status === 'queued' || p.job?.status === 'running';
+  const busy = p.preparing;
   // Side by side, the ABC and the score share the panel's height, less its
   // heading, the import row and the approve button.
   const boxHeight = p.wide ? Math.max(128, p.height - 158) : undefined;
@@ -213,7 +223,7 @@ export const Yue2CoverScore: React.FC<Props> = p => {
         {mode === 'abc' ? 'ABC' : 'Chart'}</button>)}
     </div>
     <button type="button" onClick={() => downloadAbcMidi(p.abc, `score-${p.sourceKey || 'cover'}`)}
-      title={t('cover.prepare.score.downloadMidiInfo')}
+      data-tooltip={t('cover.prepare.score.downloadMidiInfo')}
       className="text-[11px] text-cyan-700 dark:text-cyan-300 hover:underline">{t('cover.prepare.score.downloadMidi')}</button>
     <Toggle size="sm" accent="cyan" checked={click} onChange={setClick} label="Bar click"
       info="Plays a click on beat 1 of every bar, so a score whose bar lines are a beat off the song is easy to hear." />
@@ -279,7 +289,7 @@ export const Yue2CoverScore: React.FC<Props> = p => {
     const barNodes: Array<{ bar: number; nodes: SVGElement[] }> = [];
     for (const line of tunes[0].lines ?? [])
       for (const staff of line.staff ?? [])
-        for (const voice of (staff.voices ?? []) as unknown as RenderedItem[][])
+        for (const voice of (staff.voices ?? []) as RenderedItem[][])
           for (const item of voice) {
             const bar = barOf(item.startChar);
             const nodes = (item.abselem?.elemset ?? []).filter((n): n is SVGElement => !!n);
@@ -311,7 +321,7 @@ export const Yue2CoverScore: React.FC<Props> = p => {
     };
     // Hear score: play from the range's first bar and stop (or loop) when a note past its last bar begins.
     let range: ScoreRange | null = null;
-    const player = () => control as unknown as AbcPlayer | null;
+    const player = () => control as AbcPlayer | null;
     // Stops whatever the player is doing, a range or the embedded player's own play.
     const endRange = () => {
       range = null;
@@ -369,16 +379,19 @@ export const Yue2CoverScore: React.FC<Props> = p => {
         if (range?.loop) void playRangeRef.current(range); else endRange();
       },
     }, { displayLoop: false, displayRestart: true, displayPlay: true, displayProgress: true, displayWarp: false });
-    void synth.setTune(withBundledScorePrograms(tunes[0]), false, {
-      ...scoreSynthOptions, ...(click ? BAR_CLICK : {}),
-    }).catch(reportScorePlaybackError);
+    void synth
+      .setTune(withBundledScorePrograms(tunes[0]), false, {
+        ...scoreSynthOptions,
+        ...(click ? BAR_CLICK : {}),
+      })
+      .catch(reportScorePlaybackError);
     return () => { range = null; try { synth.pause(); } catch { /* the player was never started */ } onPlayingRef.current(false); };
   }, [p.abc, p.sourceMode, p.sourceKey, p.readOnly, click]);
 
   return (
     <div className="min-h-0 flex-shrink-0 border-t border-zinc-200 dark:border-white/10 p-4 space-y-3 overflow-y-auto max-h-[calc(100%-160px)]" style={{ height: p.height }}>
       <div>
-        <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">YuE2 lead sheet</h3>
+        <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">{t('cover.build.leadSheet', 'YuE2 lead sheet')}</h3>
         <p className="text-xs text-zinc-500">{p.sourceMode === 'audio'
           ? 'Transcribe the source melody and chords or paste ABC, then fix its sections and confirm the structure.'
           : 'Review the imported ABC score, then fix its sections and confirm the structure.'}</p>
@@ -386,16 +399,16 @@ export const Yue2CoverScore: React.FC<Props> = p => {
       {p.sourceMode === 'audio' && p.readiness?.message && <p className="text-xs text-amber-600 dark:text-amber-400">{p.readiness.message}</p>}
       {busy && (
         <div className="space-y-1 text-xs text-zinc-500">
-          <p>{p.preparing ? 'Preparing source audio…' : `${p.job?.phase || 'Queued'}${p.job?.total ? ` · ${p.job.done}/${p.job.total}` : ''}`}</p>
-          <button onClick={p.onCancel} className="text-red-500">Cancel transcription</button>
+          <p>{p.preparing ? 'Preparing source audio…' : 'Queued'}</p>
+          <button onClick={p.onCancel} className="text-red-500">{t('cover.build.cancelTranscribe', 'Cancel transcription')}</button>
         </div>
       )}
       {p.error && <p role="alert" className="text-xs text-red-500">{p.error}</p>}
       {p.chordQuality && <p className="text-xs text-zinc-500">{t('cover.chordQuality', 'Chords')}: {p.chordQuality === 'estimated'
         ? t('cover.chordEstimated', 'estimated, review before approving') : p.chordQuality === 'provided'
         ? t('cover.chordProvided', 'provided') : t('cover.chordTranscribed', 'transcribed')}</p>}
-      {p.scoreSource === 'dataset' && <p className="text-xs text-cyan-600 dark:text-cyan-300">Score from dataset · editable</p>}
-      {p.abc.trim() && !previewValid && <p className="text-xs text-amber-500">The ABC could not be previewed. Check its notation before confirming.</p>}
+      {p.scoreSource === 'dataset' && <p className="text-xs text-cyan-600 dark:text-cyan-300">{t('cover.build.scoreFromDataset', 'Score from dataset · editable')}</p>}
+      {p.abc.trim() && !previewValid && <p className="text-xs text-amber-500">{t('cover.build.previewFailed', 'The ABC could not be previewed. Check its notation before confirming.')}</p>}
       {p.sourceMode === 'audio' && !p.readOnly
         ? <MusicXmlImport key={p.sourceKey} abc={p.abc} disabled={busy} onAbcChange={p.onAbcChange} action={transcribe}
           wide={p.wide} toggle={p.abc.trim() ? viewToggle : undefined}>{sheet}</MusicXmlImport>

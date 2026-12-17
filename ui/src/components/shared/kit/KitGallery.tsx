@@ -4,7 +4,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Inbox, Play, Plus, Trash2 } from 'lucide-react';
-import { Button, IconButton, type ButtonSize, type ButtonVariant } from './Button';
+import { Button, type ButtonSize, type ButtonVariant } from './Button';
 import { Card, Panel } from './Panel';
 import { StatusLed } from './StatusLed';
 import { Tabs } from './Tabs';
@@ -158,14 +158,14 @@ export const KitGallery: React.FC = () => {
         ))}
       </Section>
 
-      <Section title="IconButton">
+      <Section title="Button, icon only">
         <div className="flex items-center gap-3">
           {SIZES.map(size => VARIANTS.map(variant => (
-            <IconButton key={size + variant} size={size} variant={variant} aria-label={`${variant} ${size}`}>
+            <Button key={size + variant} iconOnly size={size} variant={variant} aria-label={`${variant} ${size}`}>
               {variant === 'danger' ? <Trash2 size={14} /> : <Plus size={14} />}
-            </IconButton>
+            </Button>
           )))}
-          <IconButton disabled aria-label="disabled"><Plus size={14} /></IconButton>
+          <Button iconOnly disabled aria-label="disabled"><Plus size={14} /></Button>
         </div>
       </Section>
 
@@ -180,7 +180,7 @@ export const KitGallery: React.FC = () => {
 
       <Section title="Panel (collapsible) and Card">
         <div className="grid grid-cols-2 gap-3">
-          <Panel collapsible title="Collapsible panel" actions={<IconButton size="sm" variant="ghost" aria-label="Add"><Plus size={14} /></IconButton>}>
+          <Panel collapsible title="Collapsible panel" actions={<Button iconOnly size="sm" variant="ghost" aria-label="Add"><Plus size={14} /></Button>}>
             <Card>Static card</Card>
           </Panel>
           <Panel title="Panel with interactive cards">
@@ -204,7 +204,7 @@ export const KitGallery: React.FC = () => {
 
       <Section title="Section panel, well, control module">
         <div className="grid grid-cols-2 gap-3">
-          <SectionPanel title="Section panel" led={{ state: 'ok', label: 'Ready' }} actions={<IconButton size="sm" variant="ghost" aria-label="Add"><Plus size={14} /></IconButton>} footer={<><span>Footer left</span><span className="kit-mono">42 / 100</span></>}>
+          <SectionPanel title="Section panel" led={{ state: 'ok', label: 'Ready' }} actions={<Button iconOnly size="sm" variant="ghost" aria-label="Add"><Plus size={14} /></Button>} footer={<><span>Footer left</span><span className="kit-mono">42 / 100</span></>}>
             <Module label="Control module">
               <div className="flex items-center gap-4">
                 <KitSlider label="Gain" value={val} onChange={setVal} min={0} max={100} step={1} />

@@ -150,7 +150,7 @@ let modelChanges: Promise<void> = Promise.resolve();
 
 /** A stored desk's text as the store's parts (null: it cannot be used). */
 export function deskOf(text: string | null): (Parts & { told: Msg | null }) | null {
-  let raw: unknown = null;
+  let raw: unknown;
   try { raw = text ? JSON.parse(text) : null; } catch { raw = null; }
   const r = raw ? readDesk(ix, raw) : null;
   if (!r) return null;

@@ -13,10 +13,16 @@
 // v1 files (the old export, shaped like getGlobalParams() output) are still
 // accepted via a small reverse-mapping in applyProfileData().
 
-import { useGlobalParamsStore, scopedKey, normalizeModelSelection, normalizeMm3RefinerSettings } from '@/stores/globalParamsStore';
+import {
+  useGlobalParamsStore,
+  scopedKey,
+  normalizeModelSelection,
+  normalizeMm3RefinerSettings,
+} from '@/stores/globalParamsStore';
 import { writePersistedState } from '@/hooks/usePersistedState';
+import { PARAM_GROUPS, PROFILE_FIELDS } from './paramProfileGroups';
 import { mergeProfileField } from './profileMerge';
-import { writeJson } from '@/utils/storage/storageJson';
+import { readJson, writeJson } from '@/utils/storage/storageJson';
 
 // ── Content fields (CreatePanel state, persisted via usePersistedState) ──
 // profile key → localStorage key
@@ -35,97 +41,6 @@ const CONTENT_KEYS: Record<string, string> = {
   introBars: 'hs-intro-bars',
 };
 
-// ── Store fields captured in a profile, grouped by domain ──
-// Everything that affects generation. Deliberately excluded: adaptersOpen
-// (accordion UI state) and adapterFolder (browse location preference).
-// localStorage key is `hs-<field>` unless overridden in FIELD_KEY_OVERRIDES.
-// This grouping is the single source of truth for collect/apply AND the
-// profile inspector, so a field added here shows up in every path at once.
-// `ace`: the group is ACE-Step's own (its DiT, adapters and LM), so a profile
-// saved on another engine leaves it out.
-export const PARAM_GROUPS: { title: string; fields: string[]; ace?: true }[] = [
-  {
-    title: 'Models',
-    ace: true,
-    fields: ['ditModel', 'lmModel', 'vaeModel', 'embeddingModel'],
-  },
-  {
-    title: 'Seed & Batch',
-    fields: ['seed', 'randomSeed', 'batchSize'],
-  },
-  {
-    title: 'Adapters',
-    ace: true,
-    fields: [
-      'adapter', 'adapterScale', 'adapterStack', 'adapterStackMode', 'adapterStackBudget',
-      'adapterSectionAlignAt', 'adapterSectionIsolation', 'adapterMode', 'adapterRuntimeQuant',
-      'adapterMergeLowVram', 'adapterGroupScales', 'rebaseSource', 'rebaseBeta', 'advancedAdapters',
-    ],
-  },
-  {
-    title: 'DiT Sampling',
-    ace: true,
-    fields: [
-      'inferenceSteps', 'guidanceScale', 'cfgIntervalStart', 'cfgIntervalEnd', 'retakeSeed', 'retakeVariance', 'cfgCutoffRatio', 'lmCfgCutoffRatio', 'cacheRatio',
-      'shift', 'inferMethod', 'scheduler', 'guidanceMode', 'storkSubsteps', 'beatStability', 'frequencyDamping', 'temporalSmoothing',
-      'apgMomentum', 'apgNormThreshold', 'dcwEnabled', 'dcwMode', 'dcwLowScaler', 'dcwHighScaler',
-      'latentShift', 'latentRescale', 'customTimesteps',
-      'denoiseStrength', 'denoiseSmoothing', 'denoiseMix',
-      'lssStrength', 'lssVarThresh', 'lssDcRemove',
-      'pluginParams',
-    ],
-  },
-  {
-    // Backend-declared knobs (capabilities().extensions), e.g. the YuE2 NAR
-    // solver/scheduler, CADS and plan-strength sliders. Per backend, like
-    // pluginParams. Merged on apply (see applyProfileData), so a profile
-    // saved before this group existed leaves the live knobs untouched.
-    title: 'Backend Knobs',
-    fields: ['backendParams'],
-  },
-  {
-    title: 'LM / Thinking',
-    ace: true,
-    fields: [
-      'lmSeed', 'lmSeedFollowsDit', 'skipLm', 'skipLrc', 'useCotCaption',
-      'lmTemperature', 'lmCfgScale', 'lmTopK', 'lmTopP', 'lmMinP', 'lmCfgMinP', 'lmCfgLogprob', 'lmCfgRescale',
-      'lmNegativePrompt', 'lmCodesStrength',
-      'lmCodesMode', 'lmCodesSteps',
-    ],
-  },
-  {
-    title: 'Post-Processing',
-    fields: [
-      'postProcessingEnabled', 'spectralLifterEnabled', 'slDenoiseStrength', 'slNoiseFloor',
-      'slHfMix', 'slTransientBoost', 'slShimmerReduction',
-      'masteringEnabled', 'masteringReference', 'timbreReference', 'timbreAudioPath', 'timbreReferenceStrength',
-      'vocalNaturalizerEnabled', 'gainOffsetDb', 'naturalizeAmount', 'natVibratoRate',
-      'natVibratoDepth', 'natFormantStrength', 'natMetallicReduction', 'natQuantizationMask',
-      'natTransitionSmooth', 'ppVaeReencode', 'ppVaeBlend',
-      'mm3RefinerEnabled', 'mm3RefinerSteps', 'mm3RefinerWindowSeconds', 'mm3RefinerOverlapSeconds', 'mm3RefinerMix',
-      'stableStepOn', 'stableStepStrength', 'stableStepBackend',
-      'stableStepAdapters', 'stableStepPreserveDynamics', 'stableStepVocalPpVae',
-      'stableStepVocalTrimDb',
-      'stableStepBlendMode', 'stableStepCrossoverHz', 'stableStepCrossoverWidthHz', 'stableStepMix',
-      'stableStepSeed', 'stableStepSeedFollowsDit',
-      'stableStepSteps', 'stableStepSolver', 'stableStepScheduler',
-      'stableStepGuidanceMode', 'stableStepGuidanceScale',
-      'postprocessEnabled', 'postprocessPlugin',
-      'lufsEnabled', 'lufsPreset', 'lufsTarget', 'lufsCeilingDb',
-      'autoTrimEnabled', 'durationBuffer', 'autoTrimFadeMs',
-    ],
-  },
-  {
-    title: 'Extras',
-    fields: [
-      'coverArtEnabled', 'coverArtSubject', 'qualityEvalEnabled', 'qualityEvalTarget',
-      'whisperLyricsEnabled', 'whisperModel', 'whisperLanguage', 'whisperBeamSize', 'whisperIsolateVocals',
-      'yue2AlignLyrics',
-    ],
-  },
-];
-
-const PROFILE_FIELDS: string[] = PARAM_GROUPS.flatMap(g => g.fields);
 
 // Store fields whose localStorage key is not simply `hs-<field>`
 const FIELD_KEY_OVERRIDES: Record<string, string> = {
@@ -143,13 +58,13 @@ function fieldStorageKey(field: string): string {
   return scopedKey(FIELD_KEY_OVERRIDES[field] ?? `hs-${field}`);
 }
 
-export type ProfileData = Record<string, unknown>;
+/** One saved preset, as the profile file stores it: flat keys, `_format` and
+ *  `_version` on top. `Record<string, unknown>` because a preset carries keys
+ *  the app does not know, and apply leaves those alone. */
+export type PresetData = Record<string, unknown>;
 
 function readLS<T>(key: string, fallback: T): T {
-  try {
-    const v = localStorage.getItem(key);
-    return v !== null ? JSON.parse(v) : fallback;
-  } catch { return fallback; }
+  return readJson(key, fallback);
 }
 
 // ── Collect ──────────────────────────────────────────────────────────────
@@ -161,9 +76,9 @@ function readLS<T>(key: string, fallback: T): T {
  * untouched when it's absent from the data, so an old profile (which always
  * has these keys) still applies exactly as before.
  */
-export function collectProfileData(includeContent = true, ace = true): ProfileData {
+export function collectProfileData(includeContent = true, ace = true): PresetData {
   const s = useGlobalParamsStore.getState();
-  const out: ProfileData = { _format: 'hot-step-preset', _version: 2 };
+  const out: PresetData = { _format: 'hot-step-preset', _version: 2 };
   if (includeContent) {
     for (const [field, lsKey] of Object.entries(CONTENT_KEYS)) {
       out[field] = readLS(lsKey, undefined);
@@ -182,11 +97,13 @@ export function collectProfileData(includeContent = true, ace = true): ProfileDa
 
 // Reverse-map v1 preset files (shaped like getGlobalParams() output) onto
 // store field names. Derived-only fields (triggerWord, loraStack) are ignored.
-function mapV1(p: ProfileData): ProfileData {
+function mapV1(p: PresetData): PresetData {
   const out = { ...p };
   if (out.adapter === undefined && typeof out.loraPath === 'string') out.adapter = out.loraPath;
-  if (out.adapterScale === undefined && typeof out.loraScale === 'number') out.adapterScale = out.loraScale;
-  if (out.lmCodesStrength === undefined && typeof out.audioCoverStrength === 'number') out.lmCodesStrength = out.audioCoverStrength;
+  if (out.adapterScale === undefined && typeof out.loraScale === 'number')
+    out.adapterScale = out.loraScale;
+  if (out.lmCodesStrength === undefined && typeof out.audioCoverStrength === 'number')
+    out.lmCodesStrength = out.audioCoverStrength;
   // v1 stored timbreReference as either boolean or the audio path string
   if (typeof out.timbreReference === 'string') {
     out.timbreAudioPath = out.timbreReference;
@@ -213,7 +130,7 @@ function mapV1(p: ProfileData): ProfileData {
  * in one setState plus their hs-* localStorage keys.
  * Unknown keys are ignored, so both v1 and v2 files are safe.
  */
-export function applyProfileData(raw: ProfileData): void {
+export function applyProfileData(raw: PresetData): void {
   const p = raw._version === 2 ? raw : mapV1(raw);
 
   for (const [field, lsKey] of Object.entries(CONTENT_KEYS)) {
@@ -221,37 +138,40 @@ export function applyProfileData(raw: ProfileData): void {
   }
 
   const partial: Record<string, unknown> = {};
-  const live = useGlobalParamsStore.getState() as unknown as Record<string, unknown>;
+  // The store is created untyped, so this is the one place its live fields are
+  // read as a bag; the annotation states that without a second assertion.
+  const live: Record<string, unknown> = useGlobalParamsStore.getState();
   for (const field of PROFILE_FIELDS) {
     if (p[field] !== undefined) {
-      let value: unknown = field === 'vaeModel'
-        ? normalizeModelSelection('vaeModel', p[field])
-        : field === 'stableStepBackend'
-          ? normalizeModelSelection('stableStepBackend', p[field])
-          : p[field];
+      let value: unknown =
+        field === 'vaeModel'
+          ? normalizeModelSelection('vaeModel', p[field])
+          : field === 'stableStepBackend'
+            ? normalizeModelSelection('stableStepBackend', p[field])
+            : p[field];
       value = mergeProfileField(field, value, live[field], p._mergeMaps === true);
       partial[field] = value;
-      try { writeJson(fieldStorageKey(field), value); } catch { /* full */ }
+      writeJson(fieldStorageKey(field), value);
     }
   }
   // Profiles saved before the LM-codes step-count mode existed carry only
   // lmCodesStrength; restore them in ratio mode so they behave as saved.
   if (p.lmCodesStrength !== undefined && p.lmCodesMode === undefined) {
     partial.lmCodesMode = 'ratio';
-    try { writeJson('hs-lmCodesMode', 'ratio'); } catch { /* full */ }
+    writeJson('hs-lmCodesMode', 'ratio');
   }
-  if (Object.keys(partial).some(key => key.startsWith('mm3Refiner'))) {
+  if (Object.keys(partial).some((key) => key.startsWith('mm3Refiner'))) {
     const refiner = normalizeMm3RefinerSettings({ ...live, ...partial });
     Object.assign(partial, refiner);
     for (const [key, value] of Object.entries(refiner)) {
-      try { writeJson(fieldStorageKey(key), value); } catch { /* full */ }
+      writeJson(fieldStorageKey(key), value);
     }
   }
   useGlobalParamsStore.setState(partial);
 }
 
 /** Short human summary of a profile for list rows, e.g. "32s · euler · linear · apg 9". */
-export function summarizeProfile(p: ProfileData): string {
+export function summarizeProfile(p: PresetData): string {
   const parts: string[] = [];
   if (typeof p.inferenceSteps === 'number') parts.push(`${p.inferenceSteps}s`);
   if (typeof p.inferMethod === 'string' && p.inferMethod) parts.push(p.inferMethod);
@@ -271,7 +191,7 @@ export function summarizeProfile(p: ProfileData): string {
 function prettifyKey(key: string): string {
   return key
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/^./, c => c.toUpperCase())
+    .replace(/^./, (c) => c.toUpperCase())
     .replace(/\bLm\b/g, 'LM')
     .replace(/\bDit\b/g, 'DiT')
     .replace(/\bDcw\b/g, 'DCW')
@@ -290,24 +210,33 @@ function formatValue(v: unknown): string {
   if (typeof v === 'boolean') return v ? 'On' : 'Off';
   if (typeof v === 'number') return String(v);
   if (typeof v === 'string') {
-    const base = v.split(/[\\/]/).pop() || v;   // shorten model/adapter paths
+    const base = v.split(/[\\/]/).pop() || v; // shorten model/adapter paths
     return base.length > 60 ? base.slice(0, 57) + '…' : base;
   }
   try {
     const json = JSON.stringify(v);
     return json.length > 80 ? json.slice(0, 77) + '…' : json;
-  } catch { return String(v); }
+  } catch {
+    return String(v);
+  }
 }
 
-export interface InspectRow { key: string; label: string; value: string }
-export interface InspectGroup { title: string; rows: InspectRow[] }
+interface InspectRow {
+  key: string;
+  label: string;
+  value: string;
+}
+export interface InspectGroup {
+  title: string;
+  rows: InspectRow[];
+}
 
 /**
  * Break a profile's data into display groups for the inspector. Only fields
  * actually present in the profile are shown; a leading "Content" group carries
  * the CreatePanel fields (caption/lyrics/etc.).
  */
-export function describeProfileGroups(data: ProfileData): InspectGroup[] {
+export function describeProfileGroups(data: PresetData): InspectGroup[] {
   const groups: InspectGroup[] = [];
 
   const contentRows: InspectRow[] = [];

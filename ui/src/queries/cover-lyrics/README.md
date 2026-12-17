@@ -77,29 +77,29 @@ remain API consumers in the historical import count, but own no server reads.
 | Consumer | Disposition |
 |---|---|
 | `cover-studio/CoverStudio.tsx` | Observes bulk artists, all lyrics sets and all presets; observes readiness/transcription; source metadata keyed by captured input; cover/legacy jobs observed by Query; source/caption/lyric edits and serialized execution remain local |
-| `cover-studio/SourcePanel.tsx` | Canonical reference list query, enabled while browser opens; upload invalidates |
-| `cover-studio/Yue2Build.tsx` | Session query keyed by captured session id; polls while pending; successful commands update their returned session |
-| `cover-studio/ArtistSettingsPanel.tsx`, `CoverArtistGrid.tsx`, `Yue2CoverPanel.tsx`, `Yue2CoverScore.tsx`, `PrepareLyrics.tsx`, `PrepareStructure.tsx`, `SectionPlayback.tsx` | Types, forms, score/audio display only; the Prepare and section players' intervals time audio playback windows |
+| `cover-studio/source/SourcePanel.tsx` | Canonical reference list query, enabled while browser opens; upload invalidates |
+| `cover-studio/build/Yue2Build.tsx` | Session query keyed by captured session id; polls while pending; successful commands update their returned session |
+| `cover-studio/source/ArtistSettingsPanel.tsx`, `cover-studio/source/CoverArtistGrid.tsx`, `cover-studio/build/Yue2CoverPanel.tsx`, `cover-studio/build/Yue2CoverScore.tsx`, `cover-studio/lyrics/PrepareLyrics.tsx`, `cover-studio/lyrics/PrepareStructure.tsx`, `cover-studio/lyrics/SectionPlayback.tsx` | Types, forms, score/audio display only; the Prepare and section players' intervals time audio playback windows |
 | `lyric-studio/LyricStudioV2.tsx` | Observes artists, selected artist's albums, album detail, bulk queue lists and presets; URL restore guarded against navigation; image enrichment stays a command, attempted once per resource identity |
-| `lyric-studio/ProviderSelector.tsx` | Query providers, shared across both picker variants; imperative provider fallback uses the same Query snapshot |
-| `lyric-studio/PromptEditor.tsx` | Prompt query; editable buffer local; save/reset refresh and reset uses the fresh returned value |
-| `lyric-studio/PresetSettingsModal.tsx` | Preset and MM3-adapter queries; hydrate editable form for captured album; no callback-identity-driven fetch loop |
-| `lyric-studio/QueuePanel.tsx` | Preset/all-generation queries, canonical folder-scoped LM adapters; counts derived from one generation snapshot; submissions stay explicit |
-| `lyric-studio/RenderAcrossModal.tsx` | Bulk sets/presets/generations queries; chosen target and song remain form state |
-| `lyric-studio/RecordingsTab.tsx` | Cancellable Query-backed recording reads and canonical generation statuses; grouped playback projection local; old album responses cannot replace the selected group |
-| `lyric-studio/CuratedProfileModal.tsx` | Query-backed source reads; curated build remains a streaming command and invalidates on completion |
-| `lyric-studio/ProfilesTab.tsx`, `SourceLyricsTab.tsx`, `WrittenSongsTab.tsx` | Receive authoritative parent detail props; mutations/stream results reconcile via lireek/workflow cache; source-caption helpers owned by shell-queue keep their compatibility projections |
-| `lyric-studio/useAudioGeneration.ts` | Intent capture and enqueue stay commands; preset lookup uses the same Query-backed client |
+| `lyric-studio/write/ProviderSelector.tsx` | Query providers, shared across both picker variants; imperative provider fallback uses the same Query snapshot |
+| `lyric-studio/write/PromptEditor.tsx` | Prompt query; editable buffer local; save/reset refresh and reset uses the fresh returned value |
+| `lyric-studio/write/PresetSettingsModal.tsx` | Preset and MM3-adapter queries; hydrate editable form for captured album; no callback-identity-driven fetch loop |
+| `lyric-studio/queue/QueuePanel.tsx` | Preset/all-generation queries, canonical folder-scoped LM adapters; counts derived from one generation snapshot; submissions stay explicit |
+| `lyric-studio/queue/RenderAcrossModal.tsx` | Bulk sets/presets/generations queries; chosen target and song remain form state |
+| `lyric-studio/albums/RecordingsTab.tsx` | Cancellable Query-backed recording reads and canonical generation statuses; grouped playback projection local; old album responses cannot replace the selected group |
+| `lyric-studio/artists/CuratedProfileModal.tsx` | Query-backed source reads; the curated build is one POST command that invalidates the lireek slice on completion |
+| `lyric-studio/artists/ProfilesTab.tsx`, `lyric-studio/write/SourceLyricsTab.tsx`, `lyric-studio/albums/WrittenSongsTab.tsx` | Receive authoritative parent detail props; mutations/stream results reconcile via lireek/workflow cache; source-caption helpers owned by shell-queue keep their compatibility projections |
+| `lyric-studio/queue/useAudioGeneration.ts` | Intent capture and enqueue stay commands; preset lookup uses the same Query-backed client |
 | `stores/playlistStore.ts` | Editable playlist, pending commands and revision conflict reducer retained; authoritative playlist/import snapshots use shared draft queries |
-| `lyric-studio/StreamingPanel.tsx`, `InlineAudioQueue.tsx` | Client execution/progress display only |
-| `lyric-studio/ArtistGrid.tsx`, `AlbumGrid.tsx`, `AlbumHeader.tsx`, `ArtistSidebar.tsx`, `ArtistPageSidebar.tsx` | Types/forms/parent snapshots; provider picker delegates to its Query owner |
+| `lyric-studio/queue/StreamingPanel.tsx`, `lyric-studio/queue/InlineAudioQueue.tsx` | Client execution/progress display only |
+| `lyric-studio/artists/ArtistGrid.tsx`, `lyric-studio/albums/AlbumGrid.tsx`, `lyric-studio/albums/AlbumHeader.tsx`, `lyric-studio/artists/ArtistSidebar.tsx`, `lyric-studio/artists/ArtistPageSidebar.tsx` | Types/forms/parent snapshots; provider picker delegates to its Query owner |
 | `stores/coverStemsStore.ts` | Separation execution/mixer state retained; Query owns separation snapshots; late submission guard prevents resurrection |
-| `stores/streamingStore.ts` | Existing run/queue reducers; Query-backed list/get recovery; stream bridge handles replay/invalidation |
+| `stores/lyricStreamStore.ts` | Existing run/queue reducers; Query-backed list/get recovery; stream bridge handles replay/invalidation |
 | Other cover/lyric files | Local score parsing, file input, URL helpers, resize handlers or prop-only presentation; no HTTP snapshot owner |
 
-Surviving raw fetches are the `/analyze` command (`CoverStudio.tsx`), curated
-profile streaming (`CuratedProfileModal.tsx`) and the SSE text consumer
-(`consumeSSE` in `services/lireekApi.ts`). Uploads go through
+Surviving raw fetches are the `/analyze` command (`CoverStudio.tsx`), the
+curated-profile build command (`CuratedProfileModal.tsx`) and the SSE text
+consumer (`consumeSSE` in `services/lireekApi.ts`). Uploads go through
 `apiClient.upload()`, and score approval/save commands through `apiClient`.
 They never run as get-or-submit query functions. The only component intervals
 left in either studio are the audio playback timers in `PrepareStructure.tsx`

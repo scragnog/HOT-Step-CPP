@@ -1,3 +1,4 @@
+import { logError } from '@/utils/log';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { invalidateModels } from '@/queries/global-models/options';
 // ModelManagerModal.tsx — Full-screen model manager modal
@@ -6,17 +7,19 @@ import { invalidateModels } from '@/queries/global-models/options';
 // Features starter packs at the top and a full tabbed catalogue below.
 
 import React, { useCallback, useMemo } from 'react';
-import { createPortal } from 'react-dom';
 import { X, HardDrive, FolderOpen, Download } from 'lucide-react';
+import { Modal } from '@/components/shared/overlays/Modal';
 import { useTranslation } from 'react-i18next';
 import { useModelRegistry } from './useModelRegistry';
 import { useDownloadStream } from './useDownloadStream';
 import { StarterPackCard } from './StarterPackCard';
-import { ModelCatalogueTab, FAMILY_TABS, familyForPack, type FamilyTab } from './ModelCatalogueTab';
+import { ModelCatalogueTab } from './ModelCatalogueTab';
+import { FAMILY_TABS, familyForPack, type FamilyTab } from './modelFamilies';
 import { DownloadProgressBar } from './DownloadProgressBar';
 import { modelManagerApi } from '@/services/api';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { formatBytes } from '@/utils/format/format';
+import { readJson } from '@/utils/storage/storageJson';
 import { plural } from '@/utils/format/plural';
 
 interface Props {
@@ -27,13 +30,10 @@ interface Props {
  *  Forwarded with every download request; the server only sends it to
  *  huggingface.co and only when non-empty (gated repos). */
 function getStoredHfToken(): string | undefined {
-  try {
-    const raw = localStorage.getItem('hs-hfToken');
-    const token = raw !== null ? JSON.parse(raw) : '';
-    return typeof token === 'string' && token.trim() ? token.trim() : undefined;
-  } catch {
-    return undefined;
-  }
+  // `ModelCatalogueTab` writes this key through `usePersistedState`, which is
+  // JSON-encoded — so it is read back the same way, not with a raw `getItem`.
+  const token = readJson<string>('hs-hfToken', '');
+  return token.trim() ? token.trim() : undefined;
 }
 
 export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
@@ -44,7 +44,10 @@ export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
   // Selected family tab (ACE-Step 1.5 / MiniMax-Music3 / YuE2 / Shared) —
   // owned here (not inside ModelCatalogueTab) so the Starter Packs section
   // above the catalogue can filter to the same family.
-  const [activeFamily, setActiveFamily] = usePersistedState<FamilyTab>('hs-modelManagerFamily', 'as1.5');
+  const [activeFamily, setActiveFamily] = usePersistedState<FamilyTab>(
+    'hs-modelManagerFamily',
+    'as1.5',
+  );
   const [sa3LicenseAccepted] = usePersistedState('hs-stablestepLicenseAccepted', false);
 
   const { jobs, hasActiveDownloads } = useDownloadStream();
@@ -54,8 +57,8 @@ export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
   const handleDownload = useCallback(async (fileId: string) => {
     try {
       await modelManagerApi.download(fileId, getStoredHfToken());
-    } catch (err: any) {
-      console.error('[ModelManager] Download failed:', err);
+    } catch (err) {
+      logError('ModelManagerModal', 'Download failed:', err);
     }
   }, []);
 
@@ -63,8 +66,8 @@ export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
     for (const id of fileIds) {
       try {
         await modelManagerApi.download(id, getStoredHfToken());
-      } catch (err: any) {
-        console.error('[ModelManager] Pack download failed:', err);
+      } catch (err) {
+        logError('ModelManagerModal', 'Pack download failed:', err);
       }
     }
   }, []);
@@ -72,16 +75,16 @@ export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
   const handleCancel = useCallback(async (jobId: string) => {
     try {
       await modelManagerApi.cancel(jobId);
-    } catch (err: any) {
-      console.error('[ModelManager] Cancel failed:', err);
+    } catch (err) {
+      logError('ModelManagerModal', 'Cancel failed:', err);
     }
   }, []);
 
   const handleResume = useCallback(async (jobId: string) => {
     try {
       await modelManagerApi.resume(jobId);
-    } catch (err: any) {
-      console.error('[ModelManager] Resume failed:', err);
+    } catch (err) {
+      logError('ModelManagerModal', 'Resume failed:', err);
     }
   }, []);
 
@@ -89,60 +92,68 @@ export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
   // non-silent, so the global toast is the notifier (no inline error line here).
   const deleteMut = useMutation({
     mutationFn: (filename: string) => modelManagerApi.deleteFile(filename),
-    onSuccess: () => { void invalidateModels(client); },
+    onSuccess: () => {
+      void invalidateModels(client);
+    },
   });
 
   // ── Computed ────────────────────────────────────────────────
 
-  const activeJobs = useMemo(() =>
-    jobs.filter(j => j.status === 'downloading' || j.status === 'queued' || j.status === 'paused' || j.status === 'failed'),
-    [jobs]
+  const activeJobs = useMemo(
+    () =>
+      jobs.filter(
+        (j) =>
+          j.status === 'downloading' ||
+          j.status === 'queued' ||
+          j.status === 'paused' ||
+          j.status === 'failed',
+      ),
+    [jobs],
   );
 
   const totalInstalled = installedFiles.size;
   const totalDiskUsage = useMemo(() => {
     if (!registry) return 0;
-    return registry.files
-      .filter(f => f.installed)
-      .reduce((a, f) => a + f.sizeBytes, 0);
+    return registry.files.filter((f) => f.installed).reduce((a, f) => a + f.sizeBytes, 0);
   }, [registry]);
 
   // Starter packs for the currently selected family tab only.
   const visiblePacks = useMemo(() => {
     if (!registry) return [];
-    return registry.packs.filter(p => familyForPack(p, registry.files) === activeFamily);
+    return registry.packs.filter((p) => familyForPack(p, registry.files) === activeFamily);
   }, [registry, activeFamily]);
 
   // ── Render ──────────────────────────────────────────────────
 
-  return createPortal(
-    <div data-portal-layer className="fixed inset-0 z-[70] flex items-start justify-center">
-      {/* Backdrop — does NOT close on click; only the X button closes the modal */}
-      <div className="absolute inset-0 bg-black/20 dark:bg-black/40 dark:bg-black/70 backdrop-blur-sm" />
-
-      {/* Modal */}
-      <div className="relative w-full max-w-5xl max-h-[90vh] mt-[5vh] mx-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 shadow-2xl flex flex-col overflow-hidden">
+  return (
+    <Modal
+      onClose={onClose}
+      closeOnBackdrop={false}
+      labelledBy="model-manager-title"
+      panelClassName="w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl"
+    >
         {/* ── Header ───────────────────────────────────────── */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-white/5 flex-shrink-0">
           <div>
-            <h2 className="text-lg font-bold text-zinc-100 flex items-center gap-2">
+            <h2 id="model-manager-title" className="text-lg font-bold text-zinc-100 flex items-center gap-2">
               <HardDrive size={18} className="text-pink-400" />
               Model Manager
             </h2>
             <p className="text-xs text-zinc-500 mt-0.5">{t('models.subtitle')}</p>
           </div>
-          <button onClick={onClose}
-            className="p-2 rounded-xl hover:bg-white/5 text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors">
+          <button
+            onClick={onClose}
+            className="p-2 rounded-xl hover:bg-white/5 text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors"
+          >
             <X size={18} />
           </button>
         </div>
 
         {/* ── Scrollable content ───────────────────────────── */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6 scrollbar-thin">
-
           {/* Loading/Error states */}
           {loading && (
-            <div className="flex items-center justify-center py-20">
+            <div className="flex h-full min-h-[240px] items-center justify-center">
               <div className="animate-spin rounded-full h-8 w-8 border-2 border-pink-500 border-t-transparent" />
             </div>
           )}
@@ -163,7 +174,7 @@ export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
                     {activeJobs.length} {plural(activeJobs.length, 'download')} in progress
                   </h3>
                   <div className="space-y-2">
-                    {activeJobs.map(job => (
+                    {activeJobs.map((job) => (
                       <DownloadProgressBar
                         key={job.jobId}
                         job={job}
@@ -181,7 +192,7 @@ export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
                   Shared) both the Starter Packs and the full catalogue below
                   filter to — one selection drives both sections. */}
               <div className="flex gap-1 border-b border-zinc-200 dark:border-white/5 overflow-x-auto">
-                {FAMILY_TABS.map(fam => (
+                {FAMILY_TABS.map((fam) => (
                   <button
                     key={fam.id}
                     onClick={() => setActiveFamily(fam.id)}
@@ -199,13 +210,23 @@ export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
               {/* ── Starter Packs ────────────────────────── */}
               {visiblePacks.length > 0 && (
                 <div>
-                  <h3 className="text-sm font-semibold text-zinc-700 dark:text-zinc-300 mb-1">{t('models.starterPacks')}</h3>
+                  <h3 className="text-sm font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                    {t('models.starterPacks')}
+                  </h3>
                   <p className="text-xs text-zinc-600 mb-4">{t('models.starterPacksDesc')}</p>
                   {activeFamily === 'sa3' && !sa3LicenseAccepted && (
-                    <p className="text-xs text-amber-400 mb-3">{t('models.sa3.acceptPackLicense', 'Accept the Stability AI license below to enable pack downloads.')}</p>
+                    <p className="text-xs text-amber-400 mb-3">
+                      {t(
+                        'models.sa3.acceptPackLicense',
+                        'Accept the Stability AI license below to enable pack downloads.',
+                      )}
+                    </p>
                   )}
-                  <fieldset disabled={activeFamily === 'sa3' && !sa3LicenseAccepted} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-                    {visiblePacks.map(pack => (
+                  <fieldset
+                    disabled={activeFamily === 'sa3' && !sa3LicenseAccepted}
+                    className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3"
+                  >
+                    {visiblePacks.map((pack) => (
                       <StarterPackCard
                         key={pack.id}
                         pack={pack}
@@ -223,8 +244,12 @@ export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
 
               {/* ── Full Catalogue ────────────────────────── */}
               <div>
-                <h3 className="text-sm font-semibold text-zinc-700 dark:text-zinc-300 mb-1">{t('models.allModels')}</h3>
-                <p className="text-xs text-zinc-600 mb-4">{t('models.allModelsDesc', { count: registry.files.length })}</p>
+                <h3 className="text-sm font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                  {t('models.allModels')}
+                </h3>
+                <p className="text-xs text-zinc-600 mb-4">
+                  {t('models.allModelsDesc', { count: registry.files.length })}
+                </p>
                 <ModelCatalogueTab
                   files={registry.files}
                   downloadJobs={jobs}
@@ -246,15 +271,19 @@ export const ModelManagerModal: React.FC<Props> = ({ onClose }) => {
               <FolderOpen size={11} />
               {registry?.modelsDir || '—'}
             </span>
-            <span>{totalInstalled} {t('models.installed').toLowerCase()}</span>
-            <span>{formatBytes(totalDiskUsage)} {t('models.onDisk', { size: '' }).trim()}</span>
+            <span>
+              {totalInstalled} {t('models.installed').toLowerCase()}
+            </span>
+            <span>
+              {formatBytes(totalDiskUsage)} {t('models.onDisk', { size: '' }).trim()}
+            </span>
           </div>
           {hasActiveDownloads && (
-            <span className="text-[10px] text-sky-400 animate-pulse">{t('models.downloadsActive')}</span>
+            <span className="text-[10px] text-sky-400 animate-pulse">
+              {t('models.downloadsActive')}
+            </span>
           )}
         </div>
-      </div>
-    </div>,
-    document.body
+    </Modal>
   );
 };

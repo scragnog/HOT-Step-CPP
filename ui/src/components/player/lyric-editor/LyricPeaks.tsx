@@ -67,8 +67,19 @@ export interface LyricPeaksProps {
 }
 
 export const LyricPeaks: React.FC<LyricPeaksProps> = ({
-  peaks, total, pxPerSec, scrollLeft, span, onSpanChange, scrollerRef, looping, onLoop, onRealign,
-  realignDisabled, onMelody, melodyBusy,
+  peaks,
+  total,
+  pxPerSec,
+  scrollLeft,
+  span,
+  onSpanChange,
+  scrollerRef,
+  looping,
+  onLoop,
+  onRealign,
+  realignDisabled,
+  onMelody,
+  melodyBusy,
 }) => {
   const { t } = useTranslation();
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -76,7 +87,10 @@ export const LyricPeaks: React.FC<LyricPeaksProps> = ({
   // `px` is the zoom the press started at: a zoom that lands mid-gesture must
   // not rescale the seconds already crossed.
   const [gesture, setGesture] = useState<{
-    mode: GestureMode; origin: number; base: Section | null; px: number;
+    mode: GestureMode;
+    origin: number;
+    base: Section | null;
+    px: number;
   } | null>(null);
   const [preview, setPreview] = useState<Section | null>(null);
   /** While a gesture runs its span is the truth; otherwise the prop is. */
@@ -84,8 +98,15 @@ export const LyricPeaks: React.FC<LyricPeaksProps> = ({
   const interactive = !!onSpanChange && pxPerSec > 0;
 
   useVisiblePeaks({
-    wrapRef, canvasRef, peaks, total, pxPerSec, scrollLeft, height: PEAKS_H,
-    span: drawn, dragging: !!preview,
+    wrapRef,
+    canvasRef,
+    peaks,
+    total,
+    pxPerSec,
+    scrollLeft,
+    height: PEAKS_H,
+    span: drawn,
+    dragging: !!preview,
   });
 
   /** The pane's offset as it is now, not as of the last render. */
@@ -106,7 +127,11 @@ export const LyricPeaks: React.FC<LyricPeaksProps> = ({
    * release's is what made a selection sometimes end short of where it looked.
    */
   const spanAt = (
-    mode: GestureMode, origin: number, base: Section | null, at: number, fallback: Section | null,
+    mode: GestureMode,
+    origin: number,
+    base: Section | null,
+    at: number,
+    fallback: Section | null,
   ): Section | null => {
     if (mode === 'create') return { start: Math.min(origin, at), end: Math.max(origin, at) };
     if (!base) return fallback;
@@ -152,7 +177,12 @@ export const LyricPeaks: React.FC<LyricPeaksProps> = ({
       const gripLeft = (left + right) / 2 - MOVE_GRIP_W / 2;
       if (left >= -HANDLE_PX && Math.abs(x - left) <= HANDLE_PX) mode = 'start';
       else if (right <= rect.width + HANDLE_PX && Math.abs(x - right) <= HANDLE_PX) mode = 'end';
-      else if (fits && y >= rect.height - MOVE_GRIP_H && x >= gripLeft && x <= gripLeft + MOVE_GRIP_W) {
+      else if (
+        fits &&
+        y >= rect.height - MOVE_GRIP_H &&
+        x >= gripLeft &&
+        x <= gripLeft + MOVE_GRIP_W
+      ) {
         mode = 'move';
       }
       if (mode !== 'create') base = span;
@@ -175,15 +205,23 @@ export const LyricPeaks: React.FC<LyricPeaksProps> = ({
   /** Commit on release, using the release's own position as the final edge. */
   const finish = (event?: React.PointerEvent<HTMLDivElement>) => {
     const current = gesture;
-    const next = current && event
-      ? spanAt(current.mode, current.origin, current.base, timeAt(event.clientX, event.currentTarget, current.px), preview)
-      : preview;
+    const next =
+      current && event
+        ? spanAt(
+            current.mode,
+            current.origin,
+            current.base,
+            timeAt(event.clientX, event.currentTarget, current.px),
+            preview,
+          )
+        : preview;
     setGesture(null);
     setPreview(null);
     if (!current || !next) return;
     // A click (or a slip) is not a selection, and leaving the last one standing
     // is what makes a stray press harmless.
-    if (current.mode === 'create' && Math.abs(next.end - next.start) * pxPerSec < DRAG_MIN_PX) return;
+    if (current.mode === 'create' && Math.abs(next.end - next.start) * pxPerSec < DRAG_MIN_PX)
+      return;
     if (next.end - next.start < MIN_SPAN_SEC) return;
     onSpanChange?.({ start: next.start, end: next.end });
   };
@@ -205,7 +243,10 @@ export const LyricPeaks: React.FC<LyricPeaksProps> = ({
       onPointerUp={finish}
       // A cancelled pointer never selected anything, so it must not commit the
       // half-drawn band it happened to be showing.
-      onPointerCancel={() => { setGesture(null); setPreview(null); }}
+      onPointerCancel={() => {
+        setGesture(null);
+        setPreview(null);
+      }}
     >
       <canvas ref={canvasRef} className="block" />
       {drawn && (
@@ -223,15 +264,19 @@ export const LyricPeaks: React.FC<LyricPeaksProps> = ({
           }`}
           style={{ left, width }}
         >
-          <span className={`absolute inset-y-0 left-0 w-[6px] bg-pink-400/90 ${interactive ? 'cursor-ew-resize' : ''}`} />
-          <span className={`absolute inset-y-0 right-0 w-[6px] bg-pink-400/90 ${interactive ? 'cursor-ew-resize' : ''}`} />
+          <span
+            className={`absolute inset-y-0 left-0 w-[6px] bg-pink-400/90 ${interactive ? 'cursor-ew-resize' : ''}`}
+          />
+          <span
+            className={`absolute inset-y-0 right-0 w-[6px] bg-pink-400/90 ${interactive ? 'cursor-ew-resize' : ''}`}
+          />
           {interactive && (
             // The band's only move target: a visible grip rather than a hidden
             // hotspot, so the body can stay a drawing surface. It sits at the
             // bottom because the strip's top edge carries the section buttons.
             <span
               className="absolute bottom-0 left-1/2 h-[10px] w-[26px] -translate-x-1/2 cursor-grab rounded-t border border-b-0 border-pink-400 bg-pink-400/90"
-              title={t('lyrics.editor.moveSection', 'Drag to move the selected section')}
+              data-tooltip={t('lyrics.editor.moveSection', 'Drag to move the selected section')}
             />
           )}
         </div>
@@ -239,7 +284,10 @@ export const LyricPeaks: React.FC<LyricPeaksProps> = ({
       {/* The surface is only on the buttons: a pointer-events-none container
           leaves the padding and gaps as waveform, so a drag started beside an
           icon is still a selection instead of a dead spot. */}
-      <div className="pointer-events-none absolute right-1 top-1 z-20" onPointerDown={e => e.stopPropagation()}>
+      <div
+        className="pointer-events-none absolute right-1 top-1 z-20"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
         <HintButton
           label={t('lyrics.editor.selectSection', 'Select a section')}
           info={t(
@@ -256,7 +304,10 @@ export const LyricPeaks: React.FC<LyricPeaksProps> = ({
       {(span || looping) && (
         // The cluster stops its own presses so arming a loop never starts a
         // section drag under the pointer.
-        <div className="pointer-events-none absolute left-1 top-1 z-20 flex items-center gap-1" onPointerDown={e => e.stopPropagation()}>
+        <div
+          className="pointer-events-none absolute left-1 top-1 z-20 flex items-center gap-1"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           {onLoop && (
             <HintButton
               label={t('lyrics.editor.loopSection', 'Loop section')}
@@ -311,4 +362,3 @@ export const LyricPeaks: React.FC<LyricPeaksProps> = ({
   );
 };
 
-export default LyricPeaks;

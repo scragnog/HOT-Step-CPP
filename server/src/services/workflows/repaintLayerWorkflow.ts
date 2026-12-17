@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { getDb } from '../../db/database.js';
 import { config } from '../../config.js';
 import { resolveAudioAsset } from '../assets/audioAssets.js';

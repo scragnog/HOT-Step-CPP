@@ -8,9 +8,13 @@ import test from 'node:test';
 import type { Yue2AitkRunRecord } from '@/services/trainingApi.js';
 
 // The component imports CSS, which the node loader cannot. Stub it for this file.
-register('data:text/javascript,' + encodeURIComponent(
-  'export async function load(url, ctx, next) { if (url.endsWith(".css")) return { format: "module", source: "export default {}", shortCircuit: true }; return next(url, ctx); }'));
-const { ladderVisibility } = await import('./Yue2LadderReview.tsx');
+register(
+  'data:text/javascript,' +
+    encodeURIComponent(
+      'export async function load(url, ctx, next) { if (url.endsWith(".css")) return { format: "module", source: "export default {}", shortCircuit: true }; return next(url, ctx); }',
+    ),
+);
+const { ladderVisibility } = await import('./ladderVisibility.ts');
 
 const checkpoints = [
   { step: 10, arPath: 'a10', narPath: 'n10' },
@@ -18,9 +22,20 @@ const checkpoints = [
 ] as Yue2AitkRunRecord['checkpoints'];
 
 function run(blindLabels?: Record<number, string>): Yue2AitkRunRecord {
-  return { version: 1, jobId: 'r1', datasetId: 'd1', datasetSlug: 'd', method: 'aitk', output: 'out',
-    options: { method: 'base-matched' }, status: 'done', createdAt: 1, updatedAt: 1, checkpoints,
-    ...(blindLabels ? { blindLabels } : {}) };
+  return {
+    version: 1,
+    jobId: 'r1',
+    datasetId: 'd1',
+    datasetSlug: 'd',
+    method: 'aitk',
+    output: 'out',
+    options: { method: 'base-matched' },
+    status: 'done',
+    createdAt: 1,
+    updatedAt: 1,
+    checkpoints,
+    ...(blindLabels ? { blindLabels } : {}),
+  };
 }
 
 test('a base-matched run with no blindLabels yet renders no ladder and disables scoring', () => {
@@ -35,12 +50,18 @@ test('once blindLabels land, the ladder renders sorted by label, never by step o
   const v = ladderVisibility(run({ 10: 'B', 20: 'A' }), true);
   assert.equal(v.labelsPending, false);
   assert.equal(v.blind, true);
-  assert.deepEqual(v.visibleLadder.map(c => c.step), [20, 10]);
+  assert.deepEqual(
+    v.visibleLadder.map((c) => c.step),
+    [20, 10],
+  );
 });
 
 test('blind mode off reads the real step order regardless of labels', () => {
   const v = ladderVisibility(run(undefined), false);
   assert.equal(v.labelsPending, false);
   assert.equal(v.blind, false);
-  assert.deepEqual(v.visibleLadder.map(c => c.step), [10, 20]);
+  assert.deepEqual(
+    v.visibleLadder.map((c) => c.step),
+    [10, 20],
+  );
 });

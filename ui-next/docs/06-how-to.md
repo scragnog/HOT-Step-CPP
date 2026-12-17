@@ -353,7 +353,7 @@ condition, an action, a read, a `beside`, a factory revision), and says saved da
 ## 8b. Move, rename or remove other things
 
 | Job | What to write | What checks it |
-| --- | --- | --- |
+|---|---|---|
 | Rename a parameter key | The new key, and `was: ['old.key']`. `npm run check` then names the tools that name the old key: `tools/existing-ui.ts` (its line for the parameter), the patterns of `tools/fixtures/concept-differences.json` and `request-differences.json` that match it, and a test's desk that sets it; rename it there too | Saved values read as the new key; its role (if it has one) goes with it, so the page keeps working |
 | Rename a definition's id | The new id, its file name, `was: ['old']` on the definition | Saved workflows and desks read it |
 | Rename a state key | The new key, `was: ['old']` on the state | Saved revisions read it |
@@ -439,7 +439,7 @@ way.
 ## Smaller jobs
 
 | Job | Where |
-| --- | --- |
+|---|---|
 | Rename a control | Its `label` (and `short`) in the parameter; per engine in a line |
 | Make a control apply only sometimes | `when` on the parameter |
 | Make a control stand back with a reason | `dim` on its node |

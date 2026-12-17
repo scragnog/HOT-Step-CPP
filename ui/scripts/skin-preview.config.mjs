@@ -15,7 +15,10 @@ const responses = new Map([
       duration: { min: 5, max: 240 }, batch: { min: 1, max: 4 },
       bpm: true, keyscale: true, negativePrompt: true,
     },
-    features: { models: true },
+    // Every studio advertised, so a route can be opened directly for visual
+    // checks. Without these the sidebar's availability gate bounces the URL
+    // back to Create before the page ever renders.
+    features: { models: true, cover: true, repaint: true, stems: true, streaming: true },
     extensions: [],
   }],
   ['/api/backends/models', { backend: 'ace', buckets: {}, defaults: {}, adapters: [] }],

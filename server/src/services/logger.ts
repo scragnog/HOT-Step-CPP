@@ -38,6 +38,40 @@ function isoTimestamp(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}${sign}${pad(Math.floor(offset / 60))}:${pad(offset % 60)}`;
 }
 
+/** How many session folders `logs/` keeps. One per server start, so an
+ *  unbounded folder is thousands of directories for a long-lived install. */
+export const KEEP_SESSIONS = 20;
+
+/** Session folders are `YYYY-MM-DD_HH-MM-SS`; anything else is not ours. */
+const SESSION_DIR = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/;
+
+/**
+ * Delete all but the newest `keep` session folders under `logsRoot`.
+ * Exported for its test; `initLogger` calls it on every start. Never throws —
+ * retention must not stop the server from booting.
+ */
+export function pruneSessions(logsRoot: string, keep = KEEP_SESSIONS): string[] {
+  let names: string[];
+  try {
+    names = fs
+      .readdirSync(logsRoot, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && SESSION_DIR.test(e.name))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+  const doomed = names.slice(0, Math.max(0, names.length - keep));
+  for (const name of doomed) {
+    try {
+      fs.rmSync(path.join(logsRoot, name), { recursive: true, force: true });
+    } catch {
+      // A session held open by another process is skipped, not fatal.
+    }
+  }
+  return doomed;
+}
+
 /**
  * Initialize the logging system. Call once at server startup, before any
  * console output you care about.
@@ -50,6 +84,7 @@ export function initLogger(): string {
 
   sessionDir = path.join(logsRoot, timestamp());
   fs.mkdirSync(sessionDir, { recursive: true });
+  pruneSessions(logsRoot);
 
   generationsDir = path.join(sessionDir, 'generations');
   fs.mkdirSync(generationsDir, { recursive: true });

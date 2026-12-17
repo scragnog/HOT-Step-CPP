@@ -1,54 +1,69 @@
-// viewRoutes.ts — the URL <-> view-name mapping App uses for routing.
+// viewRoutes.ts — the one place every top-level route is defined.
+//
+// The table below answers all three questions the shell asks — which view is
+// this URL, which URL is this view, and does this view have a deep URL worth
+// restoring — so adding a route is one line here and nothing else: no parallel
+// if-chain, no second copy of the storage keys, key names never spelled out by
+// a caller again.
+
+import { readStringOrNull } from '@/utils/storage/storageJson';
+
+export interface ViewRoute {
+  /** Identity used for `activeView` and `navigateTo(view)`. */
+  view: string;
+  /** Top-level path. Anything below it (artist/album/tab, dataset/phase) is
+   *  part of the same view; those segments are parsed by the studio itself. */
+  url: string;
+  /** localStorage key holding this view's last deep URL. Absent = the view has
+   *  no per-view position to remember. */
+  deepLinkKey?: string;
+}
+
+/** Every top-level route, in match order. `create` is the fallback for `/`. */
+export const VIEW_ROUTES: readonly ViewRoute[] = [
+  { view: 'insta-gen', url: '/insta-gen' },
+  { view: 'lyric-studio', url: '/lyric-studio', deepLinkKey: 'hs-lastLyricStudioUrl' },
+  { view: 'cover-studio', url: '/cover-studio' },
+  { view: 'stem-studio', url: '/stem-studio' },
+  { view: 'stem-builder', url: '/stem-builder' },
+  { view: 'song-builder', url: '/song-builder' },
+  { view: 'storm', url: '/storm' },
+  { view: 'midi-studio', url: '/midi-studio' },
+  { view: 'training-studio', url: '/training-studio', deepLinkKey: 'hs-lastTrainingStudioUrl' },
+  { view: 'compare-studio', url: '/compare' },
+  { view: 'repaint', url: '/repaint' },
+  { view: 'library', url: '/library' },
+  { view: 'settings', url: '/settings' },
+  { view: 'kit', url: '/kit' }, // dev-only UI kit gallery
+  { view: 'create', url: '/' },
+];
+
+const routeForView = (view: string): ViewRoute | undefined =>
+  VIEW_ROUTES.find((r) => r.view === view);
 
 /** Derive top-level view from the browser URL */
 export function viewFromUrl(path = window.location.pathname): string {
-  if (path.startsWith('/insta-gen')) return 'insta-gen';
-  if (path.startsWith('/lyric-studio')) return 'lyric-studio';
-  if (path.startsWith('/cover-studio')) return 'cover-studio';
-  if (path.startsWith('/stem-studio')) return 'stem-studio';
-  if (path.startsWith('/stem-builder')) return 'stem-builder';
-  if (path.startsWith('/song-builder')) return 'song-builder';
-  if (path.startsWith('/storm')) return 'storm';
-  if (path.startsWith('/midi-studio')) return 'midi-studio';
-  if (path.startsWith('/training-studio')) return 'training-studio';
-  if (path.startsWith('/compare')) return 'compare-studio';
-  if (path.startsWith('/repaint')) return 'repaint';
-  if (path.startsWith('/library')) return 'library';
-  if (path.startsWith('/settings')) return 'settings';
-  if (path.startsWith('/kit')) return 'kit'; // dev-only UI kit gallery
-  return 'create';
+  return VIEW_ROUTES.find((r) => r.url !== '/' && path.startsWith(r.url))?.view ?? 'create';
+}
+
+/** The view's deep URL if it saved one — but only when that URL still belongs
+ *  to this view. A stale or hand-written value under the key would otherwise
+ *  push a URL for a different studio while the shell shows this one, and a
+ *  reload would land in the wrong view. */
+function savedDeepUrl(key: string, view: string): string | null {
+  const saved = readStringOrNull(key);
+  return saved && viewFromUrl(saved) === view ? saved : null;
 }
 
 /** Map view names to URL paths */
 export function urlForView(view: string): string {
-  if (view === 'insta-gen') return '/insta-gen';
-  if (view === 'lyric-studio') {
-    // Restore the last deep URL (artist/album/tab) if we have one
-    try {
-      const saved = localStorage.getItem('hs-lastLyricStudioUrl');
-      if (saved) return saved;
-    } catch { /* ignore */ }
-    return '/lyric-studio';
-  }
-  if (view === 'cover-studio') return '/cover-studio';
-  if (view === 'stem-studio') return '/stem-studio';
-  if (view === 'stem-builder') return '/stem-builder';
-  if (view === 'song-builder') return '/song-builder';
-  if (view === 'storm') return '/storm';
-  if (view === 'midi-studio') return '/midi-studio';
-  if (view === 'training-studio') {
-    // Restore the last deep URL (dataset/phase) if we have one
-    try {
-      const saved = localStorage.getItem('hs-lastTrainingStudioUrl');
-      if (saved) return saved;
-    } catch { /* ignore */ }
-    return '/training-studio';
-  }
-  if (view === 'compare-studio') return '/compare';
-  if (view === 'repaint') return '/repaint';
-  if (view === 'library') return '/library';
-  if (view === 'settings') return '/settings';
-  if (view === 'kit') return '/kit';
-  return '/';
+  const route = routeForView(view);
+  if (!route) return '/';
+  if (!route.deepLinkKey) return route.url;
+  return savedDeepUrl(route.deepLinkKey, view) ?? route.url;
 }
 
+/** Where `navigateTo` should store the view it is leaving, if anywhere. */
+export function deepLinkKeyFor(view: string): string | undefined {
+  return routeForView(view)?.deepLinkKey;
+}

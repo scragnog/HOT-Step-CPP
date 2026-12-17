@@ -36,7 +36,13 @@ async function request<T>(suffix = '', body?: unknown, opts: ClientOptions = {})
 // itself (its inline error line is the only notifier).
 export const dataFolderApi = {
   location: (opts?: ReadOptions) => request<DataFolderLocation>('', undefined, opts),
-  preview: (kind: DataFolderOperation, target: string) => request<DataFolderPreview>('/preview', { kind, target }, { silent: true }),
-  schedule: (kind: DataFolderOperation, target: string) => request<{ pending: DataFolderPending; restartRequested: boolean }>('/schedule', { kind, target }, { silent: true }),
+  preview: (kind: DataFolderOperation, target: string) =>
+    request<DataFolderPreview>('/preview', { kind, target }, { silent: true }),
+  schedule: (kind: DataFolderOperation, target: string) =>
+    request<{ pending: DataFolderPending; restartRequested: boolean }>(
+      '/schedule',
+      { kind, target },
+      { silent: true },
+    ),
   cancel: () => request<{ cancelled: boolean }>('/cancel', {}, { silent: true }),
 };

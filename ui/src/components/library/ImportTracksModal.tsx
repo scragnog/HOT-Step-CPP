@@ -8,38 +8,31 @@
 // export, playlists) works on it.
 //
 // Mounted once at the App root; opened from anywhere with openImportTracks().
+//
+// The pieces: `importTracks/files.ts` decides which files qualify,
+// `importTracks/runImport.ts` is the upload → convert → post-process job,
+// `DropZone` owns the hover state of the drop target, `PickedFileList` draws the
+// queue. What is left here is the modal's own state machine and its markup.
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import ReactDOM from 'react-dom';
-import { X, Upload, Loader2, FileAudio, AlertTriangle, Trash2 } from 'lucide-react';
+import React, { useCallback, useState } from 'react';
+import { readString, writeString } from '@/utils/storage/storageJson';
+import { AlertTriangle, Loader2, Upload, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { uploadImportAsset, importAssets } from '@/services/exportImportApi';
 import { useAuth } from '@/context/AuthContext';
-import { startPostProcessing } from '@/stores/postProcessStore';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
-import { formatBytes } from '@/utils/format/format';
-import { formatPercent } from '@/utils/format/format';
-import { useEscapeKey } from '@/hooks/useEscapeKey';
-import { emit } from '@/utils/appEvents';
-
-/** Mirrors IMPORT_EXTENSIONS in server/src/services/library/importTrack.ts —
- *  the server is the authority and re-checks every upload. */
-const ACCEPTED = ['.wav', '.mp3', '.flac', '.m4a', '.mp4', '.aac', '.ogg', '.opus', '.webm', '.aiff', '.aif'];
+import { formatBytes, formatPercent } from '@/utils/format/format';
+import { useAppEvent } from '@/hooks/useAppEvent';
+import { errorMessage } from '@/utils/format/errorMessage';
+import { Modal } from '@/components/shared/overlays/Modal';
+import { mergePickedFiles } from './importTracks/files';
+import { runImport, type ImportFailure } from './importTracks/runImport';
+import { DropZone } from './importTracks/DropZone';
+import { PickedFileList } from './importTracks/PickedFileList';
 
 /** Whether to run post-processing on what was imported. Remembered because it
  *  is a per-user habit, not a per-import decision. */
 const PP_PREF_KEY = 'hs-import-runPostProcess';
-
-/** Open the import modal from anywhere in the tree. */
-export function openImportTracks(): void {
-  emit('open-import-tracks');
-}
-
-function hasAcceptedExtension(name: string): boolean {
-  const dot = name.lastIndexOf('.');
-  return dot >= 0 && ACCEPTED.includes(name.slice(dot).toLowerCase());
-}
 
 type Phase = 'picking' | 'uploading' | 'converting' | 'done';
 
@@ -51,14 +44,10 @@ export const ImportTracksModal: React.FC = () => {
   const [phase, setPhase] = useState<Phase>('picking');
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
-  const [failures, setFailures] = useState<{ file: string; error: string }[]>([]);
+  const [failures, setFailures] = useState<ImportFailure[]>([]);
   const [importedCount, setImportedCount] = useState(0);
-  const [dragging, setDragging] = useState(false);
   const [description, setDescription] = useState('');
-  const [runPp, setRunPp] = useState(() => {
-    try { return localStorage.getItem(PP_PREF_KEY) === '1'; } catch { return false; }
-  });
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [runPp, setRunPp] = useState(() => readString(PP_PREF_KEY) === '1');
 
   const busy = phase === 'uploading' || phase === 'converting';
 
@@ -70,42 +59,33 @@ export const ImportTracksModal: React.FC = () => {
     setError('');
     setFailures([]);
     setImportedCount(0);
-    setDragging(false);
   }, []);
 
-  useEffect(() => {
-    const onOpen = () => {
-      setOpen(true);
-      setPhase('picking');
-      setFiles([]);
-      setError('');
-      setFailures([]);
-      setImportedCount(0);
-      setProgress(0);
-    };
-    window.addEventListener('open-import-tracks', onOpen);
-    return () => window.removeEventListener('open-import-tracks', onOpen);
-  }, []);
+  useAppEvent('open-import-tracks', () => {
+    setOpen(true);
+    setPhase('picking');
+    setFiles([]);
+    setError('');
+    setFailures([]);
+    setImportedCount(0);
+    setProgress(0);
+  });
 
-  // Escape closes, but never mid-import: the upload would carry on invisibly.
-  useEscapeKey(() => close(), open && !busy);
-
-  const addFiles = useCallback((incoming: FileList | File[] | null) => {
-    if (!incoming) return;
-    const picked = Array.from(incoming).filter(f => hasAcceptedExtension(f.name));
-    const rejected = Array.from(incoming).length - picked.length;
-    setError(rejected > 0
-      ? t('library.importSkippedTypes', {
-          defaultValue: '{{n}} file(s) skipped — not an audio type this can read.',
-          n: rejected,
-        })
-      : '');
-    setFiles(prev => {
-      // Same name and size twice over is the same file picked twice.
-      const seen = new Set(prev.map(f => `${f.name}:${f.size}`));
-      return [...prev, ...picked.filter(f => !seen.has(`${f.name}:${f.size}`))];
-    });
-  }, [t]);
+  const addFiles = useCallback(
+    (incoming: FileList | null) => {
+      const merged = mergePickedFiles(files, incoming);
+      setError(
+        merged.rejected > 0
+          ? t('library.importSkippedTypes', {
+              defaultValue: '{{n}} file(s) skipped — not an audio type this can read.',
+              n: merged.rejected,
+            })
+          : '',
+      );
+      setFiles(merged.files);
+    },
+    [files, t],
+  );
 
   // StableStep refines towards a text description. A generated track gets one
   // from the prompt it came from; an imported one has only this field and the
@@ -121,46 +101,22 @@ export const ImportTracksModal: React.FC = () => {
     setProgress(0);
 
     try {
-      const uploaded: { file: File; assetId: string }[] = [];
-      const errors: { file: string; error: string }[] = [];
-      for (const [index, file] of files.entries()) {
-        try {
-          uploaded.push({
-            file,
-            assetId: await uploadImportAsset(file, (fraction) => setProgress((index + fraction) / files.length)),
-          });
-        }
-        catch (err) { errors.push({ file: file.name, error: (err as Error).message }); }
-        setProgress((index + 1) / files.length);
+      const outcome = await runImport({
+        files,
+        description,
+        runPp,
+        onProgress: setProgress,
+        onConverting: () => setPhase('converting'),
+      });
+      setImportedCount(outcome.imported);
+      setFailures(outcome.failures);
+      if (outcome.failures.length === 0) {
+        close();
+        return;
       }
-      setPhase('converting');
-      const results = uploaded.length
-        ? await importAssets(uploaded.map(({ assetId }) => ({ assetId, description }))) : [];
-      const songs = results.flatMap((result) => result.song ? [result.song] : []);
-      for (const result of results) {
-        if (result.error) errors.push({ file: uploaded[result.index]?.file.name || result.assetId, error: result.error });
-      }
-
-      // App keeps the library list; it already listens for this.
-      for (const song of songs) {
-        emit('song-created', { song });
-      }
-
-      if (runPp) {
-        // Sequential on purpose: the server runs one pass at a time on the GPU
-        // lane anyway, and starting them in order keeps the activity dock
-        // readable. A refusal shows up there per track, so it is not swallowed.
-        for (const song of songs) {
-          try { await startPostProcessing(song); } catch { /* reported on the dock */ }
-        }
-      }
-
-      setImportedCount(songs.length);
-      setFailures(errors);
-      if (errors.length === 0) { close(); return; }
       setPhase('done');
-    } catch (err: any) {
-      setError(err.message || 'Import failed');
+    } catch (err) {
+      setError(errorMessage(err) || 'Import failed');
       setPhase('picking');
     }
   }, [token, files, runPp, description, close]);
@@ -169,20 +125,18 @@ export const ImportTracksModal: React.FC = () => {
 
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
 
-  return ReactDOM.createPortal(
-    <div
-      className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-      onClick={busy ? undefined : close}
+  return (
+    <Modal
+      onClose={close}
+      busy={busy}
+      labelledBy="import-tracks-title"
+      panelClassName="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl overflow-hidden"
     >
-      <div
-        className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 shadow-2xl overflow-hidden"
-        onClick={e => e.stopPropagation()}
-      >
         {/* Header */}
         <div className="flex items-center gap-2 px-5 py-4 border-b border-zinc-200 dark:border-white/10">
           <Upload size={16} className="text-pink-400 flex-shrink-0" />
           <div className="flex-1 min-w-0">
-            <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+            <h3 id="import-tracks-title" className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
               {t('library.importTitle', 'Upload into Library')}
             </h3>
             <p className="text-xs text-zinc-500">
@@ -199,75 +153,34 @@ export const ImportTracksModal: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div className="px-5 py-4 space-y-3">
-          {/* Drop zone */}
-          <div
-            onDragOver={e => { e.preventDefault(); if (!busy) setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={e => {
-              e.preventDefault();
-              setDragging(false);
-              if (!busy) addFiles(e.dataTransfer?.files || null);
-            }}
-            onClick={() => { if (!busy) inputRef.current?.click(); }}
-            className={`
-              rounded-xl border border-dashed px-4 py-6 text-center cursor-pointer transition-colors
-              ${dragging
-                ? 'border-pink-400 bg-pink-500/10'
-                : 'border-zinc-300 dark:border-white/15 hover:border-pink-400/60 hover:bg-black/5 dark:hover:bg-white/5'}
-              ${busy ? 'opacity-50 pointer-events-none' : ''}
-            `}
-          >
-            <FileAudio size={22} className="mx-auto mb-2 text-zinc-400" />
-            <div className="text-sm text-zinc-700 dark:text-zinc-300">
-              {t('library.importDrop', 'Drop audio files here, or click to choose')}
-            </div>
-            <div className="text-[11px] text-zinc-500 mt-1">{ACCEPTED.join('  ')}</div>
-            <input
-              ref={inputRef}
-              type="file"
-              multiple
-              accept={ACCEPTED.join(',')}
-              className="hidden"
-              onChange={e => { addFiles(e.target.files); e.target.value = ''; }}
-            />
-          </div>
-
-          {/* Picked files */}
-          {files.length > 0 && (
-            <div className="max-h-44 overflow-y-auto rounded-xl border border-zinc-200 dark:border-white/10 divide-y divide-zinc-200 dark:divide-white/5">
-              {files.map((f, i) => (
-                <div key={`${f.name}:${f.size}:${i}`} className="flex items-center gap-2 px-3 py-2">
-                  <span className="flex-1 min-w-0 truncate text-xs text-zinc-700 dark:text-zinc-300">{f.name}</span>
-                  <span className="text-[10px] text-zinc-500 flex-shrink-0">{formatBytes(f.size)}</span>
-                  <button
-                    onClick={() => setFiles(prev => prev.filter((_, idx) => idx !== i))}
-                    disabled={busy}
-                    className="p-1 rounded text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-30"
-                    title={t('library.importRemove', 'Remove')}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
+        <div className="px-5 py-4 space-y-3 flex-1 min-h-0 overflow-y-auto">
+          <DropZone busy={busy} onFiles={addFiles} />
+          <PickedFileList
+            files={files}
+            busy={busy}
+            onRemove={(index) => setFiles((prev) => prev.filter((_, idx) => idx !== index))}
+          />
 
           {/* What the track sounds like */}
           <div className="space-y-1">
             <ParamLabel
               label={t('library.importDescription', 'Description (optional)')}
               className="text-xs font-medium text-zinc-500"
-              info={t('library.importDescriptionHint',
-                'Applied to every file in this batch, and used as the genre tag when the file has none. '
-                + 'StableStep refines towards it — without one, that stage is refused.')}
+              info={t(
+                'library.importDescriptionHint',
+                'Applied to every file in this batch, and used as the genre tag when the file has none. ' +
+                  'StableStep refines towards it — without one, that stage is refused.',
+              )}
             />
             <input
               type="text"
               value={description}
               disabled={busy}
-              onChange={e => setDescription(e.target.value)}
-              placeholder={t('library.importDescriptionPlaceholder', 'dark synthwave, analog bass, driving 4/4')}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder={t(
+                'library.importDescriptionPlaceholder',
+                'dark synthwave, analog bass, driving 4/4',
+              )}
               className="w-full px-3 py-2 rounded-lg text-xs bg-transparent border border-zinc-200 dark:border-white/10 text-zinc-800 dark:text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-pink-400/60 disabled:opacity-50"
             />
           </div>
@@ -279,21 +192,25 @@ export const ImportTracksModal: React.FC = () => {
             disabled={busy}
             onChange={(checked) => {
               setRunPp(checked);
-              try { localStorage.setItem(PP_PREF_KEY, checked ? '1' : '0'); } catch { /* ignore */ }
+              writeString(PP_PREF_KEY, checked ? '1' : '0');
             }}
             label={t('library.importRunPp', 'Run post-processing after import')}
-            info={t('library.importRunPpHint',
-              'Uses the chain configured in the Post-Processing menu, one track at a time. '
-              + 'You can also run it later from a track’s menu.')}
+            info={t(
+              'library.importRunPpHint',
+              'Uses the chain configured in the Post-Processing menu, one track at a time. ' +
+                'You can also run it later from a track’s menu.',
+            )}
           />
 
           {ppNeedsDescription && (
             <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-500">
               <AlertTriangle size={12} className="mt-0.5 flex-shrink-0" />
               <span>
-                {t('library.importPpNoDescription',
-                  'No description given. If StableStep is on in your chain it will be refused for any '
-                  + 'file without a genre tag of its own — every other stage still runs.')}
+                {t(
+                  'library.importPpNoDescription',
+                  'No description given. If StableStep is on in your chain it will be refused for any ' +
+                    'file without a genre tag of its own — every other stage still runs.',
+                )}
               </span>
             </div>
           )}
@@ -304,7 +221,9 @@ export const ImportTracksModal: React.FC = () => {
               <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
                 <Loader2 size={13} className="animate-spin text-pink-400" />
                 {phase === 'uploading'
-                  ? t('library.importUploading', 'Uploading {{size}}…', { size: formatBytes(totalBytes) })
+                  ? t('library.importUploading', 'Uploading {{size}}…', {
+                      size: formatBytes(totalBytes),
+                    })
                   : t('library.importConverting', 'Converting and adding to the library…')}
               </div>
               <div className="h-1 rounded-full bg-zinc-200 dark:bg-white/10 overflow-hidden">
@@ -328,10 +247,11 @@ export const ImportTracksModal: React.FC = () => {
             <div className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-[11px] text-red-400 space-y-1">
               <div className="font-semibold">
                 {t('library.importPartial', '{{ok}} imported, {{bad}} failed', {
-                  ok: importedCount, bad: failures.length,
+                  ok: importedCount,
+                  bad: failures.length,
                 })}
               </div>
-              {failures.map(f => (
+              {failures.map((f) => (
                 <div key={f.file} className="text-red-300/90">
                   <span className="font-medium">{f.file}</span> — {f.error}
                 </div>
@@ -360,8 +280,6 @@ export const ImportTracksModal: React.FC = () => {
               : t('library.importActionMany', 'Import {{n}} tracks', { n: files.length })}
           </button>
         </div>
-      </div>
-    </div>,
-    document.body
+    </Modal>
   );
 };

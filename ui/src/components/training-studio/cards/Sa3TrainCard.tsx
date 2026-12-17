@@ -1,17 +1,18 @@
-import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, RefreshCw } from 'lucide-react';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { pollWhile } from '@/queries/contract';
 import { stableStepAdaptersOptions } from '@/queries/global-models/options';
-import { scopeOf, serverKey } from '@/queries/keys';
+import { trainingQueries } from '@/queries/training-data/queries';
 import { manualRenderRequest, renderSa3PreviewCommand, sa3PreviewOptions } from '@/queries/sa3-previews/queries';
 import { generationStatusOptions } from '@/queries/shell-queue/queue';
 import { queryManager } from '@/queries/invalidation';
 import { generateApi } from '@/services/api';
 import { publishSa3Snapshot, type Sa3PreviewRecord } from '@/services/sa3PreviewApi';
-import { getSa3TrainingStatus, type Sa3Recipe, type Sa3TrainingStatus, type StartSa3TrainingRequest, type TrainingJobSummary } from '@/services/trainingApi';
+import { type Sa3Recipe, type Sa3TrainingStatus, type StartSa3TrainingRequest, type TrainingJobSummary } from '@/services/trainingApi';
 import { useGlobalParamsStore } from '@/stores/globalParamsStore';
 import { useTrainingStore } from '@/stores/trainingStore';
 import type { GenerationJob, GenerationParams } from '@/types';
@@ -28,10 +29,10 @@ const INPUT = 'w-full rounded-lg border border-zinc-200 dark:border-white/10 bg-
 const BUTTON = 'rounded-lg bg-amber-500/15 border border-amber-500/25 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-400 disabled:opacity-40';
 const active = (job: TrainingJobSummary | null | undefined) => job?.status === 'queued' || job?.status === 'running';
 
-const sa3StatusOptions = (worker: string | null, datasetId: string) => queryOptions({
-  queryKey: serverKey('training-data/sa3-status', { worker, id: datasetId }),
-  queryFn: ({ queryKey, signal }) => getSa3TrainingStatus(datasetId, { worker: scopeOf(queryKey)!.worker, signal }),
-  staleTime: 0,
+/** The live poll stays here: whether a job is active is the card's question,
+ *  not the read's. */
+const sa3StatusOptions = (worker: string | null, datasetId: string) => ({
+  ...trainingQueries.sa3Status(worker, datasetId),
   refetchInterval: pollWhile<Sa3TrainingStatus>(data => active(data?.activeJob)),
 });
 
@@ -57,7 +58,7 @@ const seedsValid = (seeds: number[]) => seeds.length > 0 && seeds.length <= 4 &&
 const newestRun = (runs: Array<{ run: string }>) => [...runs].sort((a, b) => b.run.split('/').pop()!.localeCompare(a.run.split('/').pop()!))[0]?.run ?? '';
 
 /** One step's records as the shared take rows. */
-function previewTakes(records: Sa3PreviewRecord[], t: (key: string, fallback: string, options?: Record<string, unknown>) => string): PreviewTake[] {
+function previewTakes(records: Sa3PreviewRecord[], t: TFunction): PreviewTake[] {
   return records.map(p => {
     const label = t('trainingStudio.sa3.preview.take', 'Prompt {{n}} · seed {{seed}}', { n: p.promptIndex + 1, seed: p.seed });
     const id = `${p.step}-${p.promptIndex}-${p.seed}`;
@@ -266,7 +267,7 @@ export const Sa3TrainCard: React.FC<{ datasetId: string; slug: string }> = ({ da
             {rendering === step ? t('trainingStudio.sa3.preview.rendering', 'Rendering…') : failed ? t('trainingStudio.sa3.preview.retry', 'Retry') : t('trainingStudio.sa3.preview.renderMore', 'Render more')}
           </button>
           <button type="button" className="px-2 py-1 rounded-lg text-[11px] border border-zinc-300/70 dark:border-white/10 hover:bg-zinc-500/10 disabled:opacity-40"
-            title={t('trainingStudio.sa3.preview.publishInfo', 'Add this step to the SA3 adapter list so you can render with it.')}
+            data-tooltip={t('trainingStudio.sa3.preview.publishInfo', 'Add this step to the SA3 adapter list so you can render with it.')}
             disabled={publishMutation.isPending || (busy && records.some(p => p.final))} onClick={() => publishMutation.mutate(step)}>
             {publishedStep?.step === step ? t('trainingStudio.sa3.preview.published', 'Published as {{name}}', { name: publishedStep.name }) : t('trainingStudio.sa3.preview.publish', 'Publish this step')}
           </button></span>} />;

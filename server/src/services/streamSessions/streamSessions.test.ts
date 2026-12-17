@@ -216,6 +216,27 @@ test('route: 404 for unknown, 400 for bad input, start/stop/export round trip', 
   } finally { server.close(); done(); }
 });
 
+test('route: export works when the data folder sits under a dot directory', async () => {
+  const express = (await import('express')).default;
+  const { createStreamSessionsRouter } = await import('../../routes/streamSessions.js');
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-dot-'));
+  const sessions = new StreamSessions(path.join(parent, '.scratch', 'stream-sessions'),
+    async (wav, _format, _bitrate, out) => { fs.copyFileSync(wav, out); }, LIMITS, () => 0);
+  const app = express();
+  app.use('/s', createStreamSessionsRouter(() => sessions));
+  const server = app.listen(0);
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/s`;
+  try {
+    const s = sessions.open('storm', { streamId: 'x' })!;
+    s.record('start');
+    s.chunk(fixture(0.1, 120));
+    s.record('stop');
+    const res = await fetch(`${url}/${s.id}/recording/export?format=wav`);
+    assert.equal(res.status, 200);
+    assert.ok(parseWav(new Uint8Array(await res.arrayBuffer())).data.length > 0);
+  } finally { server.close(); fs.rmSync(parent, { recursive: true, force: true }); }
+});
+
 test('a write that fails after stop or end fails the recording and export refuses it', async (t) => {
   for (const after of ['stop', 'end'] as const) {
     const { sessions, done } = store();

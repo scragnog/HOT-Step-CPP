@@ -3,6 +3,8 @@
  * "job finished" notification. No DOM, no React: unit-checked with node.
  */
 
+import { clamp } from '@/utils/format/clamp';
+
 export interface JobLike {
   id: string;
   status: string;
@@ -26,8 +28,13 @@ export function summarizeJobs(items: readonly JobLike[]): JobSummary {
   for (const it of items) {
     if (!RUNNING.has(it.status)) continue;
     running++;
-    if (activePct === null && it.status === 'generating' && typeof it.progress === 'number' && isFinite(it.progress)) {
-      activePct = Math.round(Math.min(100, Math.max(0, it.progress)));
+    if (
+      activePct === null &&
+      it.status === 'generating' &&
+      typeof it.progress === 'number' &&
+      isFinite(it.progress)
+    ) {
+      activePct = Math.round(clamp(it.progress, 0, 100));
     }
   }
   return { running, activePct };
@@ -42,12 +49,17 @@ export function formatBadge(s: JobSummary): string | null {
 /** Tab title while running, e.g. "(2) 43% · HOT-Step"; the base title when idle. */
 export function formatTitle(s: JobSummary, baseTitle: string, appName = 'HOT-Step'): string {
   if (s.running <= 0) return baseTitle;
-  return s.activePct === null ? `(${s.running}) ${appName}` : `(${s.running}) ${s.activePct}% · ${appName}`;
+  return s.activePct === null
+    ? `(${s.running}) ${appName}`
+    : `(${s.running}) ${s.activePct}% · ${appName}`;
 }
 
 /** Items that moved into 'succeeded' since the previous status snapshot.
  *  Items not seen before are ignored, so a restored queue never notifies. */
-export function newlySucceeded<T extends JobLike>(prev: ReadonlyMap<string, string>, items: readonly T[]): T[] {
+export function newlySucceeded<T extends JobLike>(
+  prev: ReadonlyMap<string, string>,
+  items: readonly T[],
+): T[] {
   const out: T[] = [];
   for (const it of items) {
     const before = prev.get(it.id);
@@ -57,5 +69,5 @@ export function newlySucceeded<T extends JobLike>(prev: ReadonlyMap<string, stri
 }
 
 export function statusSnapshot(items: readonly JobLike[]): Map<string, string> {
-  return new Map(items.map(i => [i.id, i.status]));
+  return new Map(items.map((i) => [i.id, i.status]));
 }

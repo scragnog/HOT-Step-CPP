@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { TRAINING_RECIPE_VERSION } from './trainingRecipes.js';
 
 export const yue2PreparationStageSchema = z.enum(['latents', 'codes', 'sheet', 'stems', 'align', 'nar', 'ar', 'joint']);

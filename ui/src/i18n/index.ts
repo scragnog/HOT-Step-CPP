@@ -36,14 +36,14 @@ i18n
       ko: { translation: ko.translation },
     },
     fallbackLng: FALLBACK_LANGUAGE,
-    
+
     // We don't use a separate namespace for now, just the default one
     defaultNS: 'translation',
 
     interpolation: {
       escapeValue: false, // not needed for react as it escapes by default
     },
-    
+
     detection: {
       // Order and from where user language should be detected
       order: ['localStorage', 'navigator'],
@@ -51,7 +51,7 @@ i18n
       lookupLocalStorage: 'i18nextLng',
       // Cache user language on
       caches: ['localStorage'],
-    }
+    },
   });
 
 export default i18n;

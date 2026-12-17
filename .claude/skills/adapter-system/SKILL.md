@@ -76,7 +76,7 @@ explicit action, never a startup migration or a remapping operation.
 Different adapters active in different song sections, driven by lyric directives like
 `[Chorus]{albumB2=1; albumN=0}` (keys = adapter filename stem, or positional `#2`/`2`, 1-based).
 
-- **Gate**: activates only with directives in lyrics AND ≥2 stacked adapters (`translateParams.ts:237`). Forces `adapter_mode=runtime` (server :247; engine double-checks and also turns `runtime_lowrank` into `runtime`, `hot-step-server.cpp:1487-1497`). When the gate is unmet, directives are still **stripped** from lyrics (`stripAdapterDirectives`, :255) so they never reach the LM/encoder as garbage tokens. The UI stack controls sit behind Advanced mode (`advancedAdapters` in `ui/src/stores/globalParamsStore.ts`).
+- **Gate**: activates only with directives in lyrics AND ≥2 stacked adapters (`translateParams.ts:237`). Forces `adapter_mode=runtime` (server :247; engine double-checks and also turns `runtime_lowrank` into `runtime`, `hot-step-server.cpp:1487-1497`). When the gate is unmet, directives are still **stripped** from lyrics (`stripAdapterDirectives`, :255) so they never reach the LM/encoder as garbage tokens. The UI stack controls sit behind Advanced mode (`advancedAdapters`, `ui/src/stores/params/initialState.ts:75`; gated at `derived.ts:29`).
 - **Parser** (`server/src/services/generation/adapterSections.ts`): Sum/Blend applied per section (blend budget default 0.75); directive-less sections use stack default scales; `{…}` with no `key=val` pair is treated as lyric text and left alone; all-typo keys warn and fall back to defaults; weights clamp ≥ 0.
 - **Engine load** (`dit.h:828-862`): each adapter goes into its OWN `DiTLoRA` in `m->loras[]`, **UNIT-scaled (1.0)** — the per-frame mask carries the effective scale; loading with the stack scale would double-scale (`dit.h:853-857`). This costs N× VRAM vs the summed path, hence Q4_0 delta quantization (~¼ size).
 - **Graph** (`dit-graph.h`): one `[1,S,1]` F32 mask tensor per adapter, shared across layers (`dit-graph.h:783-820`). Frame-indexed projections get `Σᵢ (Δᵢ@x) ⊙ maskᵢ`; token/global projections (cross-attn k/v, cond_embed) get the adapter's scalar **mean** section weight instead — a frame mask is the wrong axis there (`dit-graph.h:527`, `:903`). Known limitation: text conditioning is therefore a constant blend across the song.
@@ -186,7 +186,7 @@ runtime loaders keep using the same `lora_base_name` helper.
 | `server/src/services/generation/triggerWords.ts`, `server/src/services/adapters/stMetadata.ts` | Trigger-word composition, and reading the trigger and its trained position from a safetensors `__metadata__` header |
 | `server/src/services/backends/ace/generate.ts` | LM-echo rebuild `{...aceReq, ...lmFields}` (:100-111, :199-212, :252-261), plan guard |
 | `server/src/routes/adapters.ts` | Filesystem only: `GET /api/adapters/browse`, `POST /api/adapters/scan` (`.safetensors` files plus adapter folders, descending into `dit-*` per-base folders and their run folders, each with its trigger), `GET /api/adapters/lm` (planner adapters) |
-| `ui/src/stores/globalParamsStore.ts`, `ui/src/components/global-bar/AdaptersDropdown.tsx` | Adapter stack, Sum/Blend, loading mode, Adapter VRAM, Runtime DoRA magnitudes, Alignment Timing UI |
+| `ui/src/stores/globalParamsStore.ts` / `ui/src/stores/params/`, `ui/src/components/global-bar/AdaptersDropdown.tsx` | Adapter stack, Sum/Blend, loading mode, Adapter VRAM, Runtime DoRA magnitudes, Alignment Timing UI |
 
 ## Failure signatures
 

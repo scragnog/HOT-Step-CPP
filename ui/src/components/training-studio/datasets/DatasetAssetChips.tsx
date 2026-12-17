@@ -24,7 +24,8 @@ import { useTrainingTarget } from '@/components/training-studio/hooks/useTrainin
 import { formatDayYear } from '@/utils/format/dateUtils';
 
 const ON = 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/25';
-const OFF = 'text-zinc-400 dark:text-zinc-600 bg-transparent border-zinc-300/60 dark:border-white/10';
+const OFF =
+  'text-zinc-400 dark:text-zinc-600 bg-transparent border-zinc-300/60 dark:border-white/10';
 
 function formatWhen(iso: string): string {
   if (!iso) return '';
@@ -42,10 +43,11 @@ interface ChipProps {
 
 const Chip: React.FC<ChipProps> = ({ on, label, title, suffix }) => (
   <span
-    title={title}
+    data-tooltip={title}
     className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border whitespace-nowrap ${on ? ON : OFF}`}
   >
-    {label}{on && suffix ? <span className="font-normal opacity-80"> {suffix}</span> : null}
+    {label}
+    {on && suffix ? <span className="font-normal opacity-80"> {suffix}</span> : null}
   </span>
 );
 
@@ -60,7 +62,11 @@ interface DatasetAssetChipsProps {
 }
 
 export const DatasetAssetChips: React.FC<DatasetAssetChipsProps> = ({
-  assets, labeledCount = 0, sampleCount = 0, className = '', target: targetProp,
+  assets,
+  labeledCount = 0,
+  sampleCount = 0,
+  className = '',
+  target: targetProp,
 }) => {
   const { t } = useTranslation();
   const studioTarget = useTrainingTarget().target;
@@ -70,27 +76,30 @@ export const DatasetAssetChips: React.FC<DatasetAssetChipsProps> = ({
   // Chips whose data block is missing (an old cached row, a response from
   // before this block existed) render OFF rather than disappearing — the row
   // still shows the full stage list for the target.
-  const stageChips = getTrainingPlugin(target).chips(assets, { t, formatWhen }).map(c => (
-    <Chip key={c.id} on={c.on} label={c.label} title={c.title} suffix={c.suffix} />
-  ));
+  const stageChips = getTrainingPlugin(target)
+    .chips(assets, { t, formatWhen })
+    .map((c) => <Chip key={c.id} on={c.on} label={c.label} title={c.title} suffix={c.suffix} />);
 
   return (
     <div className={`flex items-center gap-1 flex-wrap ${className}`}>
       <Chip
         on={assets.labeled}
         label={t('trainingStudio.assets.labeled')}
-        title={assets.labeled
-          ? t('trainingStudio.assets.labeledOn', { done: labeledCount, total: sampleCount })
-          : t('trainingStudio.assets.labeledOff')}
+        title={
+          assets.labeled
+            ? t('trainingStudio.assets.labeledOn', { done: labeledCount, total: sampleCount })
+            : t('trainingStudio.assets.labeledOff')
+        }
       />
       <Chip
         on={assets.built}
         label={t('trainingStudio.assets.built')}
-        title={assets.built ? t('trainingStudio.assets.builtOn') : t('trainingStudio.assets.builtOff')}
+        title={
+          assets.built ? t('trainingStudio.assets.builtOn') : t('trainingStudio.assets.builtOff')
+        }
       />
       {stageChips}
     </div>
   );
 };
 
-export default DatasetAssetChips;

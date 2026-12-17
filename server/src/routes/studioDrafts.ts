@@ -1,6 +1,6 @@
 // /api/studio-drafts: ordered playlist and revisioned editing documents.
 import { Router, type Request, type Response } from 'express';
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { getDb } from '../db/database.js';
 import { config } from '../config.js';
 import { getUserId } from './auth.js';

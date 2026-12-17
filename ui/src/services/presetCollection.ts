@@ -17,8 +17,9 @@ import { preferencesApi, type ImportPreferenceItem, type PresetFamily } from './
 import { queriedPresetsApi } from '@/queries/shell-queue/preferences';
 import { ApiError, HttpStatus } from './apiError';
 import { errorMessage } from '@/utils/format/errorMessage';
+import { readStringOrNull, writeString } from '@/utils/storage/storageJson';
 
-export type PresetEntryStatus = 'saved' | 'creating' | 'saving' | 'deleting' | 'failed' | 'conflict';
+type PresetEntryStatus = 'saved' | 'creating' | 'saving' | 'deleting' | 'failed' | 'conflict';
 
 export interface PresetEntry<B> {
   /** Stable key for the UI: the document id, or a temporary key before the
@@ -42,7 +43,7 @@ export interface PresetEntry<B> {
   error: string | null;
 }
 
-export interface ImportConflict {
+interface ImportConflict {
   storageKey: string;
   name: string;
   /** The stored document the browser value collides with. */
@@ -71,7 +72,12 @@ export interface PresetCollectionOptions {
 const message = (err: unknown) => errorMessage(err);
 
 export class PresetCollection<B extends Record<string, unknown>> {
-  private snap: PresetCollectionSnapshot<B> = { entries: [], importConflicts: [], loaded: false, loadError: null };
+  private snap: PresetCollectionSnapshot<B> = {
+    entries: [],
+    importConflicts: [],
+    loaded: false,
+    loadError: null,
+  };
   private readonly listeners = new Set<() => void>();
   private readonly api: PresetsApi;
   private pendingImports = new Map<string, ImportPreferenceItem>();
@@ -95,7 +101,9 @@ export class PresetCollection<B extends Record<string, unknown>> {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => { this.listeners.delete(listener); };
+    return () => {
+      this.listeners.delete(listener);
+    };
   };
 
   getSnapshot = (): PresetCollectionSnapshot<B> => this.snap;
@@ -106,15 +114,15 @@ export class PresetCollection<B extends Record<string, unknown>> {
   }
 
   private entry(key: string): PresetEntry<B> | undefined {
-    return this.snap.entries.find(e => e.key === key);
+    return this.snap.entries.find((e) => e.key === key);
   }
 
   private patch(key: string, patch: Partial<PresetEntry<B>>): void {
-    this.set({ entries: this.snap.entries.map(e => e.key === key ? { ...e, ...patch } : e) });
+    this.set({ entries: this.snap.entries.map((e) => (e.key === key ? { ...e, ...patch } : e)) });
   }
 
   private drop(key: string): void {
-    this.set({ entries: this.snap.entries.filter(e => e.key !== key) });
+    this.set({ entries: this.snap.entries.filter((e) => e.key !== key) });
   }
 
   // ── Loading and import ────────────────────────────────────────────────────
@@ -122,7 +130,7 @@ export class PresetCollection<B extends Record<string, unknown>> {
   /** Import what can be imported without a choice, then list. Runs once;
    *  later calls return the same promise. */
   load(): Promise<void> {
-    return this.loading ??= (async () => {
+    return (this.loading ??= (async () => {
       try {
         await this.importLegacy();
         await this.refresh();
@@ -131,21 +139,29 @@ export class PresetCollection<B extends Record<string, unknown>> {
         this.set({ loaded: true, loadError: message(err) });
         this.loading = null; // a later load() may retry
       }
-    })();
+    })());
   }
 
   private async importLegacy(): Promise<void> {
     if (readFlag(this.opts.migratedFlag)) return;
     const items = await this.opts.legacyItems();
-    if (items.length === 0) { writeFlag(this.opts.migratedFlag); return; }
+    if (items.length === 0) {
+      writeFlag(this.opts.migratedFlag);
+      return;
+    }
     const { results } = await this.api.import(this.opts.family, items);
     const conflicts: ImportConflict[] = [];
     for (const r of results) {
       if (r.outcome !== 'name-conflict') continue;
-      const item = items.find(i => i.storageKey === r.storageKey);
+      const item = items.find((i) => i.storageKey === r.storageKey);
       if (!item) continue;
       this.pendingImports.set(item.storageKey, item);
-      conflicts.push({ storageKey: item.storageKey, name: r.storedName ?? item.name ?? '', existingId: r.documentId ?? '', error: null });
+      conflicts.push({
+        storageKey: item.storageKey,
+        name: r.storedName ?? item.name ?? '',
+        existingId: r.documentId ?? '',
+        error: null,
+      });
     }
     this.set({ importConflicts: conflicts });
     if (conflicts.length === 0) writeFlag(this.opts.migratedFlag);
@@ -157,14 +173,19 @@ export class PresetCollection<B extends Record<string, unknown>> {
     if (!item) return;
     try {
       const { results } = await this.api.import(this.opts.family, [{ ...item, resolution }]);
-      if (results[0]?.outcome === 'name-conflict') throw new Error('It still collides; refresh and choose again');
+      if (results[0]?.outcome === 'name-conflict')
+        throw new Error('It still collides; refresh and choose again');
       this.pendingImports.delete(storageKey);
-      const left = this.snap.importConflicts.filter(c => c.storageKey !== storageKey);
+      const left = this.snap.importConflicts.filter((c) => c.storageKey !== storageKey);
       this.set({ importConflicts: left });
       if (left.length === 0) writeFlag(this.opts.migratedFlag);
       await this.refresh();
     } catch (err) {
-      this.set({ importConflicts: this.snap.importConflicts.map(c => c.storageKey === storageKey ? { ...c, error: message(err) } : c) });
+      this.set({
+        importConflicts: this.snap.importConflicts.map((c) =>
+          c.storageKey === storageKey ? { ...c, error: message(err) } : c,
+        ),
+      });
     }
   }
 
@@ -173,16 +194,24 @@ export class PresetCollection<B extends Record<string, unknown>> {
    *  entries take the server's version. */
   async refresh(): Promise<void> {
     const { documents } = await this.api.list<B>(this.opts.family);
-    const byId = new Map(documents.map(d => [d.id, d]));
-    const local = this.snap.entries.filter(e => e.status !== 'saved');
-    const localById = new Map(local.filter(e => e.id).map(e => [e.id!, e]));
-    const entries: PresetEntry<B>[] = documents.map(d => {
+    const byId = new Map(documents.map((d) => [d.id, d]));
+    const local = this.snap.entries.filter((e) => e.status !== 'saved');
+    const localById = new Map(local.filter((e) => e.id).map((e) => [e.id!, e]));
+    const entries: PresetEntry<B>[] = documents.map((d) => {
       const mine = localById.get(d.id);
-      return mine ? { ...mine, revision: d.revision, serverBody: d.body, serverKnown: true } : fromDocument(d);
+      return mine
+        ? { ...mine, revision: d.revision, serverBody: d.body, serverKnown: true }
+        : fromDocument(d);
     });
     for (const e of local) {
       if (!e.id) entries.push(e);
-      else if (!byId.has(e.id)) entries.push({ ...e, serverBody: null, serverKnown: true, error: 'This preset was deleted elsewhere' });
+      else if (!byId.has(e.id))
+        entries.push({
+          ...e,
+          serverBody: null,
+          serverKnown: true,
+          error: 'This preset was deleted elsewhere',
+        });
     }
     this.set({ entries });
   }
@@ -193,9 +222,22 @@ export class PresetCollection<B extends Record<string, unknown>> {
    *  document id on success). */
   async create(body: B): Promise<string> {
     const key = `tmp-${++this.tempSeq}`;
-    this.set({ entries: [...this.snap.entries, {
-      key, id: null, revision: 0, body, serverBody: null, serverKnown: true, status: 'creating', pendingOp: 'create', error: null,
-    }] });
+    this.set({
+      entries: [
+        ...this.snap.entries,
+        {
+          key,
+          id: null,
+          revision: 0,
+          body,
+          serverBody: null,
+          serverKnown: true,
+          status: 'creating',
+          pendingOp: 'create',
+          error: null,
+        },
+      ],
+    });
     return this.runCreate(key);
   }
 
@@ -206,14 +248,34 @@ export class PresetCollection<B extends Record<string, unknown>> {
     try {
       ({ document: doc } = await this.api.create<B>(this.opts.family, e.body));
     } catch (err) {
-      if (this.deleteAfterCreate.delete(key)) { this.drop(key); return key; }
-      this.patch(key, { status: 'failed', pendingOp: 'create', error: `Save failed: ${message(err)}` });
+      if (this.deleteAfterCreate.delete(key)) {
+        this.drop(key);
+        return key;
+      }
+      this.patch(key, {
+        status: 'failed',
+        pendingOp: 'create',
+        error: `Save failed: ${message(err)}`,
+      });
       return key;
     }
     // Re-key by the document id now that it exists.
-    this.set({ entries: this.snap.entries.map(x => x.key === key ? {
-      ...x, key: doc.id, id: doc.id, revision: doc.revision, serverBody: doc.body, status: 'saved', pendingOp: null, error: null,
-    } : x) });
+    this.set({
+      entries: this.snap.entries.map((x) =>
+        x.key === key
+          ? {
+              ...x,
+              key: doc.id,
+              id: doc.id,
+              revision: doc.revision,
+              serverBody: doc.body,
+              status: 'saved',
+              pendingOp: null,
+              error: null,
+            }
+          : x,
+      ),
+    });
     if (this.deleteAfterCreate.delete(key)) await this.remove(doc.id);
     return doc.id;
   }
@@ -223,14 +285,21 @@ export class PresetCollection<B extends Record<string, unknown>> {
   update(key: string, body: B): void {
     const e = this.entry(key);
     if (!e) return;
-    if (!e.id) { // not created yet: the create will carry the new body
+    if (!e.id) {
+      // not created yet: the create will carry the new body
       this.patch(key, { body });
       if (e.status === 'failed') this.patch(key, { pendingOp: 'create' });
       return;
     }
     this.patch(key, { body });
-    if (e.status === 'conflict') { this.patch(key, { pendingOp: 'update' }); return; }
-    if (this.inFlight.has(key)) { this.editedDuringSave.add(key); return; }
+    if (e.status === 'conflict') {
+      this.patch(key, { pendingOp: 'update' });
+      return;
+    }
+    if (this.inFlight.has(key)) {
+      this.editedDuringSave.add(key);
+      return;
+    }
     void this.runUpdate(key);
   }
 
@@ -244,7 +313,12 @@ export class PresetCollection<B extends Record<string, unknown>> {
         this.patch(key, { status: 'saving', pendingOp: 'update', error: null });
         try {
           const { document } = await this.api.update<B>(this.opts.family, e.id, e.revision, e.body);
-          this.patch(key, { revision: document.revision, serverBody: document.body, status: 'saved', pendingOp: null });
+          this.patch(key, {
+            revision: document.revision,
+            serverBody: document.body,
+            status: 'saved',
+            pendingOp: null,
+          });
         } catch (err) {
           await this.failed(key, 'update', err);
           return;
@@ -262,8 +336,10 @@ export class PresetCollection<B extends Record<string, unknown>> {
     const e = this.entry(key);
     if (!e || e.status === 'deleting') return;
     if (!e.id) {
-      if (e.status === 'creating') { this.deleteAfterCreate.add(key); this.patch(key, { status: 'deleting' }); }
-      else this.drop(key); // a create that failed: nothing on the server
+      if (e.status === 'creating') {
+        this.deleteAfterCreate.add(key);
+        this.patch(key, { status: 'deleting' });
+      } else this.drop(key); // a create that failed: nothing on the server
       return;
     }
     this.patch(key, { status: 'deleting', pendingOp: 'delete', error: null });
@@ -282,8 +358,12 @@ export class PresetCollection<B extends Record<string, unknown>> {
     if (!e?.pendingOp) return;
     if (!e.serverKnown) {
       // Decide from a confirmed server state, never from a failed read.
-      try { await this.refresh(); } catch (err) {
-        this.patch(key, { error: `Could not read the current version: ${message(err)}. Try again.` });
+      try {
+        await this.refresh();
+      } catch (err) {
+        this.patch(key, {
+          error: `Could not read the current version: ${message(err)}. Try again.`,
+        });
         return;
       }
       e = this.entry(key);
@@ -296,7 +376,10 @@ export class PresetCollection<B extends Record<string, unknown>> {
       return;
     }
     if (e.pendingOp === 'delete') {
-      if (e.serverBody === null) { this.drop(key); return; } // already gone
+      if (e.serverBody === null) {
+        this.drop(key);
+        return;
+      } // already gone
       await this.remove(key);
       return;
     }
@@ -308,7 +391,10 @@ export class PresetCollection<B extends Record<string, unknown>> {
   discard(key: string): void {
     const e = this.entry(key);
     if (!e) return;
-    if (!e.id || e.serverBody === null) { this.drop(key); return; }
+    if (!e.id || e.serverBody === null) {
+      this.drop(key);
+      return;
+    }
     this.patch(key, { body: e.serverBody, status: 'saved', pendingOp: null, error: null });
     // A last-known copy (the read-back failed) is replaced by the server's.
     if (!e.serverKnown) void this.refresh().catch(() => {});
@@ -322,37 +408,68 @@ export class PresetCollection<B extends Record<string, unknown>> {
     if (!e?.id) return;
     const status = err instanceof ApiError ? err.status : 0;
     if (status !== HttpStatus.conflict && status !== HttpStatus.notFound) {
-      this.patch(key, { status: 'failed', pendingOp: op, error: `${op === 'delete' ? 'Delete' : 'Save'} failed: ${message(err)}` });
+      this.patch(key, {
+        status: 'failed',
+        pendingOp: op,
+        error: `${op === 'delete' ? 'Delete' : 'Save'} failed: ${message(err)}`,
+      });
       return;
     }
     if (status === HttpStatus.notFound) {
-      this.patch(key, { status: 'conflict', pendingOp: op, serverBody: null, serverKnown: true, error: 'This preset was deleted elsewhere.' });
+      this.patch(key, {
+        status: 'conflict',
+        pendingOp: op,
+        serverBody: null,
+        serverKnown: true,
+        error: 'This preset was deleted elsewhere.',
+      });
       return;
     }
     // A 409: read the current version back. If that read fails the server
     // state is unknown, not absent: keep the last known copy and say so.
     let documents: TypedDocument<B>[] | null = null;
-    try { documents = (await this.api.list<B>(this.opts.family)).documents; } catch { /* unknown */ }
-    const current = documents?.find(d => d.id === e.id);
+    try {
+      documents = (await this.api.list<B>(this.opts.family)).documents;
+    } catch {
+      /* unknown */
+    }
+    const current = documents?.find((d) => d.id === e.id);
     this.patch(key, {
-      status: 'conflict', pendingOp: op,
-      ...(documents === null ? { serverKnown: false }
-        : current ? { revision: current.revision, serverBody: current.body, serverKnown: true }
-        : { serverBody: null, serverKnown: true }),
-      error: documents === null ? 'Changed elsewhere, and the current version could not be read. Refresh before reapplying.'
-        : current ? 'Changed elsewhere. Refresh to see it, or reapply your change over it.' : 'This preset was deleted elsewhere.',
+      status: 'conflict',
+      pendingOp: op,
+      ...(documents === null
+        ? { serverKnown: false }
+        : current
+          ? { revision: current.revision, serverBody: current.body, serverKnown: true }
+          : { serverBody: null, serverKnown: true }),
+      error:
+        documents === null
+          ? 'Changed elsewhere, and the current version could not be read. Refresh before reapplying.'
+          : current
+            ? 'Changed elsewhere. Refresh to see it, or reapply your change over it.'
+            : 'This preset was deleted elsewhere.',
     });
   }
 }
 
 function fromDocument<B>(d: TypedDocument<B>): PresetEntry<B> {
-  return { key: d.id, id: d.id, revision: d.revision, body: d.body, serverBody: d.body, serverKnown: true, status: 'saved', pendingOp: null, error: null };
+  return {
+    key: d.id,
+    id: d.id,
+    revision: d.revision,
+    body: d.body,
+    serverBody: d.body,
+    serverKnown: true,
+    status: 'saved',
+    pendingOp: null,
+    error: null,
+  };
 }
 
 function readFlag(key: string): boolean {
-  try { return !!localStorage.getItem(key); } catch { return false; }
+  return !!readStringOrNull(key);
 }
 
 function writeFlag(key: string): void {
-  try { localStorage.setItem(key, '1'); } catch { /* storage unavailable: the import is retried, and is idempotent */ }
+  writeString(key, '1');
 }

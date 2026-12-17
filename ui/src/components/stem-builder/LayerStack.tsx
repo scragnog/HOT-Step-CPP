@@ -17,9 +17,18 @@ export interface LayerInfo {
 
 /** Display labels with emoji icons (mirrors TrackPicker) */
 const TRACK_EMOJI: Record<string, string> = {
-  vocals: '🎤', backing_vocals: '🎙️', drums: '🥁', bass: '🎵',
-  guitar: '🎸', keyboard: '🎹', percussion: '🪘', strings: '🎻',
-  synth: '🎛️', fx: '🔊', brass: '🎺', woodwinds: '🪕',
+  vocals: '🎤',
+  backing_vocals: '🎙️',
+  drums: '🥁',
+  bass: '🎵',
+  guitar: '🎸',
+  keyboard: '🎹',
+  percussion: '🪘',
+  strings: '🎻',
+  synth: '🎛️',
+  fx: '🔊',
+  brass: '🎺',
+  woodwinds: '🪕',
 };
 
 interface LayerStackProps {
@@ -55,9 +64,7 @@ export const LayerStack: React.FC<LayerStackProps> = ({
             key={layer.timestamp}
             className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.06] group hover:border-amber-500/20 transition-colors"
           >
-            <span className="text-sm flex-shrink-0">
-              {TRACK_EMOJI[layer.trackName] || '🎵'}
-            </span>
+            <span className="text-sm flex-shrink-0">{TRACK_EMOJI[layer.trackName] || '🎵'}</span>
             <div className="flex-1 min-w-0">
               <div className="text-xs font-medium text-zinc-300 capitalize truncate">
                 {layer.trackName.replace('_', ' ')}
@@ -70,7 +77,7 @@ export const LayerStack: React.FC<LayerStackProps> = ({
               type="button"
               onClick={() => onPlayLayer(layer)}
               className="flex-shrink-0 w-6 h-6 rounded-full bg-white/[0.06] flex items-center justify-center hover:bg-amber-500/20 transition-colors"
-              title="Play this layer"
+              aria-label="Play this layer" data-tooltip="Play this layer"
             >
               <Play size={10} className="text-zinc-400 group-hover:text-amber-400" />
             </button>
@@ -79,7 +86,7 @@ export const LayerStack: React.FC<LayerStackProps> = ({
                 type="button"
                 onClick={() => onUseAsSource(layer)}
                 className="flex-shrink-0 px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 transition-colors"
-                title="Use this output as the source for the next layer"
+                data-tooltip="Use this output as the source for the next layer"
               >
                 <ArrowUp size={10} className="inline mr-0.5" />
                 Source

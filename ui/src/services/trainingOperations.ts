@@ -6,12 +6,18 @@
 // current "Train on" choice once, when the command is built, and the server
 // keeps that captured worker whatever this or another client selects later.
 import type {
-  TrainingDatasetRef, TrainingSnapshot, TrainingSourceRef, TrainingWorkerRef,
+  TrainingDatasetRef,
+  TrainingSnapshot,
+  TrainingSourceRef,
+  TrainingWorkerRef,
 } from '../../../server/src/contracts/trainingOperation';
 import { getTrainingWorker } from './trainingApi';
 import { apiClient, type ClientOptions } from './httpClient';
 
-export type { TrainingSnapshot, TrainingWorkerRef } from '../../../server/src/contracts/trainingOperation';
+export type {
+  TrainingSnapshot,
+  TrainingWorkerRef,
+} from '../../../server/src/contracts/trainingOperation';
 
 /** The worker "Train on" points at now, as an explicit reference. */
 export const currentWorkerRef = (): TrainingWorkerRef => {
@@ -21,8 +27,12 @@ export const currentWorkerRef = (): TrainingWorkerRef => {
 
 /** Build an operation envelope. `worker` defaults to "Train on" now. */
 export function snapshotFor<P>(op: {
-  kind: string; idempotencyKey: string; payload: P;
-  worker?: TrainingWorkerRef; dataset?: TrainingDatasetRef; sources?: TrainingSourceRef[];
+  kind: string;
+  idempotencyKey: string;
+  payload: P;
+  worker?: TrainingWorkerRef;
+  dataset?: TrainingDatasetRef;
+  sources?: TrainingSourceRef[];
 }): TrainingSnapshot<P> {
   return {
     version: 1,
@@ -38,9 +48,17 @@ export function snapshotFor<P>(op: {
  *  server's status, reason and currentRevision (training ops use string
  *  revisions — they ride in `err.currentRevision`); the full body, including
  *  `issues`, is on `err.body`. */
-export async function trainingOperation<T>(domain: string, path: string,
-  init: { method?: string; body?: unknown } & ClientOptions = {}): Promise<T> {
+export async function trainingOperation<T>(
+  domain: string,
+  path: string,
+  init: { method?: string; body?: unknown } & ClientOptions = {},
+): Promise<T> {
   const { body, ...opts } = init;
   const method = init.method ?? (body === undefined ? 'GET' : 'POST');
-  return apiClient.request<T>(method, `/training/ops/${encodeURIComponent(domain)}${path}`, body, opts);
+  return apiClient.request<T>(
+    method,
+    `/training/ops/${encodeURIComponent(domain)}${path}`,
+    body,
+    opts,
+  );
 }

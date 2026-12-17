@@ -93,7 +93,8 @@ export function yue2LmTypeOfCheckpoint(checkpoint: string | undefined): string {
 export function yue2TrainCompanion(checkpoint: string): string | undefined {
   if (yue2AdapterHome(checkpoint)) return undefined;
   return [yue2ModelDir(), config.aceServer.models]
-    .map(dir => path.join(dir, 'nar_lora_joint_v9.safetensors')).find(p => fs.existsSync(p));
+    .map((dir) => path.join(dir, 'nar_lora_joint_v9.safetensors'))
+    .find((p) => fs.existsSync(p));
 }
 
 export type Yue2VaeVariant = 'standard' | 'legacy';
@@ -115,9 +116,10 @@ export interface Yue2TrainModels {
  *  rather than throwing out of a status endpoint. */
 function newestMatching(dir: string, prefix: string): string {
   try {
-    const hits = fs.readdirSync(dir)
-      .filter(f => f.startsWith(prefix) && f.endsWith('.gguf'))
-      .map(f => ({ f, m: fs.statSync(path.join(dir, f)).mtimeMs }))
+    const hits = fs
+      .readdirSync(dir)
+      .filter((f) => f.startsWith(prefix) && f.endsWith('.gguf'))
+      .map((f) => ({ f, m: fs.statSync(path.join(dir, f)).mtimeMs }))
       .sort((a, b) => b.m - a.m);
     return hits.length ? path.join(dir, hits[0].f) : '';
   } catch {
@@ -125,8 +127,10 @@ function newestMatching(dir: string, prefix: string): string {
   }
 }
 
-export function resolveYue2TrainModels(lmType: string = YUE2_NAR_DEFAULTS.lmType,
-                                       vaeVariant: Yue2VaeVariant = 'standard'): Yue2TrainModels {
+export function resolveYue2TrainModels(
+  lmType: string = YUE2_NAR_DEFAULTS.lmType,
+  vaeVariant: Yue2VaeVariant = 'standard',
+): Yue2TrainModels {
   const dir = yue2ModelDir();
   return {
     lm: path.join(dir, `yue2-lm-${lmType}.gguf`),
@@ -151,13 +155,18 @@ export function resolveYue2TrainModels(lmType: string = YUE2_NAR_DEFAULTS.lmType
  *  (yue2-model.h:132). Both shipped checkpoints carry it, so the filename
  *  check is adequate today — but a decoder-only VAE fails as "preprocess died
  *  after loading the model", which is why the label below names the encoder. */
-export function missingYue2TrainModels(need: 'preprocess' | 'train',
-                                       opts: { lmType?: string; vaeVariant?: Yue2VaeVariant } = {}): string[] {
-  const m = resolveYue2TrainModels(opts.lmType ?? YUE2_NAR_DEFAULTS.lmType,
-                                   opts.vaeVariant ?? 'standard');
-  const wanted: Array<[string, string]> = need === 'preprocess'
-    ? [[m.vae, `a YuE2 ${m.vaeVariant} VAE with its encoder (yue2-vae-${m.vaeVariant}-*.gguf)`]]
-    : [[m.lm, path.basename(m.lm)]];
+export function missingYue2TrainModels(
+  need: 'preprocess' | 'train',
+  opts: { lmType?: string; vaeVariant?: Yue2VaeVariant } = {},
+): string[] {
+  const m = resolveYue2TrainModels(
+    opts.lmType ?? YUE2_NAR_DEFAULTS.lmType,
+    opts.vaeVariant ?? 'standard',
+  );
+  const wanted: Array<[string, string]> =
+    need === 'preprocess'
+      ? [[m.vae, `a YuE2 ${m.vaeVariant} VAE with its encoder (yue2-vae-${m.vaeVariant}-*.gguf)`]]
+      : [[m.lm, path.basename(m.lm)]];
   return wanted.filter(([p]) => !p || !fs.existsSync(p)).map(([, label]) => label);
 }
 
@@ -184,15 +193,19 @@ export function availableYue2Bases(rank: number = YUE2_NAR_DEFAULTS.rank): Yue2B
   const dir = yue2ModelDir();
   let files: string[] = [];
   try {
-    files = fs.readdirSync(dir).filter(f => f.startsWith('yue2-lm-') && f.endsWith('.gguf'));
+    files = fs.readdirSync(dir).filter((f) => f.startsWith('yue2-lm-') && f.endsWith('.gguf'));
   } catch {
     return [];
   }
   return files
-    .map(f => {
+    .map((f) => {
       const id = f.slice('yue2-lm-'.length, -'.gguf'.length);
       let bytes = 0;
-      try { bytes = fs.statSync(path.join(dir, f)).size; } catch { /* raced */ }
+      try {
+        bytes = fs.statSync(path.join(dir, f)).size;
+      } catch {
+        /* raced */
+      }
       return {
         id,
         file: path.join(dir, f),
@@ -201,7 +214,7 @@ export function availableYue2Bases(rank: number = YUE2_NAR_DEFAULTS.rank): Yue2B
         proven: id === YUE2_NAR_DEFAULTS.lmType,
       };
     })
-    .sort((a, b) => (Number(b.proven) - Number(a.proven)) || (b.bytes - a.bytes));
+    .sort((a, b) => Number(b.proven) - Number(a.proven) || b.bytes - a.bytes);
 }
 
 // ── Defaults: the measured recipe, in one place ─────────────────────────────
@@ -357,7 +370,7 @@ export const YUE2_TARGET_TENSORS: Record<Yue2NarTarget, number> = {
 export type Yue2PresetName = 'fast' | 'balanced' | 'thorough';
 export const YUE2_DEFAULT_PRESET: Yue2PresetName = 'balanced';
 export const YUE2_PRESETS: Record<Yue2PresetName, { steps: number; saveEvery: number }> = {
-  fast:     { steps: 5000,  saveEvery: 1000 },
+  fast: { steps: 5000, saveEvery: 1000 },
   balanced: { steps: 10000, saveEvery: 2000 },
   thorough: { steps: 20000, saveEvery: 2500 },
 };
@@ -365,10 +378,14 @@ export function isYue2PresetName(v: unknown): v is Yue2PresetName {
   return v === 'fast' || v === 'balanced' || v === 'thorough';
 }
 type Yue2PresetFields = (typeof YUE2_PRESETS)[Yue2PresetName];
-export type Yue2EffectiveDefaults = Omit<typeof YUE2_NAR_DEFAULTS, keyof Yue2PresetFields> & Yue2PresetFields;
+export type Yue2EffectiveDefaults = Omit<typeof YUE2_NAR_DEFAULTS, keyof Yue2PresetFields> &
+  Yue2PresetFields;
 /** Defaults with a named preset laid over them; an unknown or absent name
  *  returns the defaults untouched (which ARE the Balanced preset). */
-export function applyYue2Preset(defaults: typeof YUE2_NAR_DEFAULTS, preset: unknown): Yue2EffectiveDefaults {
+export function applyYue2Preset(
+  defaults: typeof YUE2_NAR_DEFAULTS,
+  preset: unknown,
+): Yue2EffectiveDefaults {
   return isYue2PresetName(preset) ? { ...defaults, ...YUE2_PRESETS[preset] } : defaults;
 }
 
@@ -397,7 +414,7 @@ export const YUE2_VRAM_MODEL = {
    *  derived — the two anchors are the authority. */
   perRankMb: 20.3125,
   // One F32 state buffer per rank, derived from the 28 NAR blocks and heads.
-  optimizerBufferPerRankMb: (28 * (14336 + 24576) + 10624) * 4 / 1048576,
+  optimizerBufferPerRankMb: ((28 * (14336 + 24576) + 10624) * 4) / 1048576,
   /** Everything that is neither the base file nor the rank: activations, the
    *  checkpoint segments, the K/V canvases and the arena. */
   constMb: 7469,
@@ -417,7 +434,7 @@ export const YUE2_VRAM_MODEL = {
    *  under the uniform draw that preceded it, at 3%. A cache built by the AR
    *  pipeline ALWAYS carries codec ids, so this is the number most in-app runs
    *  get and the form must not quote the other one. */
-  secondsPerStepCodec: 0.10,
+  secondsPerStepCodec: 0.1,
 } as const;
 
 /** Peak VRAM for a training configuration, in MB.
@@ -425,7 +442,11 @@ export const YUE2_VRAM_MODEL = {
  *  SHIPPED TO THE UI AS COEFFICIENTS, not just as an answer: the form
  *  re-estimates as rank moves, and a second copy of these numbers over there
  *  would drift from the measurements that produced them. */
-export function estimateYue2PeakMb(baseBytes: number, rank: number, optimizer: Yue2OptimOptions['optimizer'] = YUE2_NAR_DEFAULTS.optimizer): number {
+export function estimateYue2PeakMb(
+  baseBytes: number,
+  rank: number,
+  optimizer: Yue2OptimOptions['optimizer'] = YUE2_NAR_DEFAULTS.optimizer,
+): number {
   const M = YUE2_VRAM_MODEL;
   const loaded = baseBytes > 0 ? baseBytes / 1048576 : M.fallbackBaseMb;
   // Keep Muon's estimate conservative: its graph workspace is not measured.
@@ -505,7 +526,10 @@ export function readYue2PreprocessSummary(manifestPath: string): Yue2CacheSummar
       totalAudioSec: Number(j.total_audio_sec) || 0,
       skipped: Number(j.n_skipped) || 0,
       failed: Number(j.n_failed) || 0,
-      loudnessLufs: Number.isFinite(Number(j.loudness_target_lufs)) && j.loudness_target_lufs !== undefined ? Number(j.loudness_target_lufs) : null,
+      loudnessLufs:
+        Number.isFinite(Number(j.loudness_target_lufs)) && j.loudness_target_lufs !== undefined
+          ? Number(j.loudness_target_lufs)
+          : null,
     };
   } catch {
     return null;
@@ -526,8 +550,10 @@ export function yue2AdapterRunDir(runName: string): string {
 export function yue2RunName(slug: string): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${slug}-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_`
-       + `${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+  return (
+    `${slug}-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_` +
+    `${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`
+  );
 }
 
 /** The export stem `yue2-nar-train --name` defaults to. Fixed rather than
@@ -573,15 +599,24 @@ export interface ResolvedYue2PreprocessOptions {
 export function buildYue2PreprocessArgs(o: ResolvedYue2PreprocessOptions): string[] {
   const args = [
     'yue2-preprocess',
-    '--audio', o.audioDir,
-    '--out', o.outDir,
-    '--models', config.aceServer.models,
-    '--vae', o.vaeVariant,
-    '--clip-seconds', String(o.clipSeconds),
-    '--caption-mode', o.captionMode,
-    '--decode', o.decode,
-    '--tile-frames', String(o.tileFrames),
-    '--halo-frames', String(o.haloFrames),
+    '--audio',
+    o.audioDir,
+    '--out',
+    o.outDir,
+    '--models',
+    config.aceServer.models,
+    '--vae',
+    o.vaeVariant,
+    '--clip-seconds',
+    String(o.clipSeconds),
+    '--caption-mode',
+    o.captionMode,
+    '--decode',
+    o.decode,
+    '--tile-frames',
+    String(o.tileFrames),
+    '--halo-frames',
+    String(o.haloFrames),
   ];
   // Only meaningful in `default` mode, and the engine REFUSES that mode with
   // an empty one — so it is emitted exactly when it is required.
@@ -656,28 +691,50 @@ export function buildYue2TrainArgs(o: ResolvedYue2TrainOptions): string[] {
   const args = [
     'yue2-nar-train',
     ...yue2OptimArgs(o),
-    '--lm', m.lm,
-    '--manifest', o.manifest,
-    '--out', o.outDir,
-    '--name', YUE2_ADAPTER_STEM,
-    '--rank', String(o.rank),
-    '--alpha', String(o.alpha),
-    '--target', o.target,
-    '--lr', String(o.lr),
-    '--lr-scheduler', o.lrScheduler,
-    '--steps', String(o.steps),
-    '--warmup', String(o.warmup),
-    '--grad-accum', String(o.gradAccum),
-    '--max-grad-norm', String(o.maxGradNorm),
-    '--weight-decay', String(o.weightDecay),
-    '--caption-dropout', String(o.captionDropout),
-    '--abc-dropout', String(o.abcDropout),
-    '--t-sampling', o.tSampling,
-    '--seed', String(o.seed),
-    '--kv-cache', String(o.kvCache),
-    '--clip-block', String(o.clipBlock),
-    '--log-every', String(o.logEvery),
-    '--save-every', String(o.saveEvery),
+    '--lm',
+    m.lm,
+    '--manifest',
+    o.manifest,
+    '--out',
+    o.outDir,
+    '--name',
+    YUE2_ADAPTER_STEM,
+    '--rank',
+    String(o.rank),
+    '--alpha',
+    String(o.alpha),
+    '--target',
+    o.target,
+    '--lr',
+    String(o.lr),
+    '--lr-scheduler',
+    o.lrScheduler,
+    '--steps',
+    String(o.steps),
+    '--warmup',
+    String(o.warmup),
+    '--grad-accum',
+    String(o.gradAccum),
+    '--max-grad-norm',
+    String(o.maxGradNorm),
+    '--weight-decay',
+    String(o.weightDecay),
+    '--caption-dropout',
+    String(o.captionDropout),
+    '--abc-dropout',
+    String(o.abcDropout),
+    '--t-sampling',
+    o.tSampling,
+    '--seed',
+    String(o.seed),
+    '--kv-cache',
+    String(o.kvCache),
+    '--clip-block',
+    String(o.clipBlock),
+    '--log-every',
+    String(o.logEvery),
+    '--save-every',
+    String(o.saveEvery),
   ];
   // Emitted only when set. The engine takes an empty --trigger and warns, but
   // passing `--trigger ""` and passing nothing are the same run with a

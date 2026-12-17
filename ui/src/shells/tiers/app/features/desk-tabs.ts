@@ -11,7 +11,7 @@ import { deskRead, heard, toOffer } from '../store/desk-tabs.ts';
 
 /** Puts the other tab's desk (storage's, as it is now) on this one, as one step. */
 function useTheirs(): void {
-  let text: string | null = null;
+  let text: string | null;
   try { text = localStorage.getItem(DESK_KEY); } catch { return; }
   const p = deskOf(text); if (!p) return;
   const s = useDesk.getState(), to = { ...s.desk, engine: p.desk.engine, tier: p.desk.tier, vals: p.desk.vals, auto: p.desk.auto, state: p.desk.state, on: p.desk.on };

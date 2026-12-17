@@ -114,7 +114,8 @@ if (!fs.existsSync(ENV_PATH) && fs.existsSync(ENV_EXAMPLE_PATH)) {
     console.warn('[Config] Could not create .env:', e.message);
   }
 }
-dotenvConfig({ path: ENV_PATH });
+// dotenv 17+ logs an "injected env" banner by default; keep startup quiet as before.
+dotenvConfig({ path: ENV_PATH, quiet: true });
 
 // An EMPTY CUDA_VISIBLE_DEVICES is not "no preference" — it is "no GPUs at
 // all", and every child we spawn (ace-server, ace-train) inherits it and falls

@@ -3,7 +3,6 @@
 Central configuration hub for the engine, the server, LLM providers, downloads, storage cleanup, and performance trade-offs. Reach for it to point HOT-Step at a different models folder, pick a GPU, add an API key for an external LLM provider, change the display language or theme, or clear out generated data. Most values live in the `.env` file (`settings/.env` in the data folder, or the checkout root in a development checkout without one) and this page edits it directly, with a full explanation of each key in [Configuration](../../dev/config.md).
 
 ![Settings](../../images/studio-settings.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 

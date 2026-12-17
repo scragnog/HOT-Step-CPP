@@ -5,7 +5,9 @@ const RESOURCE = 'training-runs/sa3-previews';
 
 export const sa3PreviewKeys = {
   /** One run's preview list on one worker. */
-  list: (worker: string | null, datasetId: string, run: string) => serverKey(RESOURCE, { worker, id: datasetId, filters: { run } }),
+  list: (worker: string | null, datasetId: string, run: string) =>
+    serverKey(RESOURCE, { worker, id: datasetId, filters: { run } }),
   /** Every run of one dataset on one worker, the unit a render or job event refreshes. */
-  dataset: (worker: string | null, datasetId: string) => resourceKey(RESOURCE, { worker }, datasetId),
+  dataset: (worker: string | null, datasetId: string) =>
+    resourceKey(RESOURCE, { worker }, datasetId),
 };

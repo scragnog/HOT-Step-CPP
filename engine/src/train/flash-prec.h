@@ -39,7 +39,8 @@
 // `prec` GGML_PREC_BF16 probes the BF16 kernels the way the graph builds them
 // (lm_attn_flash: contiguous BF16 Q/K/V, the request on both nodes).
 static bool dit_flash_probe(ggml_backend_t backend, int D, int Nh, int Nkv, int S, int S_kv, int B, float scale,
-                            bool * fwd_ok, bool * bwd_ok, ggml_prec prec = GGML_PREC_DEFAULT) {
+                            bool * fwd_ok, bool * bwd_ok, ggml_prec prec = GGML_PREC_DEFAULT,
+                            bool has_mask = true) {
     *fwd_ok = false;
     *bwd_ok = false;
     ggml_context * probe;
@@ -54,7 +55,7 @@ static bool dit_flash_probe(ggml_backend_t backend, int D, int Nh, int Nkv, int 
     ggml_tensor * pq = ggml_new_tensor_4d(probe, qt, D, S, Nh, B);
     ggml_tensor * pk = ggml_new_tensor_4d(probe, qt, D, S_kv, Nkv, B);
     ggml_tensor * pv = ggml_new_tensor_4d(probe, qt, D, S_kv, Nkv, B);
-    ggml_tensor * pm = ggml_new_tensor_2d(probe, GGML_TYPE_F16, S_kv, S);
+    ggml_tensor * pm    = has_mask ? ggml_new_tensor_2d(probe, GGML_TYPE_F16, S_kv, S) : nullptr;
     ggml_tensor * pf = ggml_flash_attn_train(probe, pq, pk, pv, pm, scale);
     if (prec == GGML_PREC_BF16) {
         ggml_flash_attn_train_set_prec(pf, prec);

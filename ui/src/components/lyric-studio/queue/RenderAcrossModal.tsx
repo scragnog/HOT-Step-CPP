@@ -15,7 +15,7 @@ import { useBackdropDismiss } from '@/components/shared/overlays/useBackdropDism
 
 import { useQuery } from '@tanstack/react-query';
 import { snapshotOptions } from '@/queries/cover-lyrics/reads';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X, Shuffle, Play, Send } from 'lucide-react';
 import type { Generation, LyricsSet, AlbumPreset } from '@/services/lireekApi';
@@ -56,38 +56,90 @@ function presetHint(p: AlbumPreset | undefined): string {
 }
 
 export const RenderAcrossModal: React.FC<RenderAcrossModalProps> = ({
-  mode, gen, target, currentLyricsSetId, onClose, onRender, onSendToCreate,
+  mode,
+  gen,
+  target,
+  currentLyricsSetId,
+  onClose,
+  onRender,
+  onSendToCreate,
 }) => {
   const backdropDismiss = useBackdropDismiss(onClose);
   const { t } = useTranslation();
   const { disguiseArtist } = useDisguiseMode();
-  const albumQuery = useQuery({ ...snapshotOptions<LyricsSet[]>('lireek', '/lireek/lyrics-sets'), enabled: !!mode });
-  const presetQuery = useQuery({ ...snapshotOptions<{ presets: AlbumPreset[] }>('lireek', '/lireek/presets'), enabled: !!mode });
-  const generationQuery = useQuery({ ...snapshotOptions<Generation[] | { generations: Generation[] }>('lireek', '/lireek/generations/all'), enabled: mode === 'from' });
-  const albums = albumQuery.data ?? [];
-  const presets = new Map((presetQuery.data?.presets ?? []).map(p => [p.lyrics_set_id, p]));
-  const allGens = Array.isArray(generationQuery.data) ? generationQuery.data : generationQuery.data?.generations ?? [];
+  const albumQuery = useQuery({
+    ...snapshotOptions<LyricsSet[]>('lireek', '/lireek/lyrics-sets'),
+    enabled: !!mode,
+  });
+  const presetQuery = useQuery({
+    ...snapshotOptions<{ presets: AlbumPreset[] }>('lireek', '/lireek/presets'),
+    enabled: !!mode,
+  });
+  const generationQuery = useQuery({
+    ...snapshotOptions<Generation[] | { generations: Generation[] }>(
+      'lireek',
+      '/lireek/generations/all',
+    ),
+    enabled: mode === 'from',
+  });
+  const albums = useMemo(() => albumQuery.data ?? [], [albumQuery.data]);
+  const presets = useMemo(
+    () => new Map((presetQuery.data?.presets ?? []).map((p) => [p.lyrics_set_id, p])),
+    [presetQuery.data?.presets],
+  );
+  const allGens = useMemo(
+    () =>
+      Array.isArray(generationQuery.data)
+        ? generationQuery.data
+        : (generationQuery.data?.generations ?? []),
+    [generationQuery.data],
+  );
   const [albumId, setAlbumId] = useState<number | ''>('');
   const [genId, setGenId] = useState<number | ''>('');
-  const loading = !!mode && (albumQuery.isPending || presetQuery.isPending || mode === 'from' && generationQuery.isPending);
-  useEffect(() => { setAlbumId(''); setGenId(''); }, [mode]);
+  const loading =
+    !!mode &&
+    (albumQuery.isPending ||
+      presetQuery.isPending ||
+      (mode === 'from' && generationQuery.isPending));
+  const [modeOf, setModeOf] = useState(mode);
+  if (modeOf !== mode) {
+    setModeOf(mode);
+    setAlbumId('');
+    setGenId('');
+  }
 
-  const albumLabel = (a: LyricsSet) => `${disguiseArtist(a.artist_name)} — ${a.album || 'Top Songs'}`;
+  const albumLabel = useCallback(
+    (a: LyricsSet) => `${disguiseArtist(a.artist_name)} — ${a.album || 'Top Songs'}`,
+    [disguiseArtist],
+  );
 
   // 'as': every other album. 'from': albums that have written songs.
   const albumOptions = useMemo(() => {
-    const withSongs = new Set(allGens.map(g => g.lyrics_set_id));
+    const withSongs = new Set(allGens.map((g) => g.lyrics_set_id));
     return albums
-      .filter(a => a.id !== currentLyricsSetId)
-      .filter(a => mode !== 'from' || withSongs.has(a.id))
+      .filter((a) => a.id !== currentLyricsSetId)
+      .filter((a) => mode !== 'from' || withSongs.has(a.id))
       .sort((a, b) => albumLabel(a).localeCompare(albumLabel(b)))
-      .map(a => ({ value: a.id, label: albumLabel(a), hint: mode === 'as' ? presetHint(presets.get(a.id)) : undefined }));
-  }, [albums, presets, allGens, currentLyricsSetId, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+      .map((a) => ({
+        value: a.id,
+        label: albumLabel(a),
+        hint: mode === 'as' ? presetHint(presets.get(a.id)) : undefined,
+      }));
+  }, [albums, presets, allGens, currentLyricsSetId, mode, albumLabel]);
 
-  const songOptions = useMemo(() => allGens
-    .filter(g => g.lyrics_set_id === albumId)
-    .map(g => ({ value: g.id, label: g.title || 'Untitled', hint: [g.bpm ? `${g.bpm} BPM` : '', g.key || '', g.subject || ''].filter(isPresent).join(' · ') })),
-  [allGens, albumId]);
+  const songOptions = useMemo(
+    () =>
+      allGens
+        .filter((g) => g.lyrics_set_id === albumId)
+        .map((g) => ({
+          value: g.id,
+          label: g.title || 'Untitled',
+          hint: [g.bpm ? `${g.bpm} BPM` : '', g.key || '', g.subject || '']
+            .filter(isPresent)
+            .join(' · '),
+        })),
+    [allGens, albumId],
+  );
 
   if (!mode) return null;
 
@@ -96,10 +148,16 @@ export const RenderAcrossModal: React.FC<RenderAcrossModalProps> = ({
   let dest: RenderTarget | null = null;
   if (mode === 'as') {
     song = gen ?? null;
-    const a = albums.find(x => x.id === albumId);
-    if (a) dest = { lyricsSetId: a.id, artistId: a.artist_id, artistName: a.artist_name, artistImageUrl: a.image_url };
+    const a = albums.find((x) => x.id === albumId);
+    if (a)
+      dest = {
+        lyricsSetId: a.id,
+        artistId: a.artist_id,
+        artistName: a.artist_name,
+        artistImageUrl: a.image_url,
+      };
   } else {
-    song = allGens.find(g => g.id === genId) ?? null;
+    song = allGens.find((g) => g.id === genId) ?? null;
     dest = target ?? null;
   }
   const ready = !!song && !!dest;
@@ -111,8 +169,12 @@ export const RenderAcrossModal: React.FC<RenderAcrossModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
-      <div className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
+      <div
+        className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-white/5">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-pink-500/10 flex items-center justify-center">
@@ -120,24 +182,35 @@ export const RenderAcrossModal: React.FC<RenderAcrossModalProps> = ({
             </div>
             <div>
               <h2 className="text-lg font-bold text-white">
-                {mode === 'as' ? t('lyric.renderAs', 'Render as another album') : t('lyric.renderFrom', 'Render a song from another album')}
+                {mode === 'as'
+                  ? t('lyric.renderAs', 'Render as another album')
+                  : t('lyric.renderFrom', 'Render a song from another album')}
               </h2>
               <p className="text-xs text-zinc-500">
                 {mode === 'as'
-                  ? (gen?.title || 'Untitled')
+                  ? gen?.title || 'Untitled'
                   : `${t('lyric.renderFromInto', 'Renders as')} ${target ? disguiseArtist(target.artistName) : ''}`}
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/5 text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors">
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-white/5 text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="p-6 space-y-4">
-          {(albumQuery.isError || presetQuery.isError || (mode === 'from' && generationQuery.isError)) && (
+          {(albumQuery.isError ||
+            presetQuery.isError ||
+            (mode === 'from' && generationQuery.isError)) && (
             <QueryError
-              error={albumQuery.error || presetQuery.error || (mode === 'from' ? generationQuery.error : null)}
+              error={
+                albumQuery.error ||
+                presetQuery.error ||
+                (mode === 'from' ? generationQuery.error : null)
+              }
               onRetry={() => {
                 void albumQuery.refetch();
                 void presetQuery.refetch();
@@ -147,18 +220,35 @@ export const RenderAcrossModal: React.FC<RenderAcrossModalProps> = ({
           )}
           <label className="flex flex-col gap-1">
             <ParamLabel
-              label={mode === 'as' ? t('lyric.renderAsAlbum', 'Render as') : t('lyric.renderFromAlbum', 'Source album')}
-              info={mode === 'as'
-                ? t('lyric.renderAsAlbumInfo', "The album whose settings this song renders with: its preset's adapters and reference track, and its own tracks as the caption source on MM3 and YuE2. The song keeps its lyrics, tempo and key. The recording is listed under this album, not the song's own.")
-                : t('lyric.renderFromAlbumInfo', "The album the song was written for. Only the song's lyrics, captions, tempo and key come from it; the render uses this album's preset and caption source, and the recording is listed here.")}
+              label={
+                mode === 'as'
+                  ? t('lyric.renderAsAlbum', 'Render as')
+                  : t('lyric.renderFromAlbum', 'Source album')
+              }
+              info={
+                mode === 'as'
+                  ? t(
+                      'lyric.renderAsAlbumInfo',
+                      "The album whose settings this song renders with: its preset's adapters and reference track, and its own tracks as the caption source on MM3 and YuE2. The song keeps its lyrics, tempo and key. The recording is listed under this album, not the song's own.",
+                    )
+                  : t(
+                      'lyric.renderFromAlbumInfo',
+                      "The album the song was written for. Only the song's lyrics, captions, tempo and key come from it; the render uses this album's preset and caption source, and the recording is listed here.",
+                    )
+              }
               className="text-sm text-zinc-700 dark:text-zinc-300"
             />
             <StyledSelect
               accent="pink"
               value={albumId}
-              onChange={v => { setAlbumId(v); setGenId(''); }}
+              onChange={(v) => {
+                setAlbumId(v);
+                setGenId('');
+              }}
               options={albumOptions}
-              placeholder={loading ? t('common.loading', 'Loading…') : t('lyric.pickAlbum', 'Pick an album')}
+              placeholder={
+                loading ? t('common.loading', 'Loading…') : t('lyric.pickAlbum', 'Pick an album')
+              }
               searchable
               className="w-full"
             />
@@ -168,7 +258,10 @@ export const RenderAcrossModal: React.FC<RenderAcrossModalProps> = ({
             <label className="flex flex-col gap-1">
               <ParamLabel
                 label={t('lyric.renderFromSong', 'Song')}
-                info={t('lyric.renderFromSongInfo', "A written song from the source album. Its pinned caption track, if it had one, belongs to its own album and is not used here; the caption source falls back to this album's tracks by tempo.")}
+                info={t(
+                  'lyric.renderFromSongInfo',
+                  "A written song from the source album. Its pinned caption track, if it had one, belongs to its own album and is not used here; the caption source falls back to this album's tracks by tempo.",
+                )}
                 className="text-sm text-zinc-700 dark:text-zinc-300"
               />
               <StyledSelect
@@ -176,7 +269,11 @@ export const RenderAcrossModal: React.FC<RenderAcrossModalProps> = ({
                 value={genId}
                 onChange={setGenId}
                 options={songOptions}
-                placeholder={albumId === '' ? t('lyric.pickAlbumFirst', 'Pick an album first') : t('lyric.pickSong', 'Pick a song')}
+                placeholder={
+                  albumId === ''
+                    ? t('lyric.pickAlbumFirst', 'Pick an album first')
+                    : t('lyric.pickSong', 'Pick a song')
+                }
                 disabled={albumId === ''}
                 searchable
                 className="w-full"

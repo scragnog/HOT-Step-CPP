@@ -208,7 +208,9 @@ private:
                 std::string stem = entry.path().stem().string();
                 if (stem.find("_constants") != std::string::npos ||
                     stem.find("_math") != std::string::npos ||
-                    stem.find("_data") != std::string::npos) {
+                    stem.find("_data") != std::string::npos ||
+                    stem.find("_commons") != std::string::npos ||
+                    stem.find("_decomposer") != std::string::npos) {
                     continue;
                 }
                 // Skip _core files only if a corresponding non-_core plugin exists

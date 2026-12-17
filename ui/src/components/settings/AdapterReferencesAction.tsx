@@ -26,15 +26,34 @@ export function AdapterReferencesAction() {
         </button>
       </div>
       <div role="status" aria-live="polite" className="text-sm text-zinc-700 dark:text-zinc-300">
-        {error && <p className="text-red-600 dark:text-red-400">{t('settings.adapters.failed', { error })}</p>}
-        {result && <>
-          <p>{t('settings.adapters.result', { scanned: result.scanned, updated: result.updated, count: result.changes.length })}</p>
-          {result.changes.length > 0 && <ul className="mt-2 space-y-1 break-all">
-            {result.changes.map(change => <li key={`${change.lyricsSetId}:${change.field}`}>
-              {t('settings.adapters.dropped', { preset: change.presetName, adapter: change.adapter })}
-            </li>)}
-          </ul>}
-        </>}
+        {error && (
+          <p className="text-red-600 dark:text-red-400">
+            {t('settings.adapters.failed', { error })}
+          </p>
+        )}
+        {result && (
+          <>
+            <p>
+              {t('settings.adapters.result', {
+                scanned: result.scanned,
+                updated: result.updated,
+                count: result.changes.length,
+              })}
+            </p>
+            {result.changes.length > 0 && (
+              <ul className="mt-2 space-y-1 break-all">
+                {result.changes.map((change) => (
+                  <li key={`${change.lyricsSetId}:${change.field}`}>
+                    {t('settings.adapters.dropped', {
+                      preset: change.presetName,
+                      adapter: change.adapter,
+                    })}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
       </div>
     </>
   );

@@ -303,7 +303,9 @@ balance to 0.63 dB (mid) / 0.83 dB (side) RMS error. It cannot restore HF *coher
 (only ~0.2 correlated with the 30-step above 2.5 kHz), so fixing the trajectory beats
 correcting after the vocoder. Analysis scripts + A/B renders:
 `D:/Ace-Step-Latest/_experiments/_LISTENING/2026-08-21_lowstep-dsp/`.
-<!-- TODO(verify): neither this folder nor 2026-08-22_mm3-distilled-lm (above) was under D:\Ace-Step-Latest\_experiments\_LISTENING on 2026-10-23. -->
+Neither that folder nor `2026-08-22_mm3-distilled-lm` is in this checkout or on a
+mounted D: drive (checked 2026-12-09); the measurements above are the surviving
+record.
 
 ## MM3 Plank: the AR code cache (built 2026-08-17 — compiled, NOT YET RUN)
 
@@ -535,8 +537,8 @@ check, `GET /mm3/stream`) -> `minimax/client.ts`
 `minimax/generate.ts` (mapping, `job.mm3Streaming`/`mm3Interleaved`, the
 `stream` stage text) -> `minimax/index.ts` (manifest extension) ->
 `routes/generate.ts` (`GET /api/generate/mm3/stream/:id` pipe + `mm3_streaming`
-/ `mm3_interleaved` on `/status`) -> `stores/audioGenQueueStore.ts`
-(`_captureMm3Stream`, called from every poll loop) -> `stores/mm3StreamStore.ts` ->
+/ `mm3_interleaved` on `/status`) -> `stores/audioQueue/takes.ts`
+(`_captureMm3Stream:11`, called from the poll loop in `stores/audioQueue/serverProjection.ts:66`) -> `stores/mm3StreamStore.ts` ->
 `components/player/Mm3StreamStatus.tsx`, shown in the active queue card
 (`InlineAudioQueue.tsx`).
 

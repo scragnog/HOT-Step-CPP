@@ -21,7 +21,14 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { apiClient } from '@/services/httpClient';
 
-export type Area = 'training-data' | 'training-runs' | 'global-models' | 'cover-lyrics' | 'studios' | 'shell-queue' | 'compare';
+type Area =
+  | 'training-data'
+  | 'training-runs'
+  | 'global-models'
+  | 'cover-lyrics'
+  | 'studios'
+  | 'shell-queue'
+  | 'compare';
 
 /** Resources more than one area reads. Any area may query one directly with
  *  its canonical key and canonical read below, so no area waits on another's
@@ -79,7 +86,7 @@ export const SHARED = {
    *  fetchScoreAbc). Owner: shell-queue. */
   scoreAbc: 'score-abc',
 } as const;
-export type SharedResource = typeof SHARED[keyof typeof SHARED];
+type SharedResource = (typeof SHARED)[keyof typeof SHARED];
 export type Resource = SharedResource | `${Area}/${string}`;
 
 export interface KeyScope {
@@ -110,7 +117,10 @@ export function startAuthSession(client: QueryClient, token: string | null): num
   const old = sessionEpoch;
   sessionToken = token;
   sessionEpoch += 1;
-  const filter = { queryKey: ['hs'] as const, predicate: (q: { queryKey: QueryKey }) => scopeOf(q.queryKey)?.session === old };
+  const filter = {
+    queryKey: ['hs'] as const,
+    predicate: (q: { queryKey: QueryKey }) => scopeOf(q.queryKey)?.session === old,
+  };
   void client.cancelQueries(filter);
   client.removeQueries(filter);
   return sessionEpoch;
@@ -149,14 +159,18 @@ export function serverKey(resource: Resource, parts: KeyParts = {}): ServerKey {
 
 /** Prefix for invalidating or cancelling a resource, optionally narrowed by
  *  scope fields (`{ worker: 'A' }`) and id. */
-export function resourceKey(resource: Resource, scope?: Partial<KeyScope>, id?: string | number): QueryKey {
+export function resourceKey(
+  resource: Resource,
+  scope?: Partial<KeyScope>,
+  id?: string | number,
+): QueryKey {
   if (id !== undefined) return ['hs', resource, scope ?? {}, id];
   return scope ? ['hs', resource, scope] : ['hs', resource];
 }
 
 /** The scope captured in a key, or undefined for a key not built here. */
 export function scopeOf(key: QueryKey): KeyScope | undefined {
-  return key[0] === 'hs' && key[2] && typeof key[2] === 'object' ? key[2] as KeyScope : undefined;
+  return key[0] === 'hs' && key[2] && typeof key[2] === 'object' ? (key[2] as KeyScope) : undefined;
 }
 
 /** Re-point a key at another id while keeping its resource, scope and filters.
@@ -179,7 +193,8 @@ export const sharedKeys = {
   engineWorkers: () => serverKey(SHARED.engineWorkers),
   adapterScan: (folder: string) => serverKey(SHARED.adapterScan, { filters: { folder } }),
   browse: (dir: string, filter?: string) => serverKey(SHARED.browse, { filters: { dir, filter } }),
-  workflowJob: (id: string, after = 0) => serverKey(SHARED.workflowJob, { auth: true, id, filters: { after } }),
+  workflowJob: (id: string, after = 0) =>
+    serverKey(SHARED.workflowJob, { auth: true, id, filters: { after } }),
   workflowDocument: (id: string) => serverKey(SHARED.workflowDocument, { auth: true, id }),
   preparation: (id: string) => serverKey(SHARED.preparation, { id }),
   preparationJob: (id: string) => serverKey(SHARED.preparationJob, { id }),
@@ -189,11 +204,25 @@ export const sharedKeys = {
   scoreAbc: (sidecar: string) => serverKey(SHARED.scoreAbc, { id: sidecar }),
 };
 
+/** The per-backend model catalogue is area-owned (`global-models`) but the
+ *  backend store projects it, so its resource name lives with the schema. */
+export const BACKEND_MODELS_RESOURCE = 'global-models/backend-models';
+
+/** Area prefixes for prefix predicates. `String(key[1]).startsWith(...)` uses
+ *  these, never a re-spelled literal. */
+export const AREA_PREFIX = {
+  trainingData: 'training-data/',
+  trainingRuns: 'training-runs/',
+} as const;
+
 /** Every cached view of song rows, across areas. A song write, delete,
  *  completion or reconnect invalidates all of them; an area that edits rows
  *  in place still invalidates this whole list after. Area feeds listed here
  *  keep their own shape and owner; this only names them for invalidation. */
 export const SONG_VIEWS: QueryKey[] = [
-  resourceKey(SHARED.songs), resourceKey(SHARED.song), resourceKey('shell-queue/recent-songs'),
-  resourceKey('studios/recent-songs'), resourceKey('cover-lyrics/cover-songs'),
+  resourceKey(SHARED.songs),
+  resourceKey(SHARED.song),
+  resourceKey('shell-queue/recent-songs'),
+  resourceKey('studios/recent-songs'),
+  resourceKey('cover-lyrics/cover-songs'),
 ];

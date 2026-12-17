@@ -3,15 +3,12 @@
 A live streaming performance mode. Instead of queuing one song and waiting for it, STORM opens a continuous audio stream and renders it in back-to-back "slots" that crossfade into each other, while you retune the style, lyrics, seed and sampler settings for the next slot without stopping playback. It also has a one-off Sequential mode that queues a single song the normal way, and a DJ mode that runs two independent streams on a crossfader.
 
 ![STORM](../../images/studio-storm.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 
 The "STORM" entry in the sidebar (`/storm`). The engine must be ready first.
 
-STORM runs on ACE-Step 1.5 and YuE2, and the sidebar lists it only while one of them is active. MiniMax-Music3 does not support STORM. The page and server also have Stable Audio 3 slot and drift code, described below, but the Stable Audio 3 backend reports no streaming support, so with it active the sidebar hides STORM and opening `/storm` moves the app to Custom-Gen.
-
-<!-- TODO(verify): the Stable Audio 3 capability manifest reports streaming: false (server/src/services/backends/sa3/index.ts), so with SA3 active the sidebar hides STORM, the app moves an open /storm to Custom-Gen, and the page shows "Not supported by the active backend". The STORM page and server have SA3 slot and drift code, so the flag looks wrong; confirm before documenting SA3 access. -->
+STORM runs on ACE-Step 1.5, YuE2 and Stable Audio 3, and the sidebar lists it only while one of them is active. MiniMax-Music3 does not support STORM. Each Stable Audio 3 slot is one complete synchronous render.
 
 Starting a stream while any job is active in the generation queue is refused ("N generation job(s) active — wait for the queue to drain before streaming"). Once a stream is running, other generations can still be queued: each slot takes the shared GPU lane in turn, so queued work runs between slots.
 
@@ -20,7 +17,7 @@ Starting a stream while any job is active in the generation queue is refused ("N
 1. Pick a mode tab: **Sequential**, **Continuous**, **DJ**, or **Drift** for automatic changes toward caption and parameter targets.
 2. In the Compose column, write a **Style** caption and, unless **Instrumental** is on, **Lyrics**. Optionally add a LoRA trigger word or a percussive beat intro/outro for DJ mixing.
 3. In the Sampler column, tune the extra params for whichever solver you're using, and optionally pick a specific Solver, Scheduler or Guider for the stream (leave them on "inherit global" to use the ones set in the global bar). Guidance, steps, duration and BPM sit in the Live Controls column on the right.
-4. Click **Generate** (Sequential) or **Start** (Continuous). Sequential queues one song through the normal job queue, the same as any other studio, using the Live Controls' guidance, steps, duration and BPM at the moment you click; nothing STORM does afterwards changes it. Continuous opens the audio stream and starts playing slot 1 as soon as it renders.
+4. Click **Generate** (Sequential) or **Start** (Continuous or Drift). Sequential queues one song through the normal job queue, the same as any other studio, using the Live Controls' guidance, steps, duration and BPM at the moment you click; nothing STORM does afterwards changes it. Continuous and Drift open the audio stream and start playing slot 1 as soon as it renders.
 5. While a Continuous stream plays, use the Live Controls column on the right to change the style, lyrics, seed, key, BPM or per-slot sliders for the *next* slot, then click **Send** (or drag a slider, which sends after you stop moving it). Changes land on the slot after the one currently rendering.
 6. Click **REC** to start capturing the master output to a downloadable `.webm` file; click it again to stop and download. Recording only happens in the browser, nothing is saved to the library automatically.
 7. Click **Stop** (or navigate away from the page) to end playback. No next slot starts. An in-flight ACE-Step or YuE2 slot is cancelled; Stable Audio 3 finishes the current slot, then stops. Output is discarded either way, and the GPU lane stays held until the engine finishes.
@@ -93,7 +90,6 @@ Choose Drift, set the starting caption and sampler settings, then Start. Adjust 
 Drift panel while listening to steer later slots. Pressure settings persist in this
 browser and apply again when you start a Drift stream.
 
-<!-- TODO(verify): the Drift tab shows only the Drift panel. The header button (Generate/Start) renders for Sequential and Continuous only, although StormPage.handleStart has a drift branch and the panel says "Start the stream above", so there is no Start on this tab. Drift changes do reach a stream started from the Continuous tab, live or as a pending pressure set while idle. -->
 
 | Control | What it does |
 |---|---|

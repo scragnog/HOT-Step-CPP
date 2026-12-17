@@ -1,5 +1,10 @@
-// appSettings.ts — the ace-settings shape and its defaults, headless so any shell
-// can read them. The Settings panel re-exports both for its older importers.
+// appSettings.ts — the ace-settings shape, its defaults and the one reader,
+// headless so any shell can read them. The Settings panel re-exports both for
+// its older importers. Panels that only need a value (coResident, download
+// format, the generation timeout) call readAppSettings instead of parsing the
+// key themselves.
+
+import { readJson } from '@/utils/storage/storageJson';
 
 export interface AppSettings {
   coResident: boolean;
@@ -42,3 +47,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   parallelCoverArt: false,
   generationTimeoutMinutes: 30,
 };
+
+/** Today's settings: the defaults with whatever the browser has stored on top. */
+export function readAppSettings(): AppSettings {
+  return { ...DEFAULT_SETTINGS, ...readJson<Partial<AppSettings>>('ace-settings', {}) };
+}

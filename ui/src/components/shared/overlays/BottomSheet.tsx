@@ -2,28 +2,17 @@
 // drag handle, swipe down to dismiss, focus trap, Esc closes).
 //
 // Tagged data-portal-layer so BarSection's outside-click handler ignores it.
+//
+// The sheet body only exists while it is open, so its drag offset and
+// "dragging" flag start fresh on every open instead of being reset from an
+// effect. The slide-up itself is a CSS animation (`.sheet-in`), which is also
+// why this component needs no "shown" state to trigger a transition frame.
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
-
-/** True while the media query matches; follows changes. */
-export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() =>
-    typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(query).matches);
-  useEffect(() => {
-    if (!window.matchMedia) return;
-    const mq = window.matchMedia(query);
-    const on = () => setMatches(mq.matches);
-    on();
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, [query]);
-  return matches;
-}
-
-/** Phone layout: matches the app's max-[1023px] breakpoint. */
-export const useIsMobile = () => useMediaQuery('(max-width: 1023px)');
+import { useLatest } from '@/hooks/useLatest';
+import { Z } from '@/constants/zLayers';
 
 const DISMISS_PX = 80;
 
@@ -35,13 +24,19 @@ interface BottomSheetProps {
   children: React.ReactNode;
 }
 
-export const BottomSheet: React.FC<BottomSheetProps> = ({ open, onClose, title, ariaLabel, children }) => {
+export const BottomSheet: React.FC<BottomSheetProps> = (props) => {
+  if (!props.open) return null;
+  return <Sheet {...props} />;
+};
+
+const Sheet: React.FC<BottomSheetProps> = ({ onClose, title, ariaLabel, children }) => {
   const sheetRef = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState(false);
   const [dragY, setDragY] = useState(0);
+  // Whether a drag is in progress. The style below needs it during render, so
+  // it is state rather than a ref read.
+  const [dragging, setDragging] = useState(false);
   const drag = useRef<{ y: number; id: number } | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const onCloseRef = useLatest(onClose);
 
   // Child dialogs and dropdowns portal outside the sheet. Let the higher
   // layer own keyboard focus and dismissal until it has closed.
@@ -49,29 +44,27 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ open, onClose, title, 
     const sheet = sheetRef.current;
     if (!sheet) return false;
     const z = Number(getComputedStyle(sheet).zIndex);
-    return Array.from(document.querySelectorAll<HTMLElement>('[data-portal-layer], [role="dialog"]'))
-      .some(layer => !sheet.contains(layer) && !layer.contains(sheet)
-        && Number(getComputedStyle(layer).zIndex) > z && layer.getClientRects().length > 0);
+    return Array.from(
+      document.querySelectorAll<HTMLElement>('[data-portal-layer], [role="dialog"]'),
+    ).some(
+      (layer) =>
+        !sheet.contains(layer) &&
+        !layer.contains(sheet) &&
+        Number(getComputedStyle(layer).zIndex) > z &&
+        layer.getClientRects().length > 0,
+    );
   };
-  const childLayerOpenRef = useRef(childLayerOpen);
-  childLayerOpenRef.current = childLayerOpen;
+  const childLayerOpenRef = useLatest(childLayerOpen);
 
-  useLayoutEffect(() => {
-    if (!open) { setShown(false); setDragY(0); return; }
-    const id = requestAnimationFrame(() => setShown(true));
-    return () => cancelAnimationFrame(id);
-  }, [open]);
-
-  useFocusTrap(sheetRef, open, {
+  useFocusTrap(sheetRef, true, {
     onEscape: () => onCloseRef.current(),
     consumeEscape: true,
     shouldIgnore: () => childLayerOpenRef.current(),
   });
 
-  if (!open) return null;
-
   const onHandleDown = (e: React.PointerEvent) => {
     drag.current = { y: e.clientY, id: e.pointerId };
+    setDragging(true);
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
   };
   const onHandleMove = (e: React.PointerEvent) => {
@@ -81,6 +74,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ open, onClose, title, 
   const onHandleUp = () => {
     if (!drag.current) return;
     drag.current = null;
+    setDragging(false);
     if (dragY > DISMISS_PX) onClose();
     else setDragY(0);
   };
@@ -89,8 +83,11 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ open, onClose, title, 
     <>
       <div
         data-portal-layer
-        className={`fixed inset-0 z-[59] bg-black/50 transition-opacity duration-200 ${shown ? 'opacity-100' : 'opacity-0'}`}
-        onClick={(e) => { e.stopPropagation(); if (!childLayerOpen()) onClose(); }}
+        className={`sheet-backdrop-in fixed inset-0 ${Z.sheetScrim} bg-black/50`}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!childLayerOpen()) onClose();
+        }}
       />
       <div
         data-portal-layer
@@ -100,10 +97,10 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ open, onClose, title, 
         aria-label={ariaLabel}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="fixed inset-x-0 bottom-0 z-[60] max-h-[85vh] flex flex-col rounded-t-2xl bg-white dark:bg-zinc-900 border-t border-zinc-300 dark:border-white/10 shadow-2xl outline-none"
+        className={`sheet-in fixed inset-x-0 bottom-0 ${Z.overChrome} max-h-[85vh] flex flex-col rounded-t-2xl bg-white dark:bg-zinc-900 border-t border-zinc-300 dark:border-white/10 shadow-2xl outline-none`}
         style={{
-          transform: shown ? `translateY(${dragY}px)` : 'translateY(100%)',
-          transition: drag.current ? 'none' : 'transform 200ms ease-out',
+          transform: `translateY(${dragY}px)`,
+          transition: dragging ? 'none' : 'transform 200ms ease-out',
           paddingBottom: 'env(safe-area-inset-bottom)',
         }}
       >
@@ -116,7 +113,11 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ open, onClose, title, 
         >
           <div className="w-10 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-600" />
         </div>
-        {title && <div className="px-4 pb-2 text-sm font-semibold text-zinc-800 dark:text-zinc-200 truncate">{title}</div>}
+        {title && (
+          <div className="px-4 pb-2 text-sm font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+            {title}
+          </div>
+        )}
         <div className="overflow-y-auto pb-2">{children}</div>
       </div>
     </>,
@@ -124,4 +125,3 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ open, onClose, title, 
   );
 };
 
-export default BottomSheet;

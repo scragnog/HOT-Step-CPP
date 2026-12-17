@@ -7,36 +7,8 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { ChevronDown, Check, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { splitModel } from './modelLabels';
+import { splitModel, getModelFormat, middleEllipsis } from '@/utils/format/modelLabels';
 import { useClickOutside } from '@/hooks/useClickOutside';
-
-/** Detect model format from the raw model name/path.
- *  ONNX detection: .onnx extension OR known ONNX directory name patterns
- *  (the C++ registry registers ONNX subdirectories by directory name). */
-export function getModelFormat(name: string): 'gguf' | 'safetensors' | 'onnx' {
-  if (/\.onnx$/i.test(name)) return 'onnx';
-  if (/\.gguf$/i.test(name)) return 'gguf';
-  // ONNX model directories: names like 'lm-4B', 'dit-xl', etc.
-  // that don't have .gguf or .safetensors extensions
-  // and don't match safetensors naming patterns (acestep-*, Qwen3-*, vae*, scragvae*)
-  const lower = name.toLowerCase();
-  if (/^lm-\d/i.test(name)) return 'onnx';
-  if (/^dit-/i.test(name) && !lower.includes('acestep')) return 'onnx';
-  if (/^vae-/i.test(name) && !lower.endsWith('.safetensors')) return 'onnx';
-  if (/^text[_-]enc/i.test(name)) return 'onnx';
-  return 'safetensors';
-}
-
-/** Middle-truncate a long label so BOTH ends stay visible (the tail often holds
- *  the distinguishing suffix, e.g. "…-xlremap-s0.3"). CSS truncates only the
- *  right, which hides exactly that. Returns the string unchanged if short. */
-export function middleEllipsis(s: string, max = 40): string {
-  if (s.length <= max) return s;
-  const keep = max - 1; // room for the ellipsis
-  const head = Math.ceil(keep * 0.55);
-  const tail = keep - head;
-  return `${s.slice(0, head)}…${s.slice(s.length - tail)}`;
-}
 
 interface FormatBadgeProps {
   format: 'gguf' | 'safetensors' | 'onnx';
@@ -44,23 +16,36 @@ interface FormatBadgeProps {
 }
 
 /** Tiny pill showing GGUF, ST, or ONNX format */
-export const FormatBadge: React.FC<FormatBadgeProps> = ({ format, compact }) => {
-  const colorClass = format === 'gguf'
-    ? 'bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/20'
-    : format === 'onnx'
-    ? 'bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/20'
-    : 'bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/20';
+const FormatBadge: React.FC<FormatBadgeProps> = ({ format, compact }) => {
+  const colorClass =
+    format === 'gguf'
+      ? 'bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/20'
+      : format === 'onnx'
+        ? 'bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/20'
+        : 'bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/20';
   const icon = format === 'gguf' ? '◆' : format === 'onnx' ? '⬡' : '◈';
-  const label = format === 'gguf' ? (compact ? 'GG' : 'GGUF')
-    : format === 'onnx' ? (compact ? 'OX' : 'ONNX')
-    : (compact ? 'ST' : 'ST');
-  const title = format === 'gguf' ? 'GGUF quantized format'
-    : format === 'onnx' ? 'ONNX TensorRT-accelerated format'
-    : 'SafeTensors native format';
+  const label =
+    format === 'gguf'
+      ? compact
+        ? 'GG'
+        : 'GGUF'
+      : format === 'onnx'
+        ? compact
+          ? 'OX'
+          : 'ONNX'
+        : compact
+          ? 'ST'
+          : 'ST';
+  const title =
+    format === 'gguf'
+      ? 'GGUF quantized format'
+      : format === 'onnx'
+        ? 'ONNX TensorRT-accelerated format'
+        : 'SafeTensors native format';
   return (
     <span
       className={`inline-flex items-center gap-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none tracking-wide uppercase ${colorClass}`}
-      title={title}
+      data-tooltip={title}
     >
       <span className="text-[9px]">{icon}</span>
       {label}
@@ -99,6 +84,7 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
   disabled = false,
   disabledReason,
 }) => {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [focusIdx, setFocusIdx] = useState(-1);
   const [query, setQuery] = useState('');
@@ -116,16 +102,28 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
   // Close on click outside
   useClickOutside([containerRef], () => setOpen(false), open);
 
-  // On open: reset the query and focus the filter input. On close: clear query.
-  useEffect(() => {
-    if (open) {
-      setQuery('');
-      setFocusIdx(options.includes(value) && !disabledReason?.(value)
-        ? options.indexOf(value) : options.findIndex(o => !disabledReason?.(o)));
-      const t = setTimeout(() => inputRef.current?.focus(), 0);
-      return () => clearTimeout(t);
-    }
+  // On open: reset the query and start on the selected row. On close: clear the
+  // query. Render-time, keyed on the open transition — reading the props here
+  // is exactly what the old effect-ref dance was working around: options/value
+  // changing while the panel is open must not reset the filter, and they don't,
+  // because this branch only runs when `open` itself changes.
+  const [openSeen, setOpenSeen] = useState(open);
+  if (openSeen !== open) {
+    setOpenSeen(open);
     setQuery('');
+    if (open) {
+      setFocusIdx(
+        options.includes(value) && !disabledReason?.(value)
+          ? options.indexOf(value)
+          : options.findIndex((o) => !disabledReason?.(o)),
+      );
+    }
+  }
+  // Focusing is a DOM action, so it stays an effect.
+  useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(() => inputRef.current?.focus(), 0);
+    return () => clearTimeout(t);
   }, [open]);
 
   // Scroll focused item into view
@@ -156,7 +154,11 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
           break;
         case 'Enter':
           e.preventDefault();
-          if (focusIdx >= 0 && focusIdx < filtered.length && !disabledReason?.(filtered[focusIdx])) {
+          if (
+            focusIdx >= 0 &&
+            focusIdx < filtered.length &&
+            !disabledReason?.(filtered[focusIdx])
+          ) {
             onChange(filtered[focusIdx]);
             setOpen(false);
           }
@@ -167,7 +169,7 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
           break;
       }
     },
-    [focusIdx, filtered, onChange, disabledReason]
+    [focusIdx, filtered, onChange, disabledReason],
   );
 
   // Trigger-button keys: opens the dropdown. When the filter box is hidden
@@ -184,7 +186,7 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
         handleInputKeyDown(e);
       }
     },
-    [open, filterable, handleInputKeyDown]
+    [open, filterable, handleInputKeyDown],
   );
 
   const selectedFormat = value && formatOf ? formatOf(value) : null;
@@ -198,7 +200,7 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
         onClick={() => !disabled && setOpen(!open)}
         onKeyDown={handleTriggerKeyDown}
         disabled={disabled}
-        title={(value && disabledReason?.(value)) || value || undefined}
+        aria-label={(value && disabledReason?.(value)) || value || undefined} data-tooltip={(value && disabledReason?.(value)) || value || undefined}
         className="w-full flex items-center gap-2 px-3 py-2 rounded-xl
                    bg-zinc-100 dark:bg-zinc-800
                    border border-zinc-300 dark:border-white/10
@@ -232,35 +234,45 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
         >
           {/* Text filter */}
           {filterable && (
-          <div className="p-1.5 border-b border-zinc-200 dark:border-white/10">
-            <div className="relative">
-              <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
-              <input
-                ref={inputRef}
-                type="text"
-                value={query}
-                onChange={(e) => {
-                  const nextQuery = e.target.value.trim().toLowerCase();
-                  setQuery(e.target.value);
-                  setFocusIdx(options.filter(o => o.toLowerCase().includes(nextQuery)
-                    || formatLabel(o).toLowerCase().includes(nextQuery)).findIndex(o => !disabledReason?.(o)));
-                }}
-                onKeyDown={handleInputKeyDown}
-                placeholder="Filter models…"
-                className="w-full pl-7 pr-2 py-1.5 rounded-lg
+            <div className="p-1.5 border-b border-zinc-200 dark:border-white/10">
+              <div className="relative">
+                <Search
+                  size={13}
+                  className="absolute left-2 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none"
+                />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={query}
+                  onChange={(e) => {
+                    const nextQuery = e.target.value.trim().toLowerCase();
+                    setQuery(e.target.value);
+                    setFocusIdx(
+                      options
+                        .filter(
+                          (o) =>
+                            o.toLowerCase().includes(nextQuery) ||
+                            formatLabel(o).toLowerCase().includes(nextQuery),
+                        )
+                        .findIndex((o) => !disabledReason?.(o)),
+                    );
+                  }}
+                  onKeyDown={handleInputKeyDown}
+                  placeholder="Filter models…"
+                  className="w-full pl-7 pr-2 py-1.5 rounded-lg
                            bg-zinc-100 dark:bg-zinc-900
                            border border-zinc-200 dark:border-white/10
                            text-sm text-zinc-800 dark:text-zinc-200 placeholder-zinc-400
                            outline-none focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20"
-              />
+                />
+              </div>
             </div>
-          </div>
           )}
 
           {/* Filtered list */}
           <div ref={listRef} className="max-h-56 overflow-auto py-1" role="listbox">
             {filtered.length === 0 ? (
-              <div className="px-3 py-2 text-sm text-zinc-400">No models match.</div>
+              <div className="px-3 py-2 text-sm text-zinc-400">{t('models.noMatch', 'No models match.')}</div>
             ) : (
               filtered.map((opt, i) => {
                 const fmt = formatOf ? formatOf(opt) : null;
@@ -280,8 +292,10 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
                       onChange(opt);
                       setOpen(false);
                     }}
-                    onMouseEnter={() => { if (!reason) setFocusIdx(i); }}
-                    title={reason ? `${opt}: ${reason}` : opt}
+                    onMouseEnter={() => {
+                      if (!reason) setFocusIdx(i);
+                    }}
+                    data-tooltip={reason ? `${opt}: ${reason}` : opt}
                     className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left transition-colors
                       ${focused ? 'bg-pink-500/10 dark:bg-pink-500/15' : ''}
                       ${selected ? 'text-pink-400' : 'text-zinc-700 dark:text-zinc-200'}
@@ -290,7 +304,11 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
                     {fmt && <FormatBadge format={fmt} />}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate">{middleEllipsis(formatLabel(opt), 48)}</span>
-                      {reason && <span className="block text-[10px] text-zinc-500 dark:text-zinc-400">{reason}</span>}
+                      {reason && (
+                        <span className="block text-[10px] text-zinc-500 dark:text-zinc-400">
+                          {reason}
+                        </span>
+                      )}
                     </span>
                     {selected && <Check size={14} className="shrink-0 text-pink-400" />}
                   </button>
@@ -307,10 +325,12 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
 /** Two-step picker: variant on top, quants of that variant below (the
  *  HeartMuLa layout). Falls back to one plain ModelSelect when every option
  *  belongs to the same variant, so single-model backends look unchanged. */
-export const VariantModelSelect: React.FC<ModelSelectProps & {
-  variantLabel?: (variant: string) => string;
-  quantLabel?: (name: string) => string;
-}> = ({ variantLabel, quantLabel, ...props }) => {
+export const VariantModelSelect: React.FC<
+  ModelSelectProps & {
+    variantLabel?: (variant: string) => string;
+    quantLabel?: (name: string) => string;
+  }
+> = ({ variantLabel, quantLabel, ...props }) => {
   const { t } = useTranslation();
   const groups = new Map<string, string[]>();
   for (const o of props.options) {
@@ -325,10 +345,13 @@ export const VariantModelSelect: React.FC<ModelSelectProps & {
   const current = splitModel(props.value);
   const pick = (variant: string) => {
     const quants = groups.get(variant) ?? [];
-    const usable = quants.filter(o => !props.disabledReason?.(o));
+    const usable = quants.filter((o) => !props.disabledReason?.(o));
     // Keep the quant you had when the new variant has it.
-    return usable.find(o => splitModel(o).quant.toLowerCase() === current.quant.toLowerCase())
-      ?? usable[0] ?? quants[0];
+    return (
+      usable.find((o) => splitModel(o).quant.toLowerCase() === current.quant.toLowerCase()) ??
+      usable[0] ??
+      quants[0]
+    );
   };
   return (
     <div className="space-y-2">
@@ -344,8 +367,10 @@ export const VariantModelSelect: React.FC<ModelSelectProps & {
         placeholder={props.value ? labelVariant(current.variant) : props.placeholder}
       />
       <div>
-        <label htmlFor={props.id && `${props.id}-quant`}
-          className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">
+        <label
+          htmlFor={props.id && `${props.id}-quant`}
+          className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1"
+        >
           {t('models.quantization', 'Quantization')}
         </label>
         <ModelSelect

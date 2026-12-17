@@ -31,7 +31,7 @@ Three modes: **bf16** (standard dynamo export; host staging fp32↔bf16), **fp16
 
 ### Lifecycle
 Static context in `pipeline-synth-ops.cpp` keyed on ONNX path (`s_trt_onnx_path`, :1186-1190, set at :1276) — model switch triggers reload/rebuild. Eviction (:1347-1356): `EVICT_STRICT` (default) frees the engine from VRAM after each generation (`[DiT-TRT] Engine unloaded from VRAM`); `EVICT_NEVER` ("Keep DiT & VAE loaded" / server `coResident`) keeps it resident.
-<!-- TODO(verify): the reload check compares s_trt_onnx_path (the resolved .onnx file) with ctx->dit_key.path, which is the directory for registry-listed ONNX DiTs, so a directory selection may reload the engine on every generation even under EVICT_NEVER. -->
+<!-- checked 2026-12-09: the reload check compares s_trt_key with ctx->dit_key.path, so the old resolved-file-versus-directory mismatch is fixed and a directory selection does not reload the engine on every generation. -->
 
 An ONNX DiT carries no FSQ tokenizer/detokenizer and no condition encoder. `pipeline-synth.cpp:113-169` goes two folders up from the ONNX folder (`models/onnx/<dir>` → `models`) and takes the first of a fixed list of safetensors XL DiT folders that holds `model.safetensors`; FSQ and the condition encoder both run on GGML from it, and `null_condition_emb` (the CFG uncond embedding, outside the exported decoder) is read from its weights by `st_read_null_cond`. Without one: `[Synth-Load] WARNING: no safetensors DiT found for FSQ — covers/passthrough may fail` and `[Synth-Load] ONNX DiT: no safetensors XL DiT folder found for the condition encoder`, after which the request fails at text encoding.
 

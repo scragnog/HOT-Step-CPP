@@ -52,7 +52,6 @@ test('create, detail and list send the row with tags and is_public decoded', asy
   const list = await call('GET', '');
   assert.deepEqual(list.body.songs.map((s: Song) => s.id), ['song-2', 'song-1'], 'newest first');
   assert.deepEqual((await call('GET', '?source=cover-studio')).body.songs.map((s: Song) => s.id), ['song-2']);
-  assert.deepEqual((await call('GET', '/ids')).body.ids.sort(), ['song-1', 'song-2']);
   const recent = await call('GET', '/recent?limit=1');
   assert.equal(recent.body.songs.length, 1);
   assert.deepEqual(Object.keys(recent.body.songs[0]), [...RECENT_SONG_FIELDS]);

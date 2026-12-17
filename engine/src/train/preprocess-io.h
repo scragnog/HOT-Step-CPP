@@ -241,7 +241,7 @@ static std::string pm_iso8601_utc_now() {
 #else
     gmtime_r(&now, &tmv);
 #endif
-    char buf[32];
+    char buf[64];
     snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
              tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
     return std::string(buf);

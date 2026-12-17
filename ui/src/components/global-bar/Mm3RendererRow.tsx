@@ -43,7 +43,14 @@ interface Props {
   onOpenModelManager: () => void;
 }
 
-export const Mm3RendererRow: React.FC<Props> = ({ ditRuntime, value, onChange, precision, onPrecisionChange, onOpenModelManager }) => {
+export const Mm3RendererRow: React.FC<Props> = ({
+  ditRuntime,
+  value,
+  onChange,
+  precision,
+  onPrecisionChange,
+  onOpenModelManager,
+}) => {
   const { t } = useTranslation();
   const trtAvailable = ditRuntime?.available === true;
   // reason is engine-supplied prose (Mm3DitRuntime.reason) and stays as-is —
@@ -51,7 +58,8 @@ export const Mm3RendererRow: React.FC<Props> = ({ ditRuntime, value, onChange, p
   // translating it would require the engine to speak i18n keys. The fallback
   // below (no reason string at all, e.g. an older engine build) IS ours, so
   // that one goes through t().
-  const reason = ditRuntime?.reason || (ditRuntime ? t('globalBar.mm3RendererUnavailableFallback') : '');
+  const reason =
+    ditRuntime?.reason || (ditRuntime ? t('globalBar.mm3RendererUnavailableFallback') : '');
 
   return (
     <div className="mt-2">
@@ -74,7 +82,7 @@ export const Mm3RendererRow: React.FC<Props> = ({ ditRuntime, value, onChange, p
           type="button"
           onClick={() => trtAvailable && onChange('tensorrt')}
           disabled={!trtAvailable}
-          title={trtAvailable ? undefined : reason}
+          data-tooltip={trtAvailable ? undefined : reason}
           className={`flex-1 px-3 py-2 text-sm border-l border-zinc-300 dark:border-white/10 transition-colors ${
             value === 'tensorrt' && trtAvailable
               ? 'bg-pink-500/15 text-pink-400'
@@ -116,9 +124,7 @@ export const Mm3RendererRow: React.FC<Props> = ({ ditRuntime, value, onChange, p
         )
       ) : (
         <div className="mt-1.5 space-y-1.5">
-          {reason && (
-            <p className="text-[10px] text-zinc-500 leading-relaxed">{reason}</p>
-          )}
+          {reason && <p className="text-[10px] text-zinc-500 leading-relaxed">{reason}</p>}
           <button
             type="button"
             onClick={onOpenModelManager}

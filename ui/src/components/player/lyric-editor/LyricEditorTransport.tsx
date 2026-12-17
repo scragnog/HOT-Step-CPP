@@ -13,13 +13,15 @@
 // are constants in this file, where the buttons that use them are.
 
 import React, { useSyncExternalStore } from 'react';
-import {
-  ChevronLeft, ChevronRight, Pause, Play, Search, Volume2,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pause, Play, Search, Sparkles, Volume2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
-  getSnapshot as getEngineSnapshot, seek, setRate, setVolume,
-  subscribe as subscribeEngine, toggle,
+  getSnapshot as getEngineSnapshot,
+  seek,
+  setRate,
+  setVolume,
+  subscribe as subscribeEngine,
+  toggle,
 } from '@/audio/engine';
 import { HintButton } from '@/components/shared/controls/HintButton';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
@@ -43,14 +45,34 @@ export interface LyricEditorTransportProps {
   onAutoShift: (autoShift: boolean) => void;
   /** The File cluster, rendered at the row's right end after a divider. */
   right?: React.ReactNode;
-  /** Words the aligner was unsure of; the queue the button walks. */
+  /** Words the aligner was unsure of; the queue the buttons walk. */
   doubtfulCount: number;
+  /** 0-based place in the doubtful queue, or -1 when the selection is elsewhere. */
+  doubtfulIndex?: number;
+  /** Human pointer for the current doubtful word, e.g. line and word text. */
+  doubtfulCurrentLabel?: string;
+  onPreviousDoubtful?: () => void;
   onCheckDoubtful: () => void;
+  /** Re-align the lines spanning the doubtful queue, as a normal ranged preview. */
+  onAutoAlignDoubtful?: () => void;
+  autoAlignDoubtfulDisabled?: boolean;
 }
 
 export const LyricEditorTransport: React.FC<LyricEditorTransportProps> = ({
-  currentTime, total, follow, onFollow, autoShift, onAutoShift,
-  doubtfulCount, onCheckDoubtful, right,
+  currentTime,
+  total,
+  follow,
+  onFollow,
+  autoShift,
+  onAutoShift,
+  doubtfulCount,
+  doubtfulIndex = -1,
+  doubtfulCurrentLabel,
+  onPreviousDoubtful,
+  onCheckDoubtful,
+  onAutoAlignDoubtful,
+  autoAlignDoubtfulDisabled,
+  right,
 }) => {
   const { t } = useTranslation();
   const engine = useSyncExternalStore(subscribeEngine, getEngineSnapshot);
@@ -61,7 +83,10 @@ export const LyricEditorTransport: React.FC<LyricEditorTransportProps> = ({
       <div className={ROW_BODY}>
         <HintButton
           label={t('player.playPause', 'Play or pause')}
-          info={t('lyrics.editor.playInfo', 'Plays the same audio as the player bar, from the playhead. Space does the same anywhere in the editor, including while a word is selected, so it never scrolls the pane instead.')}
+          info={t(
+            'lyrics.editor.playInfo',
+            'Plays the same audio as the player bar, from the playhead. Space does the same anywhere in the editor, including while a word is selected, so it never scrolls the pane instead.',
+          )}
           className={ICON_BTN}
           onClick={() => toggle()}
           ariaLabel={t('player.playPause', 'Play or pause')}
@@ -70,15 +95,22 @@ export const LyricEditorTransport: React.FC<LyricEditorTransportProps> = ({
         </HintButton>
         <HintButton
           label={t('lyrics.editor.back1', 'Back 1 second')}
-          info={t('lyrics.editor.back1Info', 'Moves the playhead one second earlier. Each click is one second; hold nothing, the loop is what repeats.')}
+          info={t(
+            'lyrics.editor.back1Info',
+            'Moves the playhead one second earlier. Each click is one second; hold nothing, the loop is what repeats.',
+          )}
           className={BTN}
           onClick={() => seek(Math.max(0, currentTime - SEEK_SEC))}
         >
-          <ChevronLeft size={12} />{SEEK_SEC}s
+          <ChevronLeft size={12} />
+          {SEEK_SEC}s
         </HintButton>
         <HintButton
           label={t('lyrics.editor.backTenth', 'Back 0.1 second')}
-          info={t('lyrics.editor.backTenthInfo', 'Moves the playhead a tenth of a second earlier, the finest seek offered. Useful for landing on a transient before nudging a word onto it.')}
+          info={t(
+            'lyrics.editor.backTenthInfo',
+            'Moves the playhead a tenth of a second earlier, the finest seek offered. Useful for landing on a transient before nudging a word onto it.',
+          )}
           className={BTN}
           onClick={() => seek(Math.max(0, currentTime - FINE_SEEK_SEC))}
         >
@@ -86,7 +118,10 @@ export const LyricEditorTransport: React.FC<LyricEditorTransportProps> = ({
         </HintButton>
         <HintButton
           label={t('lyrics.editor.forwardTenth', 'Forward 0.1 second')}
-          info={t('lyrics.editor.forwardTenthInfo', 'Moves the playhead a tenth of a second later.')}
+          info={t(
+            'lyrics.editor.forwardTenthInfo',
+            'Moves the playhead a tenth of a second later.',
+          )}
           className={BTN}
           onClick={() => seek(currentTime + FINE_SEEK_SEC)}
         >
@@ -100,22 +135,82 @@ export const LyricEditorTransport: React.FC<LyricEditorTransportProps> = ({
         >
           {SEEK_SEC}s<ChevronRight size={12} />
         </HintButton>
-        <span className="ml-1 font-mono tabular-nums">{fmt(currentTime)} / {fmt(total)}</span>
+        <span className="ml-1 font-mono tabular-nums">
+          {fmt(currentTime)} / {fmt(total)}
+        </span>
         {doubtfulCount > 0 && (
           <>
             <span className={DIVIDER} />
             <HintButton
-              label={t('lyrics.editor.checkDoubtful', 'Check doubtful word')}
+              label={t('lyrics.editor.prevDoubtful', 'Previous doubtful word')}
+              info={t(
+                'lyrics.editor.prevDoubtfulInfo',
+                'Walks back to the doubtful word before this one, wrapping to the last. With none selected it starts at the last doubtful word before the playhead.',
+              )}
+              className={ICON_BTN}
+              onClick={onPreviousDoubtful}
+              ariaLabel={t('lyrics.editor.prevDoubtful', 'Previous doubtful word')}
+            >
+              <ChevronLeft size={13} />
+            </HintButton>
+            <HintButton
+              label={t('lyrics.editor.checkDoubtful', 'Doubtful word')}
               info={t(
                 'lyrics.editor.checkDoubtfulInfo',
-                'The aligner reported {{count}} words it was less than sure of, and they are underlined on the timeline. This selects the next one, seeks just before it and scrolls to it, so checking the track becomes a list of places to listen instead of a hunt. Words it reported no confidence for are not counted.',
+                'The aligner reported {{count}} words it was less than sure of, and they are underlined on the timeline. This selects the next one, seeks just before it and scrolls to it, so checking the track becomes a list of places to listen instead of a hunt. The arrows step back and forward; the counter shows where the selection is in the queue. Words it reported no confidence for are not counted.',
                 { count: doubtfulCount },
               )}
               className={BTN}
               onClick={onCheckDoubtful}
             >
-              <Search size={12} /> {t('lyrics.editor.checkDoubtful', 'Check doubtful word')} ({doubtfulCount})
+              <Search size={12} /> {t('lyrics.editor.checkDoubtful', 'Doubtful word')} (
+              {doubtfulCount})
             </HintButton>
+            <HintButton
+              label={t('lyrics.editor.nextDoubtful', 'Next doubtful word')}
+              info={t(
+                'lyrics.editor.nextDoubtfulInfo',
+                'Walks forward to the next doubtful word, wrapping to the first. With none selected it starts at the first doubtful word at or after the playhead.',
+              )}
+              className={ICON_BTN}
+              onClick={onCheckDoubtful}
+              ariaLabel={t('lyrics.editor.nextDoubtful', 'Next doubtful word')}
+            >
+              <ChevronRight size={13} />
+            </HintButton>
+            <ParamLabel
+              label={t('lyrics.editor.doubtfulCounter', 'Doubtful word counter')}
+              info={
+                doubtfulCurrentLabel ??
+                t(
+                  'lyrics.editor.doubtfulCounterInfo',
+                  'Shows where the selected doubtful word sits in the queue. Use the arrows or Check doubtful to step through the words the aligner was less sure of.',
+                )
+              }
+              rootClassName="min-w-[4.5ch]"
+            >
+              <span
+                className={`text-center font-mono tabular-nums ${
+                  doubtfulIndex >= 0 ? 'font-semibold text-amber-500' : 'opacity-60'
+                }`}
+              >
+                {doubtfulIndex >= 0 ? `${doubtfulIndex + 1} / ${doubtfulCount}` : `0 / ${doubtfulCount}`}
+              </span>
+            </ParamLabel>
+            {onAutoAlignDoubtful && (
+              <HintButton
+                label={t('lyrics.editor.autoAlignDoubtful', 'Auto-align doubtful')}
+                info={t(
+                  'lyrics.editor.autoAlignDoubtfulInfo',
+                  'Runs selection alignment over the lines that hold the doubtful words, first one to last: Whisper and the forced aligner re-time only that span, and the statistics pass uses repeated lines, repeated words in other sections with a matching sound profile, and nearby voiced onsets. It opens a preview diff, so nothing is written until you accept it.',
+                )}
+                className={BTN}
+                onClick={onAutoAlignDoubtful}
+                disabled={autoAlignDoubtfulDisabled}
+              >
+                <Sparkles size={12} /> {t('lyrics.editor.autoAlignDoubtful', 'Auto-align doubtful')}
+              </HintButton>
+            )}
           </>
         )}
         <span className={DIVIDER} />
@@ -128,19 +223,26 @@ export const LyricEditorTransport: React.FC<LyricEditorTransportProps> = ({
             accent="pink"
             size="sm"
             value={engine.rate}
-            onChange={r => setRate(Number(r))}
-            options={PLAYBACK_RATES.map(r => ({ value: r, label: `${r}×` }))}
+            onChange={(r) => setRate(Number(r))}
+            options={PLAYBACK_RATES.map((r) => ({ value: r, label: `${r}×` }))}
           />
         </div>
         <ParamLabel
           label={t('lyrics.editor.volume', 'Volume')}
-          info={t('lyrics.editor.volumeInfo', 'The shared player volume. Lower it against the track rather than muting: a quiet syllable is easier to place when you can still hear its neighbour.')}
+          info={t(
+            'lyrics.editor.volumeInfo',
+            'The shared player volume. Lower it against the track rather than muting: a quiet syllable is easier to place when you can still hear its neighbour.',
+          )}
         >
           <label className="flex items-center gap-1">
             <Volume2 size={12} />
             <input
-              type="range" min={0} max={1} step={0.01} value={engine.volume}
-              onChange={e => setVolume(Number(e.target.value))}
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={engine.volume}
+              onChange={(e) => setVolume(Number(e.target.value))}
               className="w-20 accent-pink-500"
               aria-label={t('lyrics.editor.volume', 'Volume')}
             />
@@ -181,4 +283,3 @@ export const LyricEditorTransport: React.FC<LyricEditorTransportProps> = ({
   );
 };
 
-export default LyricEditorTransport;

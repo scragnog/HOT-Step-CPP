@@ -34,12 +34,19 @@ Every source hash was checked before upload. Every hosted size and SHA-256 was t
 
 ## Component gaps
 
-The scalar decoder remains F16 and RVQ remains F32 because the current
-quantizer has no 2-D matrices to reduce in either, as documented in
+The missing Q8_0 encoder pack is a row in [backlog.md](backlog.md) § Engine and
+training; nothing here can be quantized until the quantizer has matrices to
+reduce.
+
+The scalar encoder can now be reduced: the quantizer flattens its 3-D conv
+`.weight` kernels `[k, in, out]` to 2-D `[k*in, out]` for Q8_0, records
+`heartmula.original_shape.<tensor>`, and `Weights::load` restores the 3-D F32
+kernel. This is verified on a synthetic tensor only; no HeartMuLa pack is in
+`models/` for a real-file check. The scalar decoder stays F16 and RVQ stays F32
+because this change covers the scalar encoder only, as documented in
 [the component contract](../../engine/docs/HEARTMULA_CONTRACT.md).
-A duplicate file labelled Q8_0 would save no space. The four-file encoder
-pack is available at F16. Q8_0 encoder files and a separate scalar encoder
-are absent locally, so no invented sizes or registry entries are supplied.
+Q8_0 encoder files and a separate scalar encoder are absent locally, so no
+invented sizes or registry entries are supplied.
 
 ## Other backends
 

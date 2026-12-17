@@ -21,8 +21,10 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { hashKey } from '@tanstack/react-query';
 import { subscribeEventSource } from '@/services/sharedEventSource';
 import { invalidateKeys } from './invalidation';
+import { logError } from '@/utils/log';
+import { parseJson } from '@/utils/json';
 
-export interface BridgeEffect {
+interface BridgeEffect {
   invalidate?: QueryKey[];
   update?: { key: QueryKey; apply: (old: unknown) => unknown }[];
   once?: { id: string; run: () => void };
@@ -51,7 +53,7 @@ const onceLedger = new WeakMap<QueryClient, Set<string>>();
 
 function claimOnce(client: QueryClient, id: string): boolean {
   let seen = onceLedger.get(client);
-  if (!seen) onceLedger.set(client, seen = new Set());
+  if (!seen) onceLedger.set(client, (seen = new Set()));
   if (seen.has(id)) return false;
   seen.add(id);
   // ponytail: FIFO cap; a terminal event older than 2000 claims could replay.
@@ -60,7 +62,7 @@ function claimOnce(client: QueryClient, id: string): boolean {
 }
 
 function defaultParse<E>(data: string): E | undefined {
-  try { return JSON.parse(data) as E; } catch { return undefined; }
+  return parseJson<E | undefined>(data, undefined);
 }
 
 /** Start bridging a stream into `client`. Returns the teardown. */
@@ -85,30 +87,43 @@ export function bridgeEvents<E>(client: QueryClient, opts: BridgeOptions<E>): ()
     timer ??= setTimeout(flush, coalesceMs);
   };
 
-  const unsubscribe = (opts.subscribe ?? subscribeEventSource)(opts.url, {
-    open: () => {
-      if (closed || !dropped) return;
-      dropped = false;
-      queue(opts.reconnectInvalidate);
+  const unsubscribe = (opts.subscribe ?? subscribeEventSource)(
+    opts.url,
+    {
+      open: () => {
+        if (closed || !dropped) return;
+        dropped = false;
+        queue(opts.reconnectInvalidate);
+      },
+      error: () => {
+        dropped = true;
+        opts.onError?.();
+      },
+      message: (data) => {
+        if (closed) return;
+        const event = parse(data);
+        if (event === undefined) return;
+        opts.onMessage?.(event);
+        const effect = opts.map(event);
+        if (!effect) return;
+        for (const { key, apply } of effect.update ?? []) {
+          const old = client.getQueryData(key);
+          if (old === undefined) continue;
+          // An updater that throws is that entry's problem: the frame's other
+          // edits, its invalidations and its `once` must still run.
+          try {
+            const next = apply(old);
+            if (next !== undefined) client.setQueryData(key, next);
+          } catch (err) {
+            logError('sseBridge', 'an in-place update threw', key, err);
+          }
+        }
+        queue(effect.invalidate);
+        if (effect.once && claimOnce(client, effect.once.id)) effect.once.run();
+      },
     },
-    error: () => { dropped = true; opts.onError?.(); },
-    message: (data) => {
-      if (closed) return;
-      const event = parse(data);
-      if (event === undefined) return;
-      opts.onMessage?.(event);
-      const effect = opts.map(event);
-      if (!effect) return;
-      for (const { key, apply } of effect.update ?? []) {
-        const old = client.getQueryData(key);
-        if (old === undefined) continue;
-        const next = apply(old);
-        if (next !== undefined) client.setQueryData(key, next);
-      }
-      queue(effect.invalidate);
-      if (effect.once && claimOnce(client, effect.once.id)) effect.once.run();
-    },
-  }, { reconnect: opts.reconnect });
+    { reconnect: opts.reconnect },
+  );
 
   return () => {
     if (closed) return;

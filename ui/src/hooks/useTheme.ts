@@ -8,11 +8,15 @@
 // Defaults to dark (preserves existing behaviour).
 
 import { useCallback, useSyncExternalStore } from 'react';
+import { readString, writeString } from '@/utils/storage/storageJson';
+import type { ThemeMode } from '@/skin-api/types';
 
 const STORAGE_KEY = 'hs-theme';
 
 export type Theme = 'light' | 'dark';
-export type ThemeMode = 'system' | 'light' | 'dark';
+/** The skin API declares what a skin may pick, so that stays the one
+ *  declaration; a skin host and this hook must not disagree about it. */
+export type { ThemeMode };
 
 const META_COLORS: Record<Theme, string> = {
   dark: '#000000',
@@ -20,17 +24,19 @@ const META_COLORS: Record<Theme, string> = {
 };
 
 const MODES: ThemeMode[] = ['system', 'light', 'dark'];
-const query = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+const query =
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-color-scheme: dark)')
+    : null;
 
 function readMode(): ThemeMode {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored === 'system' || stored === 'light' || stored === 'dark') return stored;
-  } catch { /* ignore */ }
+  const stored = readString(STORAGE_KEY);
+  if (stored === 'system' || stored === 'light' || stored === 'dark') return stored;
   return 'dark';
 }
 
-const resolve = (mode: ThemeMode): Theme => mode === 'system' ? (query?.matches === false ? 'light' : 'dark') : mode;
+const resolve = (mode: ThemeMode): Theme =>
+  mode === 'system' ? (query?.matches === false ? 'light' : 'dark') : mode;
 
 let mode: ThemeMode = readMode();
 let theme: Theme = resolve(mode);
@@ -44,30 +50,44 @@ function applyTheme(next: Theme): void {
 
 function commit(): void {
   const next = resolve(mode);
-  if (next !== theme) { theme = next; applyTheme(theme); }
-  listeners.forEach(l => l());
+  if (next !== theme) {
+    theme = next;
+    applyTheme(theme);
+  }
+  listeners.forEach((l) => l());
 }
 
-query?.addEventListener('change', () => { if (mode === 'system') commit(); });
+query?.addEventListener('change', () => {
+  if (mode === 'system') commit();
+});
 
-export function setThemeMode(next: ThemeMode): void {
+function setThemeMode(next: ThemeMode): void {
   mode = next;
-  try { localStorage.setItem(STORAGE_KEY, next); } catch { /* ignore */ }
+  writeString(STORAGE_KEY, next);
   commit();
 }
 
 function subscribe(l: () => void): () => void {
   listeners.add(l);
   applyTheme(theme); // the first subscriber makes the DOM match
-  return () => { listeners.delete(l); };
+  return () => {
+    listeners.delete(l);
+  };
 }
 
 export function useTheme(): {
-  theme: Theme; mode: ThemeMode; setMode: (m: ThemeMode) => void; cycleMode: () => void; toggleTheme: () => void;
+  theme: Theme;
+  mode: ThemeMode;
+  setMode: (m: ThemeMode) => void;
+  cycleMode: () => void;
+  toggleTheme: () => void;
 } {
   const m = useSyncExternalStore(subscribe, () => mode);
   const t = useSyncExternalStore(subscribe, () => theme);
-  const cycleMode = useCallback(() => setThemeMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length]), []);
+  const cycleMode = useCallback(
+    () => setThemeMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length]),
+    [],
+  );
   // Classic's button: flip what is showing, and make it an explicit choice.
   const toggleTheme = useCallback(() => setThemeMode(theme === 'dark' ? 'light' : 'dark'), []);
   return { theme: t, mode: m, setMode: setThemeMode, cycleMode, toggleTheme };

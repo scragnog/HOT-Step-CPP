@@ -9,11 +9,17 @@ function run(over: Partial<Yue2AitkRunRecord>): Pick<Yue2AitkRunRecord, 'options
 
 test('the Node review decision skips NAR when the user turns it off', () => {
   assert.equal(reviewUseDecision(run({}), false), 'skip');
-  assert.equal(reviewUseDecision(run({ origin: { worker: 'worker', remoteJobId: 'job1' } }), false), 'skip');
+  assert.equal(
+    reviewUseDecision(run({ origin: { worker: 'worker', remoteJobId: 'job1' } }), false),
+    'skip',
+  );
 });
 
 test('a remote-origin ladder is rejected for NAR further training', () => {
-  assert.equal(reviewUseDecision(run({ origin: { worker: 'worker', remoteJobId: 'job1' } }), true), 'reject');
+  assert.equal(
+    reviewUseDecision(run({ origin: { worker: 'worker', remoteJobId: 'job1' } }), true),
+    'reject',
+  );
 });
 
 test('a decoder-only run skips a second NAR pass', () => {

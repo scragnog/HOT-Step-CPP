@@ -56,7 +56,7 @@ export const SectionMarkers: React.FC<SectionMarkersProps> = ({ audioUrl, durati
             {/* Label */}
             <span
               className="text-[9px] font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-400 pl-1.5 truncate"
-              title={marker.label}
+              data-tooltip={marker.label}
             >
               {marker.label}
             </span>

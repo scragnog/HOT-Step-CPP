@@ -13,12 +13,13 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Play, Pause, Square, Volume2, VolumeX, X } from 'lucide-react';
-import { formatClock } from '@/utils/format/format';
+import { formatTrackDuration } from '@/utils/format/trackDuration';
+import { clamp01 } from '@/utils/format/clamp';
 
 interface PreviewPlayerProps {
   sourceUrl: string;
   stemUrl: string;
-  stemLabel: string;      // e.g. "drums", "guitar"
+  stemLabel: string; // e.g. "drums", "guitar"
   onClose: () => void;
 }
 
@@ -63,7 +64,10 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     if (!stem) return;
     const onTime = () => setCurrentTime(stem.currentTime);
     const onDur = () => setDuration(stem.duration || 0);
-    const onEnd = () => { setIsPlaying(false); setCurrentTime(0); };
+    const onEnd = () => {
+      setIsPlaying(false);
+      setCurrentTime(0);
+    };
     stem.addEventListener('timeupdate', onTime);
     stem.addEventListener('loadedmetadata', onDur);
     stem.addEventListener('ended', onEnd);
@@ -88,8 +92,18 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
   }, [sourceLoaded, stemLoaded]);
 
   // ── Reset loaded state when URLs change ──
-  useEffect(() => { setSourceLoaded(false); }, [sourceUrl]);
-  useEffect(() => { setStemLoaded(false); setCurrentTime(0); setIsPlaying(false); }, [stemUrl]);
+  const [sourceOf, setSourceOf] = useState(sourceUrl);
+  if (sourceOf !== sourceUrl) {
+    setSourceOf(sourceUrl);
+    setSourceLoaded(false);
+  }
+  const [stemOf, setStemOf] = useState(stemUrl);
+  if (stemOf !== stemUrl) {
+    setStemOf(stemUrl);
+    setStemLoaded(false);
+    setCurrentTime(0);
+    setIsPlaying(false);
+  }
 
   // ── Synced play/pause ──
   const togglePlay = useCallback(() => {
@@ -113,25 +127,32 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
   const handleStop = useCallback(() => {
     const src = sourceRef.current;
     const stm = stemRef.current;
-    if (src) { src.pause(); src.currentTime = 0; }
-    if (stm) { stm.pause(); stm.currentTime = 0; }
+    if (src) {
+      src.pause();
+      src.currentTime = 0;
+    }
+    if (stm) {
+      stm.pause();
+      stm.currentTime = 0;
+    }
     setIsPlaying(false);
     setCurrentTime(0);
   }, []);
 
   // ── Seek ──
-  const handleSeek = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (!duration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const t = pct * duration;
+  const handleSeek = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!duration) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const pct = clamp01((e.clientX - rect.left) / rect.width);
+      const t = pct * duration;
 
-    if (sourceRef.current) sourceRef.current.currentTime = t;
-    if (stemRef.current) stemRef.current.currentTime = t;
-    setCurrentTime(t);
-  }, [duration]);
-
-  const formatTime = (s: number) => formatClock(s);
+      if (sourceRef.current) sourceRef.current.currentTime = t;
+      if (stemRef.current) stemRef.current.currentTime = t;
+      setCurrentTime(t);
+    },
+    [duration],
+  );
 
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
 
@@ -157,15 +178,16 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           <div className="text-[11px] font-semibold text-amber-400 uppercase tracking-wider">
             Preview
           </div>
-          <div className="text-[10px] text-zinc-500">
-            Source + {stemLabel}
-          </div>
+          <div className="text-[10px] text-zinc-500">Source + {stemLabel}</div>
         </div>
         <button
           type="button"
-          onClick={() => { handleStop(); onClose(); }}
+          onClick={() => {
+            handleStop();
+            onClose();
+          }}
           className="w-5 h-5 rounded flex items-center justify-center hover:bg-white/10 transition-colors"
-          title="Close preview"
+          aria-label="Close preview" data-tooltip="Close preview"
         >
           <X size={12} className="text-zinc-500" />
         </button>
@@ -177,18 +199,19 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           type="button"
           onClick={togglePlay}
           className="w-8 h-8 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 flex items-center justify-center transition-colors"
-          title={isPlaying ? 'Pause' : 'Play'}
+          aria-label={isPlaying ? 'Pause' : 'Play'} data-tooltip={isPlaying ? 'Pause' : 'Play'}
         >
-          {isPlaying
-            ? <Pause size={14} className="text-amber-400" />
-            : <Play size={14} className="text-amber-400 ml-0.5" />
-          }
+          {isPlaying ? (
+            <Pause size={14} className="text-amber-400" />
+          ) : (
+            <Play size={14} className="text-amber-400 ml-0.5" />
+          )}
         </button>
         <button
           type="button"
           onClick={handleStop}
           className="w-8 h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] flex items-center justify-center transition-colors"
-          title="Stop"
+          aria-label="Stop" data-tooltip="Stop"
         >
           <Square size={12} className="text-zinc-500" />
         </button>
@@ -207,7 +230,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         </div>
 
         <span className="text-[10px] text-zinc-500 font-mono w-16 text-right">
-          {formatTime(currentTime)} / {formatTime(duration)}
+          {formatTrackDuration(currentTime)} / {formatTrackDuration(duration)}
         </span>
       </div>
 
@@ -217,14 +240,15 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         <div className="flex items-center gap-1.5 flex-1">
           <button
             type="button"
-            onClick={() => setSourceMuted(m => !m)}
+            onClick={() => setSourceMuted((m) => !m)}
             className="flex-shrink-0 w-5 h-5 rounded flex items-center justify-center hover:bg-white/10 transition-colors"
-            title={sourceMuted ? 'Unmute source' : 'Mute source'}
+            aria-label={sourceMuted ? 'Unmute source' : 'Mute source'} data-tooltip={sourceMuted ? 'Unmute source' : 'Mute source'}
           >
-            {sourceMuted
-              ? <VolumeX size={12} className="text-zinc-600" />
-              : <Volume2 size={12} className="text-zinc-500" />
-            }
+            {sourceMuted ? (
+              <VolumeX size={12} className="text-zinc-600" />
+            ) : (
+              <Volume2 size={12} className="text-zinc-500" />
+            )}
           </button>
           <span className="text-[10px] text-zinc-600 w-10 flex-shrink-0">Source</span>
           <input
@@ -233,7 +257,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             max={1}
             step={0.01}
             value={sourceVol}
-            onChange={e => setSourceVol(parseFloat(e.target.value))}
+            onChange={(e) => setSourceVol(parseFloat(e.target.value))}
             className="flex-1 h-1 accent-zinc-500 cursor-pointer"
           />
         </div>
@@ -242,14 +266,15 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         <div className="flex items-center gap-1.5 flex-1">
           <button
             type="button"
-            onClick={() => setStemMuted(m => !m)}
+            onClick={() => setStemMuted((m) => !m)}
             className="flex-shrink-0 w-5 h-5 rounded flex items-center justify-center hover:bg-white/10 transition-colors"
-            title={stemMuted ? 'Unmute stem' : 'Mute stem'}
+            aria-label={stemMuted ? 'Unmute stem' : 'Mute stem'} data-tooltip={stemMuted ? 'Unmute stem' : 'Mute stem'}
           >
-            {stemMuted
-              ? <VolumeX size={12} className="text-amber-800" />
-              : <Volume2 size={12} className="text-amber-400" />
-            }
+            {stemMuted ? (
+              <VolumeX size={12} className="text-amber-800" />
+            ) : (
+              <Volume2 size={12} className="text-amber-400" />
+            )}
           </button>
           <span className="text-[10px] text-amber-400/70 w-10 flex-shrink-0 capitalize truncate">
             {stemLabel}
@@ -260,7 +285,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             max={1}
             step={0.01}
             value={stemVol}
-            onChange={e => setStemVol(parseFloat(e.target.value))}
+            onChange={(e) => setStemVol(parseFloat(e.target.value))}
             className="flex-1 h-1 accent-amber-500 cursor-pointer"
           />
         </div>

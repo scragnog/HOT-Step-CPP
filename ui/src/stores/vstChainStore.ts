@@ -18,6 +18,7 @@ import { vstApi, type VstPlugin, type VstChainEntry } from '@/services/api';
 import { hashImportValue, type VstChainPresetBody } from '@/services/preferencesApi';
 import { PresetCollection, type PresetCollectionSnapshot } from '@/services/presetCollection';
 import { readJson } from '@/utils/storage/storageJson';
+import { errorMessage } from '@/utils/format/errorMessage';
 
 // ── Presets (named chain snapshots) ──────────────────────────────────────────
 //
@@ -92,7 +93,6 @@ interface VstChainState {
   resumeMonitor: () => Promise<void>;
   switchMonitorTrack: (trackPath: string) => Promise<void>;
   seekMonitor: (position: number) => Promise<void>;
-  pollMonitorStatus: () => Promise<void>;
   loadPresets: () => Promise<void>;
   /** Save the current chain under `name`: updates the one preset with that
    *  name, or creates a new one (also when several share it). */
@@ -165,11 +165,12 @@ export const useVstChainStore = create<VstChainState>((set, get) => {
   scanPlugins: async () => {
     set({ scanning: true, scanError: null });
     try {
-      await queryManager.invalidate(queryClient, vstScanOptions().queryKey);
-      await queryClient.query(vstScanOptions());
+      // The dropdown observes this key, so refetching through the manager lands
+      // the fresh snapshot without a second owner fetching the same entry.
+      await queryManager.refetch(queryClient, vstScanOptions().queryKey);
       set({ scanning: false });
-    } catch (err: any) {
-      set({ scanning: false, scanError: err.message });
+    } catch (err) {
+      set({ scanning: false, scanError: errorMessage(err) });
     }
   },
 
@@ -332,16 +333,12 @@ export const useVstChainStore = create<VstChainState>((set, get) => {
     } catch { /* transport failure already toasted by the global handler */ }
   },
 
-  pollMonitorStatus: async () => {
-    try { await queryClient.query(monitorOptions()); }
-    catch { /* Keep the last successful scoped projection. */ }
-  },
-
   savePreset: async (name: string) => {
     const { chain, presetCollection } = get();
     const body: VstChainPresetBody = { name, entries: chain.map(p => ({ ...p })) as VstChainPresetBody['entries'] };
     const sameName = presetCollection.getSnapshot().entries.filter(e => e.body.name === name);
-    if (sameName.length === 1) presetCollection.update(sameName[0]!.key, body);
+    const [existing] = sameName;
+    if (existing) presetCollection.update(existing.key, body);
     else await presetCollection.create(body);
   },
 

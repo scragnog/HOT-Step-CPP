@@ -6234,13 +6234,9 @@ router.post('/datasets/:id/train-lm', async (req: Request, res: Response) => {
       ? (String(adapterName).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'artist')
       : (typeof body.artistToken === 'string' ? body.artistToken.trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) : '');
     const prefixNResolved = Math.min(64, Math.max(0, Math.trunc(numOpt(body.prefixN, artistTokenResolved ? 8 : 0))));
-    // A KV prefix runs under exact attention only (the flash probe does not cover
-    // S_kv != S), and the prefix is on by default now, so coerce rather than fail
-    // a default run 10 s in. Logged so a flash request knows why it went exact.
-    const attnBackendEff = (artistTokenResolved && prefixNResolved > 0 && attnBackend !== 'exact') ? 'exact' as const : attnBackend;
-    if (attnBackendEff !== attnBackend) {
-      console.log(`[Training] train-lm: attnBackend ${attnBackend} -> exact (a KV prefix of ${prefixNResolved} columns needs exact attention)`);
-    }
+    // Since 7070238e the engine composes --attn flash with a KV prefix: it
+    // probes the fused op at S_kv = n_pfx + S and runs it on the spliced K/V.
+    // The soft prompt's prefix no longer forces exact attention.
     const opts: ResolvedTrainLmOptions = {
       lmSize,
       lmModel,
@@ -6319,7 +6315,7 @@ router.post('/datasets/:id/train-lm', async (req: Request, res: Response) => {
       regCodes,
       regPriorDir,
       regTeacher,
-      attnBackend: attnBackendEff,
+      attnBackend,
     };
 
     const job = queue.startTrainLmJob(ds.id, opts);

@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { initialPair, normalizePair, setSlot, toggleTarget, type AbPair } from '@/components/compare-studio/abPair';
 import { CompareSpectrum } from '@/components/compare-studio/CompareSpectrum';
 import { useAbEngine, type AbTake } from '@/components/compare-studio/useAbEngine';
+import { useAbTime } from '@/components/compare-studio/abEngine/useAbTime';
 import { formatClock } from '@/utils/format/format';
 import type { CheckpointLadderRung } from './CheckpointLadder';
 
@@ -22,7 +23,7 @@ const Panel: React.FC<{ entries: Entry[] }> = ({ entries }) => {
   const [raw, setRaw] = useState<AbPair>(() => initialPair(ids, null));
   const pair = useMemo(() => normalizePair(raw, ids, null), [raw, ids]);
   const engine = useAbEngine(entries, pair);
-  const time = engine.useCurrentTime();
+  const time = useAbTime(engine);
   const byId = (id: string | null) => entries.find(e => e.id === id);
   const nameOf = (id: string) => byId(id)?.name ?? id;
   const put = (slot: 'a' | 'b', id: string) => {
@@ -47,7 +48,7 @@ const Panel: React.FC<{ entries: Entry[] }> = ({ entries }) => {
         {engine.isPlaying ? <Pause size={16} /> : <Play size={16} />}
       </button>
       <button type="button" onClick={abSwitch} className="h-9 px-3 rounded-lg border-2 border-pink-500 text-pink-500 hover:bg-pink-500/10 text-xs font-black"
-        title={t('trainingStudio.refine.abSwitchInfo', 'Switch between slot A and slot B at the same playhead.')}>
+        data-tooltip={t('trainingStudio.refine.abSwitchInfo', 'Switch between slot A and slot B at the same playhead.')}>
         A/B · {engine.activeId === pair.a ? 'A' : 'B'}
       </button>
       <input type="range" min={0} max={engine.duration || 1} step={0.1} value={Math.min(time, engine.duration || 1)}

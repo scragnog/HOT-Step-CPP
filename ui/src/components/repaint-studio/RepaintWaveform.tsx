@@ -43,18 +43,21 @@ export const RepaintWaveform: React.FC<RepaintWaveformProps> = ({
     }
   }, [audioUrl]);
 
-  const handleReady = useCallback((dur: number) => {
-    setDuration(dur);
-    setIsReady(true);
-    onDurationChange?.(dur);
+  const handleReady = useCallback(
+    (dur: number) => {
+      setDuration(dur);
+      setIsReady(true);
+      onDurationChange?.(dur);
 
-    // Auto-initialize region to middle third if not already set
-    if (!regionInitialized.current && regionStart === 0 && regionEnd === 0) {
-      const third = dur / 3;
-      onRegionChange(Math.round(third), Math.round(third * 2));
-    }
-    regionInitialized.current = true;
-  }, [onDurationChange, onRegionChange, regionStart, regionEnd]);
+      // Auto-initialize region to middle third if not already set
+      if (!regionInitialized.current && regionStart === 0 && regionEnd === 0) {
+        const third = dur / 3;
+        onRegionChange(Math.round(third), Math.round(third * 2));
+      }
+      regionInitialized.current = true;
+    },
+    [onDurationChange, onRegionChange, regionStart, regionEnd],
+  );
 
   // ── Render repaint region via the Regions plugin ──
   useEffect(() => {
@@ -97,16 +100,17 @@ export const RepaintWaveform: React.FC<RepaintWaveformProps> = ({
   return (
     <div className="flex flex-col gap-2">
       {/* Section markers */}
-      {audioUrl && duration > 0 && (
-        <SectionMarkers audioUrl={audioUrl} duration={duration} />
-      )}
+      {audioUrl && duration > 0 && <SectionMarkers audioUrl={audioUrl} duration={duration} />}
 
       {/* Waveform with region overlay */}
       <div className="relative">
         <WaveformPlayer
           ref={waveformRef}
           onTimeUpdate={setCurrentTime}
-          onDurationChange={(d) => { setDuration(d); onDurationChange?.(d); }}
+          onDurationChange={(d) => {
+            setDuration(d);
+            onDurationChange?.(d);
+          }}
           onPlayChange={setIsPlaying}
           onReady={handleReady}
         />
@@ -143,14 +147,14 @@ export const RepaintWaveform: React.FC<RepaintWaveformProps> = ({
           <button
             onClick={handlePlayPause}
             className="w-8 h-8 rounded-lg flex items-center justify-center bg-white/5 hover:bg-white/10 text-white transition-colors"
-            title={isPlaying ? 'Pause' : 'Play'}
+            aria-label={isPlaying ? 'Pause' : 'Play'} data-tooltip={isPlaying ? 'Pause' : 'Play'}
           >
             {isPlaying ? <Pause size={14} /> : <Play size={14} />}
           </button>
           <button
             onClick={handlePlayRegion}
             className="px-2 h-8 rounded-lg flex items-center gap-1.5 bg-pink-500/10 hover:bg-pink-500/20 text-pink-400 text-xs font-medium transition-colors"
-            title="Play from region start"
+            data-tooltip="Play from region start"
           >
             <SkipForward size={12} /> Region
           </button>
@@ -176,7 +180,7 @@ export const RepaintWaveform: React.FC<RepaintWaveformProps> = ({
           <input
             type="number"
             value={Number(regionStart.toFixed(1))}
-            onChange={e => {
+            onChange={(e) => {
               const v = parseFloat(e.target.value) || 0;
               if (v >= 0 && v < effEnd) onRegionChange(v, regionEnd);
             }}
@@ -189,7 +193,7 @@ export const RepaintWaveform: React.FC<RepaintWaveformProps> = ({
           <input
             type="number"
             value={Number((regionEnd > 0 ? regionEnd : duration).toFixed(1))}
-            onChange={e => {
+            onChange={(e) => {
               const v = parseFloat(e.target.value) || 0;
               if (v > regionStart && v <= duration) onRegionChange(regionStart, v);
             }}
@@ -214,7 +218,7 @@ export const RepaintWaveform: React.FC<RepaintWaveformProps> = ({
           <div className="absolute inset-x-0 h-1.5 rounded-full bg-white/5" />
           {/* Active region */}
           <div
-            className="absolute h-1.5 rounded-full bg-gradient-to-r from-pink-500/40 to-purple-500/40"
+            className="absolute h-1.5 rounded-full bg-gradient-to-r from-pink-500/40 to-rose-500/40"
             style={{
               left: `${duration > 0 ? (regionStart / duration) * 100 : 0}%`,
               width: `${duration > 0 ? ((effEnd - regionStart) / duration) * 100 : 0}%`,
@@ -227,7 +231,7 @@ export const RepaintWaveform: React.FC<RepaintWaveformProps> = ({
             max={duration || 100}
             step={0.1}
             value={regionStart}
-            onChange={e => {
+            onChange={(e) => {
               const v = parseFloat(e.target.value);
               if (v < effEnd - 0.5) onRegionChange(v, regionEnd);
             }}
@@ -241,11 +245,11 @@ export const RepaintWaveform: React.FC<RepaintWaveformProps> = ({
             max={duration || 100}
             step={0.1}
             value={effEnd}
-            onChange={e => {
+            onChange={(e) => {
               const v = parseFloat(e.target.value);
               if (v > regionStart + 0.5) onRegionChange(regionStart, v);
             }}
-            className="absolute inset-x-0 w-full appearance-none bg-transparent pointer-events-auto z-20 cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:rounded [&::-webkit-slider-thumb]:bg-purple-500 [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-purple-300 [&::-webkit-slider-thumb]:cursor-grab [&::-webkit-slider-thumb]:active:cursor-grabbing [&::-webkit-slider-thumb]:shadow-lg"
+            className="absolute inset-x-0 w-full appearance-none bg-transparent pointer-events-auto z-20 cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:rounded [&::-webkit-slider-thumb]:bg-pink-500 [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-pink-300 [&::-webkit-slider-thumb]:cursor-grab [&::-webkit-slider-thumb]:active:cursor-grabbing [&::-webkit-slider-thumb]:shadow-lg"
             style={{ height: '24px' }}
           />
         </div>

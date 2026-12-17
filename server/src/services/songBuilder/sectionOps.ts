@@ -24,7 +24,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { bumpRevision } from '../workflows/revisions.js';
 import { WorkflowError, type WorkflowJobs, type WorkflowKind } from '../workflows/workflowJobs.js';
 import { requestVersion } from '../generation/resolve/resolveIntent.js';

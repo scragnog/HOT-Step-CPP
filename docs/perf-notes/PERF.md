@@ -77,7 +77,7 @@ Mechanismus: Occupancy war durch Threadgroup-Memory begrenzt (Kernel mit 21–25
 ## 4. Offen und nächster Plan
 
 Forward-Sweep gemessen (sweep2.log, `--bench-yue2 --yue2-scale 0.25`, ms, Rauschen ca. ±10 %): NSG6/NC16 am besten, NAR 60,4 / AR 30,0 (alt NSG8: NAR 71,8 / AR 36,6–36,8). Zweitplatziert NSG12/NC16 (61,1 / 31,8) und NSG4/NC16 (63,6 / 30,5). NC8 bei NSG6 schlechter (NAR 78,7 / AR 37,1). Alle 36/36 PASS.
-Default gesetzt: NSG 6, NC 16 für causal und non-causal (ops.cpp, Backup `$HOME/bak/ggml-metal-ops.cpp.w10`). **Offen:** Build, Step-1-Messung (run39), Gate-Vergleich (causal NC 8→16 ändert Rundung, ggf. neue Referenz mit T69 freigeben), dann Patch/README/Commit.
+Default gesetzt: NSG 6, NC 16 für causal und non-causal (ops.cpp, Backup `$HOME/bak/ggml-metal-ops.cpp.w10`). Der Sweep ist gelandet: Step 1 mit 239.7 s in §8.2, und §9 führt `flash-attn-train-fwd-nsg-nc` mit der zurückgesetzten Gate-Referenz. **Offen bleiben** aus diesem Abschnitt: eine T/Tk-Messung aus einem echten Produktionsjob, f16 K/V für NAR (Hörtest) und die Generierungs-Hebel G1-G5 aus §6. Die Format-Warnungen und beide Smoketest-Hälften sind am 2026-12-09 erledigt (siehe §7.1): ACE-Step rendert beide Fälle sauber, MM3 rendert mit dem Q4_K_M-Set 10,00 s (250 Frames, Peak −0,05 dBFS). Was repo-weit offen ist, steht in [../dev/backlog.md](../dev/backlog.md).
 
 Urspruenglicher Stand (Code editiert): Forward-1p-NSG/NC-Sweep.
 - Kernel: `kernel_flash_attn_train_mm3_1p_n{4,6,8,12}_c{8,16}[_causal]_f32_d{64,128}` (32 Instanziierungen).
@@ -99,7 +99,7 @@ Weitere Hebel:
 - `ggml_cont` der Gate/Up-Hälften; Saved-Slot-Copy mit v4-Kernel.
 - Reale T/Tk eines Produktions-Jobs messen.
 - f16 K/V für NAR (mit Hörtest).
-- ACE-Step/MM3-Smoketest.
+- ACE-Step/MM3-Smoketest: beide am 2026-12-09 PASSiert (§4, §7.1).
 - Multi-Step-Vergleich mit `GGML_METAL_MM_K32=0`.
 - Pro-Kernel-Limiter (ALU/Memory/Occupancy) für convrot8_back_mm, dK, dQ einzeln aus Instruments. Fensterdaten (AR-Backward, 15 s, 9.77 s GPU): convrot8_back_mm 23 %, dK 20 %, dQ 18 %, convrot8_mm fwd 13 %, dV 12 %. Counter-Mittel: ALU-Limiter 57 %, ALU-Util 48 %, Occupancy 25 %, Speicher/TG-Bandbreite niedrig.
 - Speichercheck (AR-Länge 18478), `reuse_prefix` in Produktionskonfiguration prüfen.
@@ -151,6 +151,7 @@ Zweitmeinung (Opus, nicht gemessen, nach Priorität):
 - T4: dK/dV fusionieren ~1.5-3 %; T6: LM-Head-Chunk 128->512 (head-loss.h:36) <=1 %; T7: Restkernel fusionieren <=2-3 %.
 - Generierung: G1 DPM++2M-NAR-Solver bauen/messen (bis ~-30 % Job, Hörtest); G2 QKV und gate/up zusammenfassen, ggml_swiglu_split, cont-Kopien weg (yue2-lm-graph.h:234-236, 318-327; Job -3..-6 %); G3 NAR-Gewichte F16 statt q8_0 (Job -3..-6 %, +1.3 GB); G4 prüfen, dass Produktion nicht den convrot-Checkpoint nutzt; G5 NAR-Attention mit Upstream flash_attn_ext messen.
 - Urteil: vor dem 26-h-Training höchstens T3-Test; sonst starten.
+- Blast-Radius-Notiz vor jeder Rezeptänderung (2026-12-16): [g1-g5-blast-radius.md](g1-g5-blast-radius.md). Die Schätzungen oben sind nicht neu vermessen; jede Stufe braucht ihr eigenes Gate.
 
 5-Step-Lauf (run5, `--steps 5 --lr 0.0002`, ohne caffeinate):
 - Step 1: 267.8 s, Gates bit-identisch zur Referenz. Alle Werte endlich, keine NaN. Peak-RSS 17.0 GB, Peak-Footprint 13.9 GB.
@@ -196,7 +197,7 @@ Validierung pro Variante:
 ### Frischer Klon (2026-10-05): Patch-Stack verifiziert
 - Aufbau: `git archive HEAD` plus pristine ggml `c044c6f0` plus `engine/vendor`, dann `cmake -S engine -B engine/build` und Build von `fattn-train-test` und `ace-train` (Anleitung in `fa-train-handoff-2026-09-30.md`).
 - Ergebnis: alle 35 Patches "applied patch" ohne Fehler, Build erfolgreich (nur Warnungen: ccache fehlt, 63 Compiler-Format-Warnungen), `fattn-train-test` 36/36 PASS. `diff -rq` des gepatchten ggml-Baums im Klon gegen den Arbeitsbaum (ohne .git/build): leer, also identisch.
-- Offen: die 63 Compiler-Warnungen vor dem PR ansehen (z. B. `np * 4.0 / 1048576.0` Format-Hinweis); ACE-Step/MM3-Smoketest.
+- Die Format-Warnungen aus diesem Lauf sind am 2026-12-09 aufgeräumt (Linux/GCC, kompletter Build): 18 Format-Stellen, danach 0 `-Wformat`. Es waren drei echte Fehler — ein einzelnes `%` im `ace-train --help`-Text wurde als `%p`-Konvertierung gelesen, `yue2-probe` las `agree` (int64_t) mit `%lld`, und ein `%s` konnte `nullptr` sein — plus 13 zu klein bemessene Buffer (14 Meldungen). Die 63 waren clang-Meldungen aus dem Mac-Replay; mit dem heutigen Baum und GCC sind sie nicht reproduzierbar. Beide Smoketest-Hälften PASSieren: ACE-Step mit `--dit acestep-v15-turbo-Q8_0.gguf`, MM3 über `mm3-bench --renderer ggml` mit dem Q4_K_M-Set (10,00 s, 250 Frames, Peak −0,05 dBFS).
 
 ## 8. T1-Probe: half-simdgroup-MMA convrot8 Backward (Messung, noch nicht integriert)
 

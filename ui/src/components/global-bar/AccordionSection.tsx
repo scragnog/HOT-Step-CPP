@@ -25,12 +25,20 @@ export interface AccordionProps {
    *  the section contains alone — that's what its own inner group Reset (if
    *  any) already covers. */
   onReset?: () => void;
-  persistKey: string;  // localStorage key for remembering open/closed state
+  persistKey: string; // localStorage key for remembering open/closed state
   children: React.ReactNode;
 }
 
 export const Accordion: React.FC<AccordionProps> = ({
-  icon, label, info, badge, accentColor, toggle, onReset, persistKey, children,
+  icon,
+  label,
+  info,
+  badge,
+  accentColor,
+  toggle,
+  onReset,
+  persistKey,
+  children,
 }) => {
   const [open, setOpen] = usePersistedState(persistKey, false);
 
@@ -42,35 +50,47 @@ export const Accordion: React.FC<AccordionProps> = ({
     pink: 'border-pink-500/20 bg-pink-500/5',
     sky: 'border-sky-500/20 bg-sky-500/5',
   };
-  const activeStyle = toggle?.checked ? (accentMap[accentColor] || '') : '';
+  const activeStyle = toggle?.checked ? accentMap[accentColor] || '' : '';
 
   return (
-    <div className={`rounded-xl border transition-all ${activeStyle || 'border-zinc-200 dark:border-white/5 bg-zinc-100/30 dark:bg-zinc-800/30'}`}>
+    <div
+      className={`rounded-xl border transition-all ${activeStyle || 'border-zinc-200 dark:border-white/5 bg-zinc-100/30 dark:bg-zinc-800/30'}`}
+    >
       {/* Header */}
       <div
         role="button"
         tabIndex={0}
         aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
-        onKeyDown={e => {
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
           if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault();
-            setOpen(o => !o);
+            setOpen((o) => !o);
           }
         }}
         className="w-full flex items-center gap-2 px-3 py-2 text-left cursor-pointer"
       >
-        <span className={`flex-shrink-0 ${toggle?.checked ? `text-${accentColor}-400` : 'text-zinc-500'}`}>
+        <span
+          className={`flex-shrink-0 ${toggle?.checked ? `text-${accentColor}-400` : 'text-zinc-500'}`}
+        >
           {icon}
         </span>
-        <ParamLabel label={label} info={info} underline={false}
+        <ParamLabel
+          label={label}
+          info={info}
+          underline={false}
           className="text-sm text-zinc-700 dark:text-zinc-300 font-medium"
           rootClassName="flex-1"
-          onReset={onReset} />
+          onReset={onReset}
+        />
         {badge && <span className="flex-shrink-0">{badge}</span>}
         {toggle && (
-          <span onClick={e => e.stopPropagation()}>
-            <ToggleSwitch checked={toggle.checked} onChange={toggle.onChange} accentColor={accentColor as 'pink' | 'emerald' | 'sky' | 'purple' | 'amber'} />
+          <span onClick={(e) => e.stopPropagation()}>
+            <ToggleSwitch
+              checked={toggle.checked}
+              onChange={toggle.onChange}
+              accentColor={accentColor as 'pink' | 'emerald' | 'sky' | 'purple' | 'amber'}
+            />
           </span>
         )}
         <ChevronDown
@@ -88,4 +108,3 @@ export const Accordion: React.FC<AccordionProps> = ({
     </div>
   );
 };
-

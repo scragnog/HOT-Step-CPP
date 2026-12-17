@@ -30,8 +30,8 @@ area's recent feed, studios' `studios/recent-songs` and Cover's
 
 ## Generation queue
 
-The executor in `stores/audioGenQueueStore.ts` keeps its sequencing,
-migration fencing, manual rows and completion effects. Its server reads go
+The queue in `stores/audioGenQueueStore.ts` and `stores/audioQueue/` keeps its
+sequencing, migration fencing, manual rows and completion effects. Its server reads go
 through `queue.ts`: queue items, job status, workflow job, song rows, song ids
 and the submit path, each by `query()`. Loops reading the same thing at
 once share one request. A job status younger than one second, or a queue
@@ -75,7 +75,7 @@ disco stem extraction it starts) twice.
 | YuE2 caption source | `training-data/yue2-caption-source` | Fresh; read by `utils/lyrics/yue2CaptionSource.ts`, which keeps the error surface and local cache |
 | Workflow job (queue) | shared `workflow-job`, `after` 0 | Fresh per read, no retry |
 | Waveform peaks | shared `peaks` | `audio/peaksClient.ts`; never stale, `forgetPeaks` removes a rewritten file's entry, failures uncached |
-| Lyric sidecars | shared `lrc`, `lyrics-json` (`lyrics.ts`) | One entry per base render; missing caches null; crop (`TrimControls.tsx`) and retranscribe (`SongActionsMenu.tsx`) refresh them through `queryManager.sidecars.all` |
+| Lyric sidecars | shared `lrc`, `lyrics-json` (`lyrics.ts`) | One entry per base render; missing caches null; crop (`CropFadeControls.tsx`) and retranscribe (`SongActionsMenu.tsx`) refresh them through `queryManager.sidecars.all` |
 | YuE2 lead sheet | shared `score-abc` (`lyrics.ts`) | One entry per base render, read when a song actions menu opens; missing or the SPA shell caches null |
 | Presets and settings documents | `shell-queue/presets`, `shell-queue/setting` | Default adapters for `PresetCollection` and `SettingDocument`; fresh reads, dropped when unread (gcTime 0), writes invalidate |
 
@@ -99,7 +99,7 @@ global-models' `referencesOptions`, and upload or delete invalidates that key.
 | `components/library/CoverArtPromptModal.tsx` | query (job); prompt preview is a one-shot pre-fill of an editable field; generate is a mutation |
 | `components/library/ImportTracksModal.tsx` | mutation; `song-created` invalidates |
 | `components/player/LyricsBar.tsx`, `SectionMarkers.tsx` | query (shared `lrc`, `lyrics-json`) |
-| `components/player/TrimControls.tsx` | mutation; invalidates song views and sidecars |
+| `components/player/CropFadeControls.tsx` | mutation; invalidates song views and sidecars |
 | `components/settings/AdapterReferencesAction.tsx` | mutation (album preset adapter-reference cleanup); `lireekApi` invalidates the lireek snapshots after it |
 | `components/settings/DataFolderPanel.tsx` | query; preview, schedule, cancel and restart are commands |
 | `components/settings/SettingsPanel.tsx` | query (health, GPUs, stem stats); the editable env form is `useEnvSettingsForm`; saves, purges and restart are mutations |
@@ -114,7 +114,7 @@ global-models' `referencesOptions`, and upload or delete invalidates that key.
 | `services/audioQueueApi.ts`, `dataFolderApi.ts`, `preferencesApi.ts`, `updatesApi.ts`, `workflowApi.ts` | transport; reads take `ReadOptions` |
 | `services/exportImportApi.ts` | mutation (imports, export resolve, profile validation) |
 | `services/presetCollection.ts`, `settingDocument.ts` | query (default adapters) |
-| `stores/audioGenQueueStore.ts` | query (all server reads); commands direct; `lireekApi` preset reads and health probes stay transport (cover-lyrics' client; liveness) |
+| `stores/audioGenQueueStore.ts`, `stores/audioQueue/` | query (all server reads); commands direct; `lireekApi` preset reads and health probes stay transport (cover-lyrics' client; liveness) |
 | `stores/discoStore.ts` | transport: static per-track disco JSON |
 | `stores/mm3StreamStore.ts` | stream |
 | `stores/postProcessStore.ts` | query |

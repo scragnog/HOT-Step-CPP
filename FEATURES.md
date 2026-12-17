@@ -228,8 +228,6 @@ AI-assisted lyric writing from a learned style profile, plus caption-based sound
 | Bulk operations | Batch Genius fetches, profile builds, lyric generation with fill-to-target, audio renders and preset assignment. Profile builds and lyric runs can process several artists at once. |
 | Agent access | Drive Lyric Studio from Claude Code or Codex through the [MCP server](tools/mcp-lyricstudio/README.md). |
 
-<!-- TODO(verify): Editable system prompts. The saved prompt_<name> settings are only read back by GET /api/lireek/prompts (server/src/routes/lireek.ts); no generation path reads them, so an edit has no effect yet. Reported as a bug. -->
-
 ## Cover Studio
 
 Re-style a recording with ACE-Step's audio-conditioned cover or YuE2's reviewed
@@ -342,14 +340,13 @@ Build a song section by section with variant auditioning. Requires the ACE-Step 
 
 ## STORM
 
-Live streaming performance with crossfaded slots on ACE-Step and YuE2. Details: [STORM](docs/user/studios/storm.md)
-<!-- TODO(verify): STORM also has a Stable Audio 3 path (StormPage.tsx isSa3, the server slot builder), but with Stable Audio 3 active the sidebar hides STORM and moves an open /storm to Custom-Gen (Sidebar.tsx STUDIO_NEEDS storm reads caps.features.streaming; backends/sa3/index.ts declares streaming: false). Reported as a bug; add Stable Audio 3 back here, and to the Stop row, once it is reachable. -->
+Live streaming performance with crossfaded slots on ACE-Step, YuE2 and Stable Audio 3. Details: [STORM](docs/user/studios/storm.md)
 
 | Feature | What it does |
 |---|---|
 | Continuous mode | Renders back-to-back slots that crossfade into one endless stream. |
 | Directed Drift | Steer caption tags and backend-specific parameter targets with Pull, Rate and Jitter, parameter locks, seed evolution, macros and saved tag sets. |
-| Stop | No next slot starts and the current slot is cancelled. Output is discarded, and the GPU lane stays held until the engine finishes. |
+| Stop | No next slot starts and the current slot is cancelled; an SA3 slot finishes its synchronous request, then its output is discarded. The GPU lane stays held until the engine finishes. |
 | Live controls | Change style, lyrics, seed, BPM, guidance, steps and length for the next slot without stopping. |
 | Sticky fields | Pin a style or lyric change so it stays for every following slot. |
 | Lyric advance | Loop, cycle or shuffle through lyric sections as slots play. |

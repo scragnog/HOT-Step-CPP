@@ -1,8 +1,11 @@
 import { apiClient, type ReadOptions } from './httpClient';
+import { errorMessage } from '@/utils/format/errorMessage';
+import { readSseFrames } from './sseFrames';
+import { parseJson } from '@/utils/json';
 // assistantApi.ts — Frontend API client for the AI Assistant
 //
-// Provides streaming chat via SSE (fetch + ReadableStream) and
-// provider listing. Same pattern as Lyric Studio's streaming calls.
+// Provides streaming chat over the shared SSE frame reader, and provider
+// listing.
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -11,13 +14,14 @@ export interface ChatMessage {
 
 export interface AssistantAction {
   set: string;
-  value: any;
+  /** The suggested value; the setter for `set` decides how to read it. */
+  value: unknown;
 }
 
 export interface ChatStreamParams {
   message: string;
   history: ChatMessage[];
-  currentSettings: Record<string, any>;
+  currentSettings: Record<string, unknown>;
   provider: string;
   model?: string;
 }
@@ -57,48 +61,28 @@ export function chatStream(
         return;
       }
 
-      const reader = res.body?.getReader();
-      if (!reader) {
+      if (!res.body) {
         onError('No response body');
         return;
       }
 
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('event: ')) {
-            // Store event type for the next data line
-            (reader as any).__lastEvent = line.slice(7).trim();
-          } else if (line.startsWith('data: ')) {
-            const eventType = (reader as any).__lastEvent || 'chunk';
-            const dataStr = line.slice(6).trim();
-            try {
-              const data = JSON.parse(dataStr);
-              if (eventType === 'chunk') {
-                onChunk(data.text || '');
-              } else if (eventType === 'complete') {
-                onComplete(data.text || '');
-              } else if (eventType === 'error') {
-                onError(data.error || 'Unknown error');
-              }
-            } catch {
-              // Ignore malformed JSON
-            }
-          }
+      // Each frame's `event:` name applies to that frame alone; an unnamed
+      // frame is a chunk, which is what the server sends mid-answer.
+      await readSseFrames(res.body, ({ event, data: payload }) => {
+        const data = parseJson<{ text?: string; error?: string } | null>(payload, null);
+        if (!data) return; // a malformed frame costs nothing, the rest still stream
+        const eventType = event || 'chunk';
+        if (eventType === 'chunk') {
+          onChunk(data.text || '');
+        } else if (eventType === 'complete') {
+          onComplete(data.text || '');
+        } else if (eventType === 'error') {
+          onError(data.error || 'Unknown error');
         }
-      }
-    } catch (err: any) {
-      if (err.name !== 'AbortError') {
-        onError(err.message || 'Connection failed');
+      });
+    } catch (err) {
+      if (!(err instanceof Error) || err.name !== 'AbortError') {
+        onError(errorMessage(err) || 'Connection failed');
       }
     }
   })();
@@ -115,13 +99,9 @@ export function parseActions(text: string): AssistantAction[] {
   const actions: AssistantAction[] = [];
   let match;
   while ((match = regex.exec(text)) !== null) {
-    try {
-      const parsed = JSON.parse(match[1].trim());
-      if (Array.isArray(parsed)) {
-        actions.push(...parsed.filter(a => a && typeof a.set === 'string'));
-      }
-    } catch {
-      // Ignore malformed action blocks
+    const parsed = parseJson<unknown>(match[1].trim(), null);
+    if (Array.isArray(parsed)) {
+      actions.push(...parsed.filter((a) => a && typeof a.set === 'string'));
     }
   }
   return actions;
@@ -153,7 +133,9 @@ export function stripThinkingBlocks(text: string): string {
   result = result.replace(/<\|channel>thought[\s\S]*/g, '');
 
   // Strip CoT-style headers (e.g. "Thinking Process:\n...\n---")
-  const cotMatch = result.match(/^(?:\s*\*+\s*)?(?:Thinking Process|Thought Process|Thinking|Reasoning):\s*[\s\S]*?(?:---|[*]{3,}|={3,})\s*/i);
+  const cotMatch = result.match(
+    /^(?:\s*\*+\s*)?(?:Thinking Process|Thought Process|Thinking|Reasoning):\s*[\s\S]*?(?:---|[*]{3,}|={3,})\s*/i,
+  );
   if (cotMatch) result = result.slice(cotMatch[0].length);
 
   return result.trim();
@@ -163,14 +145,17 @@ export function stripThinkingBlocks(text: string): string {
  * Extract thinking content and response separately from LLM output.
  * Returns both parts so the UI can render thinking in a distinct visual style.
  */
-export function extractThinkingAndResponse(text: string): { thinking: string | null; response: string } {
+export function extractThinkingAndResponse(text: string): {
+  thinking: string | null;
+  response: string;
+} {
   // Try each known thinking tag format
   const patterns: { open: RegExp; close: RegExp }[] = [
-    { open: /<think>/,           close: /<\/think>/ },
-    { open: /<thought>/,         close: /<\/thought>/ },
-    { open: /<analysis>/,        close: /<\/analysis>/ },
-    { open: /<reasoning>/,       close: /<\/reasoning>/ },
-    { open: /<reflection>/,      close: /<\/reflection>/ },
+    { open: /<think>/, close: /<\/think>/ },
+    { open: /<thought>/, close: /<\/thought>/ },
+    { open: /<analysis>/, close: /<\/analysis>/ },
+    { open: /<reasoning>/, close: /<\/reasoning>/ },
+    { open: /<reflection>/, close: /<\/reflection>/ },
     { open: /<\|channel>thought/, close: /<channel\|>/ },
   ];
 

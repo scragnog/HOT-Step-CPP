@@ -1,3 +1,4 @@
+import { logError } from '@/utils/log';
 // ErrorBoundary.tsx — catches a render-time throw so the app shows the error
 // instead of going blank.
 //
@@ -14,6 +15,8 @@ interface ErrorBoundaryProps {
   children: React.ReactNode;
   /** Clears the error whenever it changes (the active view, for the studio area). */
   resetKey?: unknown;
+  /** The app-level boundary has no sized flex parent, so fill the viewport. */
+  fullPage?: boolean;
 }
 
 interface ErrorBoundaryState {
@@ -28,7 +31,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('[ErrorBoundary]', error, info.componentStack);
+    logError('ErrorBoundary', 'uncaught render error', error, info.componentStack);
   }
 
   componentDidUpdate(prev: ErrorBoundaryProps): void {
@@ -37,20 +40,37 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   render(): React.ReactNode {
     if (!this.state.error) return this.props.children;
-    return <ErrorFallback error={this.state.error} onRetry={() => this.setState({ error: null })} />;
+    return (
+      <ErrorFallback
+        error={this.state.error}
+        fullPage={this.props.fullPage}
+        onRetry={() => this.setState({ error: null })}
+      />
+    );
   }
 }
 
-const ErrorFallback: React.FC<{ error: Error; onRetry: () => void }> = ({ error, onRetry }) => {
+const ErrorFallback: React.FC<{
+  error: Error;
+  fullPage?: boolean;
+  onRetry: () => void;
+}> = ({ error, fullPage = false, onRetry }) => {
   const { t } = useTranslation();
   return (
-    <div className="flex-1 w-full h-full min-h-[50vh] flex items-center justify-center p-8 bg-white dark:bg-black">
+    <div
+      className={`flex h-full w-full flex-1 items-center justify-center overflow-y-auto p-4 sm:p-8 bg-white dark:bg-black ${
+        fullPage ? 'min-h-[100dvh]' : 'min-h-0'
+      }`}
+    >
       <div className="max-w-xl w-full bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl p-6 shadow-2xl">
         <h3 className="text-lg font-bold text-zinc-900 dark:text-white mb-2">
           {t('errorBoundary.title', 'Something went wrong on this page')}
         </h3>
         <p className="text-sm text-zinc-700 dark:text-zinc-300 mb-3">
-          {t('errorBoundary.message', 'The page hit an error and stopped drawing. Jobs running on the server are not affected. The full details are in the browser console (F12).')}
+          {t(
+            'errorBoundary.message',
+            'The page hit an error and stopped drawing. Jobs running on the server are not affected. The full details are in the browser console (F12).',
+          )}
         </p>
         <pre className="text-xs text-red-700 dark:text-red-400 bg-zinc-100 dark:bg-zinc-950 rounded-lg p-3 mb-6 whitespace-pre-wrap break-words max-h-48 overflow-auto">
           {error.name}: {error.message}

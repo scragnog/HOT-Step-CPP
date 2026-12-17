@@ -18,8 +18,11 @@ function applyProgress(job: TrainingJobSummary, event: ProgressFrame): TrainingJ
   return {
     ...job,
     status: job.status === 'queued' ? 'running' : job.status,
-    done: event.done, total: event.total, failed: event.failed,
-    phase: event.phase, currentSampleId: event.currentSampleId,
+    done: event.done,
+    total: event.total,
+    failed: event.failed,
+    phase: event.phase,
+    currentSampleId: event.currentSampleId,
     engineQueueDepth: event.engineQueueDepth,
   };
 }
@@ -36,13 +39,13 @@ export function jobFrameUpdate(
 ): ((old: unknown) => unknown) | undefined {
   if (event.type === 'job') {
     const frame = event.job;
-    return old => ({ ...(old as TrainingJobSummary), ...frame });
+    return (old) => ({ ...(old as TrainingJobSummary), ...frame });
   }
   if (event.type === 'progress') {
-    return old => applyProgress(old as TrainingJobSummary, event);
+    return (old) => applyProgress(old as TrainingJobSummary, event);
   }
   if (event.type === 'status') {
-    return old => applyStatus(old as TrainingJobSummary, event);
+    return (old) => applyStatus(old as TrainingJobSummary, event);
   }
   return undefined;
 }

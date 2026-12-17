@@ -1,8 +1,8 @@
 import { queryClient } from '@/queries/client';
-import { serverKey } from '@/queries/keys';
 import { apiClient, type ClientOptions, type ReadOptions } from './httpClient';
-import { readSnapshot, changed } from '@/queries/cover-lyrics/reads';
+import { readSnapshot, readPostOptions, changed } from '@/queries/cover-lyrics/reads';
 import { getSessionEpoch } from '@/queries/keys';
+import { parseJson } from '@/utils/json';
 import type { PrepareV2 } from '@/utils/lyrics/yue2Prepare';
 import type { CoverLeadSheetSource, CoverLeadSheetResult } from '../../../server/src/contracts/studioWorkflows';
 // Authenticated YuE2 cover transcription endpoints.
@@ -29,7 +29,7 @@ export interface Yue2CoverReadiness {
   refined?: boolean;
 }
 
-export interface Yue2CoverJob {
+interface Yue2CoverJob {
   id: string;
   status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
   phase: string;
@@ -177,7 +177,7 @@ export interface Yue2BuildTake {
   planNote?: string;
 }
 /** A section of the score, as the arrangement names it (s0, s1, ... in score order). */
-export interface Yue2SourceSection { id: string; label: string; startBar: number; bars: number; lyricBlock: number | null }
+interface Yue2SourceSection { id: string; label: string; startBar: number; bars: number; lyricBlock: number | null }
 /** The output: which source section each occurrence (o0, o1, ...) sings. Kept ones come first. */
 export interface Yue2Arrangement {
   sections: Yue2SourceSection[];
@@ -209,7 +209,9 @@ async function request<T>(path: string, init?: RequestInit, clientOpts?: ClientO
   const url = `${BASE}${path}`.replace(/^\/api/, '');
   if (!init?.method || init.method === 'GET') return readSnapshot<T>('cover', url, { signal: init?.signal ?? undefined }, /\/(build|transcriptions)\//.test(path) ? 0 : undefined);
   const opts = { signal: init.signal ?? undefined, ...clientOpts };
-  const body = init.body ? JSON.parse(String(init.body)) : undefined;
+  const body = init.body
+    ? parseJson<Record<string, unknown> | undefined>(String(init.body), undefined)
+    : undefined;
   if (path === '/source-metadata' || path === '/sections/review') {
     // Queryable POST: only the body fields that change the answer belong in
     // the cache key. `sourceLabel`, `force` and `abc` are request hints for
@@ -219,10 +221,13 @@ async function request<T>(path: string, init?: RequestInit, clientOpts?: ClientO
     const filters = path === '/source-metadata'
       ? { songId: body?.songId, sourceAudioUrl: body?.sourceAudioUrl }
       : { abc: body?.abc, lyrics: body?.lyrics };
-    return queryClient.query({
-      queryKey: serverKey('cover-lyrics/cover', { auth: true, id: path, filters }),
-      queryFn: ({ signal }) => apiClient.post<T>(url, body, { signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal }),
-    });
+    return queryClient.query(
+      readPostOptions<T>('cover', path, filters, (signal) =>
+        apiClient.post<T>(url, body, {
+          signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal,
+        }),
+      ),
+    );
   }
   const result = init.method === 'DELETE' ? await apiClient.delete<T>(url, opts) : await apiClient.post<T>(url, body, opts);
   await changed('cover', target);

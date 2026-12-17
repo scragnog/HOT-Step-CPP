@@ -286,12 +286,22 @@ static bool should_quantize(const char * name, int n_dims, const char * arch) {
                strstr(name, ".conv_dw.weight") == nullptr && strstr(name, ".conv_pw") == nullptr &&
                strncmp(name, "enc.blk.23.attn_", 16) != 0;
     }
-    // HeartCodec: Weights::load (heartmula/rvq.h) keeps only 2-D ".weight"
-    // matrices in a quantized type; conv kernels (3-D), tables and the RVQ
-    // codebooks must stay float or the loader refuses the file.
+    // HeartCodec: Weights::load (heartmula/rvq.h) keeps quantized ".weight"
+    // tensors; conv kernels (3-D), tables and the RVQ codebooks stay float.
+    // The scalar encoder's conv kernels are 3-D [k,in,out] with ne0=k, so the
+    // main loop flattens them to 2-D [k*in,out] and records the original shape
+    // in heartmula.original_shape.<tensor>; the loader restores the 3-D F32
+    // kernel. Other codec files keep the 2-D-only rule.
     if (strncmp(arch, "heartcodec-", 11) == 0) {
-        const size_t n = strlen(name);
-        return strcmp(arch, "heartcodec-rvq") != 0 && n_dims == 2 && n > 7 && strcmp(name + n - 7, ".weight") == 0;
+        const size_t n      = strlen(name);
+        const bool   weight = n > 7 && strcmp(name + n - 7, ".weight") == 0;
+        if (strcmp(arch, "heartcodec-rvq") == 0) {
+            return false;
+        }
+        if (n_dims == 2) {
+            return weight;
+        }
+        return strcmp(arch, "heartcodec-scalar-encoder") == 0 && n_dims == 3 && weight;
     }
     if (strncmp(arch, "heartmula-", 10) == 0 &&
         (name_is(name, "unconditional_text_embedding.weight") || name_is(name, "muq_linear.weight"))) {
@@ -705,6 +715,7 @@ int main(int argc, char ** argv) {
         enum ggml_type target;
         bool           quantize;
         bool           promote;
+        bool           flat;  // 3-D scalar-encoder conv kernel written as 2-D [k*in, out]
     };
 
     std::vector<TensorPlan> plans((size_t) n_tensors);
@@ -714,8 +725,9 @@ int main(int argc, char ** argv) {
         struct ggml_tensor * t      = ggml_get_tensor(meta, name);
         const int            n_dims = ggml_n_dims(t);
 
-        gguf_add_tensor(out, t);
-        plans[(size_t) i] = { GGML_TYPE_COUNT, false, false };
+        plans[(size_t) i] = { GGML_TYPE_COUNT, false, false, false };
+        const bool flat_conv = strcmp(arch, "heartcodec-scalar-encoder") == 0 && n_dims == 3 &&
+                               strlen(name) > 7 && strcmp(name + strlen(name) - 7, ".weight") == 0;
 
         // Layer count for the bump curve: this tensor's own stack if it lives
         // in one, else the arch-level block count.
@@ -734,12 +746,14 @@ int main(int argc, char ** argv) {
         // Promote 1D norms/biases BF16/F16 -> F32
         if (target == GGML_TYPE_COUNT && should_promote_f32(n_dims) &&
             (t->type == GGML_TYPE_BF16 || t->type == GGML_TYPE_F16)) {
+            gguf_add_tensor(out, t);
             gguf_set_tensor_type(out, name, GGML_TYPE_F32);
-            plans[(size_t) i] = { GGML_TYPE_F32, false, true };
+            plans[(size_t) i] = { GGML_TYPE_F32, false, true, false };
             continue;
         }
 
         if (target == GGML_TYPE_COUNT) {
+            gguf_add_tensor(out, t);
             continue;
         }
 
@@ -750,7 +764,8 @@ int main(int argc, char ** argv) {
         bool can_convert = is_mm3 ? (t->type == GGML_TYPE_F16)
                                   : (t->type == GGML_TYPE_BF16 || t->type == GGML_TYPE_F16 ||
                                      t->type == GGML_TYPE_F32);
-        bool aligned     = (t->ne[0] % ggml_blck_size(target) == 0);
+        const int64_t row_elems = flat_conv ? t->ne[0] * t->ne[1] : t->ne[0];
+        bool aligned     = (row_elems % ggml_blck_size(target) == 0);
 
         if (can_convert && aligned) {
             // ggml asserts on a null imatrix for IQ2_XXS/IQ2_XS/IQ1_S. An assert
@@ -764,8 +779,33 @@ int main(int argc, char ** argv) {
                                 "type that does not require one.\n");
                 return 1;
             }
-            gguf_set_tensor_type(out, name, target);
-            plans[(size_t) i] = { target, true, false };
+            if (flat_conv) {
+                // Same flattened element order as the 3-D tensor: rows of k*in.
+                // A stack copy avoids allocating in the input meta context,
+                // whose memory pool is sized for the input tensor count only.
+                ggml_tensor flat = *t;
+                flat.ne[0]       = t->ne[0] * t->ne[1];
+                flat.ne[1]       = t->ne[2];
+                flat.ne[2]       = 1;
+                flat.ne[3]       = 1;
+                for (int j = 1; j < GGML_MAX_DIMS; j++) {
+                    flat.nb[j] = flat.nb[j - 1] * flat.ne[j - 1];
+                }
+                gguf_add_tensor(out, &flat);
+                gguf_set_tensor_type(out, name, target);
+                char shape[96];
+                snprintf(shape, sizeof(shape), "%lld,%lld,%lld", (long long) t->ne[0], (long long) t->ne[1],
+                         (long long) t->ne[2]);
+                const std::string key = std::string("heartmula.original_shape.") + name;
+                gguf_set_val_str(out, key.c_str(), shape);
+                plans[(size_t) i] = { target, true, false, true };
+            } else {
+                gguf_add_tensor(out, t);
+                gguf_set_tensor_type(out, name, target);
+                plans[(size_t) i] = { target, true, false, false };
+            }
+        } else {
+            gguf_add_tensor(out, t);
         }
     }
 
@@ -823,7 +863,7 @@ int main(int argc, char ** argv) {
             std::vector<float> f32((size_t) nel);
             to_f32(src, f32.data(), nel, t->type);
 
-            const int64_t n_per_row = t->ne[0];
+            const int64_t n_per_row = plan.flat ? t->ne[0] * t->ne[1] : t->ne[0];
             const int64_t nrows     = nel / n_per_row;
             const size_t  qsize     = ggml_row_size(plan.target, n_per_row) * (size_t) nrows;
 

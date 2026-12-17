@@ -31,20 +31,34 @@ export const NoModelsBanner: React.FC = () => {
 
   return (
     <>
-      <div role="alert" className="flex items-center gap-3 px-4 py-2 border-b border-amber-500/30 bg-amber-500/10">
-        {failed ? <AlertTriangle size={18} className="flex-shrink-0 text-amber-400" />
-          : <PackageOpen size={18} className="flex-shrink-0 text-amber-400" />}
+      <div
+        role="alert"
+        className="flex items-center gap-3 px-4 py-2 border-b border-amber-500/30 bg-amber-500/10"
+      >
+        {failed ? (
+          <AlertTriangle size={18} className="flex-shrink-0 text-amber-400" />
+        ) : (
+          <PackageOpen size={18} className="flex-shrink-0 text-amber-400" />
+        )}
         <div className="min-w-0 flex-1 break-words text-sm text-zinc-800 dark:text-zinc-100">
-          {failed ? <>{t('engine.failed', 'Engine unavailable.')} {data?.engine.bootStatus}</> : t('noModels.message')}
+          {failed ? (
+            <>
+              {t('engine.failed', 'Engine unavailable.')} {data?.engine.bootStatus}
+            </>
+          ) : (
+            t('noModels.message')
+          )}
         </div>
-        {!failed && <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold
+        {!failed && (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold
                      bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 transition-colors"
-        >
-          {t('noModels.open')}
-        </button>}
+          >
+            {t('noModels.open')}
+          </button>
+        )}
       </div>
       {open && !failed && <ModelManagerModal onClose={() => setOpen(false)} />}
     </>

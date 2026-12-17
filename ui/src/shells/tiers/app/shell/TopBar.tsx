@@ -33,7 +33,6 @@ export function TopBar() {
   return (
     <div className="top-in">
       {/* the brand is the one word the page does not translate */}
-      {/* eslint-disable-next-line no-restricted-syntax */}
       <button className="brand" type="button" data-goto="create" aria-label={say(ui('brand.label'))} title={say(ui('brand.title'))}>HOT<b>-</b>Step</button>
       <nav className="main" aria-label={say(ui('nav'))}>
         {/* a press shows that page (features/screens.tsx: Create, or the stand-in for the others: RC-01) */}

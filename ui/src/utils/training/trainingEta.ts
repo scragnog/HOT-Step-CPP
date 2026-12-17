@@ -58,7 +58,7 @@ export type TrainingEta =
 
 /** Window of the moving average the auto-stop watches — must match
  *  TrainingChart's MA_WINDOW and the engine's own ma5. */
-const MA_WINDOW = 5;
+export const MA_WINDOW = 5;
 /** How many trailing MA5 deltas the median is taken over. */
 const RATE_WINDOW = 8;
 /** Below this many descending deltas, keep the whole window instead. */
@@ -80,7 +80,8 @@ function median(values: number[]): number {
   if (values.length === 0) return 0;
   const s = [...values].sort((a, b) => a - b);
   const mid = s.length >> 1;
-  return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  if (s.length % 2 === 1) return s[mid] ?? 0;
+  return ((s[mid - 1] ?? 0) + (s[mid] ?? 0)) / 2;
 }
 
 /**
@@ -89,12 +90,12 @@ function median(values: number[]): number {
  * line the user is looking at (and the exact quantity the engine's auto-stop
  * compares against target).
  */
-export function movingAverage(values: number[], window = MA_WINDOW): number[] {
+function movingAverage(values: number[], window = MA_WINDOW): number[] {
   const out: number[] = [];
   let sum = 0;
   for (let i = 0; i < values.length; i++) {
-    sum += values[i];
-    if (i >= window) sum -= values[i - window];
+    sum += values[i] ?? 0;
+    if (i >= window) sum -= values[i - window] ?? 0;
     out.push(sum / Math.min(i + 1, window));
   }
   return out;
@@ -125,22 +126,24 @@ export function movingAverage(values: number[], window = MA_WINDOW): number[] {
 export function descentRate(ma5: number[]): number {
   if (ma5.length < 2) return 0;
   const deltas: number[] = [];
-  for (let i = 1; i < ma5.length; i++) deltas.push(ma5[i - 1] - ma5[i]);
+  for (let i = 1; i < ma5.length; i++) deltas.push((ma5[i - 1] ?? 0) - (ma5[i] ?? 0));
   const window = deltas.slice(-RATE_WINDOW);
-  const descending = window.filter(d => d > 0);
+  const descending = window.filter((d) => d > 0);
   // Fewer than MIN_DESCENDING descending deltas means the window is flat or
   // rising — the full window (negatives and all) is the honest basis then.
-  const typical = median(descending.length >= MIN_DESCENDING && descending.length > window.length / 2
-    ? descending
-    : window);
+  const typical = median(
+    descending.length >= MIN_DESCENDING && descending.length > window.length / 2
+      ? descending
+      : window,
+  );
   return Math.min(typical, mean(window));
 }
 
 /** Mean wall-clock duration of the last MS_WINDOW epochs that reported one. */
 export function avgEpochMs(epochs: EtaEpochPoint[]): number {
   const durations = epochs
-    .map(e => e.ms)
-    .filter(ms => Number.isFinite(ms) && ms > 0)
+    .map((e) => e.ms)
+    .filter((ms) => Number.isFinite(ms) && ms > 0)
     .slice(-MS_WINDOW);
   return mean(durations);
 }
@@ -165,21 +168,23 @@ export function computeTrainingEta(
   maxEpochs: number,
   kind: TrainingEtaKind = 'train-lm',
 ): TrainingEta {
-  const usable = epochs.filter(e => Number.isFinite(e.loss));
+  const usable = epochs.filter((e) => Number.isFinite(e.loss));
   if (usable.length < MIN_EPOCHS[kind]) return { kind: 'estimating' };
 
   const perEpochMs = avgEpochMs(usable);
   if (perEpochMs <= 0) return { kind: 'estimating' };
 
   const last = usable[usable.length - 1];
+  if (!last) return { kind: 'estimating' };
   const epochsLeft = maxEpochs > 0 ? Math.max(0, maxEpochs - last.epoch) : 0;
   const capMs = epochsLeft * perEpochMs;
 
   // The engine auto-stops on MA5, not on the raw epoch loss, so MA5 is what the
   // countdown has to be measured against — otherwise a lucky epoch reads as
   // "arrived" while the run keeps going.
-  const ma5 = movingAverage(usable.map(e => e.loss));
+  const ma5 = movingAverage(usable.map((e) => e.loss));
   const lastMa = ma5[ma5.length - 1];
+  if (lastMa === undefined) return { kind: 'estimating' };
 
   // No target (or already met) — the epoch cap is the only honest deadline.
   if (!(targetLoss > 0) || lastMa <= targetLoss) {

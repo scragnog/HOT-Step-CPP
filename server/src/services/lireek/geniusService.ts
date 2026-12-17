@@ -305,7 +305,10 @@ async function findAlbumIdByPage(albumName: string, artistName: string): Promise
         }
       }
     }
-  } catch {}
+  } catch {
+    // The page fallback below is the recovery path; a failed API walk is not
+    // news by itself.
+  }
   return null;
 }
 
@@ -341,7 +344,9 @@ async function findAlbumId(albumName: string, artistName: string): Promise<numbe
           candidates.push({ id: album.id, name: album.name });
         }
       }
-    } catch {}
+    } catch {
+      // One unreadable song just contributes no candidate.
+    }
   }
 
   if (candidates.length) {

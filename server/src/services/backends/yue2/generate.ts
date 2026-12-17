@@ -260,6 +260,9 @@ function yue2StyleForAdapter(
   // now, so absence is the file's age and not a default to fill in with
   // `upstream`.
   const template: Yue2StyleTemplate = inferred || meta?.styleTemplate === 'upstream' ? 'upstream' : 'bare';
+  if (meta && !inferred && !meta.styleTemplate) {
+    notes.push(`LM adapter "${name}" records no style_template — using the legacy bare "<trigger>, <caption>" grammar. Re-export it with the current trainer to record the template.`);
+  }
   // The genre/BPM/key tail is part of the trained sentence, not an extra this
   // backend lacks: yue2_style_string() (engine/src/train/yue2-sidecar.h) built
   // "<genre>, <bpm> BPM, key of <key>." from the dataset's sidecar on every
@@ -310,6 +313,8 @@ function yue2StyleForAdapter(
         + `trained for (caption dropout ${meta.captionDropout}).`
       : `Empty Style Description — sending the trigger "${trigger}" alone, which this adapter never `
         + 'trained on (its header records no caption dropout).');
+  } else if (meta?.captionDropout !== undefined && meta.captionDropout >= 0.999) {
+    notes.push(`LM adapter "${name}" trained with caption dropout 1.0 — a full Style Description is off-distribution; clear it to render from the trigger alone.`);
   } else if (style === caption) {
     notes.push(`Style prompt already carried the "${trigger}" ${template} template — left as typed.`);
   } else {

@@ -6,51 +6,80 @@ import { createRoot } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createQueryClient } from '@/queries/client';
 import { resourceKey } from '@/queries/keys';
+import { compareQueries, CMP } from './queries';
 import {
-  compareQueries, CMP,
-} from './queries';
-import {
-  applyScores, beginOptimisticScores, commitScoreResult, localStatus, patchSession,
-  patchSessionSummary, reconcileScoreResult, rollbackScores, summaryOf, useSetCompareScore,
+  applyScores,
+  beginOptimisticScores,
+  commitScoreResult,
+  localStatus,
+  patchSession,
+  patchSessionSummary,
+  reconcileScoreResult,
+  rollbackScores,
+  summaryOf,
+  useSetCompareScore,
 } from './writes';
 import type { CompareSession, CompareTake } from '@/services/compareApi';
 
 const originalFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = originalFetch; });
-
-const json = (value: unknown) => new Response(JSON.stringify(value), {
-  status: 200, headers: { 'Content-Type': 'application/json' },
+afterEach(() => {
+  globalThis.fetch = originalFetch;
 });
 
+const json = (value: unknown) =>
+  new Response(JSON.stringify(value), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
 const take = (songId: string, position: number): CompareTake => ({
-  songId, position, title: songId.toUpperCase(), audioUrl: null, duration: 10,
-  backend: null, createdAt: null, seed: null, seedB: null, seedBlend: null,
-  generationParams: {}, scores: [],
+  songId,
+  position,
+  title: songId.toUpperCase(),
+  audioUrl: null,
+  duration: 10,
+  backend: null,
+  createdAt: null,
+  seed: null,
+  seedB: null,
+  seedBlend: null,
+  generationParams: {},
+  scores: [],
 });
 
 const session = (): CompareSession => ({
-  id: 's1', name: 'Comparison', group: '', baselineSongId: 'a',
-  archived: false, status: 'unscored', scored: 0, total: 2,
-  createdAt: '2026-01-01', updatedAt: '2026-01-01',
+  id: 's1',
+  name: 'Comparison',
+  group: '',
+  baselineSongId: 'a',
+  archived: false,
+  status: 'unscored',
+  scored: 0,
+  total: 2,
+  createdAt: '2026-01-01',
+  updatedAt: '2026-01-01',
   criteria: [{ id: 'tone', label: 'Tone', type: 'scale', min: 1, max: 5 }],
   takes: [take('a', 0), take('b', 1)],
 });
 
 test('compare factories use canonical keys and pass the abort signal', async () => {
   const calls: string[] = [];
-  globalThis.fetch = async url => {
+  globalThis.fetch = async (url) => {
     const value = String(url);
     calls.push(value);
     if (value.startsWith('/api/compare/sessions?')) return json({ sessions: [] });
     if (value === '/api/compare/sessions/s1') return json(session());
-    if (value.startsWith('/api/compare/songs?')) return json({ total: 0, limit: 25, offset: 0, songs: [] });
+    if (value.startsWith('/api/compare/songs?'))
+      return json({ total: 0, limit: 25, offset: 0, songs: [] });
     if (value.startsWith('/api/compare/analysis/')) return json({ songId: 'a' });
     if (value.startsWith('/api/compare/diff?')) return json({ a: 'a', b: 'b' });
     throw new Error(`unexpected ${value}`);
   };
   const client = createQueryClient();
   try {
-    assert.deepEqual(await client.query(compareQueries.sessions({ archived: false })), { sessions: [] });
+    assert.deepEqual(await client.query(compareQueries.sessions({ archived: false })), {
+      sessions: [],
+    });
     assert.equal((await client.query(compareQueries.session('s1'))).id, 's1');
     assert.equal((await client.query(compareQueries.songSearch('drums', 25, 0))).total, 0);
     assert.equal((await client.query(compareQueries.analysis('a'))).songId, 'a');
@@ -62,10 +91,17 @@ test('compare factories use canonical keys and pass the abort signal', async () 
       '/api/compare/analysis/a',
       '/api/compare/diff?a=a&b=b',
     ]);
-    assert.deepEqual(compareQueries.sessions({ archived: false }).queryKey,
-      ['hs', CMP.sessions, { api: '/api' }, null, { archived: false }]);
+    assert.deepEqual(compareQueries.sessions({ archived: false }).queryKey, [
+      'hs',
+      CMP.sessions,
+      { api: '/api' },
+      null,
+      { archived: false },
+    ]);
     assert.deepEqual(resourceKey(CMP.sessions), ['hs', 'compare/sessions']);
-  } finally { client.clear(); }
+  } finally {
+    client.clear();
+  }
 });
 
 test('localStatus and applyScores mirror the server rules', () => {
@@ -91,8 +127,10 @@ test('localStatus and applyScores mirror the server rules', () => {
 
 test('server result reconciles status, archive and counts', () => {
   const s = session();
-  assert.deepEqual(reconcileScoreResult(s, { status: 'partial', archived: false, scored: 1, total: 3 }),
-    { ...s, status: 'partial', archived: false, scored: 1, total: 3 });
+  assert.deepEqual(
+    reconcileScoreResult(s, { status: 'partial', archived: false, scored: 1, total: 3 }),
+    { ...s, status: 'partial', archived: false, scored: 1, total: 3 },
+  );
 });
 
 test('optimistic scores patch the session and list, then commit or roll back', async () => {
@@ -104,18 +142,31 @@ test('optimistic scores patch the session and list, then commit or roll back', a
     client.setQueryData(key, current);
     client.setQueryData(listKey, { sessions: [summaryOf(current)] });
 
-    const rollback = await beginOptimisticScores(client, 's1', [{ songId: 'a', criterion: 'tone', value: 5 }]);
+    const rollback = await beginOptimisticScores(client, 's1', [
+      { songId: 'a', criterion: 'tone', value: 5 },
+    ]);
     assert.equal(client.getQueryData<CompareSession>(key)?.takes[0].scores[0].value, 5);
-    assert.equal(client.getQueryData<{ sessions: { status: string }[] }>(listKey)?.sessions[0].status, 'partial');
+    assert.equal(
+      client.getQueryData<{ sessions: { status: string }[] }>(listKey)?.sessions[0].status,
+      'partial',
+    );
 
     commitScoreResult(client, 's1', { status: 'scored', archived: true, scored: 2, total: 2 });
     assert.equal(client.getQueryData<CompareSession>(key)?.archived, true);
-    assert.equal(client.getQueryData<{ sessions: { status: string }[] }>(listKey)?.sessions[0].status, 'scored');
+    assert.equal(
+      client.getQueryData<{ sessions: { status: string }[] }>(listKey)?.sessions[0].status,
+      'scored',
+    );
 
     rollbackScores(client, rollback);
     assert.deepEqual(client.getQueryData<CompareSession>(key), current);
-    assert.equal(client.getQueryData<{ sessions: { status: string }[] }>(listKey)?.sessions[0].status, 'unscored');
-  } finally { client.clear(); }
+    assert.equal(
+      client.getQueryData<{ sessions: { status: string }[] }>(listKey)?.sessions[0].status,
+      'unscored',
+    );
+  } finally {
+    client.clear();
+  }
 });
 
 test('session commands patch the detail and the list row together', () => {
@@ -130,13 +181,25 @@ test('session commands patch the detail and the list row together', () => {
     const withoutB = { ...current, takes: [current.takes[0]], total: 1 };
     patchSession(client, withoutB);
     assert.equal(client.getQueryData<CompareSession>(key)?.takes.length, 1);
-    assert.equal(client.getQueryData<{ sessions: { total: number }[] }>(listKey)?.sessions[0].total, 1);
+    assert.equal(
+      client.getQueryData<{ sessions: { total: number }[] }>(listKey)?.sessions[0].total,
+      1,
+    );
 
     patchSessionSummary(client, { ...summaryOf(current), archived: true, updatedAt: '2026-01-02' });
     assert.equal(client.getQueryData<CompareSession>(key)?.archived, true);
-    assert.equal(client.getQueryData<CompareSession>(key)?.takes.length, 1, 'summary merge keeps takes');
-    assert.equal(client.getQueryData<{ sessions: { archived: boolean }[] }>(listKey)?.sessions[0].archived, true);
-  } finally { client.clear(); }
+    assert.equal(
+      client.getQueryData<CompareSession>(key)?.takes.length,
+      1,
+      'summary merge keeps takes',
+    );
+    assert.equal(
+      client.getQueryData<{ sessions: { archived: boolean }[] }>(listKey)?.sessions[0].archived,
+      true,
+    );
+  } finally {
+    client.clear();
+  }
 });
 
 test('scoring the final take refetches list membership after the server auto-archives', async () => {
@@ -152,12 +215,20 @@ test('scoring the final take refetches list membership after the server auto-arc
   client.setQueryData(listKey, { sessions: [summaryOf(current)] });
   globalThis.fetch = async () => json({ status: 'scored', archived: true, scored: 2, total: 2 });
   let mutation!: ReturnType<typeof useSetCompareScore>;
-  function Probe() { mutation = useSetCompareScore(); return null; }
+  function Probe() {
+    mutation = useSetCompareScore();
+    return null;
+  }
   const root = createRoot(document.getElementById('root')!);
   try {
-    await act(async () => root.render(createElement(QueryClientProvider, { client }, createElement(Probe))));
+    await act(async () =>
+      root.render(createElement(QueryClientProvider, { client }, createElement(Probe))),
+    );
     await act(async () => {
-      await mutation.mutateAsync({ sessionId: 's1', items: [{ songId: 'b', criterion: 'tone', value: 4 }] });
+      await mutation.mutateAsync({
+        sessionId: 's1',
+        items: [{ songId: 'b', criterion: 'tone', value: 4 }],
+      });
     });
     // The optimistic patch already archived the cached session, so only the
     // pre-mutation snapshot shows the membership change.

@@ -9,26 +9,9 @@ import React, { useRef, useCallback, useEffect } from 'react';
 import { hoverCardIsOpen } from '@/components/shared/status/hoverCardState';
 import { Toggle, type ToggleAccent } from '@/components/shared/controls/Toggle';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
+import { useGlobalEvent } from '@/hooks/useGlobalEvent';
 
-// ── Accent color lookup ────────────────────────────────────────────────────
-// Tailwind JIT can't compile dynamic class names like `bg-${color}-500/10`,
-// so we map accent names to concrete classes.
-
-export const ACCENT_STYLES: Record<string, {
-  bg: string;        // resting background tint
-  bgHover: string;   // hover/active background tint (stronger)
-  hoverBg: string;   // full static hover: class so Tailwind emits it
-  border: string;    // active bottom border
-  iconColor: string; // icon color when active
-}> = {
-  pink:    { bg: 'bg-pink-500/5',    bgHover: 'bg-pink-500/10', hoverBg: 'hover:bg-pink-500/10',    border: 'border-pink-500',    iconColor: 'text-pink-400' },
-  emerald: { bg: 'bg-emerald-500/5', bgHover: 'bg-emerald-500/10', hoverBg: 'hover:bg-emerald-500/10', border: 'border-emerald-500', iconColor: 'text-emerald-400' },
-  sky:     { bg: 'bg-sky-500/5',     bgHover: 'bg-sky-500/10', hoverBg: 'hover:bg-sky-500/10',     border: 'border-sky-500',     iconColor: 'text-sky-400' },
-  purple:  { bg: 'bg-purple-500/5',  bgHover: 'bg-purple-500/10', hoverBg: 'hover:bg-purple-500/10',  border: 'border-purple-500',  iconColor: 'text-purple-400' },
-  amber:   { bg: 'bg-amber-500/5',   bgHover: 'bg-amber-500/10', hoverBg: 'hover:bg-amber-500/10',   border: 'border-amber-500',   iconColor: 'text-amber-400' },
-  violet:  { bg: 'bg-violet-500/5',  bgHover: 'bg-violet-500/10', hoverBg: 'hover:bg-violet-500/10',  border: 'border-violet-500',  iconColor: 'text-violet-400' },
-};
-
+import { ACCENT_STYLES } from './accentStyles';
 interface BarSectionProps {
   id: string;
   label: string;
@@ -64,8 +47,16 @@ function windowHasFocus(): boolean {
 }
 
 export const BarSection: React.FC<BarSectionProps> = ({
-  id, label, icon, badge, accentColor = 'pink', children,
-  isOpen, onOpen, onClose, headerToggle,
+  id,
+  label,
+  icon,
+  badge,
+  accentColor = 'pink',
+  children,
+  isOpen,
+  onOpen,
+  onClose,
+  headerToggle,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -88,19 +79,24 @@ export const BarSection: React.FC<BarSectionProps> = ({
   const scheduleClose = useCallback(() => {
     cancelClose();
     if (pinned.current) return;
-    closeTimer.current = setTimeout(() => {
+    // Hoisted so the checks can re-arm themselves — they are the same timer,
+    // and a close that cannot happen yet simply waits one more delay.
+    function arm() {
+      closeTimer.current = setTimeout(attempt, HOVER_CLOSE_DELAY);
+    }
+    function attempt() {
       // Focus left the page (file picker, alt-tab). Wait rather than close:
       // the mouseleave that got us here was a side effect of losing focus,
       // not the user walking away from the panel.
       if (!windowHasFocus()) {
-        scheduleClose();
+        arm();
         return;
       }
       // A ParamLabel help card is up. It is portalled to <body> and floats
       // beside this panel, so the pointer moving to read it counts as leaving
       // — closing now would unmount the card the user is reaching for.
       if (hoverCardIsOpen()) {
-        scheduleClose();
+        arm();
         return;
       }
       // Keyboard focus is still inside the panel (e.g. mid-edit in a text
@@ -108,11 +104,12 @@ export const BarSection: React.FC<BarSectionProps> = ({
       // under the user (#103). Re-checked here, not just at schedule time,
       // since focus can move into the panel after the pointer already left.
       if (containerRef.current?.contains(document.activeElement)) {
-        scheduleClose();
+        arm();
         return;
       }
       onClose();
-    }, HOVER_CLOSE_DELAY);
+    }
+    arm();
   }, [onClose, cancelClose]);
 
   const handleMouseEnter = useCallback(() => {
@@ -146,9 +143,9 @@ export const BarSection: React.FC<BarSectionProps> = ({
 
   // A pinned panel still has to close on click-outside, or there is no way to
   // dismiss it without going back to the header.
-  useEffect(() => {
-    if (!isOpen) return;
-    const onDocPointerDown = (e: PointerEvent) => {
+  useGlobalEvent(
+    'pointerdown',
+    (e) => {
       if (!containerRef.current) return;
       if (containerRef.current.contains(e.target as Node)) return;
       // A help card belongs to this panel even though it is portalled outside
@@ -165,10 +162,9 @@ export const BarSection: React.FC<BarSectionProps> = ({
       pinned.current = false;
       cancelClose();
       onClose();
-    };
-    document.addEventListener('pointerdown', onDocPointerDown);
-    return () => document.removeEventListener('pointerdown', onDocPointerDown);
-  }, [isOpen, onClose, cancelClose]);
+    },
+    { enabled: isOpen },
+  );
 
   useEscapeKey(() => {
     pinned.current = false;
@@ -199,29 +195,36 @@ export const BarSection: React.FC<BarSectionProps> = ({
         role="button"
         tabIndex={0}
         onClick={handleClick}
-        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); } }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleClick();
+          }
+        }}
         className={`
           absolute inset-0 w-full px-3 pt-1 flex items-center gap-2 transition-all duration-150 cursor-pointer
           border-b-2 ${isOpen ? `${accent.bgHover} ${accent.border}` : `${accent.bg} border-transparent ${accent.hoverBg}`}
         `}
       >
-        <span className={`flex-shrink-0 transition-colors duration-150 ${isOpen ? accent.iconColor : 'text-zinc-500'}`}>
+        <span
+          className={`flex-shrink-0 transition-colors duration-150 ${isOpen ? accent.iconColor : 'text-zinc-500'}`}
+        >
           {icon}
         </span>
-        <span className={`text-[11px] font-semibold uppercase tracking-wider flex-shrink-0 hidden xl:inline transition-colors duration-150 ${
-          isOpen ? 'text-zinc-800 dark:text-zinc-200' : 'text-zinc-600 dark:text-zinc-400'
-        }`}>
+        <span
+          className={`text-[11px] font-semibold uppercase tracking-wider flex-shrink-0 hidden xl:inline transition-colors duration-150 ${
+            isOpen ? 'text-zinc-800 dark:text-zinc-200' : 'text-zinc-600 dark:text-zinc-400'
+          }`}
+        >
           {label}
         </span>
         {/* Optional inline toggle */}
         {headerToggle && (
-          <div className="flex-shrink-0" onClick={e => e.stopPropagation()}>
+          <div className="flex-shrink-0" onClick={(e) => e.stopPropagation()}>
             {headerToggle}
           </div>
         )}
-        <div className="flex-1 min-w-0 flex justify-end">
-          {badge}
-        </div>
+        <div className="flex-1 min-w-0 flex justify-end">{badge}</div>
       </div>
 
       {/* Dropdown — matches section width.
@@ -236,9 +239,7 @@ export const BarSection: React.FC<BarSectionProps> = ({
                      bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 border-t-0 rounded-b-xl shadow-2xl shadow-black/30 dark:shadow-black/60
                      global-bar-dropdown-enter hide-scrollbar"
         >
-          <div className="p-4 space-y-3">
-            {children}
-          </div>
+          <div className="p-4 space-y-3">{children}</div>
         </div>
       )}
     </div>
@@ -248,5 +249,10 @@ export const BarSection: React.FC<BarSectionProps> = ({
 // ── Inline Toggle Switch ─────────────────────────────────────────────────────
 // Now the shared Toggle (components/shared/controls/Toggle.tsx) at its small size; this
 // name stays so the bar's panels need no edit. New code imports Toggle.
-export const ToggleSwitch: React.FC<{ checked: boolean; onChange: (checked: boolean) => void; accentColor?: ToggleAccent }> =
-  ({ checked, onChange, accentColor = 'pink' }) => <Toggle size="sm" accent={accentColor} checked={checked} onChange={onChange} />;
+export const ToggleSwitch: React.FC<{
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  accentColor?: ToggleAccent;
+}> = ({ checked, onChange, accentColor = 'pink' }) => (
+  <Toggle size="sm" accent={accentColor} checked={checked} onChange={onChange} />
+);

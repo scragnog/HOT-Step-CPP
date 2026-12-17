@@ -1094,6 +1094,53 @@ export function minimaxStageText(d: Mm3JobDetail, elapsedSec: number): { stage: 
 
 // ── The run ──────────────────────────────────────────────────────────────────
 
+/** Why an adapter render must not run on this LM, or null when it is safe.
+ *
+ *  The MM3 adapter-apply path is defective on an f16 base (it renders
+ *  garbled audio), and an unset selection means the engine's best-first auto,
+ *  which is f16. Refuse the render with an actionable message instead of
+ *  silently changing the user's global model selection or producing a bad
+ *  song. Exported for the unit test. */
+export function mm3AdapterLmProblem(lmSelected: string | null | undefined, hasAdapter: boolean): string | null {
+  if (!hasAdapter) return null;
+  const lm = (lmSelected ?? '').trim();
+  if (lm && !/f16/i.test(lm)) return null;
+  return `MiniMax-Music3 adapters need the q8_0 LM base; the engine is set to ${lm || 'auto (f16)'}, `
+    + 'and an adapter on f16 renders garbled. Set the LM quant to q8_0 and try again.';
+}
+
+/** One structured line per rendered take: enough to see why a take ended or
+ *  capped and what it ran under, without re-reading the engine log (T10).
+ *  Exported for the unit test. */
+export function mm3TakeLogLine(o: {
+  take: number;
+  takes: number;
+  seed: string;
+  frames: number;
+  durationS: number;
+  eos: boolean;
+  capped: boolean;
+  round: number;
+  rescued: boolean;
+  handoffCueS?: number;
+  handoffEosS?: number;
+  adapterPath?: string;
+  adapterMode?: string;
+  adapterScale?: number;
+  adapterPlan?: number;
+}): string {
+  const stop = o.eos ? 'ended=eos' : o.capped ? 'ended=capped' : 'ended=no-eos';
+  const rescued = o.rescued
+    ? ` rescued=yes cue=${Number(o.handoffCueS ?? 0).toFixed(1)}s handoff_eos=${Number(o.handoffEosS ?? 0).toFixed(1)}s`
+    : ' rescued=no';
+  const adapter = o.adapterPath
+    ? `adapter=${o.adapterPath} mode=${o.adapterMode ?? 'runtime'} scale=${Number(o.adapterScale ?? 1).toFixed(2)}`
+      + ` plan=${Number(o.adapterPlan ?? 1).toFixed(2)}`
+    : 'adapter=base';
+  return `[MM3] Take ${o.take}/${o.takes}: seed=${o.seed} frames=${o.frames} duration=${o.durationS}s`
+    + ` ${stop} round=${o.round}${rescued} ${adapter}`;
+}
+
 export async function runMinimaxGeneration(job: GenerationJob, deps: MinimaxGenerationDeps): Promise<void> {
   const pipelineStart = performance.now();
   const timing: StageTiming[] = [];
@@ -1103,6 +1150,15 @@ export async function runMinimaxGeneration(job: GenerationJob, deps: MinimaxGene
   if (job.status === 'cancelled') return;
 
   const { req, notes, autoDuration } = mapMinimaxParams(job.params);
+
+  // Adapter renders are refused on f16/auto before any GPU work. `selected`
+  // undefined means the engine did not report variants (older build); leave
+  // that path alone rather than guessing.
+  if (req.lm_adapter) {
+    const lmSelected = (await mm3Props()).props?.variants?.lm?.selected;
+    const problem = mm3AdapterLmProblem(lmSelected, true);
+    if (lmSelected !== undefined && problem) throw new Error(problem);
+  }
 
   startGenerationLog(job.id, 'mm3-text2music');
   logGenerationParams(job.id, req as unknown as Record<string, unknown>);
@@ -1578,6 +1634,30 @@ export async function runMinimaxGeneration(job: GenerationJob, deps: MinimaxGene
       const duration = measured > 0
         ? Math.round(measured)
         : Math.round(finalDetail?.result?.duration_sec || (autoDuration ? 0 : sub.duration) || 0);
+      const td: any = takeDetail[takeIdx] ?? {};
+      const takeFrames = Number(td.frames ?? finalDetail?.result?.frames ?? 0);
+      const takeEos = td.eos === true || (td.eos === undefined && finalDetail?.result?.eos === true);
+      const wire = req as typeof req & {
+        lm_adapter_mode?: string; lm_adapter_scale?: number; lm_adapter_scale_attn?: number;
+        lm_adapter_scale_mlp?: number; lm_adapter_plan?: number;
+      };
+      log('INFO', mm3TakeLogLine({
+        take: takeIdx + 1,
+        takes: nTakes,
+        seed: takeSeed,
+        frames: takeFrames,
+        durationS: duration,
+        eos: takeEos,
+        capped: !takeEos && takeFrames > 0 && takeFrames >= sub.max_frames,
+        round: Number(td.round ?? 0),
+        rescued: td.rescued === true,
+        handoffCueS: td.handoff_cue_s,
+        handoffEosS: td.handoff_eos_s,
+        adapterPath: req.lm_adapter ? path.basename(req.lm_adapter) : undefined,
+        adapterMode: wire.lm_adapter_mode,
+        adapterScale: wire.lm_adapter_scale,
+        adapterPlan: wire.lm_adapter_plan,
+      }));
 
       log('INFO', `[MM3] Saved ${filename} (${(audioBuffer.length / 1024).toFixed(0)} KB, ${duration}s)`);
       timing.push({ name: 'Save', ms: Math.round(performance.now() - saveStart) });

@@ -90,7 +90,7 @@ test('refiner processes only a copy, ahead of the existing chain; bypasses are b
   while ((reprocess.status === 'pending' || reprocess.status === 'running') && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
-  assert.equal(reprocess.status, 'succeeded', reprocess.error);
+  assert.equal(reprocess.status, 'succeeded', reprocess.error ?? 'reprocess failed');
   assert.match(reprocess.warnings?.[0] ?? '', /501: no style source/);
   assert.equal(reprocess.masteredAudioUrl, undefined);
   assert.deepEqual(fs.readFileSync(path.join(dir, 'raw.wav')), source);

@@ -1,5 +1,5 @@
 // Durable Lyric Studio batches. The submit route captures every source and option.
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import './scratchLyrics.js';
 import * as db from '../../db/lireekDb.js';
 import * as genius from './geniusService.js';

@@ -7,7 +7,6 @@ section as a continuation of that pick. Reach for it when you want control over 
 single text2music generation cannot target directly.
 
 ![Song Builder](../../images/studio-song-builder.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 
@@ -82,8 +81,10 @@ section partway through a build does not retroactively fix later sections genera
 it. Deleting a project removes its sections but leaves the candidate songs themselves in
 the Library.
 
-<!-- TODO(verify): the maximum sensible number of chained sections/total song length is not
-enforced or documented in the code read for this page. -->
+There is no hard cap on chained sections. Each section is one generation whose
+duration the active backend caps (ACE-Step 1.5 allows up to 600 s per request),
+and the total is the sum of the sections you keep. The practical limit is VRAM
+and how long you are willing to wait, not a studio setting.
 
 ## Related
 

@@ -10,7 +10,11 @@ import { removeSongs } from '@/queries/shell-queue/songs';
 import React, { useMemo } from 'react';
 import { Play, ArrowUp, Trash2 } from 'lucide-react';
 import { songApi } from '@/services/api';
+import { confirmAction } from '@/stores/confirmStore';
+import { confirmDeleteEntity } from '@/utils/confirmations';
 import { useAuth } from '@/context/AuthContext';
+import { errorMessage } from '@/utils/format/errorMessage';
+import { songParams } from '@/utils/songs/params';
 
 interface RecentBuild {
   id: string;
@@ -28,52 +32,48 @@ interface RecentBuildsProps {
 
 /** Track emoji lookup */
 const TRACK_EMOJI: Record<string, string> = {
-  vocals: '🎤', backing_vocals: '🎙️', drums: '🥁', bass: '🎵',
-  guitar: '🎸', keyboard: '🎹', percussion: '🪘', strings: '🎻',
-  synth: '🎛️', fx: '🔊', brass: '🎺', woodwinds: '🪕',
+  vocals: '🎤',
+  backing_vocals: '🎙️',
+  drums: '🥁',
+  bass: '🎵',
+  guitar: '🎸',
+  keyboard: '🎹',
+  percussion: '🪘',
+  strings: '🎻',
+  synth: '🎛️',
+  fx: '🔊',
+  brass: '🎺',
+  woodwinds: '🪕',
 };
 
-export const RecentBuilds: React.FC<RecentBuildsProps> = ({
-  onPlay,
-  onUseAsSource,
-}) => {
+export const RecentBuilds: React.FC<RecentBuildsProps> = ({ onPlay, onUseAsSource }) => {
   const { token } = useAuth();
   const client = useQueryClient();
   const songsQuery = useStudioSongs();
   const loading = songsQuery.isPending;
 
   const builds = useMemo(() => {
-      const songs = songsQuery.data?.songs ?? [];
-      // Filter to stem-builder generations by checking generation_params
-      const stemBuilds = songs
-        .filter((s: any) => {
-          try {
-            const params = typeof s.generation_params === 'string'
-              ? JSON.parse(s.generation_params)
-              : s.generation_params;
-            return params?.source === 'stem-builder' || params?.taskType === 'lego';
-          } catch { return false; }
-        })
-        .slice(0, 20)  // limit to 20 most recent
-        .map((s: any) => {
-          let trackName = '';
-          try {
-            const params = typeof s.generation_params === 'string'
-              ? JSON.parse(s.generation_params)
-              : s.generation_params;
-            trackName = params?.trackName || '';
-          } catch { /* ignore */ }
-          return {
-            id: s.id,
-            title: s.title || 'Untitled',
-            audioUrl: s.audio_url || s.audioUrl || '',
-            masteredAudioUrl: s.mastered_audio_url || s.masteredAudioUrl,
-            noAdapterAudioUrl: s.noadapter_audio_url || s.noAdapterAudioUrl,
-            trackName,
-            createdAt: s.created_at,
-          };
-        });
-      return stemBuilds;
+    const songs = songsQuery.data?.songs ?? [];
+    // Filter to stem-builder generations by checking generation_params
+    const stemBuilds = songs
+      .filter((s) => {
+        const params = songParams(s);
+        return params.source === 'stem-builder' || params.taskType === 'lego';
+      })
+      .slice(0, 20) // limit to 20 most recent
+      .map((s) => {
+        const trackName: string = songParams(s).trackName || '';
+        return {
+          id: s.id,
+          title: s.title || 'Untitled',
+          audioUrl: s.audio_url || s.audioUrl || '',
+          masteredAudioUrl: s.mastered_audio_url || s.masteredAudioUrl,
+          noAdapterAudioUrl: s.noadapter_audio_url || s.noAdapterAudioUrl,
+          trackName,
+          createdAt: s.created_at,
+        };
+      });
+    return stemBuilds;
   }, [songsQuery.data]);
 
   /** Delete a build. A stem build is an ordinary song row (source
@@ -84,19 +84,22 @@ export const RecentBuilds: React.FC<RecentBuildsProps> = ({
    *  were the Library tab or deleting WAVs from data/audio by hand (#110). */
   const deleteMut = useMutation({
     mutationFn: (id: string) => songApi.delete(id),
-    onSuccess: (_data, id) => { void removeSongs(client, [id]); },
+    onSuccess: (_data, id) => {
+      void removeSongs(client, [id]);
+    },
   });
   const requestDelete = (build: RecentBuild) => {
     if (!token) return;
-    if (!window.confirm(`Delete "${build.title}"? This removes the audio file too.`)) return;
-    deleteMut.mutate(build.id);
+    void confirmAction(
+      confirmDeleteEntity({ entity: 'build', name: build.title, consequences: ['its audio file'] }),
+    ).then((ok) => {
+      if (ok) deleteMut.mutate(build.id);
+    });
   };
 
-  if (songsQuery.error) return <div role="alert">{songsQuery.error.message}</div>;
+  if (songsQuery.error) return <div role="alert">{errorMessage(songsQuery.error)}</div>;
   if (loading && builds.length === 0) {
-    return (
-      <div className="text-xs text-zinc-600 p-3 text-center">Loading...</div>
-    );
+    return <div className="text-xs text-zinc-600 p-3 text-center">Loading...</div>;
   }
 
   if (builds.length === 0) {
@@ -109,7 +112,7 @@ export const RecentBuilds: React.FC<RecentBuildsProps> = ({
 
   return (
     <div className="flex flex-col gap-1 p-2">
-      {builds.map(build => (
+      {builds.map((build) => (
         <div
           key={build.id}
           className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.04] group transition-colors"
@@ -129,7 +132,7 @@ export const RecentBuilds: React.FC<RecentBuildsProps> = ({
             type="button"
             onClick={() => onPlay(build)}
             className="flex-shrink-0 w-6 h-6 rounded-full bg-white/[0.06] flex items-center justify-center hover:bg-amber-500/20 transition-colors opacity-0 group-hover:opacity-100"
-            title="Play"
+            aria-label="Play" data-tooltip="Play"
           >
             <Play size={10} className="text-zinc-400" />
           </button>
@@ -137,7 +140,7 @@ export const RecentBuilds: React.FC<RecentBuildsProps> = ({
             type="button"
             onClick={() => onUseAsSource(build)}
             className="flex-shrink-0 w-6 h-6 rounded-full bg-white/[0.06] flex items-center justify-center hover:bg-amber-500/20 transition-colors opacity-0 group-hover:opacity-100"
-            title="Use as source"
+            aria-label="Use as source" data-tooltip="Use as source"
           >
             <ArrowUp size={10} className="text-zinc-400" />
           </button>
@@ -146,7 +149,7 @@ export const RecentBuilds: React.FC<RecentBuildsProps> = ({
             onClick={() => requestDelete(build)}
             disabled={deleteMut.isPending}
             className="flex-shrink-0 w-6 h-6 rounded-full bg-white/[0.06] flex items-center justify-center hover:bg-red-500/20 transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-30"
-            title="Delete build"
+            aria-label="Delete build" data-tooltip="Delete build"
           >
             <Trash2 size={10} className="text-zinc-400" />
           </button>

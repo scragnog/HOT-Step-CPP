@@ -7,10 +7,12 @@
 // chip only.
 
 import React, { useEffect, useRef } from 'react';
+import { useGlobalEvent } from '@/hooks/useGlobalEvent';
 import { AlertTriangle, GraduationCap, Layers } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useBackendStore } from '@/stores/backendStore';
 import { useTrainingStore, type TrainingPhase } from '@/stores/trainingStore';
+import { useTrainingCapabilities } from '@/queries/training-data/hooks';
 import { CapabilityBanner } from './panels/CapabilityBanner';
 import { DatasetDetail } from './datasets/DatasetDetail';
 import { DatasetList } from './datasets/DatasetList';
@@ -53,47 +55,62 @@ function buildTrainingUrl(datasetId: string | null, phase: TrainingPhase): strin
   return `${TS_BASE}/dataset/${id}`;
 }
 
-function parseTrainingUrl(path: string): { datasetId?: string; phase?: 'preprocess' | 'optimise' | 'train' | 'refine' | 'review' | 'monitor' } {
+function safeDecode(segment: string): string {
+  try { return decodeURIComponent(segment); } catch { return segment; }
+}
+
+function parseTrainingUrl(path: string): {
+  datasetId?: string;
+  phase?: 'preprocess' | 'optimise' | 'train' | 'refine' | 'review' | 'monitor';
+} {
   if (path.startsWith(`${TS_BASE}/monitor`)) return { phase: 'monitor' };
   if (path.startsWith(`${TS_BASE}/review`)) return { phase: 'review' };
-  const m = path.match(/\/training-studio\/dataset\/([^/]+)(?:\/(preprocess|optimise|train|refine))?/);
+  const m = path.match(
+    /\/training-studio\/dataset\/([^/]+)(?:\/(preprocess|optimise|train|refine))?/,
+  );
   if (!m) return {};
-  return { datasetId: decodeURIComponent(m[1]), phase: (m[2] as 'preprocess' | 'optimise' | 'train' | 'refine') || undefined };
+  return {
+    // A hand-edited or truncated URL can hold a stray `%`, and
+    // `decodeURIComponent` throws on that — during render, which would take the
+    // whole studio down. The raw segment is the honest fallback: it will not
+    // match a dataset, so the screen says so instead of crashing.
+    datasetId: safeDecode(m[1]),
+    phase: (m[2] as 'preprocess' | 'optimise' | 'train' | 'refine') || undefined,
+  };
 }
 
 export const TrainingStudio: React.FC = () => {
   const { t } = useTranslation();
   // One stream + poll owner for the selected job, shared by every card here.
   useTrainingJobProjection();
-  const phase = useTrainingStore(s => s.phase);
-  const selectedDatasetId = useTrainingStore(s => s.selectedDatasetId);
-  const error = useTrainingStore(s => s.error);
-  const detail = useTrainingStore(s => s.detail);
-  const loadCapabilities = useTrainingStore(s => s.loadCapabilities);
-  const loadDatasets = useTrainingStore(s => s.loadDatasets);
-  const openDataset = useTrainingStore(s => s.openDataset);
-  const closeDataset = useTrainingStore(s => s.closeDataset);
+  // Kept at the studio level so the retry button can refetch the advisory read
+  // even while no panel that gates on it is mounted.
+  const { refetch: refetchCapabilities } = useTrainingCapabilities();
+  const phase = useTrainingStore((s) => s.phase);
+  const selectedDatasetId = useTrainingStore((s) => s.selectedDatasetId);
+  const error = useTrainingStore((s) => s.error);
+  const detail = useTrainingStore((s) => s.detail);
+  const openDataset = useTrainingStore((s) => s.openDataset);
+  const closeDataset = useTrainingStore((s) => s.closeDataset);
   // WHICH BACKEND THIS STUDIO IS TRAINING FOR. It was invisible, and the phases
   // change shape with it (ACE preprocesses a tensor cache, MM3 exports RVQ
   // codes), so a user could reasonably read ACE variants as MM3's and wonder
   // why nothing matched. The chip below is not decoration.
-  const backends = useBackendStore(s => s.backends);
-  const activeBackendId = useBackendStore(s => s.activeBackendId);
-  const fetchBackends = useBackendStore(s => s.fetchBackends);
-  const activeBackend = backends.find(b => b.id === activeBackendId);
+  const backends = useBackendStore((s) => s.backends);
+  const activeBackendId = useBackendStore((s) => s.activeBackendId);
+  const fetchBackends = useBackendStore((s) => s.fetchBackends);
+  const activeBackend = backends.find((b) => b.id === activeBackendId);
   // The ONE effective target (active backend; a running
   // job pins it). Everything below follows it: chips, preparation, train, previews.
   const { target } = useTrainingTarget();
   const plugin = getTrainingPlugin(target);
   const multiBackend = backends.length > 1;
 
-  const setPhase = useTrainingStore(s => s.setPhase);
+  const setPhase = useTrainingStore((s) => s.setPhase);
 
   useEffect(() => {
-    void loadCapabilities();
-    void loadDatasets();
     void fetchBackends();
-  }, [loadCapabilities, loadDatasets, fetchBackends]);
+  }, [fetchBackends]);
 
   // ── URL routing ──
   // True while a URL (initial load or popstate) is being applied to the store,
@@ -119,9 +136,9 @@ export const TrainingStudio: React.FC = () => {
       }
     })();
     // Runs once on mount only — subsequent navigation is handled by the sync
-    // effect and popstate listener below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    // effect and popstate listener below. Both store actions keep their
+    // identity across renders.
+  }, [openDataset, setPhase]);
 
   // Keep the URL in sync with the store (dataset selection + phase).
   useEffect(() => {
@@ -131,29 +148,25 @@ export const TrainingStudio: React.FC = () => {
   }, [selectedDatasetId, phase]);
 
   // Browser back/forward.
-  useEffect(() => {
-    const handlePopState = () => {
-      const parsed = parseTrainingUrl(window.location.pathname);
-      isRestoringUrl.current = true;
-      (async () => {
-        try {
-          if (parsed.phase === 'monitor') {
-            setPhase('monitor');
-          } else if (parsed.datasetId) {
-            await openDataset(parsed.datasetId);
-            setPhase(parsed.phase ?? 'dataset');
-          } else {
-            closeDataset();
-            setPhase('dataset');
-          }
-        } finally {
-          isRestoringUrl.current = false;
+  useGlobalEvent('popstate', () => {
+    const parsed = parseTrainingUrl(window.location.pathname);
+    isRestoringUrl.current = true;
+    (async () => {
+      try {
+        if (parsed.phase === 'monitor') {
+          setPhase('monitor');
+        } else if (parsed.datasetId) {
+          await openDataset(parsed.datasetId);
+          setPhase(parsed.phase ?? 'dataset');
+        } else {
+          closeDataset();
+          setPhase('dataset');
         }
-      })();
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, [openDataset, closeDataset, setPhase]);
+      } finally {
+        isRestoringUrl.current = false;
+      }
+    })();
+  });
 
   // The Monitor phase's batch pipeline only runs the preprocess-based
   // backends, Optimise is YuE2's alone and SA3 has no Preprocess. PhaseStepper
@@ -175,11 +188,17 @@ export const TrainingStudio: React.FC = () => {
           <GraduationCap size={26} className="text-amber-500 mt-0.5 flex-shrink-0" />
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-xl font-bold text-zinc-900 dark:text-white">{t('trainingStudio.title')}</h1>
+              <h1 className="text-xl font-bold text-zinc-900 dark:text-white">
+                {t('trainingStudio.title')}
+              </h1>
               {multiBackend && activeBackend && (
                 <span
-                  title={t('trainingStudio.backendHint',
-                    'Training follows the active generation backend. Switch it with the engine picker at the top of the sidebar.') as string}
+                  data-tooltip={
+                    t(
+                      'trainingStudio.backendHint',
+                      'Training follows the active generation backend. Switch it with the engine picker at the top of the sidebar.',
+                    ) as string
+                  }
                   className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400"
                 >
                   <Layers size={11} />
@@ -187,7 +206,9 @@ export const TrainingStudio: React.FC = () => {
                 </span>
               )}
             </div>
-            <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">{t('trainingStudio.subtitle')}</p>
+            <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
+              {t('trainingStudio.subtitle')}
+            </p>
             {/* Side-Step is a deeper training suite than this one and the LoKR /
                 LoRA formats are interchangeable — worth pointing users at. */}
             <p className="text-[11px] text-zinc-500 dark:text-zinc-500 mt-1.5">
@@ -222,17 +243,25 @@ export const TrainingStudio: React.FC = () => {
               {t('trainingStudio.error.load', { message: error })}
             </div>
             <button
-              onClick={() => { void loadCapabilities(); void loadDatasets(); }}
+              onClick={() => void refetchCapabilities()}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-500/15 border border-red-500/25 text-red-500 hover:bg-red-500/25 transition-colors"
             >
               {t('trainingStudio.error.retry')}
             </button>
           </div>
         ) : phase === 'dataset' ? (
-          selectedDatasetId ? <DatasetDetail /> : <DatasetList />
+          selectedDatasetId ? (
+            <DatasetDetail />
+          ) : (
+            <DatasetList />
+          )
         ) : phase === 'preprocess' ? (
           // YuE2's phase 2 is Prepare: its own stages, not the ACE/MM3 panel.
-          plugin.renderPrepare ? <TrainPanel target={target} section="prepare" /> : <PreprocessPanel />
+          plugin.renderPrepare ? (
+            <TrainPanel target={target} section="prepare" />
+          ) : (
+            <PreprocessPanel />
+          )
         ) : phase === 'optimise' ? (
           <TrainPanel target={target} section="optimise" />
         ) : phase === 'train' ? (
@@ -240,7 +269,11 @@ export const TrainingStudio: React.FC = () => {
         ) : phase === 'refine' ? (
           <RefinePanel />
         ) : phase === 'review' ? (
-          plugin.renderReview ? <TrainPanel target={target} section="review" /> : <ReviewPanel family={target === 'minimax-m3' ? 'mm3' : 'yue2'} />
+          plugin.renderReview ? (
+            <TrainPanel target={target} section="review" />
+          ) : (
+            <ReviewPanel family={target === 'minimax-m3' ? 'mm3' : 'yue2'} />
+          )
         ) : (
           <MonitorPanel />
         )}
@@ -249,4 +282,3 @@ export const TrainingStudio: React.FC = () => {
   );
 };
 
-export default TrainingStudio;

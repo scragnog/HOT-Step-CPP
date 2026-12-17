@@ -10,34 +10,40 @@ import { queryOptions } from '@tanstack/react-query';
 import { fetchLrc } from '@/utils/lyrics/lrcUtils';
 import { fetchLyricsJson, sidecarUrl } from '@/utils/lyrics/wordLrcUtils';
 import { ApiError, HttpStatus } from '@/services/httpClient';
+import { readMedia } from '@/services/mediaTransport';
 import { sharedKeys } from '@/queries/keys';
 
-export const lrcOptions = (audioUrl: string) => queryOptions({
-  queryKey: sharedKeys.lrc(sidecarUrl(audioUrl, '.lrc')),
-  queryFn: ({ signal }) => fetchLrc(audioUrl, { signal }),
-  enabled: !!audioUrl,
-});
+export const lrcOptions = (audioUrl: string) =>
+  queryOptions({
+    queryKey: sharedKeys.lrc(sidecarUrl(audioUrl, '.lrc')),
+    queryFn: ({ signal }) => fetchLrc(audioUrl, { signal }),
+    enabled: !!audioUrl,
+  });
 
-export const lyricsJsonOptions = (audioUrl: string) => queryOptions({
-  queryKey: sharedKeys.lyricsJson(sidecarUrl(audioUrl, '.lyrics.json')),
-  queryFn: ({ signal }) => fetchLyricsJson(audioUrl, { signal }),
-  enabled: !!audioUrl,
-});
-
+export const lyricsJsonOptions = (audioUrl: string) =>
+  queryOptions({
+    queryKey: sharedKeys.lyricsJson(sidecarUrl(audioUrl, '.lyrics.json')),
+    queryFn: ({ signal }) => fetchLyricsJson(audioUrl, { signal }),
+    enabled: !!audioUrl,
+  });
 
 /** The ABC lead sheet YuE2 saved beside the render, or null when the track has
  *  none. A built UI answers a missing /audio file with index.html, so HTML
  *  counts as missing too. */
-export async function fetchScoreAbc(audioUrl: string, opts: { signal?: AbortSignal } = {}): Promise<string | null> {
-  const res = await fetch(sidecarUrl(audioUrl, '.score.abc'), { signal: opts.signal });
+async function fetchScoreAbc(
+  audioUrl: string,
+  opts: { signal?: AbortSignal } = {},
+): Promise<string | null> {
+  const res = await readMedia(sidecarUrl(audioUrl, '.score.abc'), opts.signal);
   if (res.status === HttpStatus.notFound) return null;
   if (!res.ok) throw new ApiError(res.status, `Lead sheet fetch failed (${res.status})`, null);
   if (res.headers.get('content-type')?.includes('text/html')) return null;
   return (await res.text()).trim() || null;
 }
 
-export const scoreAbcOptions = (audioUrl: string) => queryOptions({
-  queryKey: sharedKeys.scoreAbc(sidecarUrl(audioUrl, '.score.abc')),
-  queryFn: ({ signal }) => fetchScoreAbc(audioUrl, { signal }),
-  enabled: !!audioUrl,
-});
+export const scoreAbcOptions = (audioUrl: string) =>
+  queryOptions({
+    queryKey: sharedKeys.scoreAbc(sidecarUrl(audioUrl, '.score.abc')),
+    queryFn: ({ signal }) => fetchScoreAbc(audioUrl, { signal }),
+    enabled: !!audioUrl,
+  });

@@ -1,30 +1,73 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
 import {
-  addWordAfter, adlibRefs, cloneLines, deleteWords, doubtfulRefs, dragSelection, lineAtOrBefore, lineSpan,
-  mergeLineAt, moveWordTo,
-  orderSpan, pageTargetTime, resizeWordEdge, selectedKeys, selectedRefs, selectionPrevEnd,
-  setLineChecked, setLineSection, setWordText, shiftEveryWord, shiftFrom, shiftSelection, spanLineRange,
-  addSectionAt, changedProposedRows, linesInSpan, mergeProposed, planLineText, removeSectionAt, sectionRuns,
-  spanTimeRange, spanWordCount, splitCutAt, splitLineAt,
+  addWordAfter,
+  adlibRefs,
+  cloneLines,
+  deleteWords,
+  doubtfulRefs,
+  doubtfulStepRef,
+  dragSelection,
+  lineAtOrBefore,
+  lineSpan,
+  mergeLineAt,
+  mergeWordsAt,
+  moveWordTo,
+  orderSpan,
+  pageTargetTime,
+  resizeWordEdge,
+  selectedKeys,
+  selectedRefs,
+  selectionPrevEnd,
+  setLineChecked,
+  setLineSection,
+  setWordText,
+  shiftEveryWord,
+  shiftFrom,
+  shiftSelection,
+  spanLineRange,
+  addSectionAt,
+  changedProposedRows,
+  linesInSpan,
+  mergeProposed,
+  planLineText,
+  removeSectionAt,
+  sectionRuns,
+  spanTimeRange,
+  spanWordCount,
+  splitCutAt,
+  splitLineAt,
+  splitWordAt,
   timingsLookRough,
-  withBounds, type EditLine,
+  withBounds,
+  type EditLine,
 } from './timingModel';
 
 function line(words: Array<[string, number, number]>, section?: string): EditLine {
   return {
     start: words[0][1],
     end: words[words.length - 1][2],
-    text: words.map(w => w[0]).join(' '),
+    text: words.map((w) => w[0]).join(' '),
     ...(section ? { section } : {}),
     words: words.map(([word, start, end]) => ({ word, start, end })),
   };
 }
 
 const twoLines = (): EditLine[] => [
-  line([['one', 1, 1.4], ['two', 1.4, 1.8]], 'verse'),
-  line([['three', 2, 2.4], ['four', 2.4, 2.8]], 'chorus'),
+  line(
+    [
+      ['one', 1, 1.4],
+      ['two', 1.4, 1.8],
+    ],
+    'verse',
+  ),
+  line(
+    [
+      ['three', 2, 2.4],
+      ['four', 2.4, 2.8],
+    ],
+    'chorus',
+  ),
 ];
 
 describe('adding and deleting sections', () => {
@@ -49,8 +92,11 @@ describe('adding and deleting sections', () => {
   it('starts a section on the line when the playhead is before its first word', () => {
     const result = addSectionAt(twoLines(), 1, 1.9, ' Chorus ');
     assert.equal(result?.at, 1);
-    assert.deepEqual(result?.lines.map(l => l.section), ['verse', 'Chorus']);
-    assert.equal((result?.lines).length, 2);
+    assert.deepEqual(
+      result?.lines.map((l) => l.section),
+      ['verse', 'Chorus'],
+    );
+    assert.equal(result?.lines.length, 2);
   });
 
   it('splits the line at the playhead so the section gets its own line', () => {
@@ -59,15 +105,22 @@ describe('adding and deleting sections', () => {
     // the next line's business and no split happens.
     const result = addSectionAt(twoLines(), 1, 2.2, 'Bridge');
     assert.equal(result?.at, 2);
-    assert.deepEqual(result?.lines.map(l => l.section), ['verse', 'chorus', 'Bridge']);
+    assert.deepEqual(
+      result?.lines.map((l) => l.section),
+      ['verse', 'chorus', 'Bridge'],
+    );
     // The split moved no word: every time on the sheet is the one it had.
-    const times = result!.lines.flatMap(l => l.words.map(w => [w.word, w.start, w.end]));
+    const times = result!.lines.flatMap((l) => l.words.map((w) => [w.word, w.start, w.end]));
     assert.deepEqual(times, [
-      ['one', 1, 1.4], ['two', 1.4, 1.8],
+      ['one', 1, 1.4],
+      ['two', 1.4, 1.8],
       ['three', 2, 2.4],
       ['four', 2.4, 2.8],
     ]);
-    assert.deepEqual(result?.lines.map(l => l.words.length), [2, 1, 1]);
+    assert.deepEqual(
+      result?.lines.map((l) => l.words.length),
+      [2, 1, 1],
+    );
   });
 
   it('refuses an empty name or a line that is not there', () => {
@@ -82,8 +135,14 @@ describe('adding and deleting sections', () => {
       line([['c', 3, 3.2]], 'verse'),
     ];
     const next = removeSectionAt(lines, 0)!;
-    assert.deepEqual(next.map(l => l.section), [undefined, undefined, 'verse']);
-    assert.deepEqual(sectionRuns(next).map(run => run.from), [2]);
+    assert.deepEqual(
+      next.map((l) => l.section),
+      [undefined, undefined, 'verse'],
+    );
+    assert.deepEqual(
+      sectionRuns(next).map((run) => run.from),
+      [2],
+    );
     assert.equal(next[0].words[0].start, 1);
   });
 
@@ -94,13 +153,22 @@ describe('adding and deleting sections', () => {
       line([['c', 3, 3.2]], 'chorus'),
     ];
     const next = removeSectionAt(lines, 0)!;
-    assert.deepEqual(next.map(l => l.section), [undefined, 'verse', 'chorus']);
-    assert.deepEqual(sectionRuns(next).map(run => run.from), [1, 2]);
+    assert.deepEqual(
+      next.map((l) => l.section),
+      [undefined, 'verse', 'chorus'],
+    );
+    assert.deepEqual(
+      sectionRuns(next).map((run) => run.from),
+      [1, 2],
+    );
   });
 
   it('deletes only the label, leaving every word time alone', () => {
     const removed = removeSectionAt(twoLines(), 1);
-    assert.deepEqual(removed?.map(l => l.section), ['verse', undefined]);
+    assert.deepEqual(
+      removed?.map((l) => l.section),
+      ['verse', undefined],
+    );
     assert.deepEqual(removed?.[1].words, twoLines()[1].words);
     assert.notEqual(removeSectionAt(twoLines(), 0), null);
     const unlabelled = removeSectionAt(removeSectionAt(twoLines(), 0)!, 0);
@@ -110,12 +178,27 @@ describe('adding and deleting sections', () => {
 
 describe('rough timings', () => {
   it('is rough when every word sits on one instant', () => {
-    const piled: EditLine[] = [line([['a', 0, 0], ['b', 0, 0]]), line([['c', 0, 0], ['d', 0, 0]])];
+    const piled: EditLine[] = [
+      line([
+        ['a', 0, 0],
+        ['b', 0, 0],
+      ]),
+      line([
+        ['c', 0, 0],
+        ['d', 0, 0],
+      ]),
+    ];
     assert.equal(timingsLookRough(piled, 180), true);
   });
 
   it('is rough when most words have no length and the rest do', () => {
-    const mostly: EditLine[] = [line([['a', 1, 1.3], ['b', 0, 0], ['c', 0, 0]])];
+    const mostly: EditLine[] = [
+      line([
+        ['a', 1, 1.3],
+        ['b', 0, 0],
+        ['c', 0, 0],
+      ]),
+    ];
     assert.equal(timingsLookRough(mostly, 180), true);
   });
 
@@ -134,14 +217,18 @@ describe('doubtful words', () => {
   it('lists low-confidence words only, and treats a missing probability as unknown', () => {
     const lines: EditLine[] = [
       {
-        start: 0, end: 0.9, text: 'a b',
+        start: 0,
+        end: 0.9,
+        text: 'a b',
         words: [
           { word: 'a', start: 0, end: 0.4, confidence: 0.2, source: 'whisper' },
           { word: 'b', start: 0.4, end: 0.9, confidence: 0.95, source: 'matched' },
         ],
       },
       {
-        start: 1, end: 1.9, text: 'c d',
+        start: 1,
+        end: 1.9,
+        text: 'c d',
         words: [
           // No probability reported: not a doubt, just an absence.
           { word: 'c', start: 1, end: 1.4 },
@@ -154,14 +241,43 @@ describe('doubtful words', () => {
     // The ad-lib is marked, but it is the singer's own word, not a doubt.
     assert.deepEqual(adlibRefs(lines), [{ line: 1, word: 1 }]);
   });
+
+  it('steps both ways through the queue and wraps, from the selection or the playhead', () => {
+    const lines = [
+      {
+        start: 1,
+        end: 3,
+        text: 'a b c d',
+        words: [
+          { word: 'a', start: 1, end: 1.4 },
+          { word: 'b', start: 1.4, end: 1.8, confidence: 0.2 },
+          { word: 'c', start: 1.8, end: 2.4 },
+          { word: 'd', start: 2.4, end: 2.8, confidence: 0.3 },
+        ],
+      },
+    ];
+    const queue = doubtfulRefs(lines);
+    assert.deepEqual(queue, [{ line: 0, word: 1 }, { line: 0, word: 3 }]);
+    assert.deepEqual(doubtfulStepRef(lines, queue, { line: 0, word: 1 }, 0, 1), { line: 0, word: 3 });
+    assert.deepEqual(doubtfulStepRef(lines, queue, { line: 0, word: 1 }, 0, -1), { line: 0, word: 3 });
+    assert.deepEqual(doubtfulStepRef(lines, queue, { line: 0, word: 3 }, 0, 1), { line: 0, word: 1 });
+    assert.deepEqual(doubtfulStepRef(lines, queue, null, 2, 1), { line: 0, word: 3 });
+    assert.deepEqual(doubtfulStepRef(lines, queue, null, 2, -1), { line: 0, word: 1 });
+    assert.equal(doubtfulStepRef(lines, [], null, 0, 1), null);
+  });
 });
 
 describe('a backing layer', () => {
   it('survives a clone of the sidecar', () => {
-    const lines = cloneLines([{
-      start: 1, end: 1.5, text: 'a', layer: 'backing',
-      words: [{ word: 'a', start: 1, end: 1.5, layer: 'backing' }],
-    }]);
+    const lines = cloneLines([
+      {
+        start: 1,
+        end: 1.5,
+        text: 'a',
+        layer: 'backing',
+        words: [{ word: 'a', start: 1, end: 1.5, layer: 'backing' }],
+      },
+    ]);
     assert.equal(lines[0].layer, 'backing');
     assert.equal(lines[0].words[0].layer, 'backing');
   });
@@ -174,13 +290,28 @@ describe('cloning a sidecar', () => {
       { start: 3, end: 4, text: 'untimed line' },
       { start: 5, end: 6, text: '   ' },
     ]);
-    assert.deepEqual(lines.map(l => l.text), ['first', 'untimed line']);
+    assert.deepEqual(
+      lines.map((l) => l.text),
+      ['first', 'untimed line'],
+    );
     assert.deepEqual(lines[1].words, []);
   });
 
   it('drops blank words and keeps their neighbours', () => {
-    const lines = cloneLines([{ start: 0, end: 1, words: [{ word: '  ', start: 0, end: 0.4 }, { word: 'kept', start: 0.4, end: 1 }] }]);
-    assert.deepEqual(lines[0].words.map(w => w.word), ['kept']);
+    const lines = cloneLines([
+      {
+        start: 0,
+        end: 1,
+        words: [
+          { word: '  ', start: 0, end: 0.4 },
+          { word: 'kept', start: 0.4, end: 1 },
+        ],
+      },
+    ]);
+    assert.deepEqual(
+      lines[0].words.map((w) => w.word),
+      ['kept'],
+    );
   });
 });
 
@@ -200,7 +331,7 @@ describe('hand-checked lines', () => {
 
   it('survives the clone a save or a reload goes through', () => {
     const checked = setLineChecked(twoLines(), 0, true);
-    const cloned = cloneLines(checked as any);
+    const cloned = cloneLines(checked);
     assert.equal(cloned[0].checked, true);
     assert.equal(cloned[1].checked, undefined);
   });
@@ -226,14 +357,25 @@ describe('section labels', () => {
 
 describe('commands on a multi-word selection', () => {
   const block = (): EditLine[] => [
-    line([['one', 1, 1.4], ['two', 1.6, 2], ['three', 2.4, 2.8], ['four', 3.2, 3.6]]),
+    line([
+      ['one', 1, 1.4],
+      ['two', 1.6, 2],
+      ['three', 2.4, 2.8],
+      ['four', 3.2, 3.6],
+    ]),
   ];
   const firstTwo = { anchor: { line: 0, word: 0 }, focus: { line: 0, word: 1 } };
 
   it('moves every selected word by the same amount', () => {
     const lines = shiftSelection(block(), firstTwo, 0.2);
-    assert.deepEqual(lines[0].words.map(w => w.start), [1.2, 1.8, 2.4, 3.2]);
-    assert.deepEqual(lines[0].words.map(w => w.end), [1.6, 2.2, 2.8, 3.6]);
+    assert.deepEqual(
+      lines[0].words.map((w) => w.start),
+      [1.2, 1.8, 2.4, 3.2],
+    );
+    assert.deepEqual(
+      lines[0].words.map((w) => w.end),
+      [1.6, 2.2, 2.8, 3.6],
+    );
   });
 
   it('stops the block at the word after it', () => {
@@ -245,12 +387,18 @@ describe('commands on a multi-word selection', () => {
 
   it('cannot push the block before the start of the track', () => {
     const lines = shiftSelection(block(), firstTwo, -5);
-    assert.equal(Math.min(...lines[0].words.map(w => w.start)), 0);
+    assert.equal(Math.min(...lines[0].words.map((w) => w.start)), 0);
   });
 
   it('finds the end of the word before the selection, across a line break', () => {
-    assert.equal(selectionPrevEnd(twoLines(), { anchor: { line: 1, word: 0 }, focus: { line: 1, word: 1 } }), 1.8);
-    assert.equal(selectionPrevEnd(twoLines(), { anchor: { line: 0, word: 0 }, focus: { line: 0, word: 0 } }), null);
+    assert.equal(
+      selectionPrevEnd(twoLines(), { anchor: { line: 1, word: 0 }, focus: { line: 1, word: 1 } }),
+      1.8,
+    );
+    assert.equal(
+      selectionPrevEnd(twoLines(), { anchor: { line: 0, word: 0 }, focus: { line: 0, word: 0 } }),
+      null,
+    );
   });
 
   it('leaves an empty or unmoved selection alone', () => {
@@ -261,7 +409,10 @@ describe('commands on a multi-word selection', () => {
 
   it('carries the block when one of its words is dragged, within the same clamps', () => {
     const lines = dragSelection(block(), firstTwo, 0.2, 20);
-    assert.deepEqual(lines[0].words.map(w => w.start), [1.2, 1.8, 2.4, 3.2]);
+    assert.deepEqual(
+      lines[0].words.map((w) => w.start),
+      [1.2, 1.8, 2.4, 3.2],
+    );
     // The word after the block still holds it back.
     assert.equal(dragSelection(block(), firstTwo, 1, 20)[0].words[1].end, 2.4);
   });
@@ -280,10 +431,18 @@ describe('commands on a multi-word selection', () => {
 
 describe('adding and deleting words', () => {
   it('inserts after the selected word, taking the gap before the next one', () => {
-    const spaced = [line([['one', 1, 1.4], ['two', 1.6, 2]])];
+    const spaced = [
+      line([
+        ['one', 1, 1.4],
+        ['two', 1.6, 2],
+      ]),
+    ];
     const res = addWordAfter(spaced, 0, 0, 'mid', { total: 10 })!;
     assert.equal(res.at, 1);
-    assert.deepEqual(res.lines[0].words.map(w => w.word), ['one', 'mid', 'two']);
+    assert.deepEqual(
+      res.lines[0].words.map((w) => w.word),
+      ['one', 'mid', 'two'],
+    );
     assertMatchObject(res.lines[0].words[1], { start: 1.4, end: 1.6 });
     assert.equal(res.lines[0].text, 'one mid two');
   });
@@ -293,8 +452,8 @@ describe('adding and deleting words', () => {
     const [one, added, two] = res.lines[0].words;
     assert.equal(one.end, 1.4);
     assertMatchObject(added, { start: 1.4 });
-    assert.ok(Math.abs((added.end - added.start) - (0.05)) < 10 ** -3 / 2);
-    assert.ok(Math.abs((two.start) - (added.end)) < 10 ** -3 / 2);
+    assert.ok(Math.abs(added.end - added.start - 0.05) < 10 ** -3 / 2);
+    assert.ok(Math.abs(two.start - added.end) < 10 ** -3 / 2);
   });
 
   it('inserts before a line\u2019s first word with -1', () => {
@@ -306,7 +465,10 @@ describe('adding and deleting words', () => {
 
   it('has a default length after the last word', () => {
     const solo = [line([['solo', 1, 1.2]])];
-    assertMatchObject(addWordAfter(solo, 0, 0, 'tail', { total: 10 })!.lines[0].words[1], { start: 1.2, end: 1.45 });
+    assertMatchObject(addWordAfter(solo, 0, 0, 'tail', { total: 10 })!.lines[0].words[1], {
+      start: 1.2,
+      end: 1.45,
+    });
   });
 
   it('refuses when there is no room before the end of the audio', () => {
@@ -316,18 +478,103 @@ describe('adding and deleting words', () => {
 
   it('deletes one word and rebuilds the line from the rest', () => {
     const lines = deleteWords(twoLines(), [{ line: 0, word: 0 }]);
-    assert.deepEqual(lines[0].words.map(w => w.word), ['two']);
+    assert.deepEqual(
+      lines[0].words.map((w) => w.word),
+      ['two'],
+    );
     assertMatchObject(lines[0], { start: 1.4, end: 1.8, text: 'two' });
   });
 
   it('drops a line whose words all went', () => {
-    const lines = deleteWords(twoLines(), [{ line: 0, word: 0 }, { line: 0, word: 1 }]);
-    assert.deepEqual(lines.map(l => l.text), ['three four']);
+    const lines = deleteWords(twoLines(), [
+      { line: 0, word: 0 },
+      { line: 0, word: 1 },
+    ]);
+    assert.deepEqual(
+      lines.map((l) => l.text),
+      ['three four'],
+    );
   });
 
   it('deletes a range that crosses a line break', () => {
-    const lines = deleteWords(twoLines(), [{ line: 0, word: 1 }, { line: 1, word: 0 }]);
-    assert.deepEqual(lines.map(l => l.text), ['one', 'four']);
+    const lines = deleteWords(twoLines(), [
+      { line: 0, word: 1 },
+      { line: 1, word: 0 },
+    ]);
+    assert.deepEqual(
+      lines.map((l) => l.text),
+      ['one', 'four'],
+    );
+  });
+});
+
+describe('splitting and merging words', () => {
+  const held = (): EditLine[] => [line([['hello', 1, 1.5]])];
+
+  it('splits at the playhead, dividing the letters at the same fraction', () => {
+    const res = splitWordAt(held(), 0, 0, 1.25)!;
+    assert.equal(res.at, 0);
+    assert.deepEqual(
+      res.lines[0].words.map((w) => [w.word, w.start, w.end]),
+      [
+        ['hel', 1, 1.25],
+        ['lo', 1.25, 1.5],
+      ],
+    );
+    assert.equal(res.lines[0].text, 'hel lo');
+  });
+
+  it('falls back to the midpoint when the playhead is outside the word', () => {
+    const res = splitWordAt(held(), 0, 0, 9)!;
+    assert.deepEqual(
+      res.lines[0].words.map((w) => [w.start, w.end]),
+      [
+        [1, 1.25],
+        [1.25, 1.5],
+      ],
+    );
+  });
+
+  it('refuses a word with no room or a single letter to divide', () => {
+    assert.equal(splitWordAt([line([['a', 1, 1.2]])], 0, 0, null), null);
+    assert.equal(splitWordAt([line([['a', 1, 1.06]])], 0, 0, null), null);
+    assert.equal(splitWordAt([], 0, 0, null), null);
+  });
+
+  it('keeps the layer and drops the whole word’s probability', () => {
+    const scored: EditLine[] = [
+      {
+        start: 1,
+        end: 1.5,
+        text: 'hello',
+        words: [{ word: 'hello', start: 1, end: 1.5, confidence: 0.3, layer: 'backing' }],
+      },
+    ];
+    const res = splitWordAt(scored, 0, 0, null)!;
+    assert.equal(res.lines[0].words[0].confidence, undefined);
+    assert.equal(res.lines[0].words[1].layer, 'backing');
+  });
+
+  it('merges a split word back into one, covering both halves', () => {
+    const split = splitWordAt(held(), 0, 0, 1.25)!.lines;
+    const merged = mergeWordsAt(split, 0, 1, -1)!;
+    assert.deepEqual(
+      merged.lines[0].words.map((w) => [w.word, w.start, w.end]),
+      [['hello', 1, 1.5]],
+    );
+    assert.equal(merged.at, 0);
+    assert.equal(merged.lines[0].text, 'hello');
+    assert.equal(merged.lines[0].end, 1.5);
+  });
+
+  it('merges forward when asked, and refuses an edge with no neighbour', () => {
+    const two = [line([['one', 1, 1.4], ['two', 1.4, 1.8]])];
+    assert.deepEqual(
+      mergeWordsAt(two, 0, 0, 1)!.lines[0].words.map((w) => w.word),
+      ['onetwo'],
+    );
+    assert.equal(mergeWordsAt(two, 0, 0, -1), null);
+    assert.equal(mergeWordsAt(two, 0, 1, 1), null);
   });
 });
 
@@ -356,7 +603,10 @@ describe('selecting more than one word', () => {
   it('orders a backwards shift-selection by reading order', () => {
     const lines = twoLines();
     const span = { anchor: { line: 1, word: 1 }, focus: { line: 0, word: 0 } };
-    assert.deepEqual(orderSpan(lines, span), { from: { line: 0, word: 0 }, to: { line: 1, word: 1 } });
+    assert.deepEqual(orderSpan(lines, span), {
+      from: { line: 0, word: 0 },
+      to: { line: 1, word: 1 },
+    });
     assert.equal(spanWordCount(lines, span), 4);
   });
 
@@ -372,7 +622,10 @@ describe('selecting more than one word', () => {
     const lines = twoLines();
     const span = { anchor: { line: 0, word: 1 }, focus: { line: 1, word: 0 } };
     assert.deepEqual(spanLineRange(lines, span), { fromLine: 0, toLine: 1 });
-    assert.deepEqual(selectedRefs(lines, span).map(r => `${r.line}:${r.word}`), ['0:1', '1:0']);
+    assert.deepEqual(
+      selectedRefs(lines, span).map((r) => `${r.line}:${r.word}`),
+      ['0:1', '1:0'],
+    );
     assert.deepEqual([...selectedKeys(lines, span)].sort(), ['0:1', '1:0']);
   });
 
@@ -471,7 +724,10 @@ describe('splitting and merging lines', () => {
     assert.equal(row.focus.word, 1);
     assert.equal(splitCutAt(lines, 0, row, 5), 0);
     // A range reaching into the next line still breaks where the range starts.
-    assert.equal(splitCutAt(lines, 0, { anchor: { line: 0, word: 1 }, focus: { line: 1, word: 1 } }, 5), 1);
+    assert.equal(
+      splitCutAt(lines, 0, { anchor: { line: 0, word: 1 }, focus: { line: 1, word: 1 } }, 5),
+      1,
+    );
   });
 
   it('falls back to the first word at the playhead when nothing is selected', () => {
@@ -485,7 +741,10 @@ describe('splitting and merging lines', () => {
     const merged = mergeLineAt(twoLines(), 1, -1);
     assert.equal(merged?.at, 0);
     assert.equal(merged?.lines.length, 1);
-    assert.deepEqual(merged?.lines[0].words.map(w => w.word), ['one', 'two', 'three', 'four']);
+    assert.deepEqual(
+      merged?.lines[0].words.map((w) => w.word),
+      ['one', 'two', 'three', 'four'],
+    );
     assert.equal(merged?.lines[0].start, 1);
     assert.equal(merged?.lines[0].end, 2.8);
   });
@@ -497,7 +756,12 @@ describe('splitting and merging lines', () => {
 });
 
 describe('rewriting a whole line', () => {
-  const row = () => line([['hold', 1, 1.2], ['on', 1.4, 1.6], ['me', 1.8, 2.4]]);
+  const row = () =>
+    line([
+      ['hold', 1, 1.2],
+      ['on', 1.4, 1.6],
+      ['me', 1.8, 2.4],
+    ]);
 
   it('renames in place and leaves every timing where it was', () => {
     const plan = planLineText(row(), 0, 'hold on the');
@@ -542,10 +806,15 @@ describe('rewriting a whole line', () => {
   });
 
   it('drops the probability of a word it renames, and keeps the rest', () => {
-    const scored = { start: 1, end: 2, text: 'hold on', words: [
-      { word: 'hold', start: 1, end: 1.5, confidence: 0.8 },
-      { word: 'on', start: 1.5, end: 2, confidence: 0.4 },
-    ] };
+    const scored = {
+      start: 1,
+      end: 2,
+      text: 'hold on',
+      words: [
+        { word: 'hold', start: 1, end: 1.5, confidence: 0.8 },
+        { word: 'on', start: 1.5, end: 2, confidence: 0.4 },
+      ],
+    };
     const plan = planLineText(scored, 0, 'hold in');
     assert.equal(plan?.edited.words[0].confidence, 0.8);
     assert.equal(plan?.edited.words[1].confidence, undefined);
@@ -554,8 +823,14 @@ describe('rewriting a whole line', () => {
 
 describe('a dragged span on the waveform', () => {
   const rows = () => [
-    line([['one', 1, 1.2], ['two', 1.4, 1.6]]),
-    line([['three', 2, 2.2], ['four', 2.4, 2.8]]),
+    line([
+      ['one', 1, 1.2],
+      ['two', 1.4, 1.6],
+    ]),
+    line([
+      ['three', 2, 2.2],
+      ['four', 2.4, 2.8],
+    ]),
   ];
 
   it('selects the lines the span covers, and only those', () => {
@@ -569,12 +844,34 @@ describe('a dragged span on the waveform', () => {
 
 describe('taking a run line by line', () => {
   const old = () => [
-    line([['one', 1, 1.2], ['two', 1.4, 1.6]]),
-    line([['three', 2, 2.2], ['four', 2.4, 2.8]]),
+    line([
+      ['one', 1, 1.2],
+      ['two', 1.4, 1.6],
+    ]),
+    line([
+      ['three', 2, 2.2],
+      ['four', 2.4, 2.8],
+    ]),
   ];
   const fresh = () => [
-    { start: 5, end: 5.6, text: 'one two', words: [{ word: 'one', start: 5, end: 5.2 }, { word: 'two', start: 5.4, end: 5.6 }] },
-    { start: 6, end: 6.8, text: 'three four', words: [{ word: 'three', start: 6, end: 6.2 }, { word: 'four', start: 6.4, end: 6.8 }] },
+    {
+      start: 5,
+      end: 5.6,
+      text: 'one two',
+      words: [
+        { word: 'one', start: 5, end: 5.2 },
+        { word: 'two', start: 5.4, end: 5.6 },
+      ],
+    },
+    {
+      start: 6,
+      end: 6.8,
+      text: 'three four',
+      words: [
+        { word: 'three', start: 6, end: 6.2 },
+        { word: 'four', start: 6.4, end: 6.8 },
+      ],
+    },
   ];
 
   it('keeps the line on screen where the row was left on old', () => {
@@ -585,7 +882,10 @@ describe('taking a run line by line', () => {
   });
 
   it('appends a line the run found and the sheet does not have', () => {
-    const extra = [...fresh(), { start: 7, end: 7.4, text: 'five', words: [{ word: 'five', start: 7, end: 7.4 }] }];
+    const extra = [
+      ...fresh(),
+      { start: 7, end: 7.4, text: 'five', words: [{ word: 'five', start: 7, end: 7.4 }] },
+    ];
     assert.equal(mergeProposed(old(), extra, [true, true, true]).length, 3);
     assert.equal(mergeProposed(old(), extra, [true, true, false]).length, 2);
   });
@@ -604,11 +904,17 @@ describe('which proposed rows are changes', () => {
     words: words.map(([word, s, e]) => ({ word, start: s, end: e })),
   });
   const sheet = (): EditLine[] => [
-    line([['one', 1, 1.4], ['two', 1.4, 1.8]]),
+    line([
+      ['one', 1, 1.4],
+      ['two', 1.4, 1.8],
+    ]),
     line([['three', 2, 2.4]]),
   ];
   const agreed = () => [
-    proposed(1, 'one two', [['one', 1, 1.4], ['two', 1.4, 1.8]]),
+    proposed(1, 'one two', [
+      ['one', 1, 1.4],
+      ['two', 1.4, 1.8],
+    ]),
     proposed(2, 'three', [['three', 2, 2.4]]),
   ];
 
@@ -618,7 +924,10 @@ describe('which proposed rows are changes', () => {
 
   it('reports a word moved inside a line whose start and text did not move', () => {
     const moved = agreed();
-    moved[0] = proposed(1, 'one two', [['one', 1, 1.5], ['two', 1.5, 1.8]]);
+    moved[0] = proposed(1, 'one two', [
+      ['one', 1, 1.5],
+      ['two', 1.5, 1.8],
+    ]);
     assert.deepEqual(changedProposedRows(sheet(), moved), [0]);
   });
 
@@ -643,7 +952,12 @@ describe('which proposed rows are changes', () => {
 
 describe('paging the timeline', () => {
   const wide: EditLine[] = [
-    line([['a', 1, 1.2], ['b', 2, 2.2], ['c', 3, 3.2], ['d', 4, 4.2]]),
+    line([
+      ['a', 1, 1.2],
+      ['b', 2, 2.2],
+      ['c', 3, 3.2],
+      ['d', 4, 4.2],
+    ]),
   ];
 
   it('pages forward so the last word on screen becomes the first', () => {
@@ -655,7 +969,10 @@ describe('paging the timeline', () => {
   });
 
   it('has no forward target once the last word is at the left edge', () => {
-    assert.equal(pageTargetTime(wide, 1, { scrollLeft: 400, viewportPx: 500, pxPerSec: 100 }), null);
+    assert.equal(
+      pageTargetTime(wide, 1, { scrollLeft: 400, viewportPx: 500, pxPerSec: 100 }),
+      null,
+    );
   });
 
   it('pages back, always to an earlier time than the current left edge', () => {
@@ -687,8 +1004,15 @@ describe('playhead lookup', () => {
 
 /** Every key in `expected` matches `actual`, recursively; extra keys in `actual` are allowed. */
 function assertMatchObject(actual: unknown, expected: unknown): void {
-  if (expected === null || typeof expected !== 'object') { assert.deepEqual(actual, expected); return; }
+  if (expected === null || typeof expected !== 'object') {
+    assert.deepEqual(actual, expected);
+    return;
+  }
   assert.ok(actual !== null && typeof actual === 'object', 'expected an object');
-  if (Array.isArray(expected)) { assert.ok(Array.isArray(actual)); assert.equal(actual.length, expected.length); }
-  for (const [k, v] of Object.entries(expected)) assertMatchObject((actual as Record<string, unknown>)[k], v);
+  if (Array.isArray(expected)) {
+    assert.ok(Array.isArray(actual));
+    assert.equal(actual.length, expected.length);
+  }
+  for (const [k, v] of Object.entries(expected))
+    assertMatchObject((actual as Record<string, unknown>)[k], v);
 }

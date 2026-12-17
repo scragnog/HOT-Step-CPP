@@ -1,0 +1,94 @@
+{
+  "components/cover-studio/build/Yue2CoverPanel.tsx": [
+    "create"
+  ],
+  "components/cover-studio/hooks/useCoverCaptionLlm.ts": [
+    "lyric-studio"
+  ],
+  "components/cover-studio/source/SourcePanel.tsx": [
+    "lyric-studio"
+  ],
+  "components/create/CreateBuildTab.tsx": [
+    "cover-studio"
+  ],
+  "components/global-bar/AdaptersDropdown.tsx": [
+    "settings"
+  ],
+  "components/global-bar/BackendModelsDropdown.tsx": [
+    "cover-studio",
+    "model-manager"
+  ],
+  "components/global-bar/GlobalParamBar.tsx": [
+    "model-manager"
+  ],
+  "components/global-bar/ModelsDropdown.tsx": [
+    "model-manager"
+  ],
+  "components/library/MeasureMetadataDialog.tsx": [
+    "settings"
+  ],
+  "components/library/songBadges.ts": [
+    "details"
+  ],
+  "components/library/songRow/SongItem.tsx": [
+    "details"
+  ],
+  "components/library/songRow/SongTable.tsx": [
+    "details"
+  ],
+  "components/lyric-studio/queue/InlineAudioQueue.tsx": [
+    "global-bar",
+    "player"
+  ],
+  "components/midi-studio/MidiSoundFontPicker.tsx": [
+    "model-manager"
+  ],
+  "components/model-manager/ModelCatalogueTab.tsx": [
+    "cover-studio"
+  ],
+  "components/repaint-studio/RepaintWaveform.tsx": [
+    "player"
+  ],
+  "components/settings/MidiSoundFontSettings.tsx": [
+    "midi-studio"
+  ],
+  "components/settings/sections/GeneralSection.tsx": [
+    "library"
+  ],
+  "components/shared/ActivitySidebar.tsx": [
+    "lyric-studio",
+    "playlist",
+    "terminal"
+  ],
+  "components/shared/feedback/NoModelsBanner.tsx": [
+    "model-manager"
+  ],
+  "components/shared/songs/songActions/WordPlacementEditor.tsx": [
+    "player"
+  ],
+  "components/shared/songs/SongActionsMenu.tsx": [
+    "library",
+    "player"
+  ],
+  "components/sidebar/Sidebar.tsx": [
+    "global-bar"
+  ],
+  "components/stem-builder/StemBuilder.tsx": [
+    "lyric-studio"
+  ],
+  "components/stem-studio/StemStudio.tsx": [
+    "lyric-studio"
+  ],
+  "components/storm/StormLiveControls.tsx": [
+    "global-bar"
+  ],
+  "components/training-studio/cards/yue2/CodesCard.tsx": [
+    "cover-studio"
+  ],
+  "components/training-studio/runs/LadderAbCompare.tsx": [
+    "compare-studio"
+  ],
+  "components/training-studio/runs/LadderReview.tsx": [
+    "settings"
+  ]
+}

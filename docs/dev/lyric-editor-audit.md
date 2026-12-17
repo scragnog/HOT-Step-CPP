@@ -10,7 +10,10 @@ edge, Follow switching off with a notice when a drag starts, no way back to the 
 Undo/Revert naming, auto shift past the end of the track, words drawn overlapping
 before a save repaired them, out-of-order words being deleted instead of sorted,
 the zoom not being remembered, the zoom row taking its own strip, missing
-keyboard bindings, and the step box clamping on every keystroke.
+keyboard bindings, the step box clamping on every keystroke, the playhead, the
+selection and the focused word sharing one pink state (they now carry three
+shapes), and panning that needed the grab handle (a plain wheel pans the
+timeline now, with Shift and Ctrl keeping their browser meanings).
 
 The first workflow pass (November 2026) is written up below: the word-actions row
 was eighteen buttons in one undifferentiated run, a misheard word could only be
@@ -19,7 +22,9 @@ nothing pointed at the words the aligner was unsure of, and both footer shift
 groups had buttons reading the same thing.
 
 P0 means work is lost or the task is blocked. P1 costs minutes each session.
-P2 is friction regular users stop noticing.
+P2 is friction regular users stop noticing. Every P1 item on this page is now
+closed; what is left is the unverified list at the end, and
+[backlog.md](backlog.md) no longer carries a lyric-editor row.
 
 The editor is split by concern under `ui/src/components/player/lyric-editor/`:
 `timingModel.ts` holds the pure clamps and transforms (and has the tests),
@@ -39,11 +44,15 @@ waveform.
    audio file to place words against.
 3. Orient with the zoom slider in the footer's bottom-left corner, or `Ctrl+-`
    and `Ctrl+=`.
-4. Find where the machine is least sure: **Check doubtful word (n)** selects the
-   next under-confidence word, seeks just before it and scrolls to it, and every
-   one of them is underlined on the timeline. Ad-libs — words the recogniser
-   heard but the sheet never asked for — are underlined apart (dashed, violet)
-   and stay out of the queue: they are usually the singer being right.
+4. Find where the machine is least sure: the doubtful-word queue in the
+   transport has left and right arrows that walk the under-confidence words both
+   ways and wrap, a `i / n` counter that shows where the current word is in the
+   queue, and an amber pointer on the timeline at the selected doubtful word.
+   Every doubtful word is underlined on the timeline, and **Auto-align doubtful**
+   runs selection alignment over the lines from the first doubtful word to the
+   last, opening the usual preview. Ad-libs — words the recogniser heard but the
+   sheet never asked for — are underlined apart (dashed, violet) and stay out of
+   the queue: they are usually the singer being right.
 5. Listen: Space plays, **Play from word** starts a quarter second before the
    syllable, **Loop** repeats it (or the whole selection) at 0.5x.
 6. Fix what you hear: drag the chip, drag an edge, `←`/`→` nudge by the step,
@@ -134,73 +143,110 @@ waveform.
 - **`Ctrl+←`/`Ctrl+→` walks words** without moving them. Arrows alone nudge, which
   is deliberate, but there was no way to move the selection without the pointer.
 
-What this pass deliberately did not do: word-level split and merge (B9 below),
-reduction of the four toolbar rows (C5), and any browser verification.
+What this pass deliberately did not do: word-level split and merge, reduction
+of the toolbar rows, and any browser verification. The first two were taken up
+on 2026-12-07; the browser pass that followed covers structure only, and feel
+is still unverified.
 
-## P1: minutes lost every session
+Eleven P1 items have been fixed since this audit, so the P1 section this page
+used to end with is gone. The first four: **B10**, where `parts/LineField.tsx` replaces a whole line's text
+in one box, shows the renamed/added/dropped diff first, and writes nothing until
+Apply (`planLineText`, tested in `timingModel.test.ts`); **C4**, where the
+playhead, the selection and the focused word have three distinct shapes
+(`LyricEditorTimeline.tsx`, `parts/WordChip.tsx`); **C7**, where a plain wheel
+pans the timeline again (`useTimelineView.ts`); and **C10**, where a chip is
+memoised and reaches its gesture handlers through a ref
+(`parts/wordGesturesContext.ts`), so a playhead tick no longer reconciles one
+button per word.
 
-**B2. No overview, so zooming loses the song.** At 300 px/s a four-minute track
-is 72,000 px wide. There is no minimap and no viewport marker. Feature: a
-whole-track strip with the visible window drawn on it, click to jump.
+The other seven landed on 2026-12-07:
 
-**B6. Undo does not survive closing the editor.** History is component state,
-capped at 60 entries, and autosave has usually written the result before the
-modal closes. Feature: history in a store keyed by track.
+- **B9, word split and merge.** `splitWordAt` and `mergeWordsAt` are pure
+  functions in `model/words.ts`, so the rules are testable without a pointer. A
+  split cuts at the playhead when it is inside the word and at the midpoint
+  otherwise; the letters are divided at the same fraction, both halves keep
+  their share of the times, and neither keeps the whole word's `confidence`,
+  which was never a score of this division. A merge joins the pair, concatenates
+  the text and spans both times, and is the exact inverse: split then merge
+  gives the word back. The Word row grew the three buttons, and the split point
+  can be adjusted afterwards with the resize handles.
+- **B2, the minimap.** `parts/TimelineMinimap.tsx` is a 24 px strip under the
+  timeline: one mark per line (emerald for a checked line), the visible window
+  as a box, the playhead, and a click or drag that centres the window on that
+  moment. It is SVG drawn in a 1000-unit viewBox, so hundreds of marks cost no
+  inline style, and it is a `role="scrollbar"` with arrow-key scrolling so it is
+  not a mouse-only affordance. `useTimelineView` gained `jumpToTime` (which
+  releases Follow, like a pan) and reports its measured `viewportPx`, so the box
+  is the window the editor is actually showing.
+- **B6, history that survives closing the editor.** The two stacks are mirrored
+  to one versioned browser key (`lyric-editor-history:1`, through
+  `storage/versionedStore.ts`). The top ten snapshots are kept, not all sixty:
+  the top of the stack is what a reopen needs. A stored stack carries the sheet
+  it was recorded against and is only restored when the file on screen still is
+  that sheet, so a re-alignment, a retranscription or another window's write
+  cannot resurrect an undo for a different lyric sheet. One key, not one per
+  track: the next track replaces it, so the store cannot grow without bound.
+- **B15, the Whisper setup panel.** A failed run whose message is the missing
+  binary now renders `parts/WhisperSetup.tsx` above the timeline: the server's
+  own reason (which names every path searched), the three steps that end the
+  dead end, and a link to § Whisper lyrics finds no executable in
+  `docs/user/troubleshooting.md`. The test that recognises the failure is
+  `isWhisperMissing` in `model/alignRun.ts`, beside the run's other error
+  handling. It is still a manual install on macOS and Linux: nothing downloads
+  the binary for you there.
+- **C1, touch targets.** The resize handles are 12 px wide instead of 6 (the chip
+  clips them to its own box), a finger gets a 10 px pan threshold instead of the
+  mouse's 3 px, and two fingers pan by the mean of both pointers, rebasing as
+  each one lifts, so neither finger drags twice as fast as the other. Pinch zoom
+  is still absent; zoom is the slider and `Ctrl+=`/`Ctrl+-`.
+- **C3, screen readers.** The idea that the timeline was a row of unrelated
+  buttons is gone: it is a `listbox` of `option` chips, grouped per line with the
+  line's text as the group name, and a polite live region names the word under
+  the playhead with its times — the text changes only when the word does, so it
+  announces a word, not a stream of ticks.
+- **C5, the stacked toolbars.** The Timing row (the two AI passes, their licence
+  badge and the four offsets) is now a `<details>` closed by default: one line
+  with its scope label and an **Align and offsets** button, with the run's stage
+  and any error kept visible beside it. The open state is the DOM's, so it needs
+  no state and survives a playhead tick. The timeline's minimum height also fell
+  from 240 px to 160 px, which is the height the toolbars were competing with.
 
-**B9. A word is the smallest unit that can be timed.** One word sung across two
-syllables can only be stretched. Feature: split and merge words, keeping text
-and times.
+## What is still open
 
-**B10 (remaining half). A line's text cannot be edited as a line.** A word is
-retypeable (toolbar field, or double-click on its chip), and the line text is
-rebuilt from the words on save, so a wrong line can be fixed word by word. What
-is still missing is replacing a whole line's words at once, which matters when
-the aligner spliced two lines together or dropped half a bar.
+Nothing in P1. What remains is not a list but a set of unmeasured or unverified
+claims, each of which needs a person and a browser rather than more code. The
+blocked table in [backlog.md](backlog.md) names the three checks that wait (a
+touch screen, audio behind the playhead):
 
-**B15. Whisper setup failures dead-end the workflow.** On Linux and WSL a
-missing `whisper-cli` answers Retranscribe with a build instruction, and the
-editor is unreachable. Feature: a setup assistant and a link to troubleshooting.
-
-**C1. Touch targets.** Handles are 6 px, the pan threshold is 3 px, and pinch
-zoom does not exist. Fix: larger hit areas, a touch threshold, two-finger pan.
-
-**C3. Screen readers.** Chips now carry `aria-pressed` and a name with their
-times, but selection is still colour and the timeline has no list role. Fix: a
-listbox-like timeline and a live region for the word under the playhead.
-
-**C4. Colour-only states.** Selection, the playhead and the active word are all
-pink. Fix: different shapes or outlines.
-
-**C5. Stacked toolbars on a short screen.** Header, selected word, transport and
-footer still take about 150 px before the timeline's minimum. Fix: collapse the
-rare rows into a menu.
-
-**C7. Pan is drag only for the pointer.** PageUp and PageDown now page the view
-and Shift+wheel scrolls horizontally in the browser, but a mouse without a
-keyboard still has only the grab handle. Fix: wheel mapping without Shift.
-
-**C10. Every chip re-renders on every playhead tick.** The modal takes
-`currentTime` as a prop and reconciles a button per word at about 10 Hz. Fine at
-a few hundred words, not forever. Fix: memoize rows and drive the playhead from
-the frame channel the waveform uses.
-
-## Themes
-
-The remaining P1s are two families. The editor still hides its own context
-(minimap, sections, engine-timed tracks), and the word is still the wrong unit
-for the accuracy left (split, merge, retype). History is the third: it exists
-only inside the modal.
-
-## Order
-
-1. B14, the cheap orientation fix for engine-timed tracks.
-2. B9 and B10, word split, merge and text.
-3. B2, the minimap.
-4. B6, history that survives a reload.
-5. The accessibility and touch items.
-6. B15, the setup assistant.
+- **A headless Chromium pass on 2026-12-07 checked structure, not feel.** The
+  modal was mounted in a Vite harness with ten synthetic lines and driven with
+  real mouse input at 1500×807: the timeline reported a `listbox` of 60 `option`
+  chips in 10 line groups, a click selected one and rendered both resize handles
+  at 12 px, the Timing `<details>` opened onto the two AI passes and the four
+  offsets, a click at 70% of the minimap moved the window from 4,537 px to
+  14,617 px of scroll, and the polite live region read
+  "Line 5: here, 0:34.6 to 0:35.0" when the playhead sat inside a word. The page
+  had no horizontal overflow; the editor rendered in light and dark; the
+  minimap measured 24 px tall and the timeline 377 px at that window size.
+- **Touch input and pinch were not exercised.** The session dispatched mouse
+  events, so the 10 px threshold and the two-finger mean are still reasoned
+  from the code, and pinch zoom is still absent by design.
+- **Nothing was played.** The harness has no audio file, so a real aligner run
+  and the playhead's four-a-second motion were not observed. The playhead still
+  moves on the engine's coarse snapshot rather than on the per-frame channel the
+  waveform paints from; that is a smoothness change, not a wasted render, and it
+  is unmeasured.
+- **A split cut is proportional to the letters.** Splitting a five-letter word
+  at 60% of its span gives three letters and two; there is no per-letter cut
+  point, only the resize handles afterwards.
+- **The stored history is one entry for the browser.** Opening two tracks in two
+  tabs means the second tab's stack replaces the first's; that is the bound that
+  keeps one key from growing per song.
 
 ## Limits
 
-No browser was run. Touch behaviour, the re-render cost and the crop race are
-reasoned from the code. The two `.lyrics.json` write paths were read directly.
+A headless Chromium pass covered the layout, the listbox, pointer selection, the
+minimap jump, the live region and both themes (above). Touch input, audio
+playback and the playhead's four-a-second motion were not observed. The two
+`.lyrics.json` write paths were read directly, and the model transforms are
+covered by `timingModel.test.ts`.

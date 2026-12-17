@@ -11,6 +11,11 @@ test('an instrumental track keeps its stored duration when the lyric estimate is
 });
 
 test('a vocal track is still estimated from its lyrics', () => {
-  const lyrics = ['[Verse]', ...Array(30).fill('a line'), '[Chorus]', ...Array(10).fill('a line')].join('\n');
+  const lyrics = [
+    '[Verse]',
+    ...Array(30).fill('a line'),
+    '[Chorus]',
+    ...Array(10).fill('a line'),
+  ].join('\n');
   assert.equal(resolveDuration(60, lyrics, 120), 148);
 });

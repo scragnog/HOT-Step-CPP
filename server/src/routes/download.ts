@@ -125,6 +125,13 @@ function versionSuffix(version: string): string {
   return '';
 }
 
+/** Reduce request-supplied text to a stem that is safe in a file name and in
+ *  a quoted Content-Disposition value (a quote or a newline in `artist=`
+ *  would otherwise break the header). */
+function safeStem(value: string): string {
+  return value.replace(/[^a-zA-Z0-9 _()-]/g, '').trim();
+}
+
 /** MIME types for audio formats */
 const mimeTypes: Record<string, string> = {
   wav: 'audio/wav',
@@ -200,7 +207,10 @@ const downloadHandler = (save: boolean) => async (req: Request, res: Response) =
   }
   const { id } = req.params;
   const format = (req.query.format as string || 'wav').toLowerCase();
-  const bitrate = parseInt(req.query.bitrate as string) || 192;
+  // Any positive value is accepted; the clamp keeps a hostile or fat-fingered
+  // bitrate from reaching ffmpeg as an absurd argument.
+  const askedBitrate = parseInt(String(req.query.bitrate ?? ''), 10);
+  const bitrate = Number.isFinite(askedBitrate) ? Math.min(512, Math.max(8, askedBitrate)) : 192;
   const version = (req.query.version as string || 'original').toLowerCase();
   const artistName = (req.query.artist as string || '').trim();
   const prepend = (req.query.prepend as string || '').trim();
@@ -227,8 +237,8 @@ const downloadHandler = (save: boolean) => async (req: Request, res: Response) =
         try { markDownloadedByAudioUrl(audioUrlParam); } catch { /* lireek tables may not exist */ }
         // Clean up parsed parameters just in case DB doesn't have standard naming
         const badPrefixes = /^_?(XL|STD)(\s*\(CPP\))?_?\s*-?\s*/i;
-        const cleanPrepend = prepend.trim();
-        const cleanArtist = artistName.replace(badPrefixes, '').trim();
+        const cleanPrepend = safeStem(prepend);
+        const cleanArtist = safeStem(artistName.replace(badPrefixes, ''));
         const titleSuffix = versionSuffix(version);
         const titleParts = [cleanPrepend, cleanArtist, 'Untitled'].filter(Boolean);
         const downloadFilename = `${titleParts.join(' - ')}${titleSuffix}.${format}`;
@@ -339,8 +349,8 @@ const downloadHandler = (save: boolean) => async (req: Request, res: Response) =
   // would appear twice in the download filename.
   const finalTitle = stripArtistPrefix(songTitle, resolvedArtist);
 
-  // Clean prepend: the user typed this, just trim whitespace
-  const cleanPrepend = prepend.trim();
+  // Clean prepend: the user typed this, keep it to filename-safe characters.
+  const cleanPrepend = safeStem(prepend);
   const parts = [cleanPrepend, resolvedArtist, `${finalTitle}${suffix}`].filter(Boolean);
   const downloadFilename = `${parts.join(' - ')}.${format}`;
 
@@ -410,14 +420,14 @@ function savedArtistFor(song: any): string {
  * (`Prepend - Artist - Title`) so a folder of tracks keeps its pairs.
  */
 function lrcNameStem(song: any, audioUrl: string, artistName: string, prepend: string): string {
-  const artist = artistName || savedArtistFor(song);
+  const artist = safeStem(artistName || savedArtistFor(song));
   const rawTitle = song?.title || path.basename(audioUrl || '').replace(/\.[^.]+$/, '') || 'track';
   const title = stripArtistPrefix(
     rawTitle.replace(TRACK_PREFIXES, '').replace(/_mastered/g, '')
       .replace(/[^a-zA-Z0-9 _()-]/g, '').trim() || 'track',
     artist,
   );
-  return [prepend, artist, title].filter(Boolean).join(' - ');
+  return [safeStem(prepend), artist, title].filter(Boolean).join(' - ');
 }
 
 // GET /api/download/:id/lrc — the track's synced lyrics as an .lrc file.

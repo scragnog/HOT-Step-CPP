@@ -3,9 +3,10 @@
 // Wraps all ace-server endpoints with typed methods.
 // Used by the generation orchestrator and model routes.
 //
-// IMPORTANT: ace-server uses single-threaded httplib. During heavy compute
-// (DiT generation, adapter merge, VAE decode) it cannot respond to HTTP
-// requests. All fetch calls need generous timeouts to survive these stalls.
+// IMPORTANT: ace-server runs GPU work on one worker thread. cpp-httplib
+// serves HTTP on its own thread pool, but a poll for a running job can still
+// wait behind that worker. All fetch calls need generous timeouts to survive
+// these stalls.
 
 import { config } from '../config.js';
 import { engineCrashSeq, isEngineSuspended } from './aceEngineProcess.js';

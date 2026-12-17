@@ -1,3 +1,4 @@
+import { logWarn } from '@/utils/log';
 // engine.ts — the play system.
 //
 // One <audio> element, created in JavaScript and owned here for the life of the
@@ -35,11 +36,14 @@ export type Variant = 'original' | 'mastered' | 'noAdapter';
 
 export interface EngineTrack {
   id: string;
-  title?: string;
+  title?: string | undefined;
   /** `original` is required; a track with no audio is not a track. */
   original: string;
-  mastered?: string;
-  noAdapter?: string;
+  // Callers pass the variant URL they read from the track, which is absent for
+  // a render that has no mastered or no-adapter version. Explicit `undefined`
+  // is how `load()` already reads it.
+  mastered?: string | undefined;
+  noAdapter?: string | undefined;
 }
 
 export interface EngineState {
@@ -103,7 +107,9 @@ function emit(): void {
 
 export function subscribe(fn: Listener): () => void {
   listeners.add(fn);
-  return () => { listeners.delete(fn); };
+  return () => {
+    listeners.delete(fn);
+  };
 }
 
 export function getSnapshot(): EngineState {
@@ -114,7 +120,9 @@ export function getSnapshot(): EngineState {
  *  from one shared rAF loop that only runs while audio is playing. */
 export function subscribeFrame(fn: FrameListener): () => void {
   frameListeners.add(fn);
-  return () => { frameListeners.delete(fn); };
+  return () => {
+    frameListeners.delete(fn);
+  };
 }
 
 // ── The element ──────────────────────────────────────────────────────────────
@@ -142,8 +150,15 @@ function element(): HTMLAudioElement {
   a.volume = state.volume;
   // Same-origin, so no CORS dance. Explicitly not autoplay: every start goes
   // through play() so there is one place that knows whether audio began.
-  a.addEventListener('play', () => { state.playing = true; emit(); startFrames(); });
-  a.addEventListener('pause', () => { state.playing = false; emit(); });
+  a.addEventListener('play', () => {
+    state.playing = true;
+    emit();
+    startFrames();
+  });
+  a.addEventListener('pause', () => {
+    state.playing = false;
+    emit();
+  });
   a.addEventListener('ended', () => {
     state.playing = false;
     emit();
@@ -170,14 +185,21 @@ function element(): HTMLAudioElement {
     for (const fn of frameListeners) fn(state.currentTime, dur);
   });
   a.addEventListener('canplay', () => {
-    if (state.loading) { state.loading = false; emit(); }
+    if (state.loading) {
+      state.loading = false;
+      emit();
+    }
   });
   a.addEventListener('error', () => {
     const code = a.error?.code;
-    const why = code === 4 ? 'file missing or not decodable'
-      : code === 2 ? 'network error'
-      : code === 3 ? 'decode error'
-      : 'playback aborted';
+    const why =
+      code === 4
+        ? 'file missing or not decodable'
+        : code === 2
+          ? 'network error'
+          : code === 3
+            ? 'decode error'
+            : 'playback aborted';
     // An error on an element we have already moved off is not this track's
     // problem. Only report when the element is still pointed where we put it.
     if (!a.currentSrc || !state.src || a.currentSrc.endsWith(state.src)) {
@@ -185,7 +207,7 @@ function element(): HTMLAudioElement {
       state.loading = false;
       state.playing = false;
       emit();
-      console.warn(`[engine] ${why}: ${state.src}`);
+      logWarn('engine', `${why}: ${state.src}`);
     }
   });
 
@@ -211,7 +233,9 @@ const endListeners = new Set<EndListener>();
  *  decides what happens next; the engine has no opinion. */
 export function onEnded(fn: EndListener): () => void {
   endListeners.add(fn);
-  return () => { endListeners.delete(fn); };
+  return () => {
+    endListeners.delete(fn);
+  };
 }
 
 // ── Frame loop ───────────────────────────────────────────────────────────────
@@ -223,19 +247,23 @@ function startFrames(): void {
   if (frameHandle !== null) return;
   const tick = () => {
     const a = el;
-    if (!a || a.paused) { frameHandle = null; return; }
+    if (!a || a.paused) {
+      frameHandle = null;
+      return;
+    }
 
     const t = a.currentTime;
     for (const fn of frameListeners) fn(t, state.duration);
     if (gainShape) {
-      const v = state.volume * Math.max(0, Math.min(1, gainShape(t, state.duration)));
+      const v = state.volume * clamp01(gainShape(t, state.duration));
       if (a.volume !== v) a.volume = v;
     }
 
-    // React only hears about it ten times a second. The playhead is already
+    // React only hears about it four times a second. The playhead is already
     // smooth via the frame channel, and re-rendering the tree at 60 Hz to move
-    // a timestamp is how a player ends up feeling heavy.
-    if (Math.abs(t - lastEmittedTime) >= 0.1) {
+    // a timestamp is how a player ends up feeling heavy. Clock text and the
+    // seek slider do not need more; lyric highlighting reads the frame channel.
+    if (Math.abs(t - lastEmittedTime) >= 0.25) {
       lastEmittedTime = t;
       state.currentTime = t;
       emit();
@@ -299,7 +327,7 @@ function pointAt(url: string, opts: { startAt: number; resume: boolean; token: n
   if (opts.resume) void play();
 
   void fetchPeaks(url).then((peaks) => {
-    if (opts.token !== loadToken) return;   // moved on since
+    if (opts.token !== loadToken) return; // moved on since
     state.peaks = peaks;
     // The server's duration is exact and usually arrives before the element
     // has parsed enough of the file to have its own.
@@ -317,7 +345,7 @@ function pointAt(url: string, opts: { startAt: number; resume: boolean; token: n
  */
 export function load(
   track: EngineTrack,
-  opts: { autoplay?: boolean; startAt?: number; variant?: Variant } = {}
+  opts: { autoplay?: boolean; startAt?: number; variant?: Variant } = {},
 ): void {
   const token = ++loadToken;
   const available = availableOf(track);
@@ -329,9 +357,12 @@ export function load(
   // because that is what people expect to hear, and never the no-adapter
   // reference, which is a diagnostic. A caller can override — the A/B
   // comparison needs both sides on the same variant to be a fair test.
-  state.variant = opts.variant && available.includes(opts.variant)
-    ? opts.variant
-    : track.mastered ? 'mastered' : 'original';
+  state.variant =
+    opts.variant && available.includes(opts.variant)
+      ? opts.variant
+      : track.mastered
+        ? 'mastered'
+        : 'original';
   state.currentTime = opts.startAt ?? 0;
   state.duration = 0;
   lastEmittedTime = 0;
@@ -382,13 +413,14 @@ export async function play(): Promise<boolean> {
     return true;
   } catch (err) {
     const name = (err as Error)?.name;
-    if (name === 'AbortError') return false;   // superseded by another load
-    state.error = name === 'NotAllowedError'
-      ? 'Click anywhere in the page, then press play — the browser wants a gesture first.'
-      : String(err);
+    if (name === 'AbortError') return false; // superseded by another load
+    state.error =
+      name === 'NotAllowedError'
+        ? 'Click anywhere in the page, then press play — the browser wants a gesture first.'
+        : String(err);
     state.playing = false;
     emit();
-    console.warn('[engine] play refused:', err);
+    logWarn('engine', 'play refused:', err);
     return false;
   }
 }
@@ -399,18 +431,8 @@ export function pause(): void {
 
 export function toggle(): void {
   const a = element();
-  if (a.paused) void play(); else a.pause();
-}
-
-/** Pause and rewind, without unloading. The player bar collapsing is the
- *  caller's business. */
-export function stop(): void {
-  const a = element();
-  a.pause();
-  a.currentTime = 0;
-  state.currentTime = 0;
-  lastEmittedTime = 0;
-  emit();
+  if (a.paused) void play();
+  else a.pause();
 }
 
 export function seek(seconds: number): void {
@@ -472,12 +494,20 @@ export function unload(): void {
   const a = element();
   a.pause();
   a.removeAttribute('src');
-  a.load();                      // drops what the element had buffered
+  a.load(); // drops what the element had buffered
   current = null;
   Object.assign(state, {
-    trackId: null, title: '', src: null, playing: false, loading: false,
-    error: null, currentTime: 0, duration: 0, peaks: null,
-    available: [], variant: 'original' as Variant,
+    trackId: null,
+    title: '',
+    src: null,
+    playing: false,
+    loading: false,
+    error: null,
+    currentTime: 0,
+    duration: 0,
+    peaks: null,
+    available: [],
+    variant: 'original' as Variant,
   });
   lastEmittedTime = 0;
   pendingSeek = null;

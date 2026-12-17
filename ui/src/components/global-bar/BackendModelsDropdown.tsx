@@ -22,15 +22,18 @@ import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { Download } from 'lucide-react';
 import { useBackendStore } from '@/stores/backendStore';
 import { useCapabilities } from '@/hooks/useCapabilities';
-import { useGlobalParamsStore } from '@/stores/globalParamsStore';
+import { useGlobalParamsSlice } from '@/stores/globalParamsStore';
 import { ModelManagerModal } from '@/components/model-manager/ModelManagerModal';
 import { VariantModelSelect } from './ModelSelect';
-import { splitModel } from './modelLabels';
+import { splitModel } from '@/utils/format/modelLabels';
 import type { Mm3DitRuntime } from './Mm3RendererRow';
 import { Mm3RendererRow } from './Mm3RendererRow';
 import { snapshotOptions } from '@/queries/cover-lyrics/reads';
 import type { Yue2CoverReadiness } from '@/services/yue2CoverApi';
-import { useSheetTranscriber, type SheetTranscriber } from '@/components/cover-studio/lyrics/sheetTranscriber';
+import {
+  useSheetTranscriber,
+  type SheetTranscriber,
+} from '@/components/cover-studio/lyrics/sheetTranscriber';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { formatBytes } from '@/utils/format/format';
@@ -42,7 +45,9 @@ import { isPresent } from '@/utils/guards';
 const Yue2SheetTranscriberRow: React.FC = () => {
   const { t } = useTranslation();
   const { choice, set: setSheetTranscriberChoice } = useSheetTranscriber();
-  const { data: readiness } = useQuery(snapshotOptions<Yue2CoverReadiness>('cover', '/yue2-cover/readiness'));
+  const { data: readiness } = useQuery(
+    snapshotOptions<Yue2CoverReadiness>('cover', '/yue2-cover/readiness'),
+  );
   const refinedInstalled = readiness?.refined === true;
   const refined = choice.transcriber === 'sheetsage2-refined';
   return (
@@ -50,9 +55,13 @@ const Yue2SheetTranscriberRow: React.FC = () => {
       <label htmlFor="yue2-sheet-transcriber">
         <ParamLabel
           label={t('globalBar.yue2SheetTranscriber', 'Lead-sheet transcriber')}
-          info={t('globalBar.yue2SheetTranscriberInfo', 'Writes the ABC lead sheets that YuE2 covers follow, that the AR sheet stage trains on and that labelling saves beside each track. SheetSage2-Refined (anime-song) reads odd meters, slash chords and tension chords that SheetSage2 writes as 4/4 and plain triads. It needs SheetSage2 installed too: it reuses its encoder.')}
+          info={t(
+            'globalBar.yue2SheetTranscriberInfo',
+            'Writes the ABC lead sheets that YuE2 covers follow, that the AR sheet stage trains on and that labelling saves beside each track. SheetSage2-Refined (anime-song) reads odd meters, slash chords and tension chords that SheetSage2 writes as 4/4 and plain triads. It needs SheetSage2 installed too: it reuses its encoder.',
+          )}
           className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
-          rootClassName="block mb-1.5" />
+          rootClassName="block mb-1.5"
+        />
       </label>
       <StyledSelect<SheetTranscriber>
         id="yue2-sheet-transcriber"
@@ -60,8 +69,11 @@ const Yue2SheetTranscriberRow: React.FC = () => {
         onChange={(v) => setSheetTranscriberChoice({ transcriber: v })}
         options={[
           { value: 'sheetsage2', label: 'SheetSage2' },
-          { value: 'sheetsage2-refined', label: `SheetSage2-Refined${refinedInstalled ? '' : ' (not installed)'}`,
-            disabled: !refinedInstalled && !refined },
+          {
+            value: 'sheetsage2-refined',
+            label: `SheetSage2-Refined${refinedInstalled ? '' : ' (not installed)'}`,
+            disabled: !refinedInstalled && !refined,
+          },
         ]}
         className="w-full"
       />
@@ -75,7 +87,10 @@ const Yue2SheetTranscriberRow: React.FC = () => {
       )}
       {refined && !refinedInstalled && (
         <p className="text-[10px] text-amber-500 mt-1.5">
-          {t('globalBar.yue2SheetRefinedMissing', 'Not installed: get yue2-sheetsage2-refined-f16 in Model Manager.')}
+          {t(
+            'globalBar.yue2SheetRefinedMissing',
+            'Not installed: get yue2-sheetsage2-refined-f16 in Model Manager.',
+          )}
         </p>
       )}
     </div>
@@ -87,8 +102,12 @@ const Yue2SheetTranscriberRow: React.FC = () => {
  *  should show up in the UI without a matching edit here. */
 // YuE2 ConvRot LM types: 'convrot' (the 3B) or '<variant>-convrot'.
 const isConvRot = (opt: string) => opt === 'convrot' || opt.endsWith('-convrot');
-const convRotLabel = (opt: string): string | undefined => !isConvRot(opt) ? undefined
-  : opt === 'convrot' ? 'INT8 ConvRot (CUDA)' : `${opt.slice(0, -'-convrot'.length)} INT8 ConvRot (CUDA)`;
+const convRotLabel = (opt: string): string | undefined =>
+  !isConvRot(opt)
+    ? undefined
+    : opt === 'convrot'
+      ? 'INT8 ConvRot (CUDA)'
+      : `${opt.slice(0, -'-convrot'.length)} INT8 ConvRot (CUDA)`;
 
 const BUCKET_LABELS: Record<string, string> = {
   lm: 'Language Model',
@@ -107,26 +126,36 @@ const BUCKET_LABELS: Record<string, string> = {
   decoder: 'Audio decoder',
 };
 
+const MODEL_PARAM_KEYS = ['backendParams', 'setBackendParam'] as const;
+
 export const BackendModelsDropdown: React.FC = () => {
   const { t } = useTranslation();
-  const activeBackendId = useBackendStore(s => s.activeBackendId);
-  const { data: catalogue, isError, error, refetch } = useQuery(backendModelsOptions(activeBackendId));
-  const selectModels = useBackendStore(s => s.selectModels);
+  const activeBackendId = useBackendStore((s) => s.activeBackendId);
+  const {
+    data: catalogue,
+    isError,
+    error,
+    refetch,
+  } = useQuery(backendModelsOptions(activeBackendId));
+  const selectModels = useBackendStore((s) => s.selectModels);
   // Same path the Generation dropdown's old Renderer hint used to read
   // dit_runtime off of: the active backend's capability manifest (see the
   // `core.dit_runtime` passthrough in backends/minimax/index.ts capabilities()).
   const { capabilities } = useCapabilities();
-  const ditRuntime = (capabilities?.core as { dit_runtime?: Mm3DitRuntime } | undefined)?.dit_runtime;
-  const backendParams = useGlobalParamsStore(s => s.backendParams) as Record<string, unknown> | undefined;
-  const setBackendParam = useGlobalParamsStore(s => s.setBackendParam) as (key: string, v: unknown) => void;
+  const ditRuntime = (capabilities?.core as { dit_runtime?: Mm3DitRuntime } | undefined)
+    ?.dit_runtime;
+  const { backendParams, setBackendParam } = useGlobalParamsSlice(MODEL_PARAM_KEYS) as {
+    backendParams: Record<string, unknown> | undefined;
+    setBackendParam: (key: string, v: unknown) => void;
+  };
   // Unset = "TensorRT when available", which is what the server resolves too.
-  const ditBackend = (backendParams?.mm3DitBackend as 'ggml' | 'tensorrt' | undefined)
-    ?? (ditRuntime?.available ? 'tensorrt' : 'ggml');
+  const ditBackend =
+    (backendParams?.mm3DitBackend as 'ggml' | 'tensorrt' | undefined) ??
+    (ditRuntime?.available ? 'tensorrt' : 'ggml');
 
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [showModelManager, setShowModelManager] = useState(false);
-
 
   const buckets = Object.entries(catalogue?.buckets ?? {}).filter(([, opts]) => opts.length > 0);
 
@@ -145,9 +174,11 @@ export const BackendModelsDropdown: React.FC = () => {
 
     const ok = await selectModels(selection, activeBackendId);
     setBusy(null);
-    setNote(ok
-      ? 'Switched — the next generation reloads weights (adds a warm-up).'
-      : 'Could not switch model; the previous one is still loaded.');
+    setNote(
+      ok
+        ? 'Switched — the next generation reloads weights (adds a warm-up).'
+        : 'Could not switch model; the previous one is still loaded.',
+    );
   };
 
   if (isError && !catalogue) {
@@ -155,7 +186,7 @@ export const BackendModelsDropdown: React.FC = () => {
   }
 
   if (!catalogue) {
-    return <p className="text-[11px] text-zinc-500">Loading models…</p>;
+    return <p className="text-[11px] text-zinc-500">{t('globalBar.loadingModels', 'Loading models…')}</p>;
   }
 
   if (buckets.length === 0) {
@@ -187,33 +218,45 @@ export const BackendModelsDropdown: React.FC = () => {
         return (
           <div key={bucket}>
             <label htmlFor={`backend-model-${bucket}`}>
-            <ParamLabel
-              label={t(`globalBar.modelBucket.${bucket}`, BUCKET_LABELS[bucket] ?? bucket)}
-              info={t('globalBar.modelBucketInfo', 'Selects the weights for this component. Different quantizations trade memory use for precision. Incompatible files cannot be selected.')}
-              className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
-              rootClassName="block mb-1.5" />
+              <ParamLabel
+                label={t(`globalBar.modelBucket.${bucket}`, BUCKET_LABELS[bucket] ?? bucket)}
+                info={t(
+                  'globalBar.modelBucketInfo',
+                  'Selects the weights for this component. Different quantizations trade memory use for precision. Incompatible files cannot be selected.',
+                )}
+                className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
+                rootClassName="block mb-1.5"
+              />
             </label>
             <VariantModelSelect
               id={`backend-model-${bucket}`}
               value={current}
               onChange={(v) => void onPick(bucket, v)}
               options={options}
-              formatOf={(opt) => activeBackendId === 'yue2' && bucket === 'lm' && isConvRot(opt)
-                ? 'safetensors' : 'gguf'}
+              formatOf={(opt) =>
+                activeBackendId === 'yue2' && bucket === 'lm' && isConvRot(opt)
+                  ? 'safetensors'
+                  : 'gguf'
+              }
               // Short, fixed list — a filter box would be furniture.
               filterable={false}
               disabled={busy !== null || !catalogue.selectable}
               disabledReason={(opt) => meta[opt]?.disabledReason}
               formatLabel={(opt) =>
-                `${convRotLabel(opt) ?? opt}${meta[opt]?.bytes ? ` — ${formatBytes(meta[opt].bytes)}` : ''}`}
+                `${convRotLabel(opt) ?? opt}${meta[opt]?.bytes ? ` — ${formatBytes(meta[opt].bytes)}` : ''}`
+              }
               placeholder={busy === bucket ? 'Switching…' : 'Select model…'}
-              variantLabel={(v) => v === '' ? t('globalBar.standardVariant', 'Standard')
-                : convRotLabel(v) ?? v}
+              variantLabel={(v) =>
+                v === '' ? t('globalBar.standardVariant', 'Standard') : (convRotLabel(v) ?? v)
+              }
               quantLabel={(opt) =>
-                `${splitModel(opt).quant || (isConvRot(opt) ? 'INT8' : opt)}${meta[opt]?.bytes ? ` — ${formatBytes(meta[opt].bytes)}` : ''}`}
+                `${splitModel(opt).quant || (isConvRot(opt) ? 'INT8' : opt)}${meta[opt]?.bytes ? ` — ${formatBytes(meta[opt].bytes)}` : ''}`
+              }
             />
             {meta[current]?.label && (
-              <p className="text-[10px] text-zinc-500 mt-1.5 font-mono truncate">{meta[current].label}</p>
+              <p className="text-[10px] text-zinc-500 mt-1.5 font-mono truncate">
+                {meta[current].label}
+              </p>
             )}
             {bucket === 'dit' && ditRuntime && (
               <Mm3RendererRow
@@ -252,9 +295,9 @@ export const BackendModelsDropdown: React.FC = () => {
 
 /** Summary badge — the quant of each bucket currently in force. */
 export const BackendModelsBadge: React.FC = () => {
-  const catalogue = useBackendStore(s => s.models[s.activeBackendId] ?? null);
+  const catalogue = useBackendStore((s) => s.models[s.activeBackendId] ?? null);
   const parts = Object.keys(catalogue?.buckets ?? {})
-    .map(k => String(catalogue?.defaults?.[k] ?? ''))
+    .map((k) => String(catalogue?.defaults?.[k] ?? ''))
     .filter(isPresent);
   return (
     <span className="text-[10px] text-zinc-500 font-mono truncate">

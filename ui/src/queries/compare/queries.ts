@@ -6,10 +6,7 @@
 // takes or replaying a session never re-analyzes the same song.
 
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
-import {
-  compareApi, searchCompareSongs,
-  type CompareAnalysis, type CompareDiff, type CompareSession, type CompareSessionSummary,
-} from '@/services/compareApi';
+import { compareApi, searchCompareSongs } from '@/services/compareApi';
 import { serverKey, type Resource } from '@/queries/keys';
 
 /** Key names, declared once so invalidation and the factories cannot drift. */
@@ -26,35 +23,41 @@ export const CMP = {
 const DERIVED_STALE_MS = 5 * 60_000;
 
 export const compareQueries = {
-  sessions: (opts: { archived?: boolean; group?: string } = {}) => queryOptions({
-    queryKey: serverKey(CMP.sessions, { filters: { archived: opts.archived, group: opts.group } }),
-    queryFn: ({ signal }) => compareApi.listSessions(opts, { signal }),
-  }),
+  sessions: (opts: { archived?: boolean; group?: string } = {}) =>
+    queryOptions({
+      queryKey: serverKey(CMP.sessions, {
+        filters: { archived: opts.archived, group: opts.group },
+      }),
+      queryFn: ({ signal }) => compareApi.listSessions(opts, { signal }),
+    }),
 
-  session: (id: string) => queryOptions({
-    queryKey: serverKey(CMP.session, { id }),
-    queryFn: ({ signal }) => compareApi.getSession(id, { signal }),
-  }),
+  session: (id: string) =>
+    queryOptions({
+      queryKey: serverKey(CMP.session, { id }),
+      queryFn: ({ signal }) => compareApi.getSession(id, { signal }),
+    }),
 
   /** Library search for the new-session picker. Keeps the previous page while
    *  the next one loads, so typing never blanks the list. */
-  songSearch: (q: string, limit: number, offset: number) => queryOptions({
-    queryKey: serverKey(CMP.songs, { filters: { q, limit, offset } }),
-    queryFn: ({ signal }) => searchCompareSongs(q, limit, offset, { signal }),
-    placeholderData: keepPreviousData,
-  }),
+  songSearch: (q: string, limit: number, offset: number) =>
+    queryOptions({
+      queryKey: serverKey(CMP.songs, { filters: { q, limit, offset } }),
+      queryFn: ({ signal }) => searchCompareSongs(q, limit, offset, { signal }),
+      placeholderData: keepPreviousData,
+    }),
 
-  analysis: (songId: string) => queryOptions({
-    queryKey: serverKey(CMP.analysis, { id: songId }),
-    queryFn: ({ signal }) => compareApi.getAnalysis(songId, { signal }),
-    staleTime: DERIVED_STALE_MS,
-  }),
+  analysis: (songId: string) =>
+    queryOptions({
+      queryKey: serverKey(CMP.analysis, { id: songId }),
+      queryFn: ({ signal }) => compareApi.getAnalysis(songId, { signal }),
+      staleTime: DERIVED_STALE_MS,
+    }),
 
-  diff: (a: string, b: string) => queryOptions({
-    queryKey: serverKey(CMP.diff, { filters: { a, b } }),
-    queryFn: ({ signal }) => compareApi.getDiff(a, b, { signal }),
-    staleTime: DERIVED_STALE_MS,
-  }),
+  diff: (a: string, b: string) =>
+    queryOptions({
+      queryKey: serverKey(CMP.diff, { filters: { a, b } }),
+      queryFn: ({ signal }) => compareApi.getDiff(a, b, { signal }),
+      staleTime: DERIVED_STALE_MS,
+    }),
 };
 
-export type { CompareAnalysis, CompareDiff, CompareSession, CompareSessionSummary };

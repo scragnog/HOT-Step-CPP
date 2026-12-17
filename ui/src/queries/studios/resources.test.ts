@@ -14,13 +14,17 @@ import { apiClient } from '@/services/httpClient';
 import type { PluginRegistry } from '@/types/pluginTypes';
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
-const tick = () => new Promise(resolve => setImmediate(resolve));
+const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test('Repaint and player variants share the LRC request and sidecar invalidation', async () => {
   const original = globalThis.fetch;
   const client = createQueryClient();
   let calls = 0;
-  globalThis.fetch = async () => { calls++; await tick(); return new Response('[00:01] Words'); };
+  globalThis.fetch = async () => {
+    calls++;
+    await tick();
+    return new Response('[00:01] Words');
+  };
   try {
     const studio = lyricsOptions('/audio/track_mastered.wav');
     const player = lrcOptions('/audio/track.wav');
@@ -30,25 +34,39 @@ test('Repaint and player variants share the LRC request and sidecar invalidation
     const { queryManager } = await import('@/queries/invalidation');
     await queryManager.sidecars.all(client);
     assert.equal(client.getQueryState(studio.queryKey)?.isInvalidated, true);
-  } finally { globalThis.fetch = original; client.clear(); }
+  } finally {
+    globalThis.fetch = original;
+    client.clear();
+  }
 });
 
 test('studio plugin selection shares the canonical request and preserves the full cached registry', async () => {
   const original = globalThis.fetch;
   const client = createQueryClient();
   const registry: PluginRegistry = {
-    solvers: [{ name: 'test-solver', display: 'Test solver', description: 'Metadata stays cached', params: [] }],
-    schedulers: [], guidance: [], postprocess: [],
+    solvers: [
+      {
+        name: 'test-solver',
+        display: 'Test solver',
+        description: 'Metadata stays cached',
+        params: [],
+      },
+    ],
+    schedulers: [],
+    guidance: [],
+    postprocess: [],
   };
   let calls = 0;
-  globalThis.fetch = async url => {
+  globalThis.fetch = async (url) => {
     assert.equal(String(url), '/api/plugins');
     calls++;
     return json(registry);
   };
   const observer = new QueryObserver(client, {
-    ...studioPluginsOptions(), refetchInterval: false,
-    select: data => data.solvers.map(plugin => ({ name: plugin.name, display: plugin.display })),
+    ...studioPluginsOptions(),
+    refetchInterval: false,
+    select: (data) =>
+      data.solvers.map((plugin) => ({ name: plugin.name, display: plugin.display })),
   });
   const unsubscribe = observer.subscribe(() => {});
   try {
@@ -59,22 +77,33 @@ test('studio plugin selection shares the canonical request and preserves the ful
     assert.equal(calls, 1);
     assert.deepEqual(result, registry);
     assert.deepEqual(client.getQueryData(sharedKeys.plugins()), registry);
-    assert.deepEqual(observer.getCurrentResult().data, [{ name: 'test-solver', display: 'Test solver' }]);
-  } finally { unsubscribe(); globalThis.fetch = original; client.clear(); }
+    assert.deepEqual(observer.getCurrentResult().data, [
+      { name: 'test-solver', display: 'Test solver' },
+    ]);
+  } finally {
+    unsubscribe();
+    globalThis.fetch = original;
+    client.clear();
+  }
 });
 
 test('late project A response cannot replace project B, and project reads consume abort', async () => {
   const original = globalThis.fetch;
   const client = createQueryClient();
   let resolveA!: (value: Response) => void;
-  const heldA = new Promise<Response>(resolve => { resolveA = resolve; });
+  const heldA = new Promise<Response>((resolve) => {
+    resolveA = resolve;
+  });
   let signal: AbortSignal | undefined;
   globalThis.fetch = async (url, opts) => {
-    if (String(url).endsWith('/A')) { signal = opts?.signal ?? undefined; return heldA; }
+    if (String(url).endsWith('/A')) {
+      signal = opts?.signal ?? undefined;
+      return heldA;
+    }
     return json({ project: { id: 'B' }, sections: [] });
   };
   try {
-    const first = client.query(projectOptions('A')).catch(error => error);
+    const first = client.query(projectOptions('A')).catch((error) => error);
     await tick();
     await client.cancelQueries({ queryKey: projectOptions('A').queryKey });
     assert.equal(signal?.aborted, true);
@@ -83,7 +112,10 @@ test('late project A response cannot replace project B, and project reads consum
     await first;
     assert.equal(client.getQueryData(projectOptions('B').queryKey)?.project.id, 'B');
     assert.equal(client.getQueryData(projectOptions('A').queryKey), undefined);
-  } finally { globalThis.fetch = original; client.clear(); }
+  } finally {
+    globalThis.fetch = original;
+    client.clear();
+  }
 });
 
 test('prompt mutation invalidation refreshes the cached server value', async () => {
@@ -92,7 +124,11 @@ test('prompt mutation invalidation refreshes the cached server value', async () 
   let content = 'Before';
   let writes = 0;
   globalThis.fetch = async (_url, opts) => {
-    if (opts?.method === 'PUT') { content = JSON.parse(String(opts.body)).value; writes++; return json({}); }
+    if (opts?.method === 'PUT') {
+      content = JSON.parse(String(opts.body)).value;
+      writes++;
+      return json({});
+    }
     return json({ name: 'test', custom: content, default_content: 'Default' });
   };
   try {
@@ -102,19 +138,26 @@ test('prompt mutation invalidation refreshes the cached server value', async () 
     await client.invalidateQueries({ queryKey: options.queryKey });
     assert.equal((await client.query(options)).custom, 'After');
     assert.equal(writes, 1);
-  } finally { globalThis.fetch = original; client.clear(); }
+  } finally {
+    globalThis.fetch = original;
+    client.clear();
+  }
 });
 
 test('lyrics follow the selected source and distinguish missing sidecars from errors', async () => {
   const original = globalThis.fetch;
   const client = createQueryClient();
-  globalThis.fetch = async url => String(url).includes('missing') ? json({}, 404) : new Response('[00:01] Words');
+  globalThis.fetch = async (url) =>
+    String(url).includes('missing') ? json({}, 404) : new Response('[00:01] Words');
   try {
     assert.equal(await client.query(lyricsOptions('/audio/missing.wav')), null);
     assert.equal(await client.query(lyricsOptions('/audio/present.wav')), '[00:01] Words');
     globalThis.fetch = async () => json({}, 403);
     await assert.rejects(client.query(lyricsOptions('/audio/forbidden.wav')), /403/);
-  } finally { globalThis.fetch = original; client.clear(); }
+  } finally {
+    globalThis.fetch = original;
+    client.clear();
+  }
 });
 
 test('repeated identical snapshots reach onData only with deliverRepeats', async () => {
@@ -125,7 +168,15 @@ test('repeated identical snapshots reach onData only with deliverRepeats', async
   const read = async () => value;
   const active = (snapshot: { status: string }) => snapshot.status === 'running';
   try {
-    const done = waitForSnapshot(key, read, active, () => { deliveries++; }, { deliverRepeats: true });
+    const done = waitForSnapshot(
+      key,
+      read,
+      active,
+      () => {
+        deliveries++;
+      },
+      { deliverRepeats: true },
+    );
     await tick();
     await queryClient.refetchQueries({ queryKey: key });
     await tick();
@@ -135,7 +186,9 @@ test('repeated identical snapshots reach onData only with deliverRepeats', async
     value = { status: 'done' };
     await queryClient.refetchQueries({ queryKey: key });
     assert.deepEqual(await done, { status: 'done' });
-  } finally { queryClient.clear(); }
+  } finally {
+    queryClient.clear();
+  }
 });
 
 test('imperative workflow wait uses one shared query and detaches observers at terminal status', async () => {
@@ -143,7 +196,10 @@ test('imperative workflow wait uses one shared query and detaches observers at t
   const key = serverKey('studios/test-wait', { id: 'test-job' });
   let calls = 0;
   let status = 'running';
-  const read = async (_signal: AbortSignal) => { calls++; return { status }; };
+  const read = async (_signal: AbortSignal) => {
+    calls++;
+    return { status };
+  };
   const active = (value: { status: string }) => value.status === 'running';
   try {
     const first = waitForSnapshot(key, read, active);
@@ -158,5 +214,7 @@ test('imperative workflow wait uses one shared query and detaches observers at t
     await tick();
     assert.equal(calls, 2);
     assert.equal(queryClient.getQueryCache().find({ queryKey: key })?.getObserversCount(), 0);
-  } finally { queryClient.clear(); }
+  } finally {
+    queryClient.clear();
+  }
 });

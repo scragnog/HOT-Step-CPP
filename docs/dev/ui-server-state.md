@@ -74,7 +74,11 @@ hits every dataset list on worker A and nothing on B or this PC. Pass the
 prefix to `queryManager` (`queries/invalidation.ts`): `queryManager.invalidate(client,
 ...keys)`, `queryManager.filter(client, filter)` for a predicate, or a named
 group such as `queryManager.songs.views(client)`. `invalidation.ts` is the only
-file that calls `QueryClient.invalidateQueries`.
+file that calls `QueryClient.invalidateQueries`, and `ui/eslint.config.js`
+enforces that (`noDirectInvalidate`, tests exempt): a direct call elsewhere fails
+`lint:budget`. A skin write is not an exception — `skin-api/savedRecords.ts`
+refreshes its two entries through `queryManager.seeds.list(client)` and
+`queryManager.profiles.backend(client, backend)`.
 
 ### Capture the target in the key
 
@@ -227,6 +231,18 @@ Reads throw on failure. Never catch an error into an empty result inside a
 - Do not copy query data into unscoped Zustand state. A compatibility selector
   reads the cache by a captured key and never fetches on its own.
 
+## State is not a cache
+
+A value that comes from the server belongs in Query, never in `useState`.
+`useState` copies it once, so an invalidation cannot reach the copy and two
+views disagree until a reload. Component state is for what the user is
+editing — drafts, open panels, selection, a text field — and a mutation that
+changes a server value updates the cache through `queryManager`, not a local
+copy. This is a review rule: a new `useState` seeded from an API response is a
+request change. Sites that still hold API data this way are part of the
+inline-`useQuery` sweep described in
+[frontend-architecture.md](frontend-architecture.md).
+
 ## Event streams
 
 `bridgeEvents(queryClient, options)` subscribes through `sharedEventSource`,
@@ -295,6 +311,9 @@ had no row. Of the listed files, `hooks/usePolling.ts` and the five ACE-Step
 Codes audition files (`AuditionCard.tsx`, `AuditionPlayer.tsx`,
 `LmAdapterPicker.tsx`, `sendAuditionToCustomGen.ts`, `trainingCreateDraft.ts`)
 no longer exist; the audition feature was removed.
+`components/player/TrimControls.tsx` is now `CropFadeControls.tsx`, and
+`stores/audioQueueStoreTestFake.ts` is now `stores/audioQueue/fakes.ts`.
+`cards/Yue2ArTrainCard.tsx` went with the per-half YuE2 cards on 2026-12-07.
 
 | File | Area | Services | fetch | SSE | Timers | Disposition |
 |---|---|---|---|---|---|---|
@@ -327,6 +346,9 @@ no longer exist; the audition feature was removed.
 | `components/global-bar/Yue2LmAdapterDropdown.tsx` | global-models | - | 1 | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/insta-gen/InspirePreview.tsx` | studios | inspireApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
 | `components/insta-gen/InstaGenPanel.tsx` | studios | api, inspireApi | - | - | - | Query consumer; forms/commands/streams stay client-owned |
+| `components/insta-gen/hooks/useInstaPreview.ts` | studios | inspireApi | - | 1 | - | Two-step preview: revisioned document, approval submits the render |
+| `components/insta-gen/hooks/useInstaTrackRender.ts` | studios | inspireApi | 1 | 1 | - | Follows one render and completes its queue row |
+| `components/insta-gen/hooks/usePromptEditor.ts` | studios | inspireApi | - | - | - | Query consumer; the prompt itself is a query, enabled when opened |
 | `components/library/CoverArtPromptModal.tsx` | shell-queue | - | 3 | - | 1 | Query consumer; forms/commands/streams stay client-owned |
 | `components/library/ImportTracksModal.tsx` | shell-queue | exportImportApi | - | - | - | Area service/store adapter; Query reads, explicit commands/client state |
 | `components/lyric-studio/albums/AlbumGrid.tsx` | cover-lyrics | lireekApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
@@ -347,7 +369,8 @@ no longer exist; the audition feature was removed.
 | `components/lyric-studio/albums/WrittenSongsTab.tsx` | cover-lyrics | lireekApi, lyricWorkflowApi | - | - | - | Area service/store adapter; Query reads, explicit commands/client state |
 | `stores/playlistStore.ts` | cover-lyrics | studioDraftsApi | - | - | - | Area service/store adapter; Query reads, explicit commands/client state |
 | `components/lyric-studio/queue/useAudioGeneration.ts` | cover-lyrics | lireekApi | - | - | - | Area service/store adapter; Query reads, explicit commands/client state |
-| `components/midi-studio/MidiPlayer.tsx` | studios | midiStudioApi | - | 1 | 1 | Query consumer; forms/commands/streams stay client-owned |
+| `components/midi-studio/MidiPlayer.tsx` | studios | midiStudioApi | - | - | - | View only; the session, stream and transport live in `useMidiSession.ts` |
+| `components/midi-studio/useMidiSession.ts` | studios | midiStudioApi | - | 1 | 1 | Query consumer; live SSE, note buffer and transport stay in the hook |
 | `components/midi-studio/MidiStudio.tsx` | studios | api, midiStudioApi | 1 | - | 2 | Query consumer; forms/commands/streams stay client-owned |
 | `components/midi-studio/midiSynth.ts` | studios | - | - | - | 1 | Client WebAudio scheduling |
 | `components/model-manager/ModelManagerModal.tsx` | global-models | api | - | - | - | Query consumer; forms/commands/streams stay client-owned |
@@ -357,12 +380,15 @@ no longer exist; the audition feature was removed.
 | `components/player/SectionMarkers.tsx` | shell-queue | - | 1 | - | - | Query: shared `lrc` and `lyrics-json` (R5) |
 | `components/player/TrimControls.tsx` | shell-queue | api | - | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/repaint-studio/RepaintStudio.tsx` | studios | api, repaintLayerWorkflowApi, studioDraftMirror, workflowApi | 1 | - | - | Query consumer; forms/commands/streams stay client-owned |
+| `components/repaint-studio/hooks/useRepaintDraft.ts` | studios | studioDraftMirror | - | - | - | Mirrors the studio's ten fields into the revisioned server draft |
+| `components/repaint-studio/hooks/useRepaintRender.ts` | studios | repaintLayerWorkflowApi, workflowApi | 1 | 1 | - | Follows one render; submit and cancel are explicit commands |
 | `components/settings/DataFolderPanel.tsx` | shell-queue | dataFolderApi | 1 | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/settings/SettingsPanel.tsx` | shell-queue | api, lireekApi, stemStudioApi | 2 | - | - | Query consumer; env draft/save/restart lifecycle delegated to `useEnvSettingsForm` |
 | `components/shared/overlays/FileBrowserModal.tsx` | shell-queue | api | - | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/shared/songs/LatentImport.tsx` | shell-queue | - | 1 | - | - | Client/types/props or scoped store projection; no independent HTTP read |
 | `components/shared/feedback/PresetSyncNotices.tsx` | shell-queue | presetCollection | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
 | `components/shared/StemMixer.tsx` | shell-queue | - | 1 | - | - | Binary media transport and client mixer |
+| `components/shared/stem-mixer/useStemPlayback.ts` | shell-queue | - | 1 | - | - | Binary media transport: audio blobs decoded locally, no JSON reads |
 | `components/shared/overlays/StudioDraftPicker.tsx` | shell-queue | studioDraftMirror, studioDraftsApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
 | `components/shared/songs/UnifiedRecentSongs.tsx` | shell-queue | api | - | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/shared/status/VramIndicator.tsx` | global-models | - | 3 | - | 2 | Query consumer; forms/commands/streams stay client-owned |
@@ -370,6 +396,7 @@ no longer exist; the audition feature was removed.
 | `components/song-builder/followSection.ts` | studios | workflowApi | - | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/stem-builder/RecentBuilds.tsx` | studios | api | - | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/stem-builder/StemBuilder.tsx` | studios | api, repaintLayerWorkflowApi, workflowApi | 1 | - | - | Query consumer; forms/commands/streams stay client-owned |
+| `components/stem-builder/hooks/useLayerRender.ts` | studios | repaintLayerWorkflowApi, workflowApi | 1 | 1 | - | Follows one layer render; submit and cancel are explicit commands |
 | `components/stem-studio/RecentExtractions.tsx` | studios | stemStudioApi | - | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/stem-studio/SourceSelector.tsx` | studios | - | 2 | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/stem-studio/StemStudio.tsx` | studios | api, stemStudioApi, supersepApi | - | - | - | Query consumer; forms/commands/streams stay client-owned |
@@ -388,13 +415,18 @@ no longer exist; the audition feature was removed.
 | `components/training-studio/panels/LmAdapterPicker.tsx` | training-data | api | - | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/training-studio/runs/Mm3RunsPanel.tsx` | training-runs | trainingApi | - | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/training-studio/cards/Mm3TrainCard.tsx` | training-runs | trainingApi, trainingRecipesApi | - | - | - | Area service/store adapter; Query reads, explicit commands/client state |
+| `components/training-studio/cards/mm3/Mm3BaseFields.tsx` | training-runs | trainingApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
+| `components/training-studio/cards/mm3/Mm3CropFields.tsx` | training-runs | trainingApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
+| `components/training-studio/cards/mm3/startMm3Train.ts` | training-runs | trainingApi, trainingRecipesApi | - | - | - | Area service/store adapter; Query reads, explicit commands/client state |
 | `components/training-studio/runs/MonitorPanel.tsx` | training-runs | trainingApi | - | - | 1 | Query consumer; forms/commands/streams stay client-owned |
 | `components/training-studio/datasets/NewDatasetWizard.tsx` | training-data | trainingApi | - | - | - | Query: `training-data/scan-preview`, superseded scan cancelled (R2); explicit create command |
 | `components/training-studio/panels/PipelineStageProgress.tsx` | training-data | trainingApi | - | - | - | Query job; selected-worker projection |
 | `components/training-studio/panels/PreprocessOptionsForm.tsx` | training-data | trainingApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
-| `components/training-studio/panels/PreprocessPanel.tsx` | training-data | trainingApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
+| `components/training-studio/panels/PreprocessPanel.tsx` | training-data | trainingApi | - | - | - | Query: observes `training-data/capabilities` and `preprocess-status` for the open dataset; start and variant delete are explicit commands |
 | `components/training-studio/cards/PreprocessVariantCard.tsx` | training-data | trainingApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
 | `components/training-studio/panels/RefinePanel.tsx` | training-runs | trainingApi, trainingReviewApi | - | - | 1 | Query consumer; forms/commands/streams stay client-owned |
+| `components/training-studio/panels/useRefinePipeline.ts` | training-runs | trainingApi, trainingReviewApi | 4 | - | 1 | Owns the refine panel's selection, start, use-rung and the decoder follow-up; the ladder polls only while a run is live |
+| `components/training-studio/panels/useRefineRunAdmin.ts` | training-runs | trainingApi | - | - | 1 | Mutations only: delete run and review-complete, both invalidated through the training query manager |
 | `components/training-studio/runs/ReviewPanel.tsx` | training-runs | stemStudioApi, trainingApi, trainingReviewApi | - | - | 3 | Query consumer; forms/commands/streams stay client-owned |
 | `components/training-studio/runs/SampleDrawer.tsx` | training-data | trainingApi | - | - | - | Query: `training-data/sample-mm3`/`sample-yue2` seed the editor once per key; saves update the entry (R2) |
 | `components/training-studio/runs/SampleGrid.tsx` | training-data | trainingApi | - | - | - | Area service/store adapter; Query reads, explicit commands/client state |
@@ -406,8 +438,22 @@ no longer exist; the audition feature was removed.
 | `components/training-studio/charts/TrainingRunStats.tsx` | training-runs | - | - | - | - | Active job read from the job cache via `useActiveTrainingJob`; no independent HTTP read |
 | `components/training-studio/panels/TrainingWorkerBar.tsx` | training-data | trainingApi | - | - | 1 | Query consumer; forms/commands/streams stay client-owned |
 | `components/training-studio/panels/WorkersPanel.tsx` | training-runs | trainingApi | - | - | 1 | Query consumer; forms/commands/streams stay client-owned |
-| `components/training-studio/cards/Yue2AitkTrainCard.tsx` | training-runs | api, preferencesApi, sharedEventSource, trainingApi, trainingOperations, trainingPreparationApi | - | 1 | 5 | Query consumer; forms/commands/streams stay client-owned |
+| `components/training-studio/cards/Yue2AitkTrainCard.tsx` | training-runs | - | - | - | - | Shell of the joint training card; renders `cards/aitk/AitkCardBody` over the `cards/aitk/useAitk*.ts` hooks |
+| `components/training-studio/cards/aitk/AitkCardBody.tsx` | training-runs | - | - | - | - | Rendered sections of the joint training card; no independent HTTP read |
+| `components/training-studio/cards/aitk/useAitkCaption.ts` | training-runs | trainingApi | - | - | - | Caption capability choice, progress job and caption command; the job read reuses the canonical training-data cache |
+| `components/training-studio/cards/aitk/useAitkChart.ts` | training-runs | sharedEventSource, trainingApi | - | 1 | 1 | Run metric stream, log tail and replay cache; one debounced storage write timer |
+| `components/training-studio/cards/aitk/useAitkForm.ts` | training-runs | trainingApi | - | - | - | Form state, persistence and scope restore; no independent HTTP read |
+| `components/training-studio/cards/aitk/useAitkJobs.ts` | training-runs | trainingApi | - | 1 | 2 | Owns the selected job and pipeline snapshots and restores them; run events through the canonical training-runs bridge |
+| `components/training-studio/cards/aitk/useAitkLadder.ts` | training-runs | trainingApi | - | - | 3 | Ladder record, gate history and previews; chart stream through `useAitkChart` |
+| `components/training-studio/cards/aitk/useAitkPrepare.ts` | training-data | trainingApi | - | - | - | Preparation defaults, saved paths and the manual preparation command |
+| `components/training-studio/cards/aitk/useAitkPresets.ts` | training-runs | preferencesApi, trainingApi | - | - | - | Saved preset list, preset resolution command and active-preset match |
+| `components/training-studio/cards/aitk/useAitkRun.ts` | training-runs | trainingApi, trainingOperations, trainingPreparationApi | - | - | - | Submit, batch, resume, stop and preparation commands |
 | `components/training-studio/cards/Yue2ArTrainCard.tsx` | training-runs | trainingApi, trainingRecipesApi | - | - | 1 | Query consumer; forms/commands/streams stay client-owned |
+| `components/training-studio/cards/yue2/CodesCard.tsx` | training-runs | trainingApi | - | - | - | Stage card; status by prop, job by store action |
+| `components/training-studio/cards/yue2/SheetCard.tsx` | training-runs | trainingApi | - | - | - | Stage card; status by prop, job by store action; renders the preview |
+| `components/training-studio/cards/yue2/SheetPreview.tsx` | training-runs | trainingApi | - | - | 2 | Query: `runQueries.sources` and `runQueries.source`, both gated on the section being open |
+| `components/training-studio/cards/yue2/StemsCard.tsx` | training-runs | trainingApi | - | - | - | Stage card; status by prop, job by store action |
+| `components/training-studio/cards/yue2/AlignCard.tsx` | training-runs | trainingApi | - | - | - | Stage card; status by prop, job by store action |
 | `components/training-studio/panels/Yue2BatchPanel.tsx` | training-runs | trainingApi | - | - | 2 | Query consumer; forms/commands/streams stay client-owned |
 | `components/training-studio/cards/Yue2ClearPreparedCard.tsx` | training-data | trainingApi | - | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `components/training-studio/runs/Yue2LadderReview.tsx` | training-runs | trainingApi, trainingReviewApi | - | - | - | Query consumer; forms/commands/streams stay client-owned |
@@ -423,7 +469,7 @@ no longer exist; the audition feature was removed.
 | `components/training-studio/lib/yue2ChartData.ts` | training-data | trainingApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
 | `components/training-studio/lib/yue2JointCommand.ts` | training-data | trainingApi, trainingOperations, trainingPreparationApi | - | - | - | Area service/store adapter; Query reads, explicit commands/client state |
 | `components/training-studio/lib/yue2JointPresets.ts` | training-data | trainingApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
-| `context/AuthContext.tsx` | foundation | api | - | - | - | Query consumer; forms/commands/streams stay client-owned |
+| `context/AuthContext.ts` | foundation | api | - | - | - | Query consumer; forms/commands/streams stay client-owned |
 | `hooks/useAssistantActions.ts` | studios | assistantApi | - | - | - | Client/types/props or scoped store projection; no independent HTTP read |
 | `hooks/useCapabilities.ts` | global-models | - | - | - | 1 | Query consumer; forms/commands/streams stay client-owned |
 | `hooks/useEventSource.ts` | global-models | sharedEventSource | - | 2 | - | Shared stream/reducer; no snapshot fetch |
@@ -461,15 +507,15 @@ no longer exist; the audition feature was removed.
 | `services/trainingReviewApi.ts` | training-runs | trainingApi, trainingOperations | - | - | - | Transport; area Query caller owns reads, commands/streams explicit |
 | `services/workflowApi.ts` | shell-queue | - | 2 | - | - | Transport; area Query caller owns reads, commands/streams explicit |
 | `services/yue2CoverApi.ts` | cover-lyrics | - | 1 | - | - | Query-backed reads; commands/working-copy reducers |
-| `stores/audioGenQueueStore.ts` | shell-queue | api, audioQueueApi, lireekApi, workflowApi | 1 | - | - | Query reads and the queue-snapshot reducer; client executor/scheduler and media transport |
-| `stores/audioQueueStoreTestFake.ts` | shell-queue | preferencesTestFake | - | - | - | Test fake; excluded from production |
+| `stores/audioGenQueueStore.ts`, `stores/audioQueue/` | shell-queue | api, audioQueueApi, lireekApi, workflowApi | 1 | - | - | Query reads and queue projection; migration, manual rows and media transport |
+| `stores/audioQueue/fakes.ts` | shell-queue | preferencesTestFake | - | - | - | Test fake; excluded from production |
 | `stores/backendStore.ts` | global-models | - | 5 | - | - | Query exact-key projections and selection commands |
 | `stores/coverStemsStore.ts` | cover-lyrics | supersepApi | - | - | - | Query separation waiter; client execution/mixer |
 | `stores/discoStore.ts` | shell-queue | - | 1 | - | - | Media-sidecar playback buffer transport |
-| `stores/globalParamsStore.ts` | global-models | - | 1 | - | - | Client forms/persistence and active-model mirror command |
+| `stores/params/` (behind `globalParamsStore.ts`) | global-models | - | 1 | - | - | Client forms/persistence and active-model mirror command |
 | `stores/mm3StreamStore.ts` | shell-queue | - | 1 | - | - | Stream reducer and explicit execution |
 | `stores/postProcessStore.ts` | shell-queue | api | - | - | 1 | Query observer; explicit command and completion reducer |
-| `stores/streamingStore.ts` | cover-lyrics | lireekApi, lyricWorkflowApi | - | - | - | Query-backed recovery; stream execution reducer |
+| `stores/lyricStreamStore.ts` | cover-lyrics | lireekApi, lyricWorkflowApi | - | - | - | Query-backed recovery; stream execution reducer |
 | `stores/trainingStore.ts` | training-data | trainingApi, trainingOperations, trainingPreparationApi | - | - | - | Query projection and commands; preparation follow reads shared `yue2-preparation`/`-job` (R1) |
 | `stores/vstChainStore.ts` | global-models | api, preferencesApi, presetCollection | 4 | - | - | Query projections/presets and editable command state |
 | `utils/audio/downloadTrack.ts` | shell-queue | exportImportApi | - | - | - | Explicit export command and download transport |
@@ -530,3 +576,4 @@ no longer exist; the audition feature was removed.
 | `queries/compare/writes.ts` | compare | compareApi | - | - | - | Query owner: compare commands and the optimistic score cache follow-up |
 | `components/training-studio/hooks/useHeartmulaController.ts` | training-data | trainingApi | - | - | - | Query consumer (`training-data/heartmula-status`, `heartmula-previews`); prepare/train/batch are commands, the preview retry is a mutation |
 | `components/settings/useEnvSettingsForm.ts` | shell-queue | api | - | - | - | Query consumer (`shell-queue/env`, GPUs) and mutation owner (save/restart); draft seeded only while clean, `queryManager.env.values` invalidates |
+| `skin-api/savedRecords.ts` | shell-queue | api, profileApi | - | - | - | Query consumer of `shell-queue/seeds` and `shell-queue/profiles`; save/remove/rename/favourite write through the transport and refresh via `queryManager.seeds.list` / `profiles.backend` (items 16, 202) |

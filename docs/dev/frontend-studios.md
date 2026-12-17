@@ -1,8 +1,7 @@
 # Studio workflows for frontend clients
 
-Resolve runtime paths first using the [data folder configuration](config.md#dev-checkouts).
-`<data root>/...` paths below describe the managed layout; environment overrides
-can place individual children elsewhere.
+`<data root>/...` paths below assume the managed layout; overrides are in the
+[data folder configuration](config.md#dev-checkouts).
 
 Auto-Gen, Cover, Repaint, Stem Builder's layer render and Lyric Studio
 batches are all `WorkflowKind`s on the one generic envelope at
@@ -306,13 +305,17 @@ They run their own pipeline and keep every result on disk under
 A separate, thinner route used by Cover Studio's splitter: no job
 persistence, Node forwards to ace-server's own `/supersep/*` endpoints. The
 six handlers below do NOT all relay the response the same way; each is
-documented on its own because Node reshapes some of them:
+documented on its own because Node reshapes some of them. Every `:jobId`
+must be 1-64 URL-safe characters (`[A-Za-z0-9_-]`) and every `:index` 1-3
+digits; anything else is `400` before ace-server is called, so a path param
+can never add or rewrite an upstream query parameter.
 
 - `POST /separate?level=0..5` with `{ audioUrl }` — reads that file off disk
   (`/references/...` or `/audio/...`), converts it to an engine-compatible
   format (400 `Audio conversion failed: ...` if that fails), and forwards
-  the bytes to ace-server. 400 `audioUrl required in request body` if
-  missing. A 2xx from ace-server comes back as its own JSON; a non-2xx comes
+  the bytes to ace-server. 400 `level must be an integer from 0 to 5` when
+  the query value is not one, and 400 `audioUrl required in request body` if
+  it is missing. A 2xx from ace-server comes back as its own JSON; a non-2xx comes
   back with ace-server's status and `{ error: <ace-server's response text> }`.
 - `GET /:jobId/progress` always replies 200 with ace-server's decoded JSON
   body (`{ status, progress, message, error? }`) — Node does not check
@@ -328,15 +331,15 @@ documented on its own because Node reshapes some of them:
   `Content-Disposition`; on failure it does NOT forward ace-server's error
   body — it replies with ace-server's status and a fixed `{ error: 'Failed
   to fetch stem' }`.
-- `POST /recombine` forwards the request body as-is — Node applies no
-  schema. ace-server's real shape (`engine/tools/hot-step-server.cpp`,
-  `/supersep/recombine`) is `{ id, stems?: [{ index, volume?, muted? }] }`:
-  400 `Missing id` without `id`; an out-of-range or missing `index` in a
-  `stems` entry is silently skipped, not rejected; 404 `Job not found`; 409
-  `Job not complete` if that job hasn't finished separating. On a non-2xx,
-  Node forwards ace-server's status and JSON body unchanged; on success it
-  streams the resulting WAV (`Content-Type: audio/wav`, no
-  `Content-Disposition`). See
+- `POST /recombine` validates the body against
   [contracts/stemSeparation.ts](../../server/src/contracts/stemSeparation.ts)'s
-  `supersepRecombineRequestSchema` for the documented shape — Node does not
-  validate against it, ace-server does.
+  `supersepRecombineRequestSchema` — 400 `id and a well-formed stems list
+  are required` when it is not `{ id, stems? }` with numeric volumes and
+  boolean mutes — then forwards that parsed payload. ace-server's own shape
+  (`engine/tools/hot-step-server.cpp`, `/supersep/recombine`) is
+  `{ id, stems?: [{ index, volume?, muted? }] }`: 400 `Missing id` without
+  `id`; an out-of-range or missing `index` in a `stems` entry is silently
+  skipped, not rejected; 404 `Job not found`; 409 `Job not complete` if that
+  job hasn't finished separating. On a non-2xx, Node forwards ace-server's
+  status and JSON body unchanged; on success it streams the resulting WAV
+  (`Content-Type: audio/wav`, no `Content-Disposition`).

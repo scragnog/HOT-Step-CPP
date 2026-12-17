@@ -44,7 +44,7 @@ the server, and is hidden when there is only one.
   on it are hidden.
 - The sidebar lists only the studios the active backend can use. Cover Studio is listed
   under ACE-Step, YuE2, Stable Audio 3 and HeartMuLa; Repaint, Stem Builder and Song Builder under ACE-Step
-  only; STORM under ACE-Step and YuE2. The rest, Training included, are always listed.
+  only; STORM under ACE-Step, YuE2 and Stable Audio 3. The rest, Training included, are always listed.
   If the open studio is not listed for the backend you switch to, the app moves to
   Custom-Gen.
 - If the active backend's model files are not installed, the bar says so and shows a
@@ -466,9 +466,9 @@ stream at every re-noise step. StableStep refinement does not use seed breeding.
 This differs from ACE-Step, where a shared
 seed B with no blend sends no blend at all.
 
-STORM has Stable Audio 3 slot and Directed Drift code, but the Stable Audio 3 backend
-reports no streaming support, so with it active the sidebar hides STORM and opening
-`/storm` moves the app to Custom-Gen. See [STORM](studios/storm.md).
+STORM runs on Stable Audio 3 too. Each slot is one complete render, so a slot cannot be
+cancelled mid-render; Stop discards its output and holds the GPU lane until the request
+finishes. See [STORM](studios/storm.md).
 
 Models: the StableStep files in the Model Manager, which are a generation DiT
 (`sa3-dit-*.gguf`), the T5Gemma text encoder, the SAME encoder and decoder, and the
@@ -490,6 +490,10 @@ resume and fixed-seed adapter auditions.
 "Yes" and "No" come from each backend's capability manifest in the server and the
 controls the UI shows for it. "?" means not yet confirmed.
 
+This table covers the four backends that render today. HeartMuLa and ACE Music
+v1 Flash are registered but are not columned here: HeartMuLa's native routes are
+still pending, and Flash's own section follows.
+
 | | ACE-Step 1.5 | MiniMax-Music3 | YuE2 | Stable Audio 3 |
 |---|---|---|---|---|
 | Text to music | Yes | Yes | Yes | Yes |
@@ -502,7 +506,7 @@ controls the UI shows for it. "?" means not yet confirmed.
 | Extend | Yes, in Song Builder | No | No | No |
 | Adapters at generation | DiT LoRA and LoKr, planner LM LoRA and LoKr | Planner LM LoRA and LoKr, runtime or merge, applied per render | AR and NAR LoRA and LoKr, merged at load; ComfyUI joint files via import | DoRA-rows in Cover Studio, plus Training Studio auditions |
 | Training in Training Studio | Yes | Yes | Yes | Yes |
-| Streaming playback | Continuous streaming in STORM; no per-render preview | Play While Rendering | Continuous streaming in STORM | STORM slots, with no sidebar entry |
+| Streaming playback | Continuous streaming in STORM; no per-render preview | Play While Rendering | Continuous streaming in STORM | Continuous streaming in STORM (one complete render per slot) |
 | STORM Directed Drift | Caption, seed, guidance, LSS, steps, BPM and duration | No | Caption, seed, CFG scale, ODE steps and NAR cache ratio | Caption, seed, guidance, steps and duration |
 | Lua plugins (solvers, schedulers, guidance) | Yes, plus postprocess plugins | Yes, opt-in and experimental; no postprocess plugins | No shared pickers; its own NAR solver and scheduler choices | Yes, opt-in; MD Pingpong Blend runs by default |
 | Lyric timestamps (LRC) | Yes, from the DiT | Yes, from the planner | Yes, forced alignment after the render | No |

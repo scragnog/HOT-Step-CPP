@@ -17,9 +17,9 @@ import { Toggle } from '@/components/shared/controls/Toggle';
 import { Yue2PreviewTrackPicker } from './Yue2PreviewTrackPicker';
 import { yue2SamplerSnapshot } from '@/stores/globalParamsStore';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { resourceKey } from '@/queries/keys';
+import { datasetAnyWorkerKey } from '@/queries/training-data/queries';
 import { runQueries, trainingWritePlan } from '@/queries/training-runs/queries';
 import {
   renderYue2JointPreviews, scoreYue2Album, scoreYue2Rung,
@@ -27,31 +27,17 @@ import {
   type Yue2CleanupChoice, type Yue2CleanupPlan, type Yue2JointPreviewOptions, type Yue2JointPreviewRecord, type Yue2RungScore,
   type Yue2TrainedDirection
 } from '@/services/trainingApi';
-import { CheckpointLadder, checkpointRenderKey, useCheckpointRenderState, type CheckpointLadderRung } from './CheckpointLadder';
-import { AlbumScoreBar, BlindRungsToggle, LadderCleanupModal, LadderScoreboard, mib, RungScoreRow, useBlindRungs, type CleanupItemRow } from './LadderReview';
+import { CheckpointLadder, type CheckpointLadderRung } from './CheckpointLadder';
+import { checkpointRenderKey, useCheckpointRenderState } from './checkpointRenderState';
+import { AlbumScoreBar, BlindRungsToggle, LadderCleanupModal, LadderScoreboard, RungScoreRow, type CleanupItemRow } from './LadderReview';
+import { mib, useBlindRungs } from './ladderScoring';
 import type { PreviewTake } from '@/components/training-studio/panels/TrainingPreviewPanel';
 
-import { cleanupReviewRung, getReviewCleanupPlan, pickFromLadder, selectReviewRung, type ReviewCleanupSteps, type ReviewPick } from '@/services/trainingReviewApi';
+import { cleanupReviewRung, pickFromLadder, selectReviewRung, type ReviewCleanupSteps, type ReviewPick } from '@/services/trainingReviewApi';
 import { errorMessage } from '@/utils/format/errorMessage';
 import { formatDecimal } from '@/utils/format/format';
-import { byNumber } from '@/utils/sort';
 
-/** Blind-ladder visibility for a run: labels pending (known locally, no blind
- *  letters yet) must never fall back to listing rungs in their real, revealing
- *  step order just because every label reads empty — no ladder renders, no
- *  scoring, until the labels land. Pure so it's unit-testable without React. */
-export function ladderVisibility(run: Yue2AitkRunRecord | undefined, blindRungs: boolean) {
-  const jointLadder = run?.options.method === 'base-matched' || run?.options.method === 'fixed-recipe';
-  const labelsPending = !!jointLadder && blindRungs && run != null && !run.blindLabels;
-  const blind = !!jointLadder && blindRungs && !labelsPending;
-  const labelFor = (step: number) => run?.blindLabels?.[step] ?? '';
-  // A remote-only rung (pulled from a worker, no local weights yet) is still
-  // listenable and scoreable from its previews and meters.
-  const ladder = run && !labelsPending ? [...run.checkpoints].filter(c => c.arPath && c.narPath).sort(byNumber(x => x.step)) : [];
-  const visibleLadder = blind ? [...ladder].sort((a, b) => labelFor(a.step).localeCompare(labelFor(b.step))) : ladder;
-  return { jointLadder, labelsPending, blind, labelFor, ladder, visibleLadder };
-}
-
+import { ladderVisibility } from './ladderVisibility';
 export interface Yue2LadderReviewHandle {
   /** Link `dir` (step `step` of `run`) as the adapter and open the cleanup modal. */
   finishPick: (run: string, dir: string, step: number) => void;
@@ -214,17 +200,17 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
       return { pick, ...result, steps: { arStep: nearest(arBest), narStep: nearest(narBest) } };
     },
     onSuccess: (r, v) => {
-      void trainingWritePlan(client, null, resourceKey('training-data/dataset', undefined, r.pick.datasetId));
+      void trainingWritePlan(client, null, datasetAnyWorkerKey(r.pick.datasetId));
       setPicked(v.dir); onPicked?.(v.dir);
       setSteps(r.steps);
       setCleanup({ pick: r.pick, plan: r.plan, blind: v.blind, blindLabel: v.blindLabel });
     },
     onError: err => fail(err),
   });
-  const finishPick = (pickRun: string, dir: string, step: number) => {
+  const finishPick = useCallback((pickRun: string, dir: string, step: number) => {
     selectMut.mutate({ pickRun, dir, step, blind: !!blind, blindLabel: blind ? labelFor(step) : '' });
-  };
-  useImperativeHandle(ref, () => ({ finishPick }));
+  }, [blind, labelFor, selectMut]);
+  useImperativeHandle(ref, () => ({ finishPick }), [finishPick]);
   const [usingStep, setUsingStep] = useState<number | null>(null);
   const pickRung = async (dir: string, step: number) => {
     if (!runId) return;
@@ -239,7 +225,7 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
     mutationFn: ({ pick, over, steps }: { pick: ReviewPick; over: Yue2CleanupChoice; steps?: ReviewCleanupSteps; keptDir: string; blind: boolean; blindLabel: string }) =>
       cleanupReviewRung(pick, over, steps),
     onSuccess: (r, v) => {
-      void trainingWritePlan(client, null, resourceKey('training-data/dataset', undefined, v.pick.datasetId));
+      void trainingWritePlan(client, null, datasetAnyWorkerKey(v.pick.datasetId));
       setPicked(v.keptDir);
       onPicked?.(v.keptDir);
       if (r.finishError) { fail(r.finishError); return; }
@@ -251,10 +237,8 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
   const cleaning = cleanupMut.isPending;
   const changedPair = !!(cleanup && steps && (steps.arStep !== cleanup.pick.step || steps.narStep !== cleanup.pick.step));
   const pairPlan = useQuery({
-    queryKey: ['yue2-cleanup-plan', cleanup?.pick.datasetId, cleanup?.pick.runId, cleanup?.pick.reviewRevision, cleanup?.pick.step, steps],
+    ...runQueries.yue2CleanupPlan(cleanup?.pick, steps),
     enabled: changedPair,
-    queryFn: ({ signal }) => getReviewCleanupPlan(cleanup!.pick, steps!, { signal }),
-    retry: false,
   });
   const plan = changedPair ? pairPlan.data : cleanup?.plan;
   const planning = changedPair && (!plan || pairPlan.isFetching);
@@ -396,13 +380,13 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
               {!blind && c.rung && c.kl !== undefined && <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">{t('trainingStudio.refine.rungBadge', 'rung')}</span>}
               {!blind && !c.rung && <span className="text-[10px] text-zinc-500">{t('trainingStudio.refine.routineSave', 'routine save')}</span>}
               {c.step === bestStep && <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-semibold">{t('trainingStudio.refine.bestBadge', 'best by score')}</span>}
-              {c.step === arBestStep && <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[10px] font-semibold" title={t('trainingStudio.refine.arBestInfo', "The held-out planner gate's lowest reading falls nearest this checkpoint.")}>{t('trainingStudio.refine.arBestBadge', 'best AR')}</span>}
+              {c.step === arBestStep && <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[10px] font-semibold" data-tooltip={t('trainingStudio.refine.arBestInfo', "The held-out planner gate's lowest reading falls nearest this checkpoint.")}>{t('trainingStudio.refine.arBestBadge', 'best AR')}</span>}
               {!blind && c.kl !== undefined && <span className="font-mono text-zinc-600 dark:text-zinc-300">KL {formatDecimal(c.kl, 2)}</span>}
-              {!blind && (c.frozen || c.decoderOnly) && <span className="text-[10px] text-zinc-500" title={t('trainingStudio.refine.frozenInfo', 'The planner (AR) was frozen at or before this checkpoint, so every frozen rung holds the same AR, and the loss after the freeze is the decoder loss alone.')}>{t('trainingStudio.refine.frozenBadge', 'planner frozen')}</span>}
+              {!blind && (c.frozen || c.decoderOnly) && <span className="text-[10px] text-zinc-500" data-tooltip={t('trainingStudio.refine.frozenInfo', 'The planner (AR) was frozen at or before this checkpoint, so every frozen rung holds the same AR, and the loss after the freeze is the decoder loss alone.')}>{t('trainingStudio.refine.frozenBadge', 'planner frozen')}</span>}
               {!blind && c.recon !== undefined && <span className="font-mono text-zinc-600 dark:text-zinc-300">recon {c.recon.toFixed(3)}</span>}
-              {hasReplanData && <span className="font-mono text-zinc-500" title={blind ? undefined : t('trainingStudio.refine.replansInfo', 'planner / composer re-plans across this rung\'s takes; rising counts are a sign of over-training')}>{t('trainingStudio.refine.replans', 'replans {{p}}/{{c}}', { p: plannerReplans, c: composerReplans })}</span>}
-              {flaggedTakes.length > 0 && <span className="font-mono text-red-600 dark:text-red-400" title={flagReasons}>{t('trainingStudio.refine.planFlags', 'plan flags {{n}}/{{takes}}', { n: flaggedTakes.length, takes: stats.ownPlanner.length })}</span>}
-              {overall && <span className="font-mono text-sky-700 dark:text-sky-300" title={t('trainingStudio.refine.overallInfo', 'overall = (likeness + (6 − corruption)) / 2, minus a soft penalty for replan load')}>{t('trainingStudio.refine.overall', 'overall {{n}}', { n: overall.overall.toFixed(2) })}</span>}
+              {hasReplanData && <span className="font-mono text-zinc-500" data-tooltip={blind ? undefined : t('trainingStudio.refine.replansInfo', 'planner / composer re-plans across this rung\'s takes; rising counts are a sign of over-training')}>{t('trainingStudio.refine.replans', 'replans {{p}}/{{c}}', { p: plannerReplans, c: composerReplans })}</span>}
+              {flaggedTakes.length > 0 && <span className="font-mono text-red-600 dark:text-red-400" data-tooltip={flagReasons}>{t('trainingStudio.refine.planFlags', 'plan flags {{n}}/{{takes}}', { n: flaggedTakes.length, takes: stats.ownPlanner.length })}</span>}
+              {overall && <span className="font-mono text-sky-700 dark:text-sky-300" data-tooltip={t('trainingStudio.refine.overallInfo', 'overall = (likeness + (6 − corruption)) / 2, minus a soft penalty for replan load')}>{t('trainingStudio.refine.overall', 'overall {{n}}', { n: overall.overall.toFixed(2) })}</span>}
             </>,
             children: <>
             <RungScoreRow score={scores[c.step]} note={noteDraft[c.step]} onNote={v => setNoteDraft(prev => ({ ...prev, [c.step]: v }))}
@@ -421,4 +405,3 @@ export const Yue2LadderReview = forwardRef<Yue2LadderReviewHandle, {
 });
 Yue2LadderReview.displayName = 'Yue2LadderReview';
 
-export default Yue2LadderReview;

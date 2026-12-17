@@ -30,7 +30,15 @@ export interface VisiblePeaksOptions {
 }
 
 export function useVisiblePeaks({
-  wrapRef, canvasRef, peaks, total, pxPerSec, scrollLeft, height, span, dragging,
+  wrapRef,
+  canvasRef,
+  peaks,
+  total,
+  pxPerSec,
+  scrollLeft,
+  height,
+  span,
+  dragging,
 }: VisiblePeaksOptions) {
   useEffect(() => {
     const canvas = canvasRef.current;

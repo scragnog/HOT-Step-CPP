@@ -720,7 +720,7 @@ static void dit_st_muon(std::vector<DitSelfTestResult> & rs, ggml_backend_t back
     // (sigma in [0.77, 1.18]), and it is computed from the HOST reference, so
     // it characterizes Newton-Schulz itself, not the graph.
     const bool ok = all_ok && cpu_ran && cpu_rel < 1e-4 && bucket_rel < 1e-4 && worst_orth < 0.75;
-    char       d[720];
+    char       d[1024];
     snprintf(d, sizeof(d),
              "Muon on [48,32] and [32,48] (wide + tall), UPDATE vs a double-precision host reference: "
              "CPU max rel=%.4e at 5 Newton-Schulz steps vs %.4e at 1 step (bar 1e-4 — the residual does NOT grow with "
@@ -2085,7 +2085,7 @@ static void dit_st_ckpt_gates(std::vector<DitSelfTestResult> & rs, DitTrainModel
         if (m.art_k > 0) {
             // V1: the artist-token leaf is summed across segments (one add per
             // recomputed cond); its own bar allows the extra roundings.
-            char ab[224];
+            char ab[384];
             snprintf(ab, sizeof(ab),
                      "; artist token (k=%d rows of the packed cond, recomputed per segment): segmented vs "
                      "monolithic grad max rel %.3e (bar 1e-3: eight in-place adds through the whole stack), |grad|max %.3e, <seg,mono>/<mono,mono> = %.4f, "

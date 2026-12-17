@@ -19,7 +19,8 @@
  * Follows the useSyncExternalStore pattern of playbackStore/postProcessStore.
  */
 
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback } from 'react';
+import { createExternalStore, useStoreSnapshot } from './externalStore';
 import { toast } from 'react-toastify';
 import type { Song } from '@/types';
 import { retranscribeLyrics, whisperModels } from '@/services/api';
@@ -27,9 +28,10 @@ import { ApiError } from '@/services/httpClient';
 import { queryClient } from '@/queries/client';
 import { queryManager } from '@/queries/invalidation';
 import { invalidateSongs } from '@/queries/shell-queue/songs';
+import { errorMessage } from '@/utils/format/errorMessage';
 
 /** Song ids with a request in flight, and when each started. */
-let _running: Record<string, number> = {};
+const running = createExternalStore<Record<string, number>>({});
 
 /**
  * A track whose timings were placed by hand answers 409 on the first click.
@@ -41,26 +43,10 @@ const _forceOnce: Record<string, number> = {};
 /** The abort handle per running song, so the toast's Cancel button can reach it. */
 const _controllers = new Map<string, AbortController>();
 
-const _listeners = new Set<() => void>();
-
-function notify(): void {
-  _listeners.forEach(cb => cb());
-}
-
-function subscribe(cb: () => void): () => void {
-  _listeners.add(cb);
-  return () => { _listeners.delete(cb); };
-}
-
-function getSnapshot(): Record<string, number> {
-  return _running;
-}
-
 function setRunning(songId: string, startedAt: number | null): void {
-  const rest = { ..._running };
+  const rest = { ...running.get() };
   delete rest[songId];
-  _running = startedAt === null ? rest : { ...rest, [songId]: startedAt };
-  notify();
+  running.replace(startedAt === null ? rest : { ...rest, [songId]: startedAt });
 }
 
 /**
@@ -71,19 +57,16 @@ function setRunning(songId: string, startedAt: number | null): void {
  * a new handler cannot be added without the consumers seeing it.
  */
 export function useRetranscribe(song: Song) {
-  const running = useSyncExternalStore(subscribe, getSnapshot);
+  const inFlight = useStoreSnapshot(running);
   const start = useCallback(() => startRetranscribe(song), [song]);
   const cancel = useCallback(() => cancelRetranscribe(song.id), [song.id]);
   return {
-    data: { transcribing: running[song.id] !== undefined },
-    start, cancel,
+    data: { transcribing: inFlight[song.id] !== undefined },
+    start,
+    cancel,
   };
 }
 
-/** The hook's whole return, so its shape is never written twice. */
-export type Retranscribe = ReturnType<typeof useRetranscribe>;
-/** What a component may call: the handlers, without the state. */
-export type RetranscribeHandlers = Omit<Retranscribe, 'data'>;
 
 /** Stop a running retranscription. A no-op once it has finished. */
 function cancelRetranscribe(songId: string): void {
@@ -97,7 +80,7 @@ function cancelRetranscribe(songId: string): void {
  * while one is running is ignored.
  */
 async function startRetranscribe(song: Song): Promise<void> {
-  if (_running[song.id] !== undefined) return;
+  if (running.get()[song.id] !== undefined) return;
 
   const controller = new AbortController();
   _controllers.set(song.id, controller);
@@ -131,9 +114,10 @@ async function startRetranscribe(song: Song): Promise<void> {
     const forceAt = _forceOnce[song.id];
     const force = forceAt !== undefined && Date.now() - forceAt < 60_000;
     delete _forceOnce[song.id];
-    const result = await retranscribeLyrics(song.id, force
-      ? { signal: controller.signal, force: true }
-      : { signal: controller.signal });
+    const result = await retranscribeLyrics(
+      song.id,
+      force ? { signal: controller.signal, force: true } : { signal: controller.signal },
+    );
     void invalidateSongs(queryClient);
     void queryManager.sidecars.all(queryClient);
     const used = result.model ? ` with ${modelName || result.model}` : '';
@@ -156,13 +140,15 @@ async function startRetranscribe(song: Song): Promise<void> {
       toast.update(toastId, {
         // The server's sentence is the only copy: one message, from the route
         // that decided to refuse, so the two can never drift apart again.
-        render: err?.message || "This track's lyric timings were edited by hand. Click Retranscribe again to overwrite them.",
+        render:
+          err?.message ||
+          "This track's lyric timings were edited by hand. Click Retranscribe again to overwrite them.",
         type: 'warning',
         isLoading: false,
         autoClose: 12000,
       });
     } else {
-      const message = (err instanceof Error && err.message) || 'Transcription failed';
+      const message = err instanceof Error ? errorMessage(err) : 'Transcription failed';
       toast.update(toastId, {
         render: `Transcription failed: ${message}`,
         type: 'error',

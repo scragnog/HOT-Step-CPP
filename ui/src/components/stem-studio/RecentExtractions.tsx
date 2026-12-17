@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { extractionsOptions } from '@/queries/studios/resources';
-import { resourceKey } from '@/queries/keys';
+import { extractResultOptions, extractionsOptions } from '@/queries/studios/resources';
 import { queryManager } from '@/queries/invalidation';
 // RecentExtractions.tsx — List of past extraction jobs (right sidebar)
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2, ChevronRight, Clock } from 'lucide-react';
 import { deleteJob, type ExtractJobSummary } from '@/services/stemStudioApi';
+import { confirmAction } from '@/stores/confirmStore';
+import { confirmDeleteEntity } from '@/utils/confirmations';
 
 interface RecentExtractionsProps {
   onSelectJob: (jobId: string) => void;
@@ -15,7 +16,8 @@ interface RecentExtractionsProps {
 
 function timeAgo(dateStr: string): string {
   // SQLite datetime('now') stores UTC without 'Z' suffix — force UTC interpretation
-  const normalized = dateStr.includes('T') || dateStr.includes('Z') ? dateStr : dateStr.replace(' ', 'T') + 'Z';
+  const normalized =
+    dateStr.includes('T') || dateStr.includes('Z') ? dateStr : dateStr.replace(' ', 'T') + 'Z';
   const diff = Date.now() - new Date(normalized).getTime();
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return 'just now';
@@ -26,7 +28,10 @@ function timeAgo(dateStr: string): string {
   return `${days}d ago`;
 }
 
-export const RecentExtractions: React.FC<RecentExtractionsProps> = ({ onSelectJob, activeJobId }) => {
+export const RecentExtractions: React.FC<RecentExtractionsProps> = ({
+  onSelectJob,
+  activeJobId,
+}) => {
   const client = useQueryClient();
   const jobsQuery = useQuery(extractionsOptions());
   const jobs = jobsQuery.data ?? [];
@@ -41,8 +46,10 @@ export const RecentExtractions: React.FC<RecentExtractionsProps> = ({ onSelectJo
     onSuccess: async (_data, jobId) => {
       const key = extractionsOptions().queryKey;
       await client.cancelQueries({ queryKey: key });
-      client.setQueryData<ExtractJobSummary[]>(key, jobs => jobs?.filter(job => job.id !== jobId));
-      client.removeQueries({ queryKey: resourceKey('studios/extract-result', undefined, jobId) });
+      client.setQueryData<ExtractJobSummary[]>(key, (jobs) =>
+        jobs?.filter((job) => job.id !== jobId),
+      );
+      client.removeQueries({ queryKey: extractResultOptions(jobId).queryKey });
       await queryManager.invalidate(client, key);
     },
     // A failed delete may still have removed files server-side; refresh the
@@ -54,8 +61,10 @@ export const RecentExtractions: React.FC<RecentExtractionsProps> = ({ onSelectJo
 
   const handleDelete = (e: React.MouseEvent, jobId: string) => {
     e.stopPropagation();
-    if (!confirm('Delete this extraction and all its stems?')) return;
-    deleteMut.mutate(jobId);
+    const request = confirmDeleteEntity({ entity: 'extraction', consequences: ['its stems'] });
+    void confirmAction(request).then((ok) => {
+      if (ok) deleteMut.mutate(jobId);
+    });
   };
 
   return (
@@ -63,9 +72,7 @@ export const RecentExtractions: React.FC<RecentExtractionsProps> = ({ onSelectJo
       {jobsQuery.error && <div role="alert">{jobsQuery.error.message}</div>}
       {deleteMut.error && <div role="alert">{deleteMut.error.message}</div>}
 
-      {loading && jobs.length === 0 && (
-        <div style={styles.emptyMsg}>Loading...</div>
-      )}
+      {loading && jobs.length === 0 && <div style={styles.emptyMsg}>Loading...</div>}
 
       {!loading && jobs.length === 0 && (
         <div style={styles.emptyMsg}>
@@ -76,17 +83,24 @@ export const RecentExtractions: React.FC<RecentExtractionsProps> = ({ onSelectJo
       )}
 
       <div style={styles.list}>
-        {jobs.map(job => (
+        {jobs.map((job) => (
           <div
             key={job.id}
             role="button"
             tabIndex={0}
             onClick={() => onSelectJob(job.id)}
-            onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelectJob(job.id); } }}
+            onKeyDown={(e) => {
+              if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                onSelectJob(job.id);
+              }
+            }}
             style={{
               ...styles.jobItem,
-              background: activeJobId === job.id ? 'rgba(167,139,250,0.12)' : 'rgba(255,255,255,0.02)',
-              borderColor: activeJobId === job.id ? 'rgba(167,139,250,0.25)' : 'rgba(255,255,255,0.05)',
+              background:
+                activeJobId === job.id ? 'rgba(167,139,250,0.12)' : 'rgba(255,255,255,0.02)',
+              borderColor:
+                activeJobId === job.id ? 'rgba(167,139,250,0.25)' : 'rgba(255,255,255,0.05)',
             }}
           >
             <div style={styles.jobHeader}>
@@ -107,7 +121,7 @@ export const RecentExtractions: React.FC<RecentExtractionsProps> = ({ onSelectJo
                 onClick={(e) => handleDelete(e, job.id)}
                 disabled={deleteMut.isPending}
                 style={{ ...styles.deleteBtn, opacity: deleteMut.isPending ? 0.45 : 1 }}
-                title={t('stem.deleteExtraction')}
+                aria-label={t('stem.deleteExtraction')}
               >
                 <Trash2 size={12} />
               </button>

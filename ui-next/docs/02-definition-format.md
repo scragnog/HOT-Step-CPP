@@ -71,22 +71,22 @@ drawn from the definition. `node tools/thumb.ts <pedal>` draws a new pedal's mid
 ### Definition (all three kinds)
 
 | Field | Says | Example |
-| --- | --- | --- |
-| `kind` | `'module'`, `'pedal'` or `'unit'` | |
+|---|---|---|
+| `kind` | `'module'`, `'pedal'` or `'unit'` |  |
 | `id` | Unique across all definitions; also its file name | `'tempo'` |
 | `was` | Ids it was saved under before, so a saved workflow or desk naming one has it | `was: ['ss']` |
 | `name`, `desc` | Its name and one-line description, in English | `'Tempo, key & length'` |
 | `at` | Its place: Modules panel and picker order for modules, chain order for pedals, board order for units. Neighbours are 10 apart; pick a number between | `at: 20` |
 | `engines` | Engine ids (`engines.ts`) that have it | `['ace', 'minimax-m3', 'yue2']` |
 | `owner`, `stored` | Defaults for its parameters (below) | `owner: 'song', stored: 'settings'` |
-| `params` | Its parameters | |
-| `state` | What it keeps that is not a setting: a file, the seed, a selection, its adapters, a list | |
+| `params` | Its parameters |  |
+| `state` | What it keeps that is not a setting: a file, the seed, a selection, its adapters, a list |  |
 | `thumb` | Its thumbnail file, and other files on some engines | `{ file: 'tempo', per: [{ engines: ['sa3', 'heartmula'], file: 'tempo.sa3' }] }` |
 
 ### Module
 
 | Field | Says |
-| --- | --- |
+|---|---|
 | `category` | `Compose`, `Engine`, `Chain` or `Words`: its group in the panel and the picker |
 | `board` | Holds the pedalboard: the pedals and side units on the board are drawn in its tile and answer to its "Also set" line (the Pedalboard) |
 | `labUnder` | A Lab module: shown only at Lab, under this desk module. Its settings apply at every tier, and a note above the desk names them when they are hidden |
@@ -113,7 +113,7 @@ per: [
 ### Pedal
 
 | Field | Says |
-| --- | --- |
+|---|---|
 | `short` | Its name outside Lab ("MM3 refiner") |
 | `hue` | Its face colour in degrees. The board reads as a sequence of colours; pick a hue at least 15 degrees from its neighbours in the chain (`at`) |
 | `on` | Its foot switch, one of its switches; `null` for always on, drawn with the neutral face |
@@ -126,7 +126,7 @@ Its width (1U or 2U) follows from the number of its numbers; there is no field f
 ### Side unit
 
 | Field | Says |
-| --- | --- |
+|---|---|
 | `on` | Its power switch |
 | `wide` | Takes the board's full width |
 | `gated` | Runs after the chain, so it stops while the chain is bypassed |
@@ -135,7 +135,7 @@ Its width (1U or 2U) follows from the number of its numbers; there is no field f
 ### Parameter
 
 | Field | Says |
-| --- | --- |
+|---|---|
 | `key` | Unique across every definition; letters and digits in dot-separated parts |
 | `type` | `number`, `boolean`, `choice` or `text`. A number whose step is whole on every engine is a whole number: cleaned, set and sent whole |
 | `label`, `short`, `undoName`, `tip` | Its words: printed label; where room is short; its name in undo when the label is ambiguous; its tooltip |
@@ -224,7 +224,7 @@ may set besides this one, and nothing else may be set in it. A state's `steps` w
 `format` covers the rest, each field taken from a real case:
 
 | Field | Case |
-| --- | --- |
+|---|---|
 | `decimals` | YuE2 penalties step by 0.005 and read to three places |
 | `template`, `perSecond` | `'{v} codes ({s})'` with 5 codes a second: "64 codes (13 s)" |
 | `words` | Exact values said as words: window 0 is "whole history", Top-P 0 is "off", the chain switch off is "bypassed" |
@@ -236,7 +236,7 @@ The same format is used for the read-out, the tip, the undo step, the held note 
 Where the value goes, by channel:
 
 | Channel | Where |
-| --- | --- |
+|---|---|
 | `param:` | A field of `GENERATION_DEFAULTS` (`server/src/contracts/generationControls.ts`): the input of the real app's `resolveGenerationParams()` |
 | `ext:` | A backend's extension knob (`capabilities().extensions`), sent in `backendParams`, or a field its backend reads without declaring it |
 | `content:` | A field of `CreateContent` (`ui/src/components/create/createContent.ts`): the input of `createContentParams()` |
@@ -297,11 +297,11 @@ on a node shown on several engines.
 Any text may name values to fill in. The validator checks every name.
 
 | Slot | Is |
-| --- | --- |
+|---|---|
 | `{engine}` | The engine's name: "MiniMax-Music3 uses its own guidance" |
 | `{value:<key>}` | A parameter's value, written as everywhere else: "CFG++ has no settings of its own" |
 | `{count:<state or fact>}` | How many: "0 plugins" |
-| `{file:<state>.<n>\|<words>}` | A loaded file's name, or the words when there is none: "tape-lofi-v2 strength", "Adapter 1 strength" |
+| `{file:<state>.<n>\ | <words>}` | A loaded file's name, or the words when there is none: "tape-lofi-v2 strength", "Adapter 1 strength" |
 | `{say:<fact>}` | A desk fact that is words: the adapters another engine keeps |
 | `{min}`, `{max}`, `{default}` | In a parameter's own words: "up to {max}", "{default}, exact" |
 
@@ -323,7 +323,7 @@ A face is a list of nodes. A node names a part and binds it ([01](01-parts-inven
 and may also carry:
 
 | Field | Says |
-| --- | --- |
+|---|---|
 | `label`, `tip`, `text` | Its own words where they are not the parameter's (a short knob label, a flag `--temp` in a terminal line, a note) |
 | `opts` | The part's options, typed in the inventory, so a wrong one fails the type check |
 | `tiers` | Shown only at these tiers |
@@ -435,7 +435,7 @@ Today's roles and what plays them:
 
 <!-- generated: roles (npm run docs) -->
 | Role | Played by | What the page does with it |
-| --- | --- | --- |
+|---|---|---|
 | `prompt` (needed) | `prompt.text` (prompt) | The main box: what a run is made from (Generate refuses an empty one), what Reuse puts back, what names a draft and a revision's content. |
 | `lyrics` | `lyrics.text` (lyrics) | The lyric sheet's text: where suggestions move lyrics to, what Write it for me fills, what a draft and a revision say they hold. Without it the page has no lyrics anywhere. |
 | `instrumental` | `lyrics.instr` (lyrics) | Instrumental: the lyrics stand back, and Generate on ACE-Step needs no lyrics. Without it, never instrumental. |
@@ -480,7 +480,7 @@ Every record the page saves carries `v`, the version of its shape, and its types
 definitions:
 
 | Record | Holds |
-| --- | --- |
+|---|---|
 | `Workflow` | The desk's layout: its modules, its board (pedals and units in order) and its tier. No values |
 | `Revision` | One engine's settings, saved under a workflow, and with `withContent` the song's content too; the adapter slots in `state` |
 | `Draft` | One song's content for one engine |
@@ -509,7 +509,7 @@ its parameter can hold on the revision's engine.
 ## What is data and what is not
 
 | Data | Not data |
-| --- | --- |
+|---|---|
 | Every parameter: type, range, step, default, options, units, words, per engine | How a part draws and moves (its component) |
 | Which engines have a module or a parameter, and every per-engine difference | The packer's placement of tiles (it reads `size` hints) |
 | What each tier shows, Quick's plain choices and the values they set | Bespoke instruments: the key wheel, the scope, the split-flap, the cartridges, the build board |

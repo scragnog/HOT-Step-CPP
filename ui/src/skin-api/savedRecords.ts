@@ -1,14 +1,17 @@
 import type { ListSeedsResponse, ToggleFavoriteResponse } from '../../../server/src/contracts/seeds';
 import { queryClient } from '../queries/client';
-import { seedsOptions } from '../queries/shell-queue/queue';
-import { profilesOptions } from '../queries/shell-queue/settings';
+import { queryManager } from '../queries/invalidation';
 import { profileApi } from '../services/api';
 import { apiClient } from '../services/httpClient';
 
 const options = { silent: true };
 
-const refreshSeeds = () => void queryClient.invalidateQueries({ queryKey: seedsOptions().queryKey });
-const refreshProfiles = (backend: string) => void queryClient.invalidateQueries({ queryKey: profilesOptions(backend).queryKey });
+// The one invalidation owner: a skin write dirties the cache through
+// queryManager, exactly as a component mutation does. Invalidating here directly
+// would be a second owner, and the drawer's read and the skin's write could
+// disagree about which list is current.
+const refreshSeeds = () => void queryManager.seeds.list(queryClient);
+const refreshProfiles = (backend: string) => void queryManager.profiles.backend(queryClient, backend);
 
 export const savedSeeds = {
   list: () => apiClient.get<ListSeedsResponse>('/seeds', options),

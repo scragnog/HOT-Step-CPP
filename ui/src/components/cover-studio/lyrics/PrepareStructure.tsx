@@ -6,9 +6,10 @@
 // are never touched; every edit goes through the Prepare hook, which owns undo
 // and the confirmation (useYue2Prepare.ts, utils/lyrics/yue2Prepare.ts).
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Redo2, Undo2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useLatest } from '@/hooks/useLatest';
 import { previewRegroup, type RegroupResult } from '@/utils/abc/abcRebar';
 import { cutSection, mergeScoreSections, resectionScore } from '@/utils/abc/abcSectionMove';
 import type { Yue2ScorePlan } from '@/services/yue2CoverApi';
@@ -16,12 +17,14 @@ import { sectionColours } from '@/utils/abc/abcSections';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { AbcChart } from './AbcChart';
-import { SectionPlayPopup, useHoverPopup } from './SectionPlayback';
-import { barTimes, clock, createPlaybackOwner, sectionSpans, shortBars, spanBars, spanName, spanSeconds, type Prepare, type ScoreRange } from '@/components/cover-studio/build/prepareView';
+import { SectionPlayPopup } from './SectionPlayback';
+import { useHoverPopup } from './useSectionPlayback';
+import { barTimes, createPlaybackOwner, sectionSpans, shortBars, spanBars, spanName, spanSeconds, type Prepare, type ScoreRange } from '@/components/cover-studio/build/prepareView';
+import { formatClock } from '@/utils/format/format';
 import { useInterval } from '@/hooks/useInterval';
 
 
-const clockText = (seconds: number | null) => seconds === null ? '?' : clock(seconds);
+const clockText = (seconds: number | null) => seconds === null ? '?' : formatClock(seconds);
 const METERS = ['4/4', '3/4', '2/4', '6/8', '5/4', '3/8', '12/8'];
 const btn = 'rounded-md border border-zinc-300 dark:border-white/10 px-2 py-1 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/5 disabled:opacity-40';
 const field = 'rounded bg-white dark:bg-black/20 border border-zinc-200 dark:border-white/10 px-1 py-0.5 text-xs text-zinc-900 dark:text-white';
@@ -48,6 +51,7 @@ interface Props {
 
 export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scorePlaying, scoreStarts, onPlayScore, onHighlight, onConfirmed, planFromLyrics, children }) => {
   const { t } = useTranslation();
+  const onHighlightRef = useLatest(onHighlight);
   const { doc } = prep;
   const editing = prep.editingStructure && prep.step === 'structure';
   const spans = useMemo(() => sectionSpans(doc.abc, doc.sectionIds), [doc.abc, doc.sectionIds]);
@@ -64,8 +68,14 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
   const picked = range ? list.slice(range[0], range[1] + 1) : [];
   const single = picked.length === 1 ? picked[0] : null;
   const bars: [number, number] | null = range ? [list[range[0]].start, list[range[1]].end] : null;
-  useEffect(() => { onHighlight(bars); }, [bars?.[0], bars?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => onHighlight(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const barStart = bars?.[0];
+  const barEnd = bars?.[1];
+  useEffect(() => {
+    const next: [number, number] | null =
+      barStart !== undefined && barEnd !== undefined ? [barStart, barEnd] : null;
+    onHighlightRef.current(next);
+  }, [barStart, barEnd, onHighlightRef]);
+  useEffect(() => () => onHighlightRef.current(null), [onHighlightRef]);
 
   // The section last clicked: hovering it (and only it) brings back its playback popup.
   const [anchor, setAnchor] = useState('');
@@ -140,8 +150,7 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
   // with its own tag; sections with no words stay. One replace, so one undo.
   const [planning, setPlanning] = useState(false);
   const [planNote, setPlanNote] = useState('');
-  const abcNow = useRef(doc.abc);
-  useEffect(() => { abcNow.current = doc.abc; });
+  const abcNow = useLatest(doc.abc);
   const fromLyrics = async () => {
     if (!planFromLyrics) return;
     const abc = doc.abc;
@@ -185,13 +194,18 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
   const [loop, setLoop] = useState(false);
   const [hearing, setHearing] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
-  const stops = useRef({ recording: () => {}, score: () => {} });
-  useEffect(() => { stops.current = { recording: () => audio.current?.pause(), score: () => onPlayScore(null) }; });
-  const owner = useMemo(() => createPlaybackOwner({ recording: () => stops.current.recording(), score: () => stops.current.score() }), []); // eslint-disable-line react-hooks/refs -- the callbacks only run from events
+  const onPlayScoreRef = useLatest(onPlayScore);
+  const stopRecording = useCallback(() => { audio.current?.pause(); }, []);
+  const stopScore = useCallback(() => { onPlayScoreRef.current(null); }, [onPlayScoreRef]);
+  const ownerRef = useRef<ReturnType<typeof createPlaybackOwner> | null>(null);
+  const getOwner = useCallback(() => {
+    ownerRef.current ??= createPlaybackOwner({ recording: stopRecording, score: stopScore });
+    return ownerRef.current;
+  }, [stopRecording, stopScore]);
   // The embedded score player starting (its own play button included) silences the recording;
   // the score going quiet gives up its claim.
-  useEffect(() => { if (scoreStarts) owner.start('score'); }, [scoreStarts, owner]);
-  useEffect(() => { if (!scorePlaying) owner.ended('score'); }, [scorePlaying, owner]);
+  useEffect(() => { if (scoreStarts) getOwner().start('score'); }, [scoreStarts, getOwner]);
+  useEffect(() => { if (!scorePlaying) getOwner().ended('score'); }, [scorePlaying, getOwner]);
   useEffect(() => () => { audio.current?.pause(); }, []);
   // One bar before the selection, to the end of it; null when the clock does not reach the selected bars.
   const lead = bars ? spanSeconds(clockMap, bars[0], bars[0]) : null;
@@ -207,7 +221,7 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
     audio.current.currentTime = window_.from;
     void audio.current.play().catch(e => fail(String(e?.message ?? e)));
   };
-  const hearScore = () => { if (bars) { owner.start('score'); onPlayScore({ from: bars[0], to: bars[1], loop }); } };
+  const hearScore = () => { if (bars) { getOwner().start('score'); onPlayScore({ from: bars[0], to: bars[1], loop }); } };
   const stop = () => { audio.current?.pause(); onPlayScore(null); };
 
   const confirmDisabled = !editing || typeof spans === 'string';
@@ -219,11 +233,11 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
     <div className="space-y-3 text-xs text-zinc-700 dark:text-zinc-200">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={btn} disabled={!prep.canUndo} onClick={() => prep.undo()}
-          title={t('cover.prepare.undo')} aria-label={t('cover.prepare.undo')}><Undo2 className="h-3 w-3" /></button>
+          data-tooltip={t('cover.prepare.undo')} aria-label={t('cover.prepare.undo')}><Undo2 className="h-3 w-3" /></button>
         <button type="button" className={btn} disabled={!prep.canRedo} onClick={() => prep.redo()}
-          title={t('cover.prepare.redo')} aria-label={t('cover.prepare.redo')}><Redo2 className="h-3 w-3" /></button>
+          data-tooltip={t('cover.prepare.redo')} aria-label={t('cover.prepare.redo')}><Redo2 className="h-3 w-3" /></button>
         {editing && planFromLyrics && <button type="button" className={btn} disabled={planning} onClick={() => void fromLyrics()}
-          title={t('cover.prepare.structure.fromLyricsInfo')}>{planning ? t('cover.prepare.structure.fromLyricsBusy') : t('cover.prepare.structure.fromLyrics')}</button>}
+          data-tooltip={t('cover.prepare.structure.fromLyricsInfo')}>{planning ? t('cover.prepare.structure.fromLyricsBusy') : t('cover.prepare.structure.fromLyrics')}</button>}
         {!editing && <>
           <span className="text-emerald-600 dark:text-emerald-400">{t('cover.prepare.structure.locked')}</span>
           <button type="button" className={btn} onClick={() => { prep.beginStructureEdit(); }}>{t('cover.prepare.structure.edit')}</button>
@@ -251,9 +265,9 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
               style={{ borderColor: colours[i], backgroundColor: on ? `${colours[i]}40` : `${colours[i]}14` }}
               className={`w-full rounded border-l-4 px-2 py-1 text-left ${on ? 'ring-2 ring-inset ring-cyan-500' : ''}`}>
               <span className="block truncate font-semibold">{s.label}{s.repeats > 1 && <span className="ml-1 rounded bg-zinc-500/20 px-1 text-[10px] font-normal">{s.occurrence}/{s.repeats}</span>}</span>
-              <span className="block truncate text-[10px] text-zinc-500">{t('cover.prepare.structure.bars', { bars: spanBars(s) })}{seconds !== null && ` · ${clock(seconds)}`}</span>
+              <span className="block truncate text-[10px] text-zinc-500">{t('cover.prepare.structure.bars', { bars: spanBars(s) })}{seconds !== null && ` · ${formatClock(seconds)}`}</span>
             </button>
-            {popup.open?.key === s.id && range && <SectionPlayPopup at={popup.open} name={name} onMouseEnter={popup.keep} onMouseLeave={popup.close}
+            {popup.open?.key === s.id && range && <SectionPlayPopup anchorRef={popup.anchorRef} onClose={popup.hide} name={name} onMouseEnter={popup.keep} onMouseLeave={popup.close}
               onHearScore={hearScore} onHearRecording={hearRecording}
               recordingDisabled={!prep.recordingSeekAvailable || !window_ || !sourceAudioUrl}
               recordingTitle={prep.recordingSeekAvailable ? t('cover.prepare.structure.hearRecordingInfo') : t('cover.prepare.structure.noRecording')}
@@ -274,9 +288,9 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
       {planNote && !err && <p role="status" className="text-zinc-500">{planNote}</p>}
 
       {sourceAudioUrl && <audio ref={audio} src={sourceAudioUrl} preload="auto" className="hidden"
-        onPlay={() => { owner.start('recording'); setHearing(true); }}
-        onPause={() => { owner.ended('recording'); setHearing(false); }}
-        onEnded={() => { owner.ended('recording'); setHearing(false); }} />}
+        onPlay={() => { getOwner().start('recording'); setHearing(true); }}
+        onPause={() => { getOwner().ended('recording'); setHearing(false); }}
+        onEnded={() => { getOwner().ended('recording'); setHearing(false); }} />}
 
       {/* Two collapsed panels side by side; the open one spans the width beneath them. */}
       {list.length > 0 && <div className="grid grid-cols-2 gap-2">

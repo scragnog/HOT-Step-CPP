@@ -112,6 +112,13 @@ struct MM3TrainArgs {
     // DoRA: learn a per-output magnitude on every site (see MM3TrainLora).
     // The CLI flag is wired by the Stage A integration slice.
     bool        dora          = false;
+    // --attn exact|flash|flash-f32 (flash-attn-training skill R4). Default
+    // exact emits the pre-flash graph byte for byte.
+    std::string attn          = "exact";
+    // --attn-verify: run one micro-batch on both arms, report loss/gradient
+    // drift, exit without training. Run under GGML_BACKEND=CPU for the f32
+    // parity rung where both arms are f32.
+    bool        attn_verify   = false;
 };
 
 // ── Cache loading ──────────────────────────────────────────────────────────
@@ -405,7 +412,9 @@ static bool mm3_train_micro(MM3Model & m, ggml_backend_sched_t sched, const MM3T
                             LmOptim * opt,
                             const std::vector<float> & xt_h, const std::vector<float> & cond_h,
                             const std::vector<float> & tgt_h, const std::vector<float> & fourier_h,
-                            int64_t crop, bool backward, float * loss_out, std::string * err) {
+                            int64_t crop, bool backward, float * loss_out, std::string * err,
+                            MM3DitAttnMode attn_mode = MM3_DIT_ATTN_EXACT,
+                            ggml_prec attn_prec = GGML_PREC_DEFAULT) {
     const MM3DitConfig & c  = m.synth_cfg.dit;
     const int64_t        IC = (int64_t) c.in_channels;
     const int64_t        CD = (int64_t) c.condition_dim;
@@ -426,6 +435,8 @@ static bool mm3_train_micro(MM3Model & m, ggml_backend_sched_t sched, const MM3T
     if (!ctx) { if (err) *err = "ggml_init failed"; return false; }
 
     MM3TrainInputs in;
+    in.attn_mode     = attn_mode;
+    in.attn_prec_req = attn_prec;
     in.xt        = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, crop, IC);
     in.cond      = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, CD, crop);
     in.fourier   = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, (int64_t) c.fourier_dim, 1);
@@ -563,6 +574,117 @@ static bool mm3_train_export(const MM3TrainAdapters & ad, const MM3Model & m, in
 
 // ── Driver ─────────────────────────────────────────────────────────────────
 
+// ── CPU f32 attention parity selftest ─────────────────────────────────────
+// The contract's parity gate lives on the CPU backend where both arms are
+// f32. Runs the exact manual chain and mm3_dt_attn_flash side by side on one
+// deterministic set of q/k/v tensors at the real D/Nh/S, with a random dO
+// seeding the loss, and compares the forward output and all three gradients
+// (dQ, dK, dV). Does not touch the model or its q8 weights, so it also works
+// on hosts where the full trainer is CUDA-only in practice.
+static bool mm3_attn_selftest_cpu(int64_t D, int64_t Nh, int64_t S, std::string * err,
+                                  double * fwd_rel_out, double * grad_rel_out) {
+    const float scale = 1.0f / sqrtf((float) D);
+    const size_t N   = (size_t) (D * Nh * S);
+    std::mt19937_64 rng(0x5eed1234ULL);
+    std::uniform_real_distribution<float> dist(-0.5f, 0.5f);
+    std::vector<float> q0(N), k0(N), v0(N), do0(N);
+    for (size_t i = 0; i < N; i++) {
+        q0[i] = dist(rng); k0[i] = dist(rng); v0[i] = dist(rng); do0[i] = dist(rng);
+    }
+    ggml_backend_t cpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
+    if (!cpu) { if (err) *err = "CPU backend unavailable"; return false; }
+    ggml_backend_t bes[1] = { cpu };
+    ggml_backend_buffer_type_t bts[1] = { ggml_backend_get_default_buffer_type(cpu) };
+    ggml_backend_sched_t sc = ggml_backend_sched_new(bes, bts, 1, 2048, false, true);
+    if (!sc) { ggml_backend_free(cpu); if (err) *err = "CPU sched unavailable"; return false; }
+    struct Arm { std::vector<float> o, dq, dk, dv; float loss = 0.0f; bool ok = false; };
+    auto run = [&](bool flash, Arm * arm) -> bool {
+        const size_t MAXN = 2048;
+        ggml_init_params ip = { ggml_tensor_overhead() * MAXN * 3 + ggml_graph_overhead_custom(MAXN, true),
+                                nullptr, true };
+        ggml_context * ctx = ggml_init(ip);
+        if (!ctx) { if (err) *err = "selftest ctx init failed"; return false; }
+        ggml_tensor * q = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, S, Nh, 1);
+        ggml_tensor * k = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, S, Nh, 1);
+        ggml_tensor * v = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, S, Nh, 1);
+        ggml_tensor * d = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, (int64_t) N);
+        ggml_set_input(q); ggml_set_input(k); ggml_set_input(v); ggml_set_input(d);
+        ggml_set_param(q); ggml_set_param(k); ggml_set_param(v);
+        ggml_tensor * o = flash ? mm3_dt_attn_flash(ctx, q, k, v, scale, GGML_PREC_F32)
+                                : mm3_dit_attn_f32(ctx, q, k, v, scale);
+        o = ggml_cont(ctx, o);
+        ggml_tensor * of = ggml_reshape_1d(ctx, o, (int64_t) N);
+        ggml_tensor * loss = ggml_sum_rows(ctx, ggml_mul(ctx, of, d));
+        ggml_set_output(o); ggml_set_output(loss); ggml_set_loss(loss);
+        ggml_cgraph * gf = ggml_new_graph_custom(ctx, MAXN, true);
+        if (!gf) { ggml_free(ctx); if (err) *err = "selftest graph build failed"; return false; }
+        ggml_build_forward_expand(gf, loss);
+        ggml_build_backward_expand(ctx, gf, nullptr);
+        ggml_tensor * gq = ggml_graph_get_grad(gf, q);
+        ggml_tensor * gk = ggml_graph_get_grad(gf, k);
+        ggml_tensor * gv = ggml_graph_get_grad(gf, v);
+        if (!gq || !gk || !gv) { ggml_free(ctx); if (err) *err = "selftest missing gradient"; return false; }
+        for (ggml_tensor * t = gq; t; t = t->view_src) ggml_set_output(t);
+        for (ggml_tensor * t = gk; t; t = t->view_src) ggml_set_output(t);
+        for (ggml_tensor * t = gv; t; t = t->view_src) ggml_set_output(t);
+        // Exact-chain gradients can be non-contiguous views (dV arrives through
+        // a transpose). Materialise all three so the host read compares the same
+        // element order as the dense flash gradients.
+        ggml_tensor * gqc = ggml_cont(ctx, gq);
+        ggml_tensor * gkc = ggml_cont(ctx, gk);
+        ggml_tensor * gvc = ggml_cont(ctx, gv);
+        ggml_set_output(gqc); ggml_set_output(gkc); ggml_set_output(gvc);
+        ggml_build_forward_expand(gf, gqc);
+        ggml_build_forward_expand(gf, gkc);
+        ggml_build_forward_expand(gf, gvc);
+        ggml_backend_sched_reset(sc);
+        bool ok = ggml_backend_sched_alloc_graph(sc, gf);
+        if (ok) {
+            ggml_backend_tensor_set(q, q0.data(), 0, N * sizeof(float));
+            ggml_backend_tensor_set(k, k0.data(), 0, N * sizeof(float));
+            ggml_backend_tensor_set(v, v0.data(), 0, N * sizeof(float));
+            ggml_backend_tensor_set(d, do0.data(), 0, N * sizeof(float));
+            ggml_graph_reset(gf);
+            ok = ggml_backend_sched_graph_compute(sc, gf) == GGML_STATUS_SUCCESS;
+        }
+        if (ok) {
+            arm->o.resize(N); arm->dq.resize(N); arm->dk.resize(N); arm->dv.resize(N);
+            ggml_backend_tensor_get(o, arm->o.data(), 0, N * sizeof(float));
+            ggml_backend_tensor_get(loss, &arm->loss, 0, sizeof(float));
+            ggml_backend_tensor_get(gqc, arm->dq.data(), 0, N * sizeof(float));
+            ggml_backend_tensor_get(gkc, arm->dk.data(), 0, N * sizeof(float));
+            ggml_backend_tensor_get(gvc, arm->dv.data(), 0, N * sizeof(float));
+            arm->ok = true;
+        } else if (err) {
+            *err = "selftest graph compute failed";
+        }
+        ggml_free(ctx);
+        return ok;
+    };
+    Arm ex, fl;
+    bool ok = run(false, &ex) && run(true, &fl);
+    ggml_backend_sched_free(sc);
+    ggml_backend_free(cpu);
+    if (!ok) return false;
+    auto rel = [](const std::vector<float> & a, const std::vector<float> & b) {
+        double d2 = 0.0, n2 = 0.0;
+        for (size_t i = 0; i < a.size() && i < b.size(); i++) {
+            const double d = (double) a[i] - (double) b[i];
+            d2 += d * d; n2 += (double) a[i] * (double) a[i];
+        }
+        return std::sqrt(d2) / std::max(1e-12, std::sqrt(n2));
+    };
+    *fwd_rel_out = rel(ex.o, fl.o);
+    const double gq = rel(ex.dq, fl.dq), gk = rel(ex.dk, fl.dk), gv = rel(ex.dv, fl.dv);
+    *grad_rel_out = std::max({ gq, gk, gv });
+    double en = 0.0;
+    for (float v : ex.dq) en += (double) v * v;
+    for (float v : ex.dk) en += (double) v * v;
+    for (float v : ex.dv) en += (double) v * v;
+    if (!(en > 0.0)) { if (err) *err = "selftest reference gradient is zero"; return false; }
+    return true;
+}
+
 static int mm3_train_dit_run(const MM3TrainArgs & a) {
     std::string err;
 
@@ -592,6 +714,29 @@ static int mm3_train_dit_run(const MM3TrainArgs & a) {
 
     const MM3DitConfig & c  = m.synth_cfg.dit;
     const int64_t        IC = (int64_t) c.in_channels;
+    const bool           flash_attn    = (a.attn == "flash" || a.attn == "flash-f32");
+    const ggml_prec      attn_prec_req = (a.attn == "flash-f32") ? GGML_PREC_F32 : GGML_PREC_DEFAULT;
+    const MM3DitAttnMode attn_mode     = flash_attn ? MM3_DIT_ATTN_FLASH : MM3_DIT_ATTN_EXACT;
+    if (flash_attn || a.attn_verify) {
+        bool pf = false, pb = false;
+        dit_flash_probe(m.backend, (int) c.head_dim, (int) c.head_count, (int) c.head_count,
+                        (int) (a.crop + 1), (int) (a.crop + 1), /*B=*/1, 1.0f / sqrtf((float) c.head_dim),
+                        &pf, &pb, (a.attn == "flash-f32") ? GGML_PREC_F32 : GGML_PREC_DEFAULT,
+                        /*has_mask=*/false);
+        if (!(pf && pb)) {
+            fprintf(stderr, "[mm3-train] --attn %s: backend %s does not support the fused attention ops at "
+                            "D %d Nh %d S %lld (fwd %s bwd %s); refusing rather than letting the scheduler split "
+                            "attention onto the CPU. Use --attn exact.\n",
+                    a.attn.c_str(), ggml_backend_name(m.backend), (int) c.head_dim, (int) c.head_count,
+                    (long long) (a.crop + 1), pf ? "yes" : "NO", pb ? "yes" : "NO");
+            return 1;
+        }
+        fprintf(stderr, "[mm3-train] --attn %s: %s supports FLASH_ATTN_TRAIN and _BACK at D %d Nh %d S %lld; "
+                        "requested precision %s\n",
+                a.attn.c_str(), ggml_backend_name(m.backend), (int) c.head_dim, (int) c.head_count,
+                (long long) (a.crop + 1),
+                attn_prec_req == GGML_PREC_F32 ? "f32 (strict scalar kernels)" : "tf32-where-available");
+    }
 
     // The trainer gets its OWN scheduler. g_mm3_dit.sched is sized
     // MM3_DIT_MAX_NODES*2 = 8192 for the inference graph; a backward graph is
@@ -869,7 +1014,8 @@ static int mm3_train_dit_run(const MM3TrainArgs & a) {
             mm3_train_fourier(g_mm3_dit.fourier_w, 1.0f - it.sigma, &efour);
             mm3_make_xt_target(ex0, enoise, it.sigma, positive_target, &ext, &etgt);
             float lv = 0.0f;
-            if (!mm3_train_micro(m, tsched, ad, &opt, ext, econd, etgt, efour, EC, false, &lv, &err))
+            if (!mm3_train_micro(m, tsched, ad, &opt, ext, econd, etgt, efour, EC, false, &lv, &err,
+                                 attn_mode, attn_prec_req))
                 return false;
             sum += lv;
             const int b = it.sigma < 0.33f ? 0 : (it.sigma < 0.67f ? 1 : 2);
@@ -902,11 +1048,13 @@ static int mm3_train_dit_run(const MM3TrainArgs & a) {
             mm3_train_fourier(g_mm3_dit.fourier_w, 1.0f - sigma, &fourier);
             float lp = 0.0f, ln = 0.0f;
             mm3_make_xt_target(x0, noise, sigma, true,  &xt, &tgt);
-            if (!mm3_train_micro(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, false, &lp, &err)) {
+            if (!mm3_train_micro(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, false, &lp, &err,
+                                 attn_mode, attn_prec_req)) {
                 fprintf(stderr, "[mm3-train] %s\n", err.c_str()); return 1;
             }
             mm3_make_xt_target(x0, noise, sigma, false, &xt, &tgt);
-            if (!mm3_train_micro(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, false, &ln, &err)) {
+            if (!mm3_train_micro(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, false, &ln, &err,
+                                 attn_mode, attn_prec_req)) {
                 fprintf(stderr, "[mm3-train] %s\n", err.c_str()); return 1;
             }
             sum_pos += lp; sum_neg += ln;
@@ -960,12 +1108,13 @@ static int mm3_train_dit_run(const MM3TrainArgs & a) {
 
         float l_mono = 0.0f, l_ckpt = 0.0f;
         lm_optim_zero_grad(&opt);
-        if (!mm3_train_micro(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, true, &l_mono, &err)) {
+        if (!mm3_train_micro(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, true, &l_mono, &err,
+                             attn_mode, attn_prec_req)) {
             fprintf(stderr, "[mm3-train] verify (monolithic): %s\n", err.c_str()); return 1;
         }
         lm_optim_zero_grad(&opt);
         if (!mm3_train_micro_ckpt(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, ckpt_plan,
-                                  &ckpt_bufs, &l_ckpt, &err)) {
+                                  &ckpt_bufs, &l_ckpt, &err, attn_mode, attn_prec_req)) {
             fprintf(stderr, "[mm3-train] verify (checkpointed): %s\n", err.c_str()); return 1;
         }
         lm_optim_zero_grad(&opt);
@@ -983,6 +1132,96 @@ static int mm3_train_dit_run(const MM3TrainArgs & a) {
         if (!use_ckpt) { mm3_ckpt_free(&ckpt_bufs); return 0; }
     }
 
+    // --attn-verify: same crop/noise/sigma, exact arm vs flash arm, both
+    // backward. Run with GGML_BACKEND=CPU for the f32 parity rung (both arms
+    // f32); on CUDA the exact arm's mul_mats may use cuBLAS TF32, so the drift
+    // printed there sizes the reference's rounding as well.
+    if (a.attn_verify) {
+        const MM3DitConfig & vc = m.synth_cfg.dit;
+        // Rung 1 (the parity gate): CPU f32 exact vs flash on real D/Nh/S.
+        double selftest_fwd = 0.0, selftest_grad = 0.0;
+        if (!mm3_attn_selftest_cpu(vc.head_dim, vc.head_count, a.crop + 1, &err, &selftest_fwd, &selftest_grad)) {
+            fprintf(stderr, "[attn-verify] CPU f32 selftest: %s\n", err.c_str()); return 1;
+        }
+        const bool selftest_pass = std::isfinite(selftest_fwd) && std::isfinite(selftest_grad) &&
+                                   selftest_fwd <= 1e-4 && selftest_grad <= 1e-4 && selftest_grad > 0.0;
+        fprintf(stderr, "[attn-verify] CPU f32 exact-vs-flash selftest (D %d Nh %d S %lld): fwd rel %.3e grad rel %.3e -> %s\n",
+                (int) vc.head_dim, (int) vc.head_count, (long long) (a.crop + 1), selftest_fwd, selftest_grad,
+                selftest_pass ? "PASS" : "FAIL");
+        const bool is_cpu = strcmp(ggml_backend_name(m.backend), "CPU") == 0;
+        if (is_cpu) return selftest_pass ? 0 : 1;
+
+        // Rung 2 (drift measurement, not a parity gate): one full trainer
+        // micro-batch on both arms on the run's backend. On CUDA the exact
+        // arm's GEMMs can use their own TF32 path, so this sizes the
+        // reference's rounding as well as the fused op's; the CPU selftest
+        // above is what must pass.
+        const MM3DitAttnMode fmode = MM3_DIT_ATTN_FLASH;
+        const ggml_prec fprec = (a.attn == "flash-f32") ? GGML_PREC_F32 : GGML_PREC_DEFAULT;
+        bool pf = false, pb = false;
+        dit_flash_probe(m.backend, (int) vc.head_dim, (int) vc.head_count, (int) vc.head_count,
+                        (int) (a.crop + 1), (int) (a.crop + 1), 1, 1.0f / sqrtf((float) vc.head_dim),
+                        &pf, &pb, fprec, /*has_mask=*/false);
+        if (!(pf && pb)) {
+            fprintf(stderr, "[attn-verify] %s supports_op: FLASH_ATTN_TRAIN fwd %s bwd %s at D %d Nh %d S %lld\n",
+                    ggml_backend_name(m.backend), pf ? "yes" : "NO", pb ? "yes" : "NO",
+                    (int) vc.head_dim, (int) vc.head_count, (long long) (a.crop + 1));
+            return 1;
+        }
+        const MM3TrainSong * s = nullptr; int64_t st = 0;
+        sample_crop(&s, &st);
+        if (!mm3_train_read_crop(*s, st, a.crop, IC, &x0, &cond, &err)) {
+            fprintf(stderr, "[mm3-train] attn-verify: %s\n", err.c_str()); return 1;
+        }
+        noise.resize(x0.size());
+        mm3_fill_noise_train(&noise, a.seed * 31337 + 17);
+        const float sigma = 0.5f;
+        mm3_train_fourier(g_mm3_dit.fourier_w, 1.0f - sigma, &fourier);
+        mm3_make_xt_target(x0, noise, sigma, positive_target, &xt, &tgt);
+        const size_t na = opt.acc.size();
+        const auto read_acc = [&](std::vector<float> * out) {
+            out->clear();
+            for (size_t i = 0; i < na; i++) {
+                const size_t n = (size_t) ggml_nelements(opt.acc[i]);
+                std::vector<float> v(n);
+                ggml_backend_tensor_get(opt.acc[i], v.data(), 0, n * sizeof(float));
+                out->insert(out->end(), v.begin(), v.end());
+            }
+        };
+        float le = 0.0f, lf = 0.0f;
+        std::vector<float> ge, gf;
+        lm_optim_zero_grad(&opt);
+        if (!mm3_train_micro(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, true, &le, &err,
+                             MM3_DIT_ATTN_EXACT, GGML_PREC_DEFAULT)) {
+            fprintf(stderr, "[mm3-train] attn-verify exact: %s\n", err.c_str()); return 1;
+        }
+        read_acc(&ge);
+        lm_optim_zero_grad(&opt);
+        if (!mm3_train_micro(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, true, &lf, &err,
+                             fmode, fprec)) {
+            fprintf(stderr, "[mm3-train] attn-verify flash: %s\n", err.c_str()); return 1;
+        }
+        read_acc(&gf);
+        lm_optim_zero_grad(&opt);
+        double d2 = 0.0, g2 = 0.0, gn2 = 0.0;
+        for (size_t i = 0; i < ge.size() && i < gf.size(); i++) {
+            const double d = (double) ge[i] - (double) gf[i];
+            d2 += d * d; g2 += (double) ge[i] * (double) ge[i]; gn2 += (double) gf[i] * (double) gf[i];
+        }
+        const double loss_rel = std::fabs((double) le - (double) lf) / std::max(1e-9, std::fabs((double) le));
+        const double grad_rel = std::sqrt(d2) / std::max(1e-12, std::sqrt(g2));
+        const bool   finite   = std::isfinite(le) && std::isfinite(lf) && std::isfinite(grad_rel) &&
+                                std::sqrt(g2) > 0.0 && std::sqrt(gn2) > 0.0;
+        fprintf(stderr, "[attn-verify] trainer micro-batch (%s, D %d Nh %d S %lld): exact loss %.7f | flash loss %.7f "
+                        "(rel %.3e) | grad ||exact|| %.4e ||flash|| %.4e rel %.3e | supports_op fwd yes bwd yes\n",
+                ggml_backend_name(m.backend), (int) vc.head_dim, (int) vc.head_count, (long long) (a.crop + 1),
+                (double) le, (double) lf, loss_rel, std::sqrt(g2), std::sqrt(gn2), grad_rel);
+        fprintf(stderr, "[attn-verify] resolved precision: fwd %s, bwd %s\n",
+                dit_flash_last_prec(m.backend, 0), dit_flash_last_prec(m.backend, 1));
+        mm3_ckpt_free(&ckpt_bufs);
+        return (selftest_pass && finite) ? 0 : 1;
+    }
+
     // ── training ──
     // The target sign is `positive_target`, declared above with its evidence.
     //
@@ -991,6 +1230,7 @@ static int mm3_train_dit_run(const MM3TrainArgs & a) {
     if (a.eval_every > 0 && !run_eval(0)) {
         fprintf(stderr, "[mm3-train] eval failed: %s\n", err.c_str()); return 1;
     }
+    bool prec_logged = false;
     for (int64_t step = 1; step <= a.steps; step++) {
         double acc = 0.0;
         lm_optim_zero_grad(&opt);   // accumulators are per optimizer window
@@ -1008,9 +1248,15 @@ static int mm3_train_dit_run(const MM3TrainArgs & a) {
             float lv = 0.0f;
             const bool mok = use_ckpt
                 ? mm3_train_micro_ckpt(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, ckpt_plan,
-                                       &ckpt_bufs, &lv, &err)
-                : mm3_train_micro(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, true, &lv, &err);
+                                       &ckpt_bufs, &lv, &err, attn_mode, attn_prec_req)
+                : mm3_train_micro(m, tsched, ad, &opt, xt, cond, tgt, fourier, a.crop, true, &lv, &err,
+                                  attn_mode, attn_prec_req);
             if (!mok) { fprintf(stderr, "[mm3-train] %s\n", err.c_str()); return 1; }
+            if (flash_attn && !prec_logged) {
+                prec_logged = true;
+                fprintf(stderr, "[mm3-train] attn resolved: fwd %s, bwd %s\n",
+                        dit_flash_last_prec(m.backend, 0), dit_flash_last_prec(m.backend, 1));
+            }
             acc += lv;
         }
         LmStepStats st{};

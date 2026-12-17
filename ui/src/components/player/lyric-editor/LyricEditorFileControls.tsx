@@ -40,8 +40,19 @@ export interface LyricEditorFileControlsProps {
 }
 
 export const LyricEditorFileControls: React.FC<LyricEditorFileControlsProps> = ({
-  autoSave, onAutoSave, stale, confirmDiscard, dirty, saving,
-  onReload, onDiscard, onKeepEditing, onRevert, onSave, onExport, exportDisabled,
+  autoSave,
+  onAutoSave,
+  stale,
+  confirmDiscard,
+  dirty,
+  saving,
+  onReload,
+  onDiscard,
+  onKeepEditing,
+  onRevert,
+  onSave,
+  onExport,
+  exportDisabled,
 }) => {
   const { t } = useTranslation();
 
@@ -50,10 +61,15 @@ export const LyricEditorFileControls: React.FC<LyricEditorFileControlsProps> = (
     if (stale) {
       return (
         <>
-          <span className="text-red-400">{t('lyrics.editor.staleNote', 'This file changed on disk')}</span>
+          <span className="text-red-400">
+            {t('lyrics.editor.staleNote', 'This file changed on disk')}
+          </span>
           <HintButton
             label={t('lyrics.editor.reload', 'Reload')}
-            info={t('lyrics.editor.reloadHint', 'Reads the file as it is now and throws away the edits on screen, which is the only safe move when a crop, a retranscription or another window moved the timings on.')}
+            info={t(
+              'lyrics.editor.reloadHint',
+              'Reads the file as it is now and throws away the edits on screen, which is the only safe move when a crop, a retranscription or another window moved the timings on.',
+            )}
             className={BTN}
             onClick={onReload}
           >
@@ -69,7 +85,10 @@ export const LyricEditorFileControls: React.FC<LyricEditorFileControlsProps> = (
           <span className="text-amber-500">{t('lyrics.editor.discard', 'Discard changes?')}</span>
           <HintButton
             label={t('lyrics.editor.discardYes', 'Discard')}
-            info={t('lyrics.editor.discardInfo', 'Closes the editor and throws away the changes that have not been saved. There is no undo for this once the modal is gone.')}
+            info={t(
+              'lyrics.editor.discardInfo',
+              'Closes the editor and throws away the changes that have not been saved. There is no undo for this once the modal is gone.',
+            )}
             className={BTN}
             onClick={onDiscard}
           >
@@ -77,7 +96,10 @@ export const LyricEditorFileControls: React.FC<LyricEditorFileControlsProps> = (
           </HintButton>
           <HintButton
             label={t('lyrics.editor.keep', 'Keep editing')}
-            info={t('lyrics.editor.keepInfo', 'Closes the question and leaves the editor open with the edits still on screen.')}
+            info={t(
+              'lyrics.editor.keepInfo',
+              'Closes the question and leaves the editor open with the edits still on screen.',
+            )}
             className={BTN}
             onClick={onKeepEditing}
           >
@@ -91,7 +113,10 @@ export const LyricEditorFileControls: React.FC<LyricEditorFileControlsProps> = (
       <>
         <HintButton
           label={t('lyrics.editor.revert', 'Reload saved')}
-          info={t('lyrics.editor.revertHint', 'Throws away the edits on screen and goes back to the last saved file. Unlike Undo this is not one step, so it is disabled when there is nothing pending.')}
+          info={t(
+            'lyrics.editor.revertHint',
+            'Throws away the edits on screen and goes back to the last saved file. Unlike Undo this is not one step, so it is disabled when there is nothing pending.',
+          )}
           className={BTN}
           onClick={onRevert}
           disabled={!dirty}
@@ -101,7 +126,10 @@ export const LyricEditorFileControls: React.FC<LyricEditorFileControlsProps> = (
         {!autoSave && (
           <HintButton
             label={t('lyrics.editor.save', 'Save')}
-            info={t('lyrics.editor.saveHint', 'Writes the changes now. Shown only while Auto save is off; with it on the write happens about a second after you stop.')}
+            info={t(
+              'lyrics.editor.saveHint',
+              'Writes the changes now. Shown only while Auto save is off; with it on the write happens about a second after you stop.',
+            )}
             className={SAVE_BTN}
             onClick={onSave}
             disabled={!dirty || saving}
@@ -148,4 +176,3 @@ export const LyricEditorFileControls: React.FC<LyricEditorFileControlsProps> = (
   );
 };
 
-export default LyricEditorFileControls;

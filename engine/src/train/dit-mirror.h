@@ -463,7 +463,7 @@ static bool dit_build_mirror(DitTrainModel * M, int lora_lo, DitMirrorMode mode,
     for (size_t i = 0; i < slots.size(); i++) {
         ggml_tensor * s = *slots[i].field;
         if (s->type != GGML_TYPE_F32 && s->type != GGML_TYPE_BF16 && s->type != GGML_TYPE_F16) {
-            char b[256];
+            char b[512];
             snprintf(b, sizeof(b),
                      "base weight '%s' is %s — DiT training needs a BF16/F16/F32 base "
                      "(quantized bases cannot be trained: ggml_out_prod takes F32 or BF16 only)",

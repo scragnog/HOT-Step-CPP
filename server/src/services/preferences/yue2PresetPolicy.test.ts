@@ -9,8 +9,7 @@ import { resolveYue2Preset } from './yue2PresetPolicy.js';
 const currentForm = { adapterType: 'lokr', targetKl: 0.9, plannerLrScale: 0.6, narLrScale: 0.2,
   cautious: true, dataset: 'current-dataset', checkpoint: 'current-checkpoint', output: 'current-output',
   resume: 'current-resume', unsavedFutureField: 'keep' };
-const defaults = { ...currentForm, adapterType: 'lora', targetKl: 1.4, plannerLrScale: 0.3,
-  narLrScale: undefined, cautious: false };
+const defaults = { ...currentForm, adapterType: 'lora', cautious: false };
 
 for (const version of [undefined, 1, 2] as const) {
   for (const timing of [undefined, true, false] as const) {

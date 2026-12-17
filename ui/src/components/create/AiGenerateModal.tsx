@@ -11,11 +11,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { X, Sparkles, Dice5, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import {
-  runLlmInspire,
-  generateRandomSubject,
-  type InspireProvider,
-} from '@/services/inspireApi';
+import { runLlmInspire, generateRandomSubject, type InspireProvider } from '@/services/inspireApi';
 import { VOCAL_LANGUAGES } from '@/constants/languages';
 // The studios area's provider list: Insta-Gen reads the same cache entry.
 import { inspireProvidersOptions } from '@/queries/studios/resources';
@@ -58,14 +54,18 @@ function savePersisted(key: string, value: string) {
 
 // ── Component ────────────────────────────────────────────────────────────
 export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClose, onResult }) => {
-  const { } = useTranslation();
+  useTranslation();
 
   // ── Provider state ──
   const providersQuery = useQuery({ ...inspireProvidersOptions(), enabled: isOpen });
   const providers = useMemo<InspireProvider[]>(
-    () => (providersQuery.data ?? []).filter(p => p.available), [providersQuery.data]);
+    () => (providersQuery.data ?? []).filter((p) => p.available),
+    [providersQuery.data],
+  );
   const providersLoading = providersQuery.isPending;
-  const [selectedProvider, setSelectedProvider] = useState(() => loadPersisted(STORAGE_KEY_PROVIDER));
+  const [selectedProvider, setSelectedProvider] = useState(() =>
+    loadPersisted(STORAGE_KEY_PROVIDER),
+  );
   const [selectedModel, setSelectedModel] = useState(() => loadPersisted(STORAGE_KEY_MODEL));
 
   // ── Form state ──
@@ -77,32 +77,42 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
   const [loadingStage, setLoadingStage] = useState('');
 
   // ── Auto-select the first provider if none persisted or it is unavailable ──
+  // The pick is derived during render, so the panel never paints a provider it
+  // cannot use; persisting it is a write, so it stays in an effect.
+  const autoProvider =
+    isOpen && providers.length > 0 && !providers.some((p) => p.id === selectedProvider)
+      ? providers[0]
+      : null;
+  if (autoProvider && autoProvider.id !== selectedProvider) {
+    setSelectedProvider(autoProvider.id);
+    setSelectedModel(autoProvider.default_model);
+  }
   useEffect(() => {
-    if (!isOpen || providers.length === 0 || providers.find(p => p.id === selectedProvider)) return;
-    const first = providers[0];
-    setSelectedProvider(first.id);
-    setSelectedModel(first.default_model);
-    savePersisted(STORAGE_KEY_PROVIDER, first.id);
-    savePersisted(STORAGE_KEY_MODEL, first.default_model);
-  }, [isOpen, providers]);  // eslint-disable-line react-hooks/exhaustive-deps
+    if (!autoProvider) return;
+    savePersisted(STORAGE_KEY_PROVIDER, autoProvider.id);
+    savePersisted(STORAGE_KEY_MODEL, autoProvider.default_model);
+  }, [autoProvider]);
 
   // ── Current provider's models ──
   const currentProvider = useMemo(
-    () => providers.find(p => p.id === selectedProvider),
+    () => providers.find((p) => p.id === selectedProvider),
     [providers, selectedProvider],
   );
   const models = currentProvider?.models || [];
 
   // ── Provider change handler ──
-  const handleProviderChange = useCallback((id: string) => {
-    setSelectedProvider(id);
-    savePersisted(STORAGE_KEY_PROVIDER, id);
-    const prov = providers.find(p => p.id === id);
-    if (prov) {
-      setSelectedModel(prov.default_model);
-      savePersisted(STORAGE_KEY_MODEL, prov.default_model);
-    }
-  }, [providers]);
+  const handleProviderChange = useCallback(
+    (id: string) => {
+      setSelectedProvider(id);
+      savePersisted(STORAGE_KEY_PROVIDER, id);
+      const prov = providers.find((p) => p.id === id);
+      if (prov) {
+        setSelectedModel(prov.default_model);
+        savePersisted(STORAGE_KEY_MODEL, prov.default_model);
+      }
+    },
+    [providers],
+  );
 
   const handleModelChange = useCallback((model: string) => {
     setSelectedModel(model);
@@ -113,8 +123,8 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
   const parseGenres = useCallback((text: string): string[] => {
     return text
       .split(/[,;]+/)
-      .map(s => s.trim())
-      .filter(s => s.length > 0);
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
   }, []);
 
   // ── Validation ──
@@ -129,11 +139,15 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
     mutationFn: () => {
       const genres = parseGenres(genreText);
       return generateRandomSubject(
-        { provider: selectedProvider!, model: selectedModel || undefined, genres: genres.length > 0 ? genres : undefined },
+        {
+          provider: selectedProvider!,
+          model: selectedModel || undefined,
+          genres: genres.length > 0 ? genres : undefined,
+        },
         { silent: true },
       );
     },
-    onSuccess: result => setSubject(result),
+    onSuccess: (result) => setSubject(result),
   });
   const randomLoading = randomSubjectMut.isPending;
 
@@ -143,13 +157,16 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
       const genres = parseGenres(genreText);
       const effectiveGenres = genres.length > 0 ? genres : ['any genre'];
       const effectiveSubject = subject.trim() || 'a creative and interesting topic of your choice';
-      return runLlmInspire({
-        provider: selectedProvider!,
-        model: selectedModel || undefined,
-        genres: effectiveGenres,
-        subject: effectiveSubject,
-        language,
-      }, { silent: true }).then(result => ({ result, effectiveGenres, effectiveSubject }));
+      return runLlmInspire(
+        {
+          provider: selectedProvider!,
+          model: selectedModel || undefined,
+          genres: effectiveGenres,
+          subject: effectiveSubject,
+          language,
+        },
+        { silent: true },
+      ).then((result) => ({ result, effectiveGenres, effectiveSubject }));
     },
     onSuccess: ({ result, effectiveGenres, effectiveSubject }) => {
       const aiResult: AiGenerateResult = {
@@ -187,8 +204,10 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
   if (!isOpen) return null;
 
   // ── Shared input classes ──
-  const inputClass = 'w-full px-3 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20 outline-none transition-colors';
-  const labelClass = 'block text-xs font-medium text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1.5';
+  const inputClass =
+    'w-full px-3 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20 outline-none transition-colors';
+  const labelClass =
+    'block text-xs font-medium text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1.5';
 
   return (
     <>
@@ -202,7 +221,7 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
         <div
           className="w-full max-w-lg bg-zinc-50 dark:bg-zinc-900/95 rounded-2xl border border-zinc-200 dark:border-white/10 shadow-2xl pointer-events-auto overflow-hidden"
-          onClick={e => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
           <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-white/5">
@@ -211,8 +230,12 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
                 <Sparkles size={16} className="text-white" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-zinc-900 dark:text-white">Generate with AI</h3>
-                <p className="text-[11px] text-zinc-500">Describe your song, let AI fill in the rest</p>
+                <h3 className="text-base font-bold text-zinc-900 dark:text-white">
+                  Generate with AI
+                </h3>
+                <p className="text-[11px] text-zinc-500">
+                  Describe your song, let AI fill in the rest
+                </p>
               </div>
             </div>
             <button
@@ -234,7 +257,11 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
                 info="Which configured LLM writes the caption, lyrics, title and metadata. Model picks which of that provider's models does the writing. Switching either changes the writing style and quality of what comes back, not what it is asked to write about."
               />
               {providersQuery.isError && providers.length === 0 ? (
-                <QueryError error={providersQuery.error} onRetry={() => void providersQuery.refetch()} compact />
+                <QueryError
+                  error={providersQuery.error}
+                  onRetry={() => void providersQuery.refetch()}
+                  compact
+                />
               ) : providersLoading ? (
                 <div className="flex items-center gap-2 text-xs text-zinc-500 py-2">
                   <Loader2 size={14} className="animate-spin" />
@@ -242,7 +269,8 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
                 </div>
               ) : providers.length === 0 ? (
                 <div className="text-xs text-amber-400 py-2">
-                  ⚠ No LLM providers configured. Set up LM Studio, Ollama, or another OpenAI-compatible API in Settings.
+                  ⚠ No LLM providers configured. Set up LM Studio, Ollama, or another
+                  OpenAI-compatible API in Settings.
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2">
@@ -250,7 +278,7 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
                     accent="pink"
                     value={selectedProvider}
                     onChange={handleProviderChange}
-                    options={providers.map(p => ({ value: p.id, label: p.name }))}
+                    options={providers.map((p) => ({ value: p.id, label: p.name }))}
                     disabled={loading}
                     title="LLM Provider"
                     className="w-full"
@@ -259,7 +287,7 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
                     accent="pink"
                     value={selectedModel}
                     onChange={handleModelChange}
-                    options={models.map(m => ({ value: m, label: m }))}
+                    options={models.map((m) => ({ value: m, label: m }))}
                     placeholder="No models"
                     disabled={loading}
                     title="Model"
@@ -281,7 +309,7 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
                 className={inputClass}
                 placeholder="e.g. indie folk, acoustic, dreamy female vocals"
                 value={genreText}
-                onChange={e => setGenreText(e.target.value)}
+                onChange={(e) => setGenreText(e.target.value)}
                 disabled={loading}
               />
             </div>
@@ -298,7 +326,7 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
                   onClick={() => randomSubjectMut.mutate()}
                   disabled={loading || randomLoading || !selectedProvider}
                   className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-medium text-violet-400 hover:text-violet-300 hover:bg-violet-400/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  title="Generate a random subject"
+                  data-tooltip="Generate a random subject"
                 >
                   {randomLoading ? (
                     <Loader2 size={10} className="animate-spin" />
@@ -312,7 +340,7 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
                 className={`${inputClass} resize-none`}
                 placeholder="e.g. A night drive through empty streets, thinking about someone who left"
                 value={subject}
-                onChange={e => setSubject(e.target.value)}
+                onChange={(e) => setSubject(e.target.value)}
                 disabled={loading}
                 rows={2}
               />
@@ -329,7 +357,7 @@ export const AiGenerateModal: React.FC<AiGenerateModalProps> = ({ isOpen, onClos
                 accent="pink"
                 value={language}
                 onChange={setLanguage}
-                options={VOCAL_LANGUAGES.map(l => ({ value: l.value, label: l.label }))}
+                options={VOCAL_LANGUAGES.map((l) => ({ value: l.value, label: l.label }))}
                 disabled={loading}
                 className="w-full"
               />

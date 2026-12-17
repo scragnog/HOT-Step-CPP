@@ -9,7 +9,10 @@
 //   on and the one you just tapped.
 // - Removal: a slot whose take is gone picks the next other take.
 
-export interface AbPair { a: string | null; b: string | null; }
+export interface AbPair {
+  a: string | null;
+  b: string | null;
+}
 
 /** Restore the invariant for the current take list. */
 export function normalizePair(pair: AbPair, ids: string[], baselineId: string | null): AbPair {
@@ -18,10 +21,13 @@ export function normalizePair(pair: AbPair, ids: string[], baselineId: string | 
   let a = pair.a && ids.includes(pair.a) ? pair.a : null;
   let b = pair.b && ids.includes(pair.b) ? pair.b : null;
   if (a !== null && a === b) b = null;
-  if (a === null) a = b !== first ? first : ids.find(id => id !== b) ?? null;
-  if (b === null) b = ids.find(id => id !== a) ?? null;
+  if (a === null) a = b !== first ? first : (ids.find((id) => id !== b) ?? null);
+  if (b === null) b = ids.find((id) => id !== a) ?? null;
   if (a === b) b = null;
-  if (a === null && b !== null) { a = b; b = null; }
+  if (a === null && b !== null) {
+    a = b;
+    b = null;
+  }
   return a === pair.a && b === pair.b ? pair : { a, b };
 }
 

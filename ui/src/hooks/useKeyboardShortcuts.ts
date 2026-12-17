@@ -45,10 +45,12 @@ export interface KeyBinding {
 
 /** The three elements a keystroke is text rather than a shortcut. */
 function isTypingTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLInputElement
-    || target instanceof HTMLTextAreaElement
-    || target instanceof HTMLSelectElement
-    || (target instanceof HTMLElement && target.isContentEditable);
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
 }
 
 function matches(e: KeyboardEvent, b: KeyBinding): boolean {
@@ -78,7 +80,9 @@ export function useKeyboardShortcuts(
 ): void {
   const { capture = true, target = 'window' } = options;
   const ref = useRef(bindings);
-  useLayoutEffect(() => { ref.current = bindings; }, [bindings]);
+  useLayoutEffect(() => {
+    ref.current = bindings;
+  }, [bindings]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

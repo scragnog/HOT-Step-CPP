@@ -7,7 +7,9 @@ export function probeServerHealth(): Promise<Response> {
 
 export function revealDownload(path?: string): Promise<Response> {
   return fetch('/api/download/reveal', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
   });
 }
 
@@ -22,7 +24,10 @@ export function getSongFilePath(id: string): Promise<{ path: string }> {
 export function exportSongsZip(ids: string[], token?: string | null): Promise<Response> {
   return fetch('/api/songs/export-zip', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify({ ids }),
   });
 }

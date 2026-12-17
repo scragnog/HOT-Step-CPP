@@ -14,7 +14,15 @@ export interface PanelProps extends Omit<React.HTMLAttributes<HTMLElement>, 'tit
   defaultOpen?: boolean;
 }
 
-export const Panel: React.FC<PanelProps> = ({ title, actions, collapsible = false, defaultOpen = true, className = '', children, ...rest }) => {
+export const Panel: React.FC<PanelProps> = ({
+  title,
+  actions,
+  collapsible = false,
+  defaultOpen = true,
+  className = '',
+  children,
+  ...rest
+}) => {
   const [open, setOpen] = useState(defaultOpen);
   const shown = !collapsible || open;
   return (
@@ -22,11 +30,21 @@ export const Panel: React.FC<PanelProps> = ({ title, actions, collapsible = fals
       {(title || actions) && (
         <header className="kit-panel-header">
           {collapsible ? (
-            <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className="kit-focus flex items-center gap-1.5 rounded-ctl uppercase tracking-wider">
-              <ChevronDown size={14} className={`transition-transform duration-glow ${open ? '' : '-rotate-90'}`} />
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen((o) => !o)}
+              className="kit-focus flex items-center gap-1.5 rounded-ctl uppercase tracking-wider"
+            >
+              <ChevronDown
+                size={14}
+                className={`transition-transform duration-glow ${open ? '' : '-rotate-90'}`}
+              />
               {title}
             </button>
-          ) : <span>{title}</span>}
+          ) : (
+            <span>{title}</span>
+          )}
           {actions}
         </header>
       )}
@@ -42,7 +60,15 @@ export interface CardProps extends React.HTMLAttributes<HTMLElement> {
 
 export const Card: React.FC<CardProps> = ({ onClick, className = '', ...rest }) =>
   onClick ? (
-    <button type="button" onClick={onClick} className={`kit-card kit-raised kit-lift kit-card-interactive kit-focus block w-full text-ink ${className}`} {...(rest as React.ButtonHTMLAttributes<HTMLButtonElement>)} />
+    <button
+      type="button"
+      onClick={onClick}
+      className={`kit-card kit-raised kit-lift kit-card-interactive kit-focus block w-full text-ink ${className}`}
+      {...(rest as React.ButtonHTMLAttributes<HTMLButtonElement>)}
+    />
   ) : (
-    <div className={`kit-card kit-raised text-ink ${className}`} {...(rest as React.HTMLAttributes<HTMLDivElement>)} />
+    <div
+      className={`kit-card kit-raised text-ink ${className}`}
+      {...(rest as React.HTMLAttributes<HTMLDivElement>)}
+    />
   );

@@ -5,7 +5,10 @@
 // tabs (useTrainingTarget) and drives the chips, preparation, train and
 // previews. Rendering lives in the plug-ins; this file is what they agree on.
 
-import { TRAINING_TARGET_IDS, type TrainingTargetId } from '../../../../../server/src/contracts/training';
+import {
+  TRAINING_TARGET_IDS,
+  type TrainingTargetId,
+} from '../../../../../server/src/contracts/training';
 import type { TrainingJobKind } from '@/services/trainingApi';
 import type { TrainingPhase, TrainingStageSpec, TrainingTargetSpec } from './trainingPluginTypes';
 
@@ -21,7 +24,9 @@ export function targetForBackend(backendId: string | null | undefined): Training
  * The target a job was submitted under, from its kind. Null for kinds that are
  * not target-bound (label, build, enhance, calibrate).
  */
-export function targetForJobKind(kind: TrainingJobKind | null | undefined): TrainingTargetId | null {
+export function targetForJobKind(
+  kind: TrainingJobKind | null | undefined,
+): TrainingTargetId | null {
   if (!kind) return null;
   if (kind === 'sa3-train') return 'sa3';
   if (kind === 'preprocess' || kind === 'train-lm' || kind === 'train-dit') return 'ace';
@@ -47,7 +52,11 @@ export function resolveTrainingTarget(input: {
 
 // ── Static per-target facts ──────────────────────────────────────────────
 
-const stage = (id: string, labelKey: string, label: string): TrainingStageSpec => ({ id, labelKey, label });
+const stage = (id: string, labelKey: string, label: string): TrainingStageSpec => ({
+  id,
+  labelKey,
+  label,
+});
 const yue2Key = (n: number) => `trainingStudio.yue2.runAllStageName${n}`;
 
 const PREPARE_LABEL = { key: 'trainingStudio.phase.prepare', fallback: 'Prepare' };
@@ -62,8 +71,14 @@ export const TRAINING_TARGETS: Record<TrainingTargetId, TrainingTargetSpec> = {
     reachablePhases: ['dataset', 'preprocess', 'train', 'refine', 'review', 'monitor'],
     phaseLabels: {},
     prepareStages: [stage('tensors', 'trainingStudio.assets.tensors', 'Tensors')],
-    trainStages: [stage('lm', 'trainingStudio.assets.lm', 'LM'), stage('dit', 'trainingStudio.assets.dit', 'DiT')],
-    recipeFields: [{ stage: 'lm', family: 'ace-lm' }, { stage: 'dit', family: 'ace-dit' }],
+    trainStages: [
+      stage('lm', 'trainingStudio.assets.lm', 'LM'),
+      stage('dit', 'trainingStudio.assets.dit', 'DiT'),
+    ],
+    recipeFields: [
+      { stage: 'lm', family: 'ace-lm' },
+      { stage: 'dit', family: 'ace-dit' },
+    ],
     previewSource: 'none',
   },
   // YuE2's tabs, less Optimise; the codes export is the Prepare stage. Refine
@@ -97,7 +112,11 @@ export const TRAINING_TARGETS: Record<TrainingTargetId, TrainingTargetSpec> = {
       stage('ar', yue2Key(7), 'AR LoRA training'),
       stage('joint', 'trainingStudio.yue2.runAllJointStageName', 'joint training'),
     ],
-    recipeFields: [{ stage: 'nar', family: 'yue2-nar' }, { stage: 'ar', family: 'yue2-ar' }, { stage: 'joint', family: 'yue2-joint' }],
+    recipeFields: [
+      { stage: 'nar', family: 'yue2-nar' },
+      { stage: 'ar', family: 'yue2-ar' },
+      { stage: 'joint', family: 'yue2-joint' },
+    ],
     previewSource: 'yue2-ladder',
   },
   // HeartMuLa: Prepare encodes audio to HeartCodec codes (no ACE tensors, latents or FSQ); Review is the checkpoint previews.

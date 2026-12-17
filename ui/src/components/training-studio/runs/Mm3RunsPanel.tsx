@@ -23,6 +23,8 @@ import { AlertTriangle, History, Loader2, PlayCircle, RefreshCw, Trash2 } from '
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useReload } from '@/queries/training-runs/hooks';
+import { confirmAction } from '@/stores/confirmStore';
+import { confirmDeleteEntity } from '@/utils/confirmations';
 import { runQueries, trainingWritePlan } from '@/queries/training-runs/queries';
 
 import { deleteMm3Run, type Mm3RunSummary } from '@/services/trainingApi';
@@ -38,19 +40,11 @@ import { errorMessage } from '@/utils/format/errorMessage';
 import { formatLoss, formatTrainingSize } from '@/utils/format/format';
 import { CARD } from '@/components/training-studio/lib/yue2CardUi';
 import { RUN_OUTCOME } from '@/components/training-studio/lib/runOutcome';
-import { isPresent } from '@/utils/guards';
 
+import { runNameFromResumePath } from './resumePath';
 const INPUT = 'w-full px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 '
             + 'dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 outline-none '
             + 'focus:border-amber-500/50';
-
-/** The run folder a pasted resume record names: the folder itself, or the
- *  folder of its resume-state.bin / .json or hotstep-run.json. */
-export function runNameFromResumePath(p: string): string {
-  const parts = p.trim().replace(/^["']|["']$/g, '').split(/[\\/]+/).filter(isPresent);
-  if (parts.length && /^(resume-state\.(bin|json)|hotstep-run\.json)$/i.test(parts[parts.length - 1])) parts.pop();
-  return parts[parts.length - 1] ?? '';
-}
 
 export const Mm3RunsPanel: React.FC<{
   datasetId: string;
@@ -90,9 +84,11 @@ export const Mm3RunsPanel: React.FC<{
     onError: err => setCommandError(errorMessage(err)),
   });
   const remove = (run: Mm3RunSummary) => {
-    if (!window.confirm(t('trainingStudio.mm3.deleteRunConfirm', MM3_DELETE_CONFIRM))) return;
-    setCommandError('');
-    removeMut.mutate(run.runName);
+    void confirmAction(confirmDeleteEntity({ entity: 'run', message: t('trainingStudio.mm3.deleteRunConfirm', MM3_DELETE_CONFIRM) })).then(ok => {
+      if (!ok) return;
+      setCommandError('');
+      removeMut.mutate(run.runName);
+    });
   };
 
   if (runs !== null && runs.length === 0 && !error) return null;
@@ -128,7 +124,7 @@ export const Mm3RunsPanel: React.FC<{
         </h3>
         <button onClick={() => void load()}
           className="ml-auto text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors"
-          title={t('trainingStudio.mm3.runsRefresh', 'Refresh') as string}>
+          aria-label={t('trainingStudio.mm3.runsRefresh', 'Refresh') as string} data-tooltip={t('trainingStudio.mm3.runsRefresh', 'Refresh') as string}>
           <RefreshCw size={13} />
         </button>
       </div>
@@ -164,7 +160,7 @@ export const Mm3RunsPanel: React.FC<{
                   <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200 break-all">
                     {run.runName}
                     {run.origin && <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-500/15 text-violet-700 dark:text-violet-300"
-                      title={t('trainingStudio.review.originInfo', 'Trained on this worker and mirrored here; previews and scoring run here.') as string}>{run.origin}</span>}
+                      data-tooltip={t('trainingStudio.review.originInfo', 'Trained on this worker and mirrored here; previews and scoring run here.') as string}>{run.origin}</span>}
                   </div>
                   <div className="text-[10px] text-zinc-500 mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
                     <span className={run.running ? 'text-amber-500' : o.tone}>
@@ -209,7 +205,7 @@ export const Mm3RunsPanel: React.FC<{
                   <button
                     onClick={() => setOpen(open === run.runName ? null : run.runName)}
                     disabled={!!cannotContinue(run)}
-                    title={cannotContinue(run) ?? undefined}
+                    data-tooltip={cannotContinue(run) ?? undefined}
                     className="shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-500/15 border border-amber-500/25 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
                   >
                     <PlayCircle size={12} />
@@ -218,7 +214,7 @@ export const Mm3RunsPanel: React.FC<{
                 )}
                 {!run.running && (
                   <button onClick={() => remove(run)} disabled={removeMut.isPending}
-                    title={t('trainingStudio.refine.deleteRun', 'Delete run') as string}
+                    data-tooltip={t('trainingStudio.refine.deleteRun', 'Delete run') as string}
                     aria-label={t('trainingStudio.refine.deleteRun', 'Delete run') as string}
                     className="shrink-0 p-1.5 rounded-lg border border-zinc-300/70 dark:border-white/10 text-zinc-500 hover:text-red-500 hover:border-red-500/40 disabled:opacity-40 transition-colors">
                     <Trash2 size={13} />
@@ -360,10 +356,10 @@ export const Mm3RunsPanel: React.FC<{
       <div className="mt-2 flex items-center gap-2">
         <input className={INPUT} value={manualPath} onChange={e => setManualPath(e.target.value)}
           placeholder={t('trainingStudio.mm3.resumeManual', 'Or paste a resume record path (optional)')}
-          title={t('trainingStudio.mm3.resumeManualInfo', 'The resume-state.bin of a previous run, or its run folder, to continue it without picking it above. It continues with this many more steps (250 unless a run above was set otherwise) and that run\'s own recipe.') as string} />
+          data-tooltip={t('trainingStudio.mm3.resumeManualInfo', 'The resume-state.bin of a previous run, or its run folder, to continue it without picking it above. It continues with this many more steps (250 unless a run above was set otherwise) and that run\'s own recipe.') as string} />
         <button onClick={() => void start({ runName: runNameFromResumePath(manualPath) }).then(() => setManualPath(''))}
           disabled={busy || jobRunning || !runNameFromResumePath(manualPath)}
-          title={jobRunning ? t('trainingStudio.mm3.runsJobActive', 'A training job is running; continue this run when it ends.') as string : undefined}
+          data-tooltip={jobRunning ? t('trainingStudio.mm3.runsJobActive', 'A training job is running; continue this run when it ends.') as string : undefined}
           className="shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-500/15 border border-amber-500/25 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5">
           <PlayCircle size={12} />
           {t('trainingStudio.mm3.runsContinue', 'Continue')}
@@ -384,4 +380,3 @@ export const Mm3RunsPanel: React.FC<{
   );
 };
 
-export default Mm3RunsPanel;

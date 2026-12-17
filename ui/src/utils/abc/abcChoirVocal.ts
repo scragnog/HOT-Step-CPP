@@ -14,16 +14,23 @@ export function withChoirVocal(abc: string): string {
   const isVoice = (line: string) => /^V:/.test(line.trim());
   const isVocal = (line: string) => {
     const text = line.trim();
-    return /vocal/i.test(text.slice(2).split(/\s+/).filter(isPresent)[0] ?? '') || /name="Vocal/i.test(text);
+    return (
+      /vocal/i.test(text.slice(2).split(/\s+/).filter(isPresent)[0] ?? '') ||
+      /name="Vocal/i.test(text)
+    );
   };
   if (!lines.some(isVoice)) {
-    const key = lines.findIndex(line => /^K:/.test(line.trim()));
-    return key < 0 ? abc : [...lines.slice(0, key + 1), program, ...lines.slice(key + 1)].join('\n');
+    const key = lines.findIndex((line) => /^K:/.test(line.trim()));
+    return key < 0
+      ? abc
+      : [...lines.slice(0, key + 1), program, ...lines.slice(key + 1)].join('\n');
   }
   // Only body V: lines: a %%MIDI line in the header would set every voice.
   let inBody = false;
-  return lines.flatMap(line => {
-    if (/^K:/.test(line.trim())) inBody = true;
-    return inBody && isVoice(line) && isVocal(line) ? [line, program] : [line];
-  }).join('\n');
+  return lines
+    .flatMap((line) => {
+      if (/^K:/.test(line.trim())) inBody = true;
+      return inBody && isVoice(line) && isVocal(line) ? [line, program] : [line];
+    })
+    .join('\n');
 }

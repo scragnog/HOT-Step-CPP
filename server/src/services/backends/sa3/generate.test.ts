@@ -129,7 +129,7 @@ test('SA3 cover submits refine then saves its source duration and rate through t
     envelope: { models: { dit: 'sa3-dit-BF16.gguf' } } as unknown as GenerationJob['envelope'],
   };
   await runSa3Generation(job, { signal: new AbortController().signal });
-  assert.equal(job.status, 'succeeded', job.error);
+  assert.equal(job.status, 'succeeded', job.error ?? 'run failed');
   assert.equal(job.result?.duration, 601);
   assert.equal(prompt, '  soft vocals, piano\n[Verse]  \nLength: 601 seconds');
   assert.equal(calls.filter(u => u.pathname === '/sa3-refine').length, 1);
@@ -200,7 +200,7 @@ test('SA3 keeps the Quality Evaluator score on the saved song', async t => {
     envelope: { models: { dit: 'sa3-dit-BF16.gguf' } } as unknown as GenerationJob['envelope'],
   };
   await runSa3Generation(job, { signal: new AbortController().signal });
-  assert.equal(job.status, 'succeeded', job.error);
+  assert.equal(job.status, 'succeeded', job.error ?? 'run failed');
   const row = getDb().prepare('SELECT quality_scores FROM songs WHERE id = ?')
     .get(job.result!.songIds[0]) as { quality_scores: string };
   const scores = JSON.parse(row.quality_scores);

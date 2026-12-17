@@ -19,8 +19,7 @@ Media identity: a song is its `id`. Its audio is the relative URL in `audio_url`
 | Call | Returns |
 |---|---|
 | `GET /api/songs[?source=]` (token) | `{ songs }`, the user's songs, newest first (`created_at` descending), not paginated. `source` matches `generation_params.source`, for example `create`, `lyric-studio` or `cover-studio`. |
-| `GET /api/songs/ids` (token) | `{ ids }`, to prune local references to deleted songs. |
-| `GET /api/songs/recent[?source=&limit=50]` (token) | `{ songs }` in the normalised [`RecentSong`](../../server/src/contracts/songs.ts) shape: newest first, at most `limit`. `source=all` or none means every source. Adds `source`, `artist_name`, `artist_image`, `album` and `generation_id` from Lyric Studio where known. |
+| `GET /api/songs/recent[?source=&limit=50]` (token) | `{ songs }` in the normalised [`RecentSong`](../../server/src/contracts/songs.ts) shape: newest first, at most `limit` (default 50, clamped to 1 to 200, so a negative value cannot ask for the whole library). `source=all` or none means every source. Adds `source`, `artist_name`, `artist_image`, `album` and `generation_id` from Lyric Studio where known. |
 | `GET /api/songs/:id` | `{ song }`; 404 when not found. This route does not check the token. |
 | `POST /api/songs` (token) | `{ song }`. Creates a row from the given fields (`id` optional). |
 | `PATCH /api/songs/:id` (token) | `{ song }`. Writes only [`SONG_EDITABLE_FIELDS`](../../server/src/contracts/songs.ts), plus `tags` (an array) and `metadata_overrides` (an object; `null` or `''` clears it). Any other field is ignored. 404 for a song that is not the user's. There is no revision check: the last write wins. |

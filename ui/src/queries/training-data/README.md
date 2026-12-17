@@ -17,18 +17,20 @@ key, so a read scheduled for worker A lands in A's entry whatever "Train on"
 says by the time it answers. Callers capture the worker when they schedule a
 read, never after an await.
 
-`trainingStore` fetches through these options and projects the result into
-the store only while (worker, dataset) still match the selection. A "Train on"
-switch cancels the old worker's reads (`cancelWorkerReads`). The projection is
-the compatibility surface for training-runs; nothing else fetches these
-snapshots.
+`trainingStore.openDataset` fetches the dataset detail through its option and
+projects the result into the store only while (worker, dataset) still match the
+selection; its `samples` seed the row map the SSE reducer merges into. The
+dataset LIST has no store copy: `useTrainingDatasets()` observes it. A "Train
+on" switch cancels the old worker's reads (`cancelWorkerReads`).
 
 ## Reads
 
 | Resource | Key | Notes |
 |---|---|---|
-| Datasets, dataset detail, capabilities | `training-data/datasets`, `dataset`, `capabilities` | Worker-scoped store projections |
-| Jobs and per-stage status | `training-data/job`, `preprocess-status`, `train-lm-status`, `train-dit-status` | Job status is always live (`staleTime` 0); stream terminal events invalidate the worker scope once |
+| Dataset list | `training-data/datasets` | Worker-scoped. Observed by `useTrainingDatasets()` (`hooks.ts`); writes reach the grid through invalidation, so no store copy exists |
+| Dataset detail (the open dataset) | `training-data/dataset` | Worker-scoped store projection: `openDataset` reads it and its `samples` seed the SSE-merged row map; observing it would mean redesigning sample ownership (tanstack-query.md P8.3 step 4b) |
+| Training capabilities | `training-data/capabilities` | Worker-scoped. Observed by `useTrainingCapabilities()` (`hooks.ts`); advisory, so a failure renders nothing and never blanks the studio |
+| Jobs and per-stage status | `training-data/job`, `preprocess-status`, `train-lm-status`, `train-dit-status` | Job status is always live (`staleTime` 0); stream terminal events invalidate the worker scope once. `preprocess-status` is observed by `PreprocessPanel` with the dataset id in its key, and `train-lm-status`/`train-dit-status` by `plugins/ace.tsx` with the form's size and adapter name |
 | Prepared data, pipelines, YuE2 batches | `training-data/<name>` | Worker-scoped |
 | Workers, dispatch lines, LM adapters | `training-data/workers`, `worker-dispatch`, `lm-adapters` | Local |
 | Preparation chain and its job | shared `yue2-preparation`, `yue2-preparation-job` | Local. The store's follow loop polls these every 1.5 s; a Monitor panel on the same chain joins its reads |

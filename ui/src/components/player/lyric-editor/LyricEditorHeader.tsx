@@ -71,7 +71,15 @@ export interface LyricEditorHeaderProps {
 }
 
 export const LyricEditorHeader: React.FC<LyricEditorHeaderProps> = ({
-  title, provenance, save, align, busy, canUndo, canRedo, handlers, onClose,
+  title,
+  provenance,
+  save,
+  align,
+  busy,
+  canUndo,
+  canRedo,
+  handlers,
+  onClose,
 }) => {
   const { t } = useTranslation();
 
@@ -86,8 +94,12 @@ export const LyricEditorHeader: React.FC<LyricEditorHeaderProps> = ({
     ? [
         `drift ${drift.medianMs} ms median, ${drift.p90Ms} ms P90 against the words heard`,
         `${drift.outliers} of ${drift.anchors} words over tolerance`,
-        ...(drift.worst ?? []).slice(0, 3).map(worst =>
-          `line ${worst.line + 1}${worst.section ? ` (${worst.section})` : ''} at ${worst.driftMs} ms`),
+        ...(drift.worst ?? [])
+          .slice(0, 3)
+          .map(
+            (worst) =>
+              `line ${worst.line + 1}${worst.section ? ` (${worst.section})` : ''} at ${worst.driftMs} ms`,
+          ),
       ].join(', ')
     : '';
 
@@ -97,13 +109,15 @@ export const LyricEditorHeader: React.FC<LyricEditorHeaderProps> = ({
     ? provenance.detail
     : provenance?.method
       ? [
-        `Aligned by ${provenance.method}`,
-        provenance.dtw ? 'with token DTW' : 'from decoder timestamps',
-        provenance.vocalsIsolated ? 'on the vocal stem' : 'on the mix',
-        provenance.wordsMoved ? `${provenance.wordsMoved} words repaired` : '',
-        driftDetail,
-        provenance.fallback ? `Fallback: ${provenance.fallback}` : '',
-        ].filter(isPresent).join(', ')
+          `Aligned by ${provenance.method}`,
+          provenance.dtw ? 'with token DTW' : 'from decoder timestamps',
+          provenance.vocalsIsolated ? 'on the vocal stem' : 'on the mix',
+          provenance.wordsMoved ? `${provenance.wordsMoved} words repaired` : '',
+          driftDetail,
+          provenance.fallback ? `Fallback: ${provenance.fallback}` : '',
+        ]
+          .filter(isPresent)
+          .join(', ')
       : '';
 
   /**
@@ -112,11 +126,24 @@ export const LyricEditorHeader: React.FC<LyricEditorHeaderProps> = ({
    * state is one more line and not one more indent level.
    */
   const badge = (): { label: string; cls: string } => {
-    if (save.stale) return { label: t('lyrics.editor.stale', 'Changed on disk'), cls: 'bg-red-500/15 text-red-400' };
-    if (save.saving) return { label: t('lyrics.editor.saving', 'Saving…'), cls: 'bg-amber-500/15 text-amber-500' };
-    if (save.saveError) return { label: t('lyrics.editor.notSaved', 'Not saved'), cls: 'bg-red-500/15 text-red-400' };
-    if (save.dirty) return { label: t('lyrics.editor.unsaved', 'Unsaved'), cls: 'bg-amber-500/15 text-amber-500' };
-    return { label: t('lyrics.editor.savedBadge', 'Saved'), cls: 'bg-emerald-500/15 text-emerald-400' };
+    if (save.stale)
+      return {
+        label: t('lyrics.editor.stale', 'Changed on disk'),
+        cls: 'bg-red-500/15 text-red-400',
+      };
+    if (save.saving)
+      return { label: t('lyrics.editor.saving', 'Saving…'), cls: 'bg-amber-500/15 text-amber-500' };
+    if (save.saveError)
+      return { label: t('lyrics.editor.notSaved', 'Not saved'), cls: 'bg-red-500/15 text-red-400' };
+    if (save.dirty)
+      return {
+        label: t('lyrics.editor.unsaved', 'Unsaved'),
+        cls: 'bg-amber-500/15 text-amber-500',
+      };
+    return {
+      label: t('lyrics.editor.savedBadge', 'Saved'),
+      cls: 'bg-emerald-500/15 text-emerald-400',
+    };
   };
   const status = badge();
 
@@ -147,7 +174,10 @@ export const LyricEditorHeader: React.FC<LyricEditorHeaderProps> = ({
       <div className="flex items-center gap-1">
         <HintButton
           label={t('lyrics.editor.undo', 'Undo')}
-          info={t('lyrics.editor.undoInfo', 'Steps back one change, with a whole drag counting as one. Nothing is saved by undoing: the file gets the undone state at the next save. Ctrl+Z here.')}
+          info={t(
+            'lyrics.editor.undoInfo',
+            'Steps back one change, with a whole drag counting as one. Nothing is saved by undoing: the file gets the undone state at the next save. Ctrl+Z here.',
+          )}
           className={ICON_BTN}
           onClick={handlers.undo}
           disabled={!canUndo}
@@ -157,7 +187,10 @@ export const LyricEditorHeader: React.FC<LyricEditorHeaderProps> = ({
         </HintButton>
         <HintButton
           label={t('lyrics.editor.redo', 'Redo')}
-          info={t('lyrics.editor.redoInfo', 'Steps forward again after an undo. The stack is cleared by the next new change. Ctrl+Shift+Z here.')}
+          info={t(
+            'lyrics.editor.redoInfo',
+            'Steps forward again after an undo. The stack is cleared by the next new change. Ctrl+Shift+Z here.',
+          )}
           className={ICON_BTN}
           onClick={handlers.redo}
           disabled={!canRedo}
@@ -193,12 +226,15 @@ export const LyricEditorHeader: React.FC<LyricEditorHeaderProps> = ({
           info={provenanceTitle}
         >
           <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sky-500">
-            {provenance.method}{provenance.vocalsIsolated ? ' · vocals' : ''}
+            {provenance.method}
+            {provenance.vocalsIsolated ? ' · vocals' : ''}
             {drift ? ` · drift ${drift.medianMs} ms` : ''}
           </span>
         </ParamLabel>
       )}
-      <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${status.cls}`}>
+      <span
+        className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${status.cls}`}
+      >
         {status.label}
       </span>
       {/* Editor-wide help sits with the document controls at the right edge,
@@ -208,16 +244,16 @@ export const LyricEditorHeader: React.FC<LyricEditorHeaderProps> = ({
           label={t('lyrics.editor.shortcuts', 'Keyboard shortcuts')}
           info={t(
             'lyrics.editor.shortcutsInfo',
-            'Space — play or pause the track.\n'
-            + 'Escape — close the editor; it asks first when there are unsaved edits.\n'
-            + 'Ctrl+Z — undo. Ctrl+Shift+Z or Ctrl+Y — redo.\n'
-            + 'Ctrl+← / Ctrl+→ — previous or next word, without moving its timing.\n'
-            + '← / → — nudge the selected word earlier or later by the step.\n'
-            + 'Shift+← / Shift+→ — shorten or lengthen the selected word.\n'
-            + 'PageUp / PageDown — page the timeline back or forward.\n'
-            + 'Ctrl+= or Ctrl++ — zoom in. Ctrl+- or Ctrl+_ — zoom out.\n'
-            + 'F2 or double-click a word — retype that word.\n'
-            + 'Enter — keep the box you are typing in. Escape — leave it unchanged.',
+            'Space — play or pause the track.\n' +
+              'Escape — close the editor; it asks first when there are unsaved edits.\n' +
+              'Ctrl+Z — undo. Ctrl+Shift+Z or Ctrl+Y — redo.\n' +
+              'Ctrl+← / Ctrl+→ — previous or next word, without moving its timing.\n' +
+              '← / → — nudge the selected word earlier or later by the step.\n' +
+              'Shift+← / Shift+→ — shorten or lengthen the selected word.\n' +
+              'PageUp / PageDown — page the timeline back or forward.\n' +
+              'Ctrl+= or Ctrl++ — zoom in. Ctrl+- or Ctrl+_ — zoom out.\n' +
+              'F2 or double-click a word — retype that word.\n' +
+              'Enter — keep the box you are typing in. Escape — leave it unchanged.',
           )}
           className={ICON_BTN}
           ariaLabel={t('lyrics.editor.shortcuts', 'Keyboard shortcuts')}
@@ -226,7 +262,10 @@ export const LyricEditorHeader: React.FC<LyricEditorHeaderProps> = ({
         </HintButton>
         <HintButton
           label={t('common.close', 'Close')}
-          info={t('lyrics.editor.closeInfo', 'Closes the editor. With unsaved edits it asks first, so closing never silently loses a placement. Escape does the same.')}
+          info={t(
+            'lyrics.editor.closeInfo',
+            'Closes the editor. With unsaved edits it asks first, so closing never silently loses a placement. Escape does the same.',
+          )}
           className="rounded p-1 text-zinc-500 hover:bg-black/5 dark:hover:bg-white/10"
           onClick={onClose}
           ariaLabel={t('common.close', 'Close')}
@@ -238,4 +277,3 @@ export const LyricEditorHeader: React.FC<LyricEditorHeaderProps> = ({
   );
 };
 
-export default LyricEditorHeader;

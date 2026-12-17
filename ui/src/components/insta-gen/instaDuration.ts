@@ -10,12 +10,20 @@
  *  and the LM's own estimate always won. -1 is the app's "auto" sentinel;
  *  MM3 forces it regardless, mirroring CreatePanel's own
  *  `mm3Mode ? -1 : duration` (MM3 has no length input). */
-export function resolveInstaDuration(mm3: boolean, readStored: () => string | null = () => localStorage.getItem('hs-duration')): number {
+import { readJson } from '@/utils/storage/storageJson';
+import { parseJson } from '@/utils/json';
+
+export function resolveInstaDuration(
+  mm3: boolean,
+  readStored?: () => string | null,
+): number {
   if (mm3) return -1;
-  try {
-    const raw = readStored();
-    if (raw === null) return -1;
-    const value = JSON.parse(raw);
+  if (!readStored) {
+    const value = readJson<unknown>('hs-duration', null);
     return typeof value === 'number' ? value : -1;
-  } catch { return -1; }
+  }
+  const raw = readStored();
+  if (raw === null) return -1;
+  const value = parseJson<unknown>(raw, null);
+  return typeof value === 'number' ? value : -1;
 }

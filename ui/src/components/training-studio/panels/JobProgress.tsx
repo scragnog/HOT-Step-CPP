@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { useTrainingStore } from '@/stores/trainingStore';
 import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
 
-const CARD ='rounded-xl border border-zinc-200 dark:border-white/5 bg-white dark:bg-suno-card p-4';
+const CARD = 'rounded-xl border border-zinc-200 dark:border-white/5 bg-white dark:bg-zinc-900 p-4';
 
 const PHASE_KEYS: Record<string, string> = {
   essentia: 'trainingStudio.job.phaseEssentia',
@@ -66,15 +66,18 @@ function isTrainingKind(kind: string): boolean {
 export const JobProgress: React.FC<{ hideEta?: boolean }> = ({ hideEta }) => {
   const { t } = useTranslation();
   const job = useActiveTrainingJob();
-  const jobLog = useTrainingStore(s => s.jobLog);
-  const cancelJob = useTrainingStore(s => s.cancelJob);
-  const startLabel = useTrainingStore(s => s.startLabel);
-  const startBuild = useTrainingStore(s => s.startBuild);
-  const samplesById = useTrainingStore(s => s.samplesById);
+  const jobLog = useTrainingStore((s) => s.jobLog);
+  const cancelJob = useTrainingStore((s) => s.cancelJob);
+  const startLabel = useTrainingStore((s) => s.startLabel);
+  const startBuild = useTrainingStore((s) => s.startBuild);
+  const samplesById = useTrainingStore((s) => s.samplesById);
 
   // Rolling per-sample durations, used for the ETA once 3 have completed.
   const marksRef = useRef<{ jobId: string; lastAt: number; lastDone: number; deltas: number[] }>({
-    jobId: '', lastAt: 0, lastDone: 0, deltas: [],
+    jobId: '',
+    lastAt: 0,
+    lastDone: 0,
+    deltas: [],
   });
   const [eta, setEta] = useState('');
 
@@ -84,9 +87,19 @@ export const JobProgress: React.FC<{ hideEta?: boolean }> = ({ hideEta }) => {
     // about how long the run has left — the loss-curve ETA below owns that.
     if (isTrainingKind(job.kind)) return;
     const m = marksRef.current;
-    if (m.jobId !== job.id) { m.jobId = job.id; m.lastAt = Date.now(); m.lastDone = job.done; m.deltas = []; setEta(''); return; }
+    if (m.jobId !== job.id) {
+      m.jobId = job.id;
+      m.lastAt = Date.now();
+      m.lastDone = job.done;
+      m.deltas = [];
+      setEta('');
+      return;
+    }
     // Don't count time spent waiting in the global job queue as sample time.
-    if (job.status === 'queued') { m.lastAt = Date.now(); return; }
+    if (job.status === 'queued') {
+      m.lastAt = Date.now();
+      return;
+    }
     // `done` only increments as the serial per-track work completes (cloud lane
     // when one is enabled, else the Essentia lane), so every increment is a
     // valid pace sample regardless of which phase produced it.
@@ -113,8 +126,8 @@ export const JobProgress: React.FC<{ hideEta?: boolean }> = ({ hideEta }) => {
 
   const pct = job.total > 0 ? Math.round((job.done / job.total) * 100) : 0;
   const active = job.status === 'queued' || job.status === 'running';
-  const indeterminate = active && job.total === 1
-    && (job.kind === 'label' || job.kind === 'enhance-caption');
+  const indeterminate =
+    active && job.total === 1 && (job.kind === 'label' || job.kind === 'enhance-caption');
   const failedJob = job.status === 'failed';
   const current = job.currentSampleId ? samplesById[job.currentSampleId] : undefined;
   // Not every job walks dataset ROWS. The YuE2 cache stages walk audio files
@@ -125,37 +138,49 @@ export const JobProgress: React.FC<{ hideEta?: boolean }> = ({ hideEta }) => {
   const currentTitle = current?.relPath ?? (job.currentSampleId || '');
   const phaseKey = PHASE_KEYS[`${job.kind}:${job.phase}`] ?? PHASE_KEYS[job.phase];
   const phaseLabel = phaseKey ? t(phaseKey) : job.phase;
-  const errorLines = jobLog.filter(l => l.level === 'error').slice(-10);
+  const errorLines = jobLog.filter((l) => l.level === 'error').slice(-10);
 
   // ETA. Per-ITEM pace only, and ONLY for the kinds whose done/total counts
   // files. Training runs render theirs once, in TrainingRunStats above the loss
   // curve — a second number here disagreed with it by construction (that one
   // answers "when does the loss reach the target", the tile row's old one
   // answered "when does the epoch cap arrive") and both were labelled "ETA".
-  const etaLabel = eta ? t('trainingStudio.job.eta', { eta }) : t('trainingStudio.job.etaEstimating');
+  const etaLabel = eta
+    ? t('trainingStudio.job.eta', { eta })
+    : t('trainingStudio.job.etaEstimating');
   const showEta = active && !indeterminate && !hideEta && !isTrainingKind(job.kind);
 
   // Retry has to re-run the job the card is actually showing. The enhance kinds
   // carry provider/model options this card does not have, so they use the
   // Enhance panel's own buttons instead.
   const retry =
-    job.kind === 'label' ? () => void startLabel({ scope: 'unlabeled' })
-      : job.kind === 'build' ? () => void startBuild()
+    job.kind === 'label'
+      ? () => void startLabel({ scope: 'unlabeled' })
+      : job.kind === 'build'
+        ? () => void startBuild()
         : null;
 
   return (
     <div className={`${CARD} flex flex-col gap-3 ${failedJob ? 'border-red-500/30' : ''}`}>
       <div className="flex items-center gap-2">
         {active && <Loader2 size={15} className="animate-spin text-amber-500 flex-shrink-0" />}
-        {job.status === 'done' && <CheckCircle2 size={15} className="text-emerald-500 flex-shrink-0" />}
+        {job.status === 'done' && (
+          <CheckCircle2 size={15} className="text-emerald-500 flex-shrink-0" />
+        )}
         {failedJob && <XCircle size={15} className="text-red-500 flex-shrink-0" />}
-        {job.status === 'cancelled' && <AlertTriangle size={15} className="text-amber-500 flex-shrink-0" />}
+        {job.status === 'cancelled' && (
+          <AlertTriangle size={15} className="text-amber-500 flex-shrink-0" />
+        )}
 
         <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-200 flex-1 min-w-0 truncate">
           {job.status === 'queued'
             ? t('trainingStudio.job.queued')
             : job.status === 'running'
-              ? t('trainingStudio.job.running', { done: job.done, total: job.total, phase: phaseLabel })
+              ? t('trainingStudio.job.running', {
+                  done: job.done,
+                  total: job.total,
+                  phase: phaseLabel,
+                })
               : job.status === 'done'
                 ? t('trainingStudio.job.done', { done: job.done, failed: job.failed })
                 : job.status === 'cancelled'
@@ -164,7 +189,7 @@ export const JobProgress: React.FC<{ hideEta?: boolean }> = ({ hideEta }) => {
         </div>
 
         {showEta && (
-          <span className="text-[11px] text-zinc-500 truncate max-w-[55%]" title={etaLabel}>
+          <span className="text-[11px] text-zinc-500 truncate max-w-[55%]" data-tooltip={etaLabel}>
             {etaLabel}
           </span>
         )}
@@ -204,16 +229,25 @@ export const JobProgress: React.FC<{ hideEta?: boolean }> = ({ hideEta }) => {
       </div>
 
       <div className="flex items-center gap-3 text-[11px] text-zinc-500 flex-wrap">
-        <span className="tabular-nums">{job.done} / {job.total}</span>
+        <span className="tabular-nums">
+          {job.done} / {job.total}
+        </span>
         {job.failed > 0 && (
-          <span className="text-red-500">{t('trainingStudio.job.failedCount', { count: job.failed })}</span>
+          <span className="text-red-500">
+            {t('trainingStudio.job.failedCount', { count: job.failed })}
+          </span>
         )}
         {job.engineQueueDepth > 0 && (
           <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
-            <Clock size={11} /> {t('trainingStudio.job.waitingEngine', { count: job.engineQueueDepth })}
+            <Clock size={11} />{' '}
+            {t('trainingStudio.job.waitingEngine', { count: job.engineQueueDepth })}
           </span>
         )}
-        {currentLabel && <span className="font-mono truncate max-w-[280px]" title={currentTitle}>{currentLabel}</span>}
+        {currentLabel && (
+          <span className="font-mono truncate max-w-[280px]" data-tooltip={currentTitle}>
+            {currentLabel}
+          </span>
+        )}
       </div>
 
       {job.error && (
@@ -228,8 +262,10 @@ export const JobProgress: React.FC<{ hideEta?: boolean }> = ({ hideEta }) => {
             <div
               key={`${l.ts}-${i}`}
               className={
-                l.level === 'error' ? 'text-red-400'
-                  : l.level === 'warn' ? 'text-amber-400'
+                l.level === 'error'
+                  ? 'text-red-400'
+                  : l.level === 'warn'
+                    ? 'text-amber-400'
                     : 'text-zinc-500'
               }
             >
@@ -242,4 +278,3 @@ export const JobProgress: React.FC<{ hideEta?: boolean }> = ({ hideEta }) => {
   );
 };
 
-export default JobProgress;

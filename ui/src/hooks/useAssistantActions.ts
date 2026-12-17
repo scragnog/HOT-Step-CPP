@@ -1,17 +1,27 @@
+import { logWarn } from '@/utils/log';
 // useAssistantActions.ts — Hook for applying LLM-suggested settings changes
 //
-// Maps action field names to GlobalParamsContext setters, provides
+// Maps action field names to global params store setters, provides
 // preview diffs and one-click apply functionality.
 
 import { useGlobalParamsStore } from '@/stores/globalParamsStore';
-import { writePersistedState } from './usePersistedState';
+import { writePersistedState } from '@/hooks/usePersistedState';
+import { readJson } from '@/utils/storage/storageJson';
 import type { AssistantAction } from '@/services/assistantApi';
+
+/** A parameter value as the diff card renders it: primitives stay as they are,
+ *  structured values are formatted to a string. */
+export type ParamValue = string | number | boolean | null | undefined;
+
+/** Every store setter has its own parameter type; `never` is the only argument
+ *  type all of them accept, so the map can hold them without widening. */
+type ParamSetter = (value: never) => void;
 
 export interface ActionDiff {
   key: string;
   label: string;
-  from: any;
-  to: any;
+  from: ParamValue;
+  to: ParamValue;
 }
 
 /** Human-readable labels for parameter field names */
@@ -111,7 +121,7 @@ export function useAssistantActions() {
   const gp = useGlobalParamsStore.getState();
 
   // Map field names → setter functions
-  const setterMap: Record<string, (v: any) => void> = {
+  const setterMap: Record<string, ParamSetter> = {
     // Models
     ditModel: gp.setDitModel,
     lmModel: gp.setLmModel,
@@ -192,14 +202,14 @@ export function useAssistantActions() {
     durationBuffer: gp.setDurationBuffer,
     autoTrimFadeMs: gp.setAutoTrimFadeMs,
     // Content fields (stored in localStorage, synced via StorageEvent)
-    caption: (v: any) => writePersistedState('hs-caption', v),
-    lyrics: (v: any) => writePersistedState('hs-lyrics', v),
-    instrumental: (v: any) => writePersistedState('hs-instrumental', v),
-    bpm: (v: any) => writePersistedState('hs-bpm', v),
-    duration: (v: any) => writePersistedState('hs-duration', v),
-    keyScale: (v: any) => writePersistedState('hs-keyScale', v),
-    timeSignature: (v: any) => writePersistedState('hs-timeSignature', v),
-    vocalLanguage: (v: any) => writePersistedState('hs-vocalLanguage', v),
+    caption: (v: unknown) => writePersistedState('hs-caption', v),
+    lyrics: (v: unknown) => writePersistedState('hs-lyrics', v),
+    instrumental: (v: unknown) => writePersistedState('hs-instrumental', v),
+    bpm: (v: unknown) => writePersistedState('hs-bpm', v),
+    duration: (v: unknown) => writePersistedState('hs-duration', v),
+    keyScale: (v: unknown) => writePersistedState('hs-keyScale', v),
+    timeSignature: (v: unknown) => writePersistedState('hs-timeSignature', v),
+    vocalLanguage: (v: unknown) => writePersistedState('hs-vocalLanguage', v),
   };
 
   /** Apply a list of actions to the global params */
@@ -208,10 +218,10 @@ export function useAssistantActions() {
     for (const action of actions) {
       const setter = setterMap[action.set];
       if (setter) {
-        setter(action.value);
+        (setter as (value: unknown) => void)(action.value);
         applied++;
       } else {
-        console.warn(`[Assistant] Unknown action field: ${action.set}`);
+        logWarn('useAssistantActions', `Unknown action field: ${action.set}`);
       }
     }
     return applied;
@@ -221,26 +231,28 @@ export function useAssistantActions() {
   function previewActions(actions: AssistantAction[]): ActionDiff[] {
     const engineParams = gp.getGlobalParams();
     // Also read content fields from localStorage for preview diffs
-    const readLS = <T,>(key: string, fallback: T): T => {
-      try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
-    };
-    const current: Record<string, any> = {
+    const current: Record<string, unknown> = {
       ...engineParams,
-      caption: readLS('hs-caption', ''),
-      lyrics: readLS('hs-lyrics', ''),
-      instrumental: readLS('hs-instrumental', false),
-      bpm: readLS('hs-bpm', 0),
-      duration: readLS('hs-duration', -1),
-      keyScale: readLS('hs-keyScale', ''),
-      timeSignature: readLS('hs-timeSignature', ''),
-      vocalLanguage: readLS('hs-vocalLanguage', 'en'),
+      caption: readJson('hs-caption', ''),
+      lyrics: readJson('hs-lyrics', ''),
+      instrumental: readJson('hs-instrumental', false),
+      bpm: readJson('hs-bpm', 0),
+      duration: readJson('hs-duration', -1),
+      keyScale: readJson('hs-keyScale', ''),
+      timeSignature: readJson('hs-timeSignature', ''),
+      vocalLanguage: readJson('hs-vocalLanguage', 'en'),
     };
     return actions
-      .filter(a => a.set in setterMap)
-      .map(a => {
+      .filter((a) => a.set in setterMap)
+      .map((a) => {
         const fromVal = current[a.set];
         // For lyrics, truncate the preview to keep the diff card readable
-        const fmt = (v: any) => typeof v === 'string' && v.length > 80 ? v.slice(0, 77) + '...' : v;
+        const fmt = (v: unknown): ParamValue => {
+          if (typeof v === 'string') return v.length > 80 ? `${v.slice(0, 77)}...` : v;
+          if (typeof v === 'number' || typeof v === 'boolean' || v === null || v === undefined)
+            return v;
+          return JSON.stringify(v);
+        };
         return {
           key: a.set,
           label: LABEL_MAP[a.set] || a.set,

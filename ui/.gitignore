@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Generated review artifacts (`npm run kit:sheet`)
+kit-sheet.html
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

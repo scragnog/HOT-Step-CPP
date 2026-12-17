@@ -1,10 +1,13 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { snapshotOptions } from '@/queries/cover-lyrics/reads';
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X, Save, RotateCcw, Code2, Loader2 } from 'lucide-react';
 import { lireekApi } from '@/services/lireekApi';
 import { QueryError } from '@/components/shared/feedback/QueryError';
+import { errorMessage } from '@/utils/format/errorMessage';
+import { confirmAction } from '@/stores/confirmStore';
+import { confirmDiscardChanges } from '@/utils/confirmations';
 
 interface PromptData {
   name: string;
@@ -27,8 +30,19 @@ interface Props {
 }
 
 export const PromptEditor: React.FC<Props> = ({ open, onClose }) => {
-  const snapshot = useQuery({ ...snapshotOptions<{ prompts: { name: string; custom: string | null; default_content: string }[] }>('lireek', '/lireek/prompts'), enabled: open });
-  const prompts: PromptData[] = (snapshot.data?.prompts ?? []).map(p => ({ name: p.name, source: p.custom != null ? 'custom' : 'default', content: p.custom ?? p.default_content ?? '', default_content: p.default_content ?? '', has_default: !!p.default_content }));
+  const snapshot = useQuery({
+    ...snapshotOptions<{
+      prompts: { name: string; custom: string | null; default_content: string }[];
+    }>('lireek', '/lireek/prompts'),
+    enabled: open,
+  });
+  const prompts: PromptData[] = (snapshot.data?.prompts ?? []).map((p) => ({
+    name: p.name,
+    source: p.custom != null ? 'custom' : 'default',
+    content: p.custom ?? p.default_content ?? '',
+    default_content: p.default_content ?? '',
+    has_default: !!p.default_content,
+  }));
   const { t } = useTranslation();
   const [selected, setSelected] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
@@ -36,14 +50,19 @@ export const PromptEditor: React.FC<Props> = ({ open, onClose }) => {
   const [toast, setToast] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
 
-  useEffect(() => {
-    if (!open || !snapshot.data || selected) return;
-    const first = snapshot.data.prompts[0];
-    if (first) { setSelected(first.name); setEditContent(first.custom ?? first.default_content ?? ''); setDirty(false); }
-  }, [open, snapshot.data, selected]);
+  // Seed the editor with the first prompt once its list arrives. Render-time,
+  // keyed on that prompt's name, so the panel never shows an empty editor.
+  const firstPrompt = open && !selected ? snapshot.data?.prompts[0] : undefined;
+  const [seededPrompt, setSeededPrompt] = useState<string | null>(null);
+  if (firstPrompt && firstPrompt.name !== seededPrompt) {
+    setSeededPrompt(firstPrompt.name);
+    setSelected(firstPrompt.name);
+    setEditContent(firstPrompt.custom ?? firstPrompt.default_content ?? '');
+    setDirty(false);
+  }
 
   const selectPrompt = (name: string) => {
-    const p = prompts.find(pp => pp.name === name);
+    const p = prompts.find((pp) => pp.name === name);
     if (p) {
       setSelected(name);
       setEditContent(p.content);
@@ -59,24 +78,25 @@ export const PromptEditor: React.FC<Props> = ({ open, onClose }) => {
   // The transport is silent for both commands: this sheet's toast is the sole
   // notifier, so a failed save/reset shows exactly one message.
   const saveMut = useMutation({
-    mutationFn: ({ name, value }: { name: string; value: string }) => lireekApi.savePrompt(name, value),
+    mutationFn: ({ name, value }: { name: string; value: string }) =>
+      lireekApi.savePrompt(name, value),
     onSuccess: () => {
       setDirty(false);
       flash('Saved');
       void snapshot.refetch();
     },
-    onError: err => flash(`Save failed: ${(err as Error).message}`, 3000),
+    onError: (err) => flash(`Save failed: ${errorMessage(err)}`, 3000),
   });
 
   const resetMut = useMutation({
     mutationFn: (name: string) => lireekApi.resetPrompt(name),
     onSuccess: async (_res, name) => {
       flash('Reset to default');
-      const updated = (await snapshot.refetch()).data?.prompts.find(p => p.name === name);
+      const updated = (await snapshot.refetch()).data?.prompts.find((p) => p.name === name);
       if (updated) setEditContent(updated.custom ?? updated.default_content ?? '');
       setDirty(false);
     },
-    onError: err => flash(`Reset failed: ${(err as Error).message}`, 3000),
+    onError: (err) => flash(`Reset failed: ${errorMessage(err)}`, 3000),
   });
 
   const handleSave = () => {
@@ -86,13 +106,18 @@ export const PromptEditor: React.FC<Props> = ({ open, onClose }) => {
 
   const handleReset = () => {
     if (!selected) return;
-    if (!confirm('Reset this prompt to its default? Your customizations will be lost.')) return;
-    resetMut.mutate(selected);
+    const request = confirmDiscardChanges({
+      what: 'your customizations',
+      title: 'Reset this prompt to its default?',
+    });
+    void confirmAction(request).then((ok) => {
+      if (ok) resetMut.mutate(selected);
+    });
   };
 
   if (!open) return null;
 
-  const currentPrompt = prompts.find(p => p.name === selected);
+  const currentPrompt = prompts.find((p) => p.name === selected);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 dark:bg-black/60 backdrop-blur-sm p-4">
@@ -105,7 +130,10 @@ export const PromptEditor: React.FC<Props> = ({ open, onClose }) => {
           </div>
           <div className="flex items-center gap-2">
             {toast && <span className="text-xs text-green-400">{toast}</span>}
-            <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors">
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors"
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -119,11 +147,11 @@ export const PromptEditor: React.FC<Props> = ({ open, onClose }) => {
                 <QueryError error={snapshot.error} onRetry={() => void snapshot.refetch()} />
               </div>
             ) : loading ? (
-              <div className="flex items-center justify-center py-8">
+              <div className="flex h-full min-h-[160px] items-center justify-center">
                 <Loader2 className="w-5 h-5 animate-spin text-zinc-500" />
               </div>
             ) : (
-              prompts.map(p => (
+              prompts.map((p) => (
                 <button
                   key={p.name}
                   onClick={() => selectPrompt(p.name)}
@@ -135,7 +163,9 @@ export const PromptEditor: React.FC<Props> = ({ open, onClose }) => {
                 >
                   <span className="truncate">{FRIENDLY_NAMES[p.name] || p.name}</span>
                   {p.source === 'file' && (
-                    <span className="text-[9px] text-cyan-400 bg-cyan-400/10 px-1 rounded">{t('lyric.custom')}</span>
+                    <span className="text-[9px] text-cyan-400 bg-cyan-400/10 px-1 rounded">
+                      {t('lyric.custom')}
+                    </span>
                   )}
                 </button>
               ))
@@ -148,34 +178,50 @@ export const PromptEditor: React.FC<Props> = ({ open, onClose }) => {
               <>
                 <div className="flex items-center justify-between px-4 py-2 border-b border-zinc-200 dark:border-white/5">
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">{FRIENDLY_NAMES[selected] || selected}</span>
+                    <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                      {FRIENDLY_NAMES[selected] || selected}
+                    </span>
                     {currentPrompt?.source === 'file' && (
-                      <span className="text-[10px] text-cyan-400 bg-cyan-400/10 px-1.5 py-0.5 rounded">{t('lyric.customized')}</span>
+                      <span className="text-[10px] text-cyan-400 bg-cyan-400/10 px-1.5 py-0.5 rounded">
+                        {t('lyric.customized')}
+                      </span>
                     )}
                     {dirty && (
-                      <span className="text-[10px] text-amber-400 bg-amber-400/10 px-1.5 py-0.5 rounded">{t('lyric.unsavedChanges')}</span>
+                      <span className="text-[10px] text-amber-400 bg-amber-400/10 px-1.5 py-0.5 rounded">
+                        {t('lyric.unsavedChanges')}
+                      </span>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
                     {currentPrompt?.has_default && currentPrompt?.source === 'file' && (
-                      <button onClick={handleReset}
+                      <button
+                        onClick={handleReset}
                         className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-800 dark:text-zinc-200 hover:bg-white/5 transition-colors"
-                        title="Reset to default"
+                        data-tooltip="Reset to default"
                       >
                         <RotateCcw className="w-3 h-3" /> {t('lyric.reset')}
                       </button>
                     )}
-                    <button onClick={handleSave} disabled={!dirty || saveMut.isPending}
+                    <button
+                      onClick={handleSave}
+                      disabled={!dirty || saveMut.isPending}
                       className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium bg-cyan-500 text-black hover:bg-cyan-400 disabled:opacity-30 transition-all"
                     >
-                      {saveMut.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+                      {saveMut.isPending ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Save className="w-3 h-3" />
+                      )}
                       {t('common.save')}
                     </button>
                   </div>
                 </div>
                 <textarea
                   value={editContent}
-                  onChange={(e) => { setEditContent(e.target.value); setDirty(true); }}
+                  onChange={(e) => {
+                    setEditContent(e.target.value);
+                    setDirty(true);
+                  }}
                   className="flex-1 p-4 bg-black/20 dark:bg-black/40 text-sm text-zinc-800 dark:text-zinc-200 font-mono leading-relaxed resize-none focus:outline-none"
                   spellCheck={false}
                   style={{ minHeight: 0 }}

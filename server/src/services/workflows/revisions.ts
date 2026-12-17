@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { z } from 'zod/v4';
+import type { z } from 'zod';
 import {
   INSTALLATION_OWNER, MAX_TYPED_DOCUMENT_BYTES, documentProvenanceSchema,
   type DocumentImportReceipt, type DocumentProvenance, type DocumentScope, type TypedDocument, type WorkflowDocument,

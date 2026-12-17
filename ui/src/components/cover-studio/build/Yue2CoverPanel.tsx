@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { Toggle } from '@/components/shared/controls/Toggle';
@@ -10,6 +11,9 @@ import type { Yue2SourceTrack } from '@/utils/lyrics/yue2CaptionSource';
 import type { Artist, AlbumPreset } from '@/services/lireekApi';
 import { CoverArtistGrid } from '@/components/cover-studio/source/CoverArtistGrid';
 import { useYue2Tokenizer, YUE2_TOKENIZER_LABELS, type Yue2TokenizerId } from './yue2Tokenizer';
+import {
+  COVER_AR_DEFAULT, clampCoverAr, COVER_GUIDE_DEFAULT, coverGuideBlock, type CoverGuideState,
+} from './yue2CoverSettings';
 
 interface Props {
   caption: string;
@@ -73,40 +77,18 @@ interface Props {
   footer?: React.ReactNode;
 }
 
-/** Cover Studio's own AR strength, 0 to 10. It replaces the adapter picker's
- *  AR scale in every Cover request; the same control sits on Prepare and Build. */
-export const COVER_AR_DEFAULT = 0.6;
-export const clampCoverAr = (v: number) => Number.isFinite(v) ? Math.max(0, Math.min(10, v)) : COVER_AR_DEFAULT;
 export const CoverArStrength: React.FC<{ value: number; onChange: (v: number) => void; disabled?: boolean }> = ({ value, onChange, disabled }) =>
   <EditableSlider label="AR strength" value={value} min={0} max={10} step={0.05}
     onChange={v => onChange(clampCoverAr(v))} defaultValue={COVER_AR_DEFAULT} autoLabel=""
     tooltip="How hard the AR adapter steers the musical plan, for covers only (the adapter picker's AR scale is ignored here). Values above 0.6 hurt adherence to the score: on one seed, 1.0 matched 11% of chords against 89% at 0.6."
     disabled={disabled} />;
 
-/** Follow source settings. `on` is UI state; the rest travels as yue2Cover.guide. */
-export interface CoverGuideState {
-  on: boolean;
-  scale: number;
-  k: number;
-  restrict: boolean;
-  schedule: 'flat' | 'up' | 'down' | 'sin' | 'inv_sin';
-  lfo: 'off' | 'sine' | 'triangle' | 'saw' | 'square';
-  lfoPeriodSec: number;
-  lfoDepth: number;
-}
-export const COVER_GUIDE_DEFAULT: CoverGuideState = {
-  on: false, scale: 0.5, k: 32, restrict: false, schedule: 'flat', lfo: 'off', lfoPeriodSec: 8, lfoDepth: 0.5,
-};
-/** Why Follow source cannot apply with these settings, or ''. Mirrors the server's check. */
-export const coverGuideBlock = (keyShift: number, tempoMode: string) =>
-  keyShift !== 0 ? 'Off while the pitch is shifted: the guide would pull the render back to the source key.'
-    : tempoMode === 'set' ? 'Off while a BPM is set: the guide follows the source\'s own timing.' : '';
-
 /** Column width in px, padding included, above which the settings switch from
  *  one column to paired rows. */
-export const YUE2_WIDE_PANEL_PX = 500;
+const YUE2_WIDE_PANEL_PX = 500;
 
 export const Yue2CoverPanel: React.FC<Props> = p => {
+  const { t } = useTranslation();
   const keyLabel = p.scoreKeyLabel;
   const sourceBpm = Number(p.scoreAbc.match(/^Q:[^=\r\n]*=\s*(\d+(?:\.\d+)?)/m)?.[1] ?? 120);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -258,17 +240,17 @@ export const Yue2CoverPanel: React.FC<Props> = p => {
   const generateEl = <div className="space-y-2">
     <div className="flex gap-2">
       <button onClick={p.onGenerate} disabled={!p.canGenerate}
-        className="flex-1 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 py-3 text-sm font-bold text-white disabled:opacity-40 disabled:cursor-not-allowed">
+        className="flex-1 rounded-xl bg-gradient-to-r from-pink-500 to-rose-500 py-3 text-sm font-bold text-white disabled:opacity-40 disabled:cursor-not-allowed">
         {p.isGenerating ? 'Add to queue' : 'Generate cover'}
       </button>
-      <button type="button" onClick={p.onOpenBuild} title="Compose the cover a few sections at a time and keep the best takes"
+      <button type="button" onClick={p.onOpenBuild} data-tooltip="Compose the cover a few sections at a time and keep the best takes"
         className="rounded-xl border border-pink-500/60 px-4 py-3 text-sm font-semibold text-pink-700 dark:text-pink-300 hover:bg-pink-500/10">
         Build by section →</button>
     </div>
     {p.buildStatus && <p className="text-xs text-zinc-500">{p.buildStatus} ·{' '}
       <button type="button" onClick={p.onOpenBuild} className="text-cyan-700 dark:text-cyan-300">Open</button>
-      {p.onStartOverBuild && <> · <button type="button" onClick={p.onStartOverBuild} className="text-red-500">Start over</button></>}</p>}
-    {!p.canGenerate && <p className="text-xs text-zinc-500">Choose audio, approve an ABC score, and enter lyrics or select Instrumental.</p>}
+      {p.onStartOverBuild && <> · <button type="button" onClick={p.onStartOverBuild} className="text-red-500">{t('cover.build.startOver', 'Start over')}</button></>}</p>}
+    {!p.canGenerate && <p className="text-xs text-zinc-500">{t('cover.build.chooseAudio', 'Choose audio, approve an ABC score, and enter lyrics or select Instrumental.')}</p>}
     {p.footer}
   </div>;
 

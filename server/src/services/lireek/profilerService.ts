@@ -78,9 +78,6 @@ export interface LyricsProfile {
 }
 
 import {
-  PROFILE_PROMPT_1,
-  PROFILE_PROMPT_2,
-  PROFILE_PROMPT_3,
   STYLE_CAPTION_PROMPT,
   SUBJECT_ANALYSIS_PROMPT,
   buildProfilePrompt,
@@ -88,6 +85,7 @@ import {
   computeAlbumEnrichment,
   type AlbumEnrichment,
 } from './prompts.js';
+import { profileSystemPrompts } from './promptOverrides.js';
 
 // The cmu-pronouncing-dictionary package nests the flat word->phones map under
 // `.dictionary` (no `.default`). Older interop assumptions here silently fell
@@ -759,16 +757,20 @@ export async function buildProfile(
   const merged: Record<string, any> = {};
   const raws: string[] = [];
 
+  // The three profiler prompts are editable (Settings → Edit System Prompts).
+  // Read them once per run so all three calls see the same text.
+  const [profilePrompt1, profilePrompt2, profilePrompt3] = profileSystemPrompts();
+
   if (onPhase) onPhase("Analysing themes & vocabulary… (1/4)");
-  const res1 = await llmCallWithRetry(getProvider, effModel, PROFILE_PROMPT_1, usrPrompt, "Call 1/4", onPhase, onChunk);
+  const res1 = await llmCallWithRetry(getProvider, effModel, profilePrompt1, usrPrompt, "Call 1/4", onPhase, onChunk);
   raws.push(res1.raw); Object.assign(merged, res1.data);
 
   if (onPhase) onPhase("Analysing tone & structure… (2/4)");
-  const res2 = await llmCallWithRetry(getProvider, effModel, PROFILE_PROMPT_2, usrPrompt, "Call 2/4", onPhase, onChunk);
+  const res2 = await llmCallWithRetry(getProvider, effModel, profilePrompt2, usrPrompt, "Call 2/4", onPhase, onChunk);
   raws.push(res2.raw); Object.assign(merged, res2.data);
 
   if (onPhase) onPhase("Analysing imagery & signature… (3/4)");
-  const res3 = await llmCallWithRetry(getProvider, effModel, PROFILE_PROMPT_3, usrPrompt, "Call 3/4", onPhase, onChunk);
+  const res3 = await llmCallWithRetry(getProvider, effModel, profilePrompt3, usrPrompt, "Call 3/4", onPhase, onChunk);
   raws.push(res3.raw); Object.assign(merged, res3.data);
 
   if (onPhase) onPhase("Analysing song subjects… (4/5)");

@@ -8,6 +8,7 @@ import { Eye, EyeOff, FolderOpen, ChevronRight } from 'lucide-react';
 import { Toggle as SharedToggle } from '@/components/shared/controls/Toggle';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
+import { RESTART_KEYS } from './settingsKeys';
 
 /** This file's own highlight colour — its one existing accent cue was the
  *  select's emerald focus ring. Passed to every StyledSelect/Toggle here. */
@@ -15,7 +16,12 @@ const ACCENT = 'emerald' as const;
 
 /** The shared Toggle (components/shared/controls/Toggle.tsx); this name stays for the
  *  settings tabs. New code imports Toggle from shared. */
-export const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void; id: string; disabled?: boolean }> = ({ checked, onChange, id, disabled }) => (
+export const Toggle: React.FC<{
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  id: string;
+  disabled?: boolean;
+}> = ({ checked, onChange, id, disabled }) => (
   <SharedToggle id={id} checked={checked} onChange={onChange} accent={ACCENT} disabled={disabled} />
 );
 
@@ -39,9 +45,14 @@ export const SettingRow: React.FC<{
           label={label}
           info={description}
           className=""
-          onReset={defaultValue !== undefined && checked !== defaultValue && !disabled ? () => onChange(defaultValue) : undefined} />
+          onReset={
+            defaultValue !== undefined && checked !== defaultValue && !disabled
+              ? () => onChange(defaultValue)
+              : undefined
+          }
+        />
         {badges?.map((b, i) => (
-          <span key={i} className={`setting-badge setting-badge--${b.type}`}>
+          <span key={`${i}-${b.type}`} className={`setting-badge setting-badge--${b.type}`}>
             {b.text}
           </span>
         ))}
@@ -70,7 +81,12 @@ export const SelectRow: React.FC<{
         label={label}
         info={description}
         className="setting-label"
-        onReset={defaultValue !== undefined && value !== defaultValue && !disabled ? () => onChange(String(defaultValue)) : undefined} />
+        onReset={
+          defaultValue !== undefined && value !== defaultValue && !disabled
+            ? () => onChange(String(defaultValue))
+            : undefined
+        }
+      />
     </div>
     <StyledSelect
       id={id}
@@ -86,18 +102,6 @@ export const SelectRow: React.FC<{
 
 // ── Environment (.env) sub-components ───────────────────────────────
 
-/** Restart-required keys set (mirrors server) */
-export const RESTART_KEYS = new Set([
-  'ACESTEPCPP_MODELS', 'ACESTEPCPP_ADAPTERS', 'ACESTEPCPP_PORT', 'ACESTEPCPP_HOST',
-  'SERVER_PORT', 'DATA_DIR',
-]);
-
-/** Sensitive keys — display as masked password fields */
-export const SENSITIVE_KEYS = new Set([
-  'GENIUS_ACCESS_TOKEN', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY',
-  'UNSLOTH_PASSWORD', 'OPENAI_COMPAT_API_KEY', 'LMSTUDIO_API_KEY',
-]);
-
 /** Text / number input row for env settings */
 export const EnvTextRow: React.FC<{
   envKey: string;
@@ -108,7 +112,16 @@ export const EnvTextRow: React.FC<{
   type?: 'text' | 'number';
   placeholder?: string;
   fullWidth?: boolean;
-}> = ({ envKey, label, description, value, onChange, type = 'text', placeholder, fullWidth = false }) => (
+}> = ({
+  envKey,
+  label,
+  description,
+  value,
+  onChange,
+  type = 'text',
+  placeholder,
+  fullWidth = false,
+}) => (
   <div className={`setting-row${fullWidth ? ' setting-row--wide' : ' setting-row--compact'}`}>
     <div className="setting-info">
       <div className="setting-label">
@@ -157,7 +170,7 @@ export const EnvPasswordRow: React.FC<{
           type="button"
           className="env-password-toggle"
           onClick={() => setVisible(!visible)}
-          title={visible ? 'Hide' : 'Show'}
+          aria-label={visible ? 'Hide' : 'Show'} data-tooltip={visible ? 'Hide' : 'Show'}
         >
           {visible ? <EyeOff size={14} /> : <Eye size={14} />}
         </button>
@@ -198,7 +211,7 @@ export const EnvPathRow: React.FC<{
         type="button"
         className="env-browse-btn"
         onClick={() => onBrowse(envKey)}
-        title="Browse..."
+        aria-label="Browse..." data-tooltip="Browse..."
       >
         <FolderOpen size={16} />
       </button>

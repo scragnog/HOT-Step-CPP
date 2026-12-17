@@ -73,8 +73,6 @@ When to move off them:
 - Rank 64 is not a free saving. In an earlier sweep rank 64 turned lyrics into gibberish while keeping the likeness; rank 128 was enough to avoid it.
 - LoKr, DoRA and plain PiSSA were heard and scored below HOT-PiZZA. LoKr also trains about 3.5 times slower. HiRA, LoHa, HRA, the artist token and trainable prefix columns are selectable but have not been heard on MM3.
 
-<!-- TODO(verify): the Optimizer hint in the MM3 Advanced drawer still says Muon is the default; the shipped default is AdamW. -->
-
 ## VRAM and time
 
 Training and codes export can run for as long as the trainer keeps reporting output. The app stops the trainer after 60 minutes of silence. A checkpoint preview can keep rendering as long as the engine reports progress. If progress stops for 15 minutes, the app requests cancellation and shows the error in Training.
@@ -113,8 +111,7 @@ The same flags on the command line (`ace-train mm3-lm-train`), all off by defaul
 
 `--weights bf16 --attn flash-bf16` together trained 2.6 times as fast, and the training loss stayed within 0.7 % of the default over 20 steps. Each flag changes the trained weights slightly.
 
-Flash attention training needs a CUDA build. On Vulkan or Metal the checkbox is greyed out and the trainer uses exact attention, whose longest practical window on a 32 GB card was about 4300 frames (172 s).
-<!-- TODO(verify): whether whole-song MM3 training is practical at all on a non-CUDA build. -->
+Flash attention training needs a CUDA build. On Vulkan or Metal the checkbox is greyed out and the trainer uses exact attention, whose longest practical window on a 32 GB CUDA card was about 4300 frames (172 s). Non-CUDA builds can launch that exact path, but no whole-song CPU timing has been recorded, so this guide does not claim whole-song training is practical without CUDA.
 
 The engine is paused while training runs, so you cannot generate until it finishes.
 
@@ -135,8 +132,13 @@ To train further, open Previous runs, pick the run and press Continue with the e
 ## Using the result
 
 With MM3 active, pick the adapter in the LM Adapter dropdown in the top bar. The defaults are strength, attention and MLP all at 1.0, which is right for adapters trained with the acoustic loss. Leave the depth thirds at 1.0; lowering the late third made songs fade or never end. Recommended resets the sliders to the adapter's own suggested scales.
-<!-- TODO(verify): the MLP info text in the LM Adapter dropdown still calls attention 1.0 / MLP 0.5 the tested dial; the default is now 1.0. -->
 
+**Render adapters on a q8_0 LM base.** The engine picks the best installed LM
+when no quant is set, which is f16 when it is present, and the adapter-apply
+path on an f16 base is known to be defective. Training previews pin q8_0;
+generation refuses an adapter render on f16 or auto with an error, so set the
+LM quant to q8_0 and try again. This is tracked in the
+[backlog](../../dev/backlog.md).
 The trigger is added to the caption for you ("Add trigger to caption"), in the same place the trainer put it. If your caption already starts with it, nothing is doubled.
 
 Your caption should look like a training caption. When you send a song from Lyric Studio to Create for an album whose training tracks have MM3 captions, Create shows a Caption source control above the caption box. "Automatic from dataset" copies the caption of the dataset track nearest in tempo; "From dataset track" lets you pick one; Dismiss goes back to your own caption. A training caption used word for word with new lyrics is a strong style prompt. See [Backends](../backends.md) for the MM3 caption format.
@@ -158,7 +160,7 @@ The recipe, including the recommended rank, is sized for this PC's GPU. A worker
 ## Known limits
 
 - Endings are not solved. Even with per-track captions, each plan ends naturally only about 20 to 50 percent of the time, and the rate depends on the caption and lyrics pair. Whole-song training raised it a lot compared with the older 30-second-crop recipe, and no training-side change has raised it further without losing likeness.
-- Pitch and tempo can drift over the course of an adapter render. The cause is still open.
+- Pitch and tempo can drift over the course of an adapter render. The cause is still open. Each take logs its seed, length, ending or cap, adapter and code-replay drift line (`[MM3-Diag]` in the engine log, `[MM3] Take k/N` in the server log) so a failing render can be diagnosed.
 - The acoustic loss reduced the "chipmunk" or "goblin" voice shift that early adapters had, but in one test on a later album the shift was still audible. Do not assume timbre is always safe.
 - Adapters learn timbre and style faster than long-range song structure.
 - Dense rap lyrics and stylistically scattered albums train worse than focused ones.
@@ -172,7 +174,4 @@ The recipe, including the recommended rank, is sized for this PC's GPU. A worker
 - [Backends](../backends.md)
 - [Getting higher quality output](../quality.md)
 - [Training internals](../../dev/training-internals.md)
-
-## Release storage
-
-Training defaults to `<data folder>/library/training`; models and adapters remain in the shared data folder across app upgrades. External folder overrides stay external. See [Data folder and upgrades](../data-folder.md).
+- [Data folder and upgrades](../data-folder.md#what-lives-there)

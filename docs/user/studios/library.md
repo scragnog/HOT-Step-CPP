@@ -138,7 +138,15 @@ anything, and can be cancelled while it listens. A track the aligner already pla
 it: its remaining work is listening, and the doubtful-word queue is where that happens.
 **Repair timings**, beside Re-align in the word row, runs only the statistics pass — no Whisper and
 no model — so a tail that swallowed the next syllable, an onset a syllable late or a word out of
-order is fixed in seconds, with the same diff-before-apply review.
+order is fixed in seconds, with the same diff-before-apply review. The pass also re-places a
+doubtful word from the statistics of the same word in other sections that have a matching sound
+profile, and reuses repeated lines.
+
+The transport's doubtful-word queue has left and right arrows that walk the low-confidence words
+in both directions, wrapping at the ends. A counter beside them shows the current word's place in
+the queue (for example `2 / 7`), and the current doubtful word gets an amber pointer on the
+timeline. **Auto-align doubtful** runs selection alignment over the lines from the first doubtful
+word to the last, with the same preview before anything is written.
 
 In the player, expand the **Lyrics** strip under the waveform and click **Edit** in its header. The
 pencil is there only when the strip is open and the track has timed lyrics — word timings from a

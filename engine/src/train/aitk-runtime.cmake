@@ -4,7 +4,7 @@
 # the others run the same trainer through ggml ops (LmOptim, portable loss).
 
 add_library(yue2-aitk-kernels STATIC ${CMAKE_CURRENT_LIST_DIR}/yue2-aitk-runtime.cpp)
-target_include_directories(yue2-aitk-kernels PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/.. ${CMAKE_CURRENT_LIST_DIR}/../../vendor/yyjson)
+target_include_directories(yue2-aitk-kernels PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/.. ${CMAKE_CURRENT_LIST_DIR}/../.. ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_LIST_DIR}/../../vendor/yyjson)
 if(GGML_CUDA AND TARGET ggml-cuda)
     enable_language(CUDA)
     target_sources(yue2-aitk-kernels PRIVATE

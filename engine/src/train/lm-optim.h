@@ -450,7 +450,7 @@ static bool lm_optim_init(LmOptim * o, const std::vector<ggml_tensor *> & params
             o->pg_s[j]  = ggml_new_tensor_2d(o->ctx_mom, GGML_TYPE_F32, pj->ne[0], pj->ne[1]);
             o->pg_x0[j] = ggml_new_tensor_2d(o->ctx_mom, GGML_TYPE_F32, pj->ne[0], pj->ne[1]);
         }
-        char nm[96];
+        char nm[GGML_MAX_NAME + 16];
         snprintf(nm, sizeof(nm), "acc.%s", pj->name);
         ggml_set_name(o->acc[j], nm);
         snprintf(nm, sizeof(nm), "m.%s", pj->name);

@@ -111,7 +111,7 @@ params = {
 ```
 
 Value round trip:
-1. UI stores flat strings: `{ "<plugin.name>:<key>": "value" }` in Zustand + localStorage `hs-pluginParams` (ACE) or `hs-pluginParams@<backend>` (`ui/src/stores/globalParamsStore.ts:225`, `setPluginParam`/`resetPluginParams` at :718-732).
+1. UI stores flat strings: `{ "<plugin.name>:<key>": "value" }` in Zustand + localStorage `hs-pluginParams` (ACE) or `hs-pluginParams@<backend>` (`ui/src/stores/params/persist.ts:38`, `setPluginParam`/`resetPluginParams` in `ui/src/stores/params/actions.ts:281,287`).
 2. Sent as `plugin_params` on the generation request (`translateParams.ts:336-338`); parsed engine-side (`engine/tools/hot-step-server.cpp:1021-1046`, log `[DIAG] Parsed N plugin_params`); copied to `g_hotstep_params.plugin_params` (`hot-step-server.cpp:1524`; declared `engine/src/hot-step-params.h:255-256`).
 3. `lua_inject_params` (`lua-plugin.h:587-613`) filters by `"<plugin.name>:"` prefix, strips it, sets a fresh global `params` table before EVERY Lua call. Coercion: fully-numeric string → Lua number; `"true"`/`"false"` → boolean; anything else → string.
 

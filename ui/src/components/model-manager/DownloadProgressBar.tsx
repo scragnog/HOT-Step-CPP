@@ -5,6 +5,7 @@ import { X, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { DownloadJob } from '@/types';
 import { formatBytes, formatBytesPerSecond } from '@/utils/format/format';
+import { IconButton } from '@/components/shared/controls/IconButton';
 
 interface Props {
   job: DownloadJob;
@@ -39,27 +40,44 @@ export const DownloadProgressBar: React.FC<Props> = ({ job, onCancel, onResume, 
   const canResume = job.status === 'paused' || job.status === 'failed';
 
   return (
-    <div className={`rounded-xl border border-zinc-200 dark:border-white/5 bg-zinc-100/50 dark:bg-zinc-800/50 ${compact ? 'p-2' : 'p-3'}`}>
+    <div
+      className={`rounded-xl border border-zinc-200 dark:border-white/5 bg-zinc-100/50 dark:bg-zinc-800/50 ${compact ? 'p-2' : 'p-3'}`}
+    >
       {/* Header row */}
       <div className="flex items-center gap-2 mb-1.5">
-        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${statusColors[job.status] || statusColors.queued}`}>
+        <span
+          className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${statusColors[job.status] || statusColors.queued}`}
+        >
           {job.status === 'downloading' ? `${pct.toFixed(0)}%` : job.status.toUpperCase()}
         </span>
-        <span className={`${compact ? 'text-xs' : 'text-sm'} text-zinc-700 dark:text-zinc-300 font-medium truncate flex-1`}>
+        <span
+          className={`${compact ? 'text-xs' : 'text-sm'} text-zinc-700 dark:text-zinc-300 font-medium truncate flex-1`}
+        >
           {job.filename}
         </span>
         <div className="flex items-center gap-1 flex-shrink-0">
           {canResume && (
-            <button onClick={() => onResume(job.jobId)} title={t('models.resume')}
-              className="p-1 rounded-lg hover:bg-white/10 text-amber-400 hover:text-amber-300 transition-colors">
+            <IconButton
+              label={t('models.resume')}
+              hint={t('models.resumeHint', 'Continues this download from where it stopped.')}
+              onClick={() => onResume(job.jobId)}
+              className="p-1 rounded-lg hover:bg-white/10 text-amber-400 hover:text-amber-300 transition-colors"
+            >
               <Play size={12} />
-            </button>
+            </IconButton>
           )}
           {isActive && (
-            <button onClick={() => onCancel(job.jobId)} title={t('common.cancel')}
-              className="p-1 rounded-lg hover:bg-white/10 text-zinc-500 hover:text-red-400 transition-colors">
+            <IconButton
+              label={t('common.cancel')}
+              hint={t(
+                'models.cancelDownloadHint',
+                'Stops this download. Its partial file stays until it is started again.',
+              )}
+              onClick={() => onCancel(job.jobId)}
+              className="p-1 rounded-lg hover:bg-white/10 text-zinc-500 hover:text-red-400 transition-colors"
+            >
               <X size={12} />
-            </button>
+            </IconButton>
           )}
         </div>
       </div>
@@ -68,10 +86,13 @@ export const DownloadProgressBar: React.FC<Props> = ({ job, onCancel, onResume, 
       <div className="h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-700/50 overflow-hidden">
         <div
           className={`h-full rounded-full transition-all duration-300 ${
-            isActive ? 'bg-gradient-to-r from-sky-500 to-sky-400' :
-            job.status === 'completed' ? 'bg-emerald-500' :
-            job.status === 'paused' ? 'bg-amber-500' :
-            'bg-zinc-600'
+            isActive
+              ? 'bg-gradient-to-r from-sky-500 to-sky-400'
+              : job.status === 'completed'
+                ? 'bg-emerald-500'
+                : job.status === 'paused'
+                  ? 'bg-amber-500'
+                  : 'bg-zinc-600'
           }`}
           style={{ width: `${pct}%` }}
         />
@@ -79,9 +100,13 @@ export const DownloadProgressBar: React.FC<Props> = ({ job, onCancel, onResume, 
 
       {/* Stats row */}
       <div className="flex items-center justify-between mt-1 text-[10px] text-zinc-500">
-        <span>{formatBytes(job.bytesDownloaded)} / {formatBytes(job.totalBytes)}</span>
+        <span>
+          {formatBytes(job.bytesDownloaded)} / {formatBytes(job.totalBytes)}
+        </span>
         {isActive && job.speed > 0 && (
-          <span>{formatBytesPerSecond(job.speed)} · ETA {formatEta(remaining, job.speed)}</span>
+          <span>
+            {formatBytesPerSecond(job.speed)} · ETA {formatEta(remaining, job.speed)}
+          </span>
         )}
         {job.status === 'failed' && job.error && (
           <span className="text-red-400 truncate ml-2">{job.error}</span>

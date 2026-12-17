@@ -12,7 +12,12 @@ import React, { useState } from 'react';
 import { Clock, Gauge, Timer } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { selectTrainingEpochs, selectTrainingEta, useTrainingStore } from '@/stores/trainingStore';
-import { avgEpochMs, formatDurationMs, formatEpochPace, formatEtaMs } from '@/utils/training/trainingEta';
+import {
+  avgEpochMs,
+  formatDurationMs,
+  formatEpochPace,
+  formatEtaMs,
+} from '@/utils/training/trainingEta';
 import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
 import { useInterval } from '@/hooks/useInterval';
 
@@ -27,10 +32,10 @@ function useNow(active: boolean): number {
 export const TrainingRunStats: React.FC = () => {
   const { t } = useTranslation();
   const job = useActiveTrainingJob();
-  const eta = useTrainingStore(s => selectTrainingEta(s, job?.kind));
-  const epochs = useTrainingStore(s => selectTrainingEpochs(s, job?.kind));
-  const prior = useTrainingStore(s => s.trainPriorEpochs);
-  const maxEpochs = useTrainingStore(s => s.trainMaxEpochs);
+  const eta = useTrainingStore((s) => selectTrainingEta(s, job?.kind));
+  const epochs = useTrainingStore((s) => selectTrainingEpochs(s, job?.kind));
+  const prior = useTrainingStore((s) => s.trainPriorEpochs);
+  const maxEpochs = useTrainingStore((s) => s.trainMaxEpochs);
 
   const active = job?.status === 'queued' || job?.status === 'running';
   const now = useNow(!!active);
@@ -42,9 +47,10 @@ export const TrainingRunStats: React.FC = () => {
   // only clock before then (and after a reload, where startedAt still arrives
   // from the server but the browser was not watching).
   const startedAt = job.startedAt ?? 0;
-  const elapsedMs = startedAt > 0
-    ? Math.max(0, (active ? now : (job.finishedAt ?? now)) - startedAt)
-    : epochs.reduce((a, e) => a + (e.ms > 0 ? e.ms : 0), 0);
+  const elapsedMs =
+    startedAt > 0
+      ? Math.max(0, (active ? now : (job.finishedAt ?? now)) - startedAt)
+      : epochs.reduce((a, e) => a + (e.ms > 0 ? e.ms : 0), 0);
   const perEpochMs = avgEpochMs(epochs);
 
   const at = eta.kind === 'estimating' || eta.kind === 'none' ? '' : formatEtaMs(eta.etaMs);
@@ -65,14 +71,18 @@ export const TrainingRunStats: React.FC = () => {
 
   // Amber for the two "this is not going to happen" states, so the strip reads
   // at a glance without anyone parsing the sentence.
-  const etaTone = eta.kind === 'unlikely' || eta.kind === 'stalled'
-    ? 'text-amber-600 dark:text-amber-400'
-    : 'text-zinc-600 dark:text-zinc-300';
+  const etaTone =
+    eta.kind === 'unlikely' || eta.kind === 'stalled'
+      ? 'text-amber-600 dark:text-amber-400'
+      : 'text-zinc-600 dark:text-zinc-300';
 
   return (
     <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-[11px] text-zinc-500">
       {active && (
-        <span className={`flex items-center gap-1 font-semibold min-w-0 ${etaTone}`} title={etaLabel}>
+        <span
+          className={`flex items-center gap-1 font-semibold min-w-0 ${etaTone}`}
+          data-tooltip={etaLabel}
+        >
           <Clock size={12} className="flex-shrink-0" />
           <span className="truncate">{etaLabel}</span>
         </span>
@@ -86,7 +96,9 @@ export const TrainingRunStats: React.FC = () => {
       {prior > 0 && epochs.length > 0 && (
         <span className="flex items-center gap-1 tabular-nums">
           {t('trainingStudio.train.cumulativeEpoch', {
-            done: prior + epochs[epochs.length - 1].epoch, total: prior + maxEpochs, prior,
+            done: prior + epochs[epochs.length - 1].epoch,
+            total: prior + maxEpochs,
+            prior,
           })}
         </span>
       )}
@@ -100,4 +112,3 @@ export const TrainingRunStats: React.FC = () => {
   );
 };
 
-export default TrainingRunStats;

@@ -23,9 +23,24 @@ interface RepaintSettingsProps {
 }
 
 const REPAINT_MODES = [
-  { value: 'conservative', label: 'Conservative', desc: 'Preserves more of the original character', ratio: 0.7 },
-  { value: 'balanced', label: 'Balanced', desc: 'Default blend of original and new content', ratio: 0.5 },
-  { value: 'aggressive', label: 'Aggressive', desc: 'More creative freedom in the repainted region', ratio: 0.3 },
+  {
+    value: 'conservative',
+    label: 'Conservative',
+    desc: 'Preserves more of the original character',
+    ratio: 0.7,
+  },
+  {
+    value: 'balanced',
+    label: 'Balanced',
+    desc: 'Default blend of original and new content',
+    ratio: 0.5,
+  },
+  {
+    value: 'aggressive',
+    label: 'Aggressive',
+    desc: 'More creative freedom in the repainted region',
+    ratio: 0.3,
+  },
 ];
 
 export const RepaintSettings: React.FC<RepaintSettingsProps> = ({
@@ -41,7 +56,6 @@ export const RepaintSettings: React.FC<RepaintSettingsProps> = ({
   onGenerate,
   onCancel,
 }) => {
-
   // Crossfade in seconds (25Hz frame rate)
   const crossfadeSec = (crossfadeFrames / 25).toFixed(2);
 
@@ -60,7 +74,7 @@ export const RepaintSettings: React.FC<RepaintSettingsProps> = ({
         <div>
           <label className="text-xs font-medium text-zinc-400 mb-2 block">Repaint Mode</label>
           <div className="space-y-1.5">
-            {REPAINT_MODES.map(mode => (
+            {REPAINT_MODES.map((mode) => (
               <button
                 key={mode.value}
                 onClick={() => onRepaintModeChange(mode.value)}
@@ -81,7 +95,9 @@ export const RepaintSettings: React.FC<RepaintSettingsProps> = ({
         <div>
           <label className="text-xs font-medium text-zinc-400 mb-1.5 block">
             Boundary Crossfade
-            <span className="ml-2 text-zinc-600 font-mono">{crossfadeSec}s ({crossfadeFrames} frames)</span>
+            <span className="ml-2 text-zinc-600 font-mono">
+              {crossfadeSec}s ({crossfadeFrames} frames)
+            </span>
           </label>
           <input
             type="range"
@@ -89,7 +105,7 @@ export const RepaintSettings: React.FC<RepaintSettingsProps> = ({
             max={30}
             step={1}
             value={crossfadeFrames}
-            onChange={e => onCrossfadeFramesChange(parseInt(e.target.value))}
+            onChange={(e) => onCrossfadeFramesChange(parseInt(e.target.value))}
             className="w-full accent-pink-500"
           />
           <div className="flex justify-between text-[10px] text-zinc-600 mt-0.5">
@@ -105,7 +121,7 @@ export const RepaintSettings: React.FC<RepaintSettingsProps> = ({
           </label>
           <textarea
             value={styleCaption}
-            onChange={e => onStyleCaptionChange(e.target.value)}
+            onChange={(e) => onStyleCaptionChange(e.target.value)}
             className="w-full h-24 resize-none bg-black/20 border border-white/10 rounded-xl
               px-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none
               focus:border-pink-500 transition-colors leading-relaxed"
@@ -137,8 +153,8 @@ export const RepaintSettings: React.FC<RepaintSettingsProps> = ({
             onClick={onGenerate}
             disabled={!canGenerate}
             className="w-full px-4 py-3 rounded-xl font-semibold text-sm transition-all
-              bg-gradient-to-r from-pink-500 to-purple-500 text-white
-              hover:from-pink-400 hover:to-purple-400 hover:shadow-lg hover:shadow-pink-500/20
+              bg-gradient-to-r from-pink-500 to-rose-500 text-white
+              hover:from-pink-400 hover:to-rose-400 hover:shadow-lg hover:shadow-pink-500/20
               active:scale-[0.98]
               disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:shadow-none
               flex items-center justify-center gap-2"

@@ -1,5 +1,8 @@
-import { writeJson } from '@/utils/storage/storageJson';
+import { readJsonOrNull, removeKey, storageKeys, writeJson } from '@/utils/storage/storageJson';
 import { isPresent } from '@/utils/guards';
+import { parseSongsColumn } from '@/utils/lyrics/songsColumn';
+import { pickNearestTempo } from '@/utils/lyrics/nearestBpm';
+import type { LyricsSet } from '@/services/lireekApi';
 /**
  * mm3CaptionSource.ts — where a MiniMax-Music3 render's caption comes from.
  *
@@ -27,20 +30,37 @@ import { isPresent } from '@/utils/guards';
  * being the active one.
  */
 
-export type Mm3CaptionMode = 'auto' | 'track' | 'custom';
+type Mm3CaptionMode = 'auto' | 'track' | 'custom';
 
 /** Replace source facts while preserving the target's genre and arrangement. */
-export function withSourceAttributes(caption: string, bpm?: number, key?: string, scale?: string): string {
+export function withSourceAttributes(
+  caption: string,
+  bpm?: number,
+  key?: string,
+  scale?: string,
+): string {
   const line = caption.match(/^Basic Attributes:[^\r\n]*/m)?.[0];
-  const genre = line?.replace(/^Basic Attributes:\s*/, '')
-    .replace(/\bbpm is [^.]+\.\s*/i, '')
-    .replace(/\bkey is [^,]+, and scale is [^.]+\.\s*/i, '').trim() || '';
+  const genre =
+    line
+      ?.replace(/^Basic Attributes:\s*/, '')
+      .replace(/\bbpm is [^.]+\.\s*/i, '')
+      .replace(/\bkey is [^,]+, and scale is [^.]+\.\s*/i, '')
+      .trim() || '';
   const root = key?.trim().split(/\s+/)[0];
   const mode = scale || key?.trim().split(/\s+/).slice(1).join(' ');
-  const replacement = `Basic Attributes: ${[bpm && bpm > 0 ? `bpm is ${Math.round(bpm)}.` : '',
-    root && mode ? `key is ${root}, and scale is ${mode.toLowerCase()}.` : '', genre].filter(isPresent).join(' ')}`;
+  const replacement = `Basic Attributes: ${[
+    bpm && bpm > 0 ? `bpm is ${Math.round(bpm)}.` : '',
+    root && mode ? `key is ${root}, and scale is ${mode.toLowerCase()}.` : '',
+    genre,
+  ]
+    .filter(isPresent)
+    .join(' ')}`;
   if (line) return caption.replace(line, replacement);
-  if (/^Global Metadata\s*$/m.test(caption)) return caption.replace(/^Global Metadata[^\S\r\n]*(?=\r?$)/m, `Global Metadata\n${replacement}`);
+  if (/^Global Metadata\s*$/m.test(caption))
+    return caption.replace(
+      /^Global Metadata[^\S\r\n]*(?=\r?$)/m,
+      `Global Metadata\n${replacement}`,
+    );
   return `Global Metadata\n${replacement}\n${caption}`;
 }
 
@@ -68,44 +88,27 @@ export interface Mm3CaptionSourcesHandoff extends Mm3CaptionSelection {
 }
 
 /** `hs-mm3CaptionSource:<generation id>` → Mm3CaptionSelection */
-export const MM3_CAPTION_SOURCE_PREFIX = 'hs-mm3CaptionSource:';
+const MM3_CAPTION_SOURCE_PREFIX = 'hs-mm3CaptionSource:';
 /** `hs-mm3SourceTracks:<lyrics set id>` → Mm3SourceTrack[] */
-export const MM3_SOURCE_TRACKS_PREFIX = 'hs-mm3SourceTracks:';
+const MM3_SOURCE_TRACKS_PREFIX = 'hs-mm3SourceTracks:';
 /** `hs-mm3CaptionSources` → Mm3CaptionSourcesHandoff (Send-to-Create handoff) */
 export const MM3_CAPTION_SOURCES_KEY = 'hs-mm3CaptionSources';
 
 // ── Storage ──────────────────────────────────────────────────────────────────
 
-function _read<T>(key: string): T | null {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw === null ? null : (JSON.parse(raw) as T);
-  } catch {
-    return null;
-  }
-}
-
-function _write(key: string, value: unknown): void {
-  try {
-    writeJson(key, value);
-  } catch {
-    /* storage full or unavailable — the choice simply won't persist */
-  }
-}
-
+// The policy for a missing key, an older shape and a full quota lives in
+// storageJson (`readJsonOrNull` names "absent" for the callers below).
 // The album's captioned tracks are a copy of server data, so they live in
 // memory: every render path calls ensureMm3SourceTracks first, which refetches
 // on a miss. They used to sit in localStorage, one entry per album ever opened,
 // and filled the quota. Clear what earlier builds left there.
 const sourceTracks = new Map<number, Mm3SourceTrack[]>();
-try {
-  for (const key of Object.keys(localStorage)) {
-    if (key.startsWith(MM3_SOURCE_TRACKS_PREFIX)) localStorage.removeItem(key);
-  }
-} catch { /* storage unavailable */ }
+for (const key of storageKeys()) {
+  if (key.startsWith(MM3_SOURCE_TRACKS_PREFIX)) removeKey(key);
+}
 
 export function readMm3CaptionSelection(generationId: number): Mm3CaptionSelection {
-  const stored = _read<Mm3CaptionSelection>(MM3_CAPTION_SOURCE_PREFIX + generationId);
+  const stored = readJsonOrNull<Mm3CaptionSelection>(MM3_CAPTION_SOURCE_PREFIX + generationId);
   if (!stored || (stored.mode !== 'auto' && stored.mode !== 'track' && stored.mode !== 'custom')) {
     return { mode: 'custom' };
   }
@@ -113,7 +116,7 @@ export function readMm3CaptionSelection(generationId: number): Mm3CaptionSelecti
 }
 
 export function writeMm3CaptionSelection(generationId: number, sel: Mm3CaptionSelection): void {
-  _write(MM3_CAPTION_SOURCE_PREFIX + generationId, sel);
+  writeJson(MM3_CAPTION_SOURCE_PREFIX + generationId, sel);
 }
 
 export function readMm3SourceTracks(lyricsSetId: number | undefined): Mm3SourceTrack[] {
@@ -126,14 +129,24 @@ export function readMm3SourceTracks(lyricsSetId: number | undefined): Mm3SourceT
  *  card rendered straight from the list). Fetch and cache the album's
  *  captioned tracks then, so "Automatic" never silently degrades to the
  *  song's own caption just because the cache was cold. */
-export async function ensureMm3SourceTracks(lyricsSetId: number | undefined): Promise<Mm3SourceTrack[]> {
+export async function ensureMm3SourceTracks(
+  lyricsSetId: number | undefined,
+): Promise<Mm3SourceTrack[]> {
   if (!lyricsSetId) return [];
   const cached = readMm3SourceTracks(lyricsSetId);
   if (cached.length) return cached;
   try {
-    const { lireekApi } = await import('@/services/lireekApi');
-    const set = await lireekApi.getLyricsSet(lyricsSetId);
-    const songs = typeof set.songs === 'string' ? JSON.parse(set.songs) : (set.songs || []);
+    // Read through the query cache, not the transport: the album's own query is
+    // live when its page is open and cold after a reload, and the factory is
+    // what decides which of the two this call is.
+    const { readSnapshot } = await import('@/queries/cover-lyrics/reads');
+    const set = await readSnapshot<LyricsSet>(
+      'lireek',
+      `/lireek/lyrics-sets/${lyricsSetId}`,
+      {},
+      0,
+    );
+    const songs = parseSongsColumn(set.songs);
     const tracks = collectMm3SourceTracks(songs);
     cacheMm3SourceTracks(lyricsSetId, tracks);
     return tracks;
@@ -163,38 +176,23 @@ export function collectMm3SourceTracks(
 }
 
 export function readMm3CaptionSources(): Mm3CaptionSourcesHandoff | null {
-  const stored = _read<Mm3CaptionSourcesHandoff>(MM3_CAPTION_SOURCES_KEY);
+  const stored = readJsonOrNull<Mm3CaptionSourcesHandoff>(MM3_CAPTION_SOURCES_KEY);
   if (!stored || !Array.isArray(stored.tracks)) return null;
   return stored;
 }
 
 export function clearMm3CaptionSources(): void {
-  try { localStorage.removeItem(MM3_CAPTION_SOURCES_KEY); } catch { /* ignore */ }
+  removeKey(MM3_CAPTION_SOURCES_KEY);
 }
 
 // ── Resolution ───────────────────────────────────────────────────────────────
 
-/** The source track whose tempo is nearest `bpm`.
- *
- *  Ties go to the earlier track, which is why this walks the array in order and
- *  only takes a STRICTLY smaller distance. A song with no tempo, or an album
- *  whose captioned tracks have none, falls back to the first track — there is
- *  nothing to be nearest to. */
+/** The source track whose tempo is nearest `bpm` (see `pickNearestTempo`). */
 export function pickNearestBpmTrack(
   tracks: Mm3SourceTrack[],
   bpm: number | undefined,
 ): Mm3SourceTrack | null {
-  if (tracks.length === 0) return null;
-  if (!bpm || bpm <= 0) return tracks[0];
-
-  let best: Mm3SourceTrack | null = null;
-  let bestDist = Infinity;
-  for (const track of tracks) {
-    if (!track.bpm || track.bpm <= 0) continue;
-    const dist = Math.abs(track.bpm - bpm);
-    if (dist < bestDist) { bestDist = dist; best = track; }
-  }
-  return best ?? tracks[0];
+  return pickNearestTempo(tracks, bpm, (t) => t.bpm ?? undefined);
 }
 
 export interface Mm3ResolvedCaption {
@@ -227,7 +225,7 @@ export function resolveMm3Caption(
   if (sel.mode === 'custom' && own) return { caption: own, mode: 'custom' };
 
   if (sel.mode === 'track' && sel.selectedTitle) {
-    const hit = tracks.find(track => track.title === sel.selectedTitle);
+    const hit = tracks.find((track) => track.title === sel.selectedTitle);
     if (hit) return { caption: hit.caption, mode: 'track', fromTitle: hit.title };
     // The album changed under the choice — fall through to auto.
   }

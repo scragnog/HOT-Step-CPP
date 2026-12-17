@@ -22,7 +22,7 @@ import { ApiError } from '@/services/apiError';
 import { errorMessage } from '@/utils/format/errorMessage';
 import { emit } from '@/utils/appEvents';
 
-export interface EnvFormStatus {
+interface EnvFormStatus {
   type: 'success' | 'error' | 'warning';
   text: string;
 }
@@ -81,17 +81,18 @@ export function useEnvSettingsForm(): EnvSettingsForm {
   if (envQuery.data !== seenData) {
     setSeenData(envQuery.data);
     const data = envQuery.data;
-    if (data) setForm(prev => ({
-      draft: sameValues(prev.draft, prev.original) ? data.values : prev.draft,
-      original: data.values,
-    }));
+    if (data)
+      setForm((prev) => ({
+        draft: sameValues(prev.draft, prev.original) ? data.values : prev.draft,
+        original: data.values,
+      }));
   }
 
   const dirty = !sameValues(form.draft, form.original);
   const restartKeys = envQuery.data?.restartKeys ?? [];
 
   const change = (key: string, value: string) => {
-    setForm(prev => ({ draft: { ...prev.draft, [key]: value }, original: prev.original }));
+    setForm((prev) => ({ draft: { ...prev.draft, [key]: value }, original: prev.original }));
     setStatus(null);
   };
 
@@ -106,10 +107,10 @@ export function useEnvSettingsForm(): EnvSettingsForm {
     onSuccess: (res, _diff, ctx) => {
       // Only the submitted values become the new baseline; edits made after
       // clicking Save remain as a visible diff against this snapshot.
-      setForm(prev => ({ draft: prev.draft, original: ctx?.submittedDraft ?? prev.draft }));
+      setForm((prev) => ({ draft: prev.draft, original: ctx?.submittedDraft ?? prev.draft }));
       void queryManager.env.values(client);
       if (res.restartRequired) {
-        const stale = res.updated.filter(k => restartKeys.includes(k));
+        const stale = res.updated.filter((k) => restartKeys.includes(k));
         setPendingRestartKeys(stale);
         setStatus({
           type: 'warning',
@@ -119,10 +120,13 @@ export function useEnvSettingsForm(): EnvSettingsForm {
         });
       } else {
         setPendingRestartKeys([]);
-        setStatus({ type: 'success', text: `Saved ${res.updated.length} setting(s). Changes are live.` });
+        setStatus({
+          type: 'success',
+          text: `Saved ${res.updated.length} setting(s). Changes are live.`,
+        });
       }
     },
-    onError: e => setStatus({ type: 'error', text: `Failed to save: ${errorMessage(e)}` }),
+    onError: (e) => setStatus({ type: 'error', text: `Failed to save: ${errorMessage(e)}` }),
   });
 
   const save = () => {
@@ -150,7 +154,7 @@ export function useEnvSettingsForm(): EnvSettingsForm {
       setStatus({ type: 'warning', text: 'Restarting…' });
       emit('hotstep:restarting');
     },
-    onError: e => {
+    onError: (e) => {
       // A refused restart (an HTTP error) means the server is still up — drop
       // the overlay and surface the refusal. A dropped connection (a plain
       // Error, no status) is the expected outcome of a successful one: the
@@ -162,9 +166,7 @@ export function useEnvSettingsForm(): EnvSettingsForm {
     },
   });
 
-  const loadError = envQuery.isError
-    ? `Failed to load: ${errorMessage(envQuery.error)}`
-    : null;
+  const loadError = envQuery.isError ? `Failed to load: ${errorMessage(envQuery.error)}` : null;
 
   return {
     values: form.draft,

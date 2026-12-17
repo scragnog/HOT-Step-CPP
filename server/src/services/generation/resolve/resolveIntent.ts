@@ -6,7 +6,8 @@
 //
 //   Create        ui/src/components/create/CreatePanel.tsx handleGenerate,
 //                 plus its MM3 and YuE2 caption-source lock
-//   Written song  ui/src/stores/audioGenQueueStore.ts _executeItem, steps 1-5
+//   Written song  ui/src/stores/audioQueue/migrationRun.ts writtenSongIntentFor
+//                 (captured by manualApi.ts captureWrittenSongIntent), steps 1-5
 //
 // What the browser also does there and Node deliberately does not: write the
 // top bar's persisted adapter, LM adapter and mastering reference, and the MM3

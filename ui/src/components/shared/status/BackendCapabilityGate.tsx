@@ -19,7 +19,10 @@ interface BackendCapabilityGateProps {
   children: React.ReactNode;
 }
 
-export const BackendCapabilityGate: React.FC<BackendCapabilityGateProps> = ({ feature, children }) => {
+export const BackendCapabilityGate: React.FC<BackendCapabilityGateProps> = ({
+  feature,
+  children,
+}) => {
   const { t } = useTranslation();
   const { capabilities } = useCapabilities();
 
@@ -27,7 +30,7 @@ export const BackendCapabilityGate: React.FC<BackendCapabilityGateProps> = ({ fe
   // showing the studio body (matches ACE's always-on behavior today).
   if (capabilities && !capabilities.features[feature]) {
     return (
-      <div className="h-full flex items-center justify-center p-8">
+      <div className="flex h-full min-h-[240px] w-full flex-1 items-center justify-center p-8">
         <div className="max-w-md flex flex-col items-center gap-3 text-center rounded-xl border border-amber-500/25 bg-amber-500/10 px-6 py-8">
           <Layers size={22} className="text-amber-500 dark:text-amber-400 flex-shrink-0" />
           <p className="text-sm text-amber-700 dark:text-amber-400">

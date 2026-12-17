@@ -1,7 +1,6 @@
-import { queryOptions } from '@tanstack/react-query';
 import { queryClient } from '@/queries/client';
 import { queryManager } from '@/queries/invalidation';
-import { serverKey } from '@/queries/keys';
+import { soundFontLibraryOptions, type SoundFontEntry } from '@/queries/studios/midi';
 import { apiClient } from '@/services/httpClient';
 
 function openPreferences(): Promise<IDBDatabase> {
@@ -24,13 +23,6 @@ export interface SoundFontPreference {
   custom?: File;
 }
 
-export interface SoundFontEntry {
-  id: string;
-  name: string;
-  size: number;
-  format: 'sf2' | 'sf3';
-  addedAt: string;
-}
 
 export function librarySelection(id: string): string {
   return LIBRARY_PREFIX + id;
@@ -41,12 +33,6 @@ export function libraryBankUrl(selection: string): string | null {
     ? `${LIBRARY_PATH}/${encodeURIComponent(selection.slice(LIBRARY_PREFIX.length))}`
     : null;
 }
-
-export const soundFontLibraryOptions = () => queryOptions({
-  queryKey: serverKey('studios/soundfonts'),
-  queryFn: ({ signal }) => apiClient.get<SoundFontEntry[]>(LIBRARY_PATH, { signal }),
-  refetchInterval: 15_000,
-});
 
 const FILE_KEY = 'soundfont';
 const changes = new EventTarget();

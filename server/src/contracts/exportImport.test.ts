@@ -91,7 +91,7 @@ test('export resolve: relative URLs and filenames per variant, per-item errors, 
   const a = items.filter(i => i.index === 0);
   assert.deepEqual(a.map(i => i.variant), ['original', 'mastered']);
   for (const item of a) {
-    assert.ok(item.url!.startsWith('/api/download/song-a?'), item.url);
+    assert.ok(item.url!.startsWith('/api/download/song-a?'), item.url!);
     assert.equal(new URL(item.url!, base).searchParams.get('format'), 'mp3');
     assert.equal(item.error, undefined);
   }

@@ -9,6 +9,7 @@
 #include "yue2-aitk-cursor-loss.h"
 
 #include <cstdlib>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -46,7 +47,7 @@ struct TeacherCache {
 };
 inline TeacherCache & teacher_cache() { static TeacherCache c; return c; }
 
-struct Metrics { double ar_ce=0, ar_kl=0, nar_mse=0, gradient_norm=0, cursor_ce=0; size_t cursor_frames=0; int step=0; bool skipped=false; };
+struct Metrics { double ar_ce=0, ar_kl=0, nar_mse=0, gradient_norm=0, cursor_ce=0, nar_audio=0; size_t cursor_frames=0; int step=0; bool skipped=false; };
 struct Input {
     const yue2_aitk::Batch * batch=nullptr;
     std::vector<float> noisy_latents, flow_target; // [crop frames,64]
@@ -80,6 +81,14 @@ struct Input {
     bool accumulate=false;
     bool finalize=true;
     float accum_scale=1.0f;
+    // --audio-loss: decode x0_hat = x_t - t*v_pred through the frozen VAE
+    // decoder twin and score it against the source audio. The runtime owns the
+    // decoder/spectral graph and passes a callback computing d(aux)/d(x0_hat
+    // window); the joint step only adds -t * weight * g to the NAR velocity
+    // gradient, over the frames [audio_s0, audio_s0 + audio_win).
+    std::function<bool(const std::vector<float>&, std::vector<float>*, float*, std::string*)> audio_aux_grad;
+    int64_t audio_s0=0, audio_win=0;
+    float audio_weight=0.0f;
 };
 using Progress=std::function<void(const char *)>;
 // `optimizer` is the native CUDA AdamW8bit; `lm`/`osched` select the shared
@@ -273,6 +282,24 @@ inline bool run(ggml_backend_t backend, const Yue2AitkModel & model,
         flow_grad[C+i]=2.0f*diff/float(frames*C);
     }
     result.nar_mse/=double(frames*C);
+    if(input.audio_aux_grad) {
+        if(input.audio_win<=0 || input.audio_s0<0 || size_t(input.audio_s0)+size_t(input.audio_win)>frames ||
+           !std::isfinite(input.audio_weight) || input.audio_weight<=0)
+            return fail(error,"invalid audio-loss window or weight");
+        const size_t W=size_t(input.audio_win);
+        std::vector<float> x0_hat(W*C);
+        for(size_t w=0;w<W;++w) for(size_t c=0;c<C;++c) {
+            const size_t fi=(size_t(input.audio_s0)+w)*C+c;
+            x0_hat[w*C+c]=input.noisy_latents[fi]-input.timestep*prediction.values[C+fi];
+        }
+        std::vector<float> g; float aux=0.0f;
+        if(!input.audio_aux_grad(x0_hat,&g,&aux,error)) return false;
+        if(g.size()!=x0_hat.size() || !yue2_aitk_executor_detail::finite_all(g.data(),g.size()))
+            return fail(error,"audio-loss gradient shape or finiteness");
+        const float scale=-input.timestep*input.audio_weight;
+        for(size_t i=0;i<g.size();++i) flow_grad[C+size_t(input.audio_s0)*C+i]+=scale*g[i];
+        result.nar_audio=double(aux);
+    }
     notify("NAR flow backward");
     if(!Yue2AitkEndpoints::nar_final(backend,model,nar.final_hidden.data(),flow_grad.data(),nar.length,&prediction,error,
         nar.device_final,nar.device_final?nar.device_grad[0]:nullptr)) return false;

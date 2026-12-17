@@ -7,7 +7,9 @@
 
 import { create } from 'zustand';
 import {
-  startSeparation as apiStartSeparation, waitForCompletion, getStemAudioUrl,
+  startSeparation as apiStartSeparation,
+  waitForCompletion,
+  getStemAudioUrl,
   releaseSeparation as apiReleaseSeparation,
   type SeparationLevel,
 } from '@/services/supersepApi';
@@ -52,12 +54,18 @@ export const useCoverStemsStore = create<CoverStemsState>((set, get) => ({
     if (prevJobId) void apiReleaseSeparation(prevJobId);
 
     set({
-      isSeparating: true, sepProgress: 0, sepMessage: 'Starting separation…',
-      sepStems: null, sepJobId: null,
+      isSeparating: true,
+      sepProgress: 0,
+      sepMessage: 'Starting separation…',
+      sepStems: null,
+      sepJobId: null,
     });
     try {
       const jobId = await apiStartSeparation(sourceAudioUrl, level);
-      if (epoch !== separationEpoch) { void apiReleaseSeparation(jobId); return; }
+      if (epoch !== separationEpoch) {
+        void apiReleaseSeparation(jobId);
+        return;
+      }
       set({ sepJobId: jobId });
       const result = await waitForCompletion(jobId, (progress, message) => {
         // A later clearStems()/startSeparation() call superseded this job —
@@ -67,14 +75,16 @@ export const useCoverStemsStore = create<CoverStemsState>((set, get) => ({
       });
       if (get().sepJobId !== jobId) return;
 
-      const mixerStems: MixerStemInfo[] = result.stems.map(s => ({
-        name: s.name, category: s.category,
+      const mixerStems: MixerStemInfo[] = result.stems.map((s) => ({
+        name: s.name,
+        category: s.category,
         audioUrl: getStemAudioUrl(jobId, s.index),
-        index: s.index, stage: s.stage,
+        index: s.index,
+        stage: s.stage,
       }));
       set({
         sepStems: mixerStems,
-        stemControls: mixerStems.map(s => ({ index: s.index, volume: 1.0, muted: false })),
+        stemControls: mixerStems.map((s) => ({ index: s.index, volume: 1.0, muted: false })),
         showMixer: true,
         isSeparating: false,
       });
@@ -89,8 +99,13 @@ export const useCoverStemsStore = create<CoverStemsState>((set, get) => ({
     const jobId = get().sepJobId;
     if (jobId) void apiReleaseSeparation(jobId);
     set({
-      sepJobId: null, sepStems: null, stemControls: [], showMixer: false,
-      isSeparating: false, sepProgress: 0, sepMessage: '',
+      sepJobId: null,
+      sepStems: null,
+      stemControls: [],
+      showMixer: false,
+      isSeparating: false,
+      sepProgress: 0,
+      sepMessage: '',
     });
   },
 }));

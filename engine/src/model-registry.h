@@ -457,12 +457,14 @@ static bool registry_scan(ModelRegistry * reg, const char * models_dir) {
         if (type.empty()) {
             // Directories owned by other backends: onnx/ (TRT exports, read by
             // the TRT loaders), sa3/ (StableStep bundle), mm3/ and yue2/ (their
-            // own registries). Valid installs, not unrecognized ones (#151).
+            // own registries), supersep/ (stem separation). Valid installs, not
+            // unrecognized ones (#151).
             const char * owner = nullptr;
-            if (lower_dir == "onnx")      owner = "TensorRT/ONNX exports";
-            else if (lower_dir == "sa3")  owner = "StableStep bundle";
-            else if (lower_dir == "mm3")  owner = "MiniMax-Music3";
-            else if (lower_dir == "yue2") owner = "YuE2";
+            if (lower_dir == "onnx")       owner = "TensorRT/ONNX exports";
+            else if (lower_dir == "sa3")   owner = "StableStep bundle";
+            else if (lower_dir == "mm3")   owner = "MiniMax-Music3";
+            else if (lower_dir == "yue2")  owner = "YuE2";
+            else if (lower_dir == "supersep") owner = "SuperSep stem separation";
             if (owner) {
                 fprintf(stderr, "[Registry] %s/ -> %s (loaded by its own backend)\n", dname.c_str(), owner);
             } else {

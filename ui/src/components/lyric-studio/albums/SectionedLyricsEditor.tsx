@@ -38,7 +38,7 @@ export const SectionedLyricsEditor: React.FC<{
               onBlur={e => { const v = e.target.value.trim(); if (v !== s.tag) commit(i, { tag: v }); }}
               className="flex-1 px-2 py-1 rounded-lg bg-transparent border border-zinc-300 dark:border-white/10 text-sm font-mono text-pink-400 focus:outline-none focus:border-pink-500/30" />
             <button onClick={() => void regenerate(i)} disabled={busy !== null}
-              title={t('lyric.section.regenerateHint', 'Ask the lyric LLM to rewrite only this section')}
+              data-tooltip={t('lyric.section.regenerateHint', 'Ask the lyric LLM to rewrite only this section')}
               className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-purple-500/20 text-purple-300 hover:bg-purple-500/30 text-xs font-medium disabled:opacity-50">
               {busy === i ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
               {t('lyric.section.regenerate', 'Regenerate')}

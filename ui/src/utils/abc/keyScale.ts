@@ -19,7 +19,7 @@ export function normalizeKeyScale(key?: string | null): string {
   const raw = String(key ?? '').trim();
   const m = raw.match(/^([A-Ga-g])\s*([#b♯♭])?\s+([Mm]ajor|[Mm]inor)$/);
   if (!m) return raw;
-  return `${m[1].toUpperCase()}${m[2] ?? ''} ${m[3].toLowerCase()}`;
+  return `${(m[1] ?? '').toUpperCase()}${m[2] ?? ''} ${(m[3] ?? '').toLowerCase()}`;
 }
 
 /** Dropdown values retain the established request spelling; labels use common key names. */

@@ -1,0 +1,52 @@
+# Files prettier may not touch yet.
+#
+# This codebase is written dense — JSX and ternaries packed onto single lines,
+# averaging 104 characters — so a reformat roughly triples the line count of a
+# JSX-heavy file. Every file below would cross the 400-line budget (tech-debt 66)
+# purely from formatting, so it stays unformatted until its split lands:
+# delete the entry in the same commit that takes the file under 400.
+#
+# This list only shrinks, exactly like `oversizedFiles` in eslint.config.js.
+
+src/components/cover-studio/build/Yue2CoverPanel.tsx
+src/components/cover-studio/build/Yue2CoverScore.tsx
+src/components/cover-studio/build/yue2BuildModel.ts
+src/components/cover-studio/lyrics/PrepareLyrics.tsx
+src/components/cover-studio/lyrics/PrepareStructure.tsx
+src/components/cover-studio/mm3/Mm3CoverPanel.tsx
+src/components/global-bar/LmThinkingDropdown.tsx
+src/components/global-bar/Mm3LmAdapterDropdown.tsx
+src/components/global-bar/post-processing/StableStepSection.tsx
+src/components/library/SongList.tsx
+src/components/midi-studio/MidiExportPanel.tsx
+src/components/midi-studio/MidiPlayer.tsx
+src/components/library/songRow/SongTable.tsx
+src/components/lyric-studio/albums/RecordingsTab.tsx
+src/components/lyric-studio/artists/ProfilesTab.tsx
+src/components/settings/WorkspaceArchiveImport.tsx
+src/components/shared/kit/KitGallery.tsx
+src/components/training-studio/cards/HeartmulaTrainCard.tsx
+src/components/training-studio/cards/Sa3TrainCard.tsx
+src/components/training-studio/cards/Yue2PreprocessCard.tsx
+src/components/training-studio/panels/Yue2TrainStages.tsx
+src/components/training-studio/runs/Mm3CheckpointLadder.tsx
+src/components/training-studio/runs/Mm3RunsPanel.tsx
+src/components/training-studio/runs/ReviewPanel.tsx
+src/components/training-studio/runs/SampleGrid.tsx
+src/components/training-studio/runs/Yue2LadderReview.tsx
+src/hooks/useStreamAudio.ts
+src/services/training/yue2.ts
+src/services/yue2CoverApi.ts
+src/stores/vstChainStore.ts
+src/utils/abc/abcSectionMove.ts
+src/utils/lyrics/yue2Prepare.ts
+
+# Build output and dependencies.
+dist
+node_modules
+
+# The pages are hand-wrapped prose with compact |---|---| tables, which
+# tools/docs/check-docs.mjs enforces. Prettier pads every table cell and rewraps
+# prose, so it would fight that gate and the byte-for-byte check on the pages
+# build-docs.mjs owns. Format the TypeScript in src/, not the pages.
+../**/*.md

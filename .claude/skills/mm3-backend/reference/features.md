@@ -36,7 +36,7 @@ is a genuinely different algorithm from MM3's plain CFG.
 
 **The picks are per backend as of 07b2a5c** (they were one shared global before,
 so changing the solver in MM3 mode rewrote ACE's). `BACKEND_SCOPED_FIELDS` in
-`ui/src/stores/globalParamsStore.ts` lists them: `inferMethod`, `scheduler`,
+`ui/src/stores/params/persist.ts` (`BACKEND_SCOPED_FIELDS`) lists them: `inferMethod`, `scheduler`,
 `guidanceMode`, `pluginParams`, `backendParams`. Storage key is the bare `hs-*`
 for `ace` and `hs-*@<backendId>` for anything else; a backend's first visit
 seeds from the bare key, and `useBackendStore.subscribe` re-hydrates the store

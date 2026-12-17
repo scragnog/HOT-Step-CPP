@@ -12,7 +12,7 @@ import { plural } from '@/utils/format/plural';
 import { byText } from '@/utils/sort';
 
 // Human-friendly labels for generation param keys
-const PARAM_LABELS: Record<string, string> = {
+const PARAM_LABELS = {
   ditModel: 'DiT Model',
   lmModel: 'LM Model',
   vaeModel: 'VAE Model',
@@ -99,16 +99,32 @@ const PARAM_LABELS: Record<string, string> = {
   postProcessingEnabled: 'Post-Processing',
   coverArtEnabled: 'Cover Art',
   qualityEvalEnabled: 'Quality Eval',
-};
+} satisfies Record<string, string>;
 
 // Keys to skip in comparison (always different or internal)
 const SKIP_KEYS = new Set([
-  'prompt', 'lyrics', 'title', 'caption', 'songDescription', 'customMode',
-  'randomSeed', 'seed', 'lmSeedFollowsDit', 'lmSeed', 'source', 'style', 'artist', 'subject', 'trackName',
-  'sourceAudioUrl', 'sourceLatentUrl', 'lmNegativePrompt',
-  'pluginParams',  // shown separately if needed
+  'prompt',
+  'lyrics',
+  'title',
+  'caption',
+  'songDescription',
+  'customMode',
+  'randomSeed',
+  'seed',
+  'lmSeedFollowsDit',
+  'lmSeed',
+  'source',
+  'style',
+  'artist',
+  'subject',
+  'trackName',
+  'sourceAudioUrl',
+  'sourceLatentUrl',
+  'lmNegativePrompt',
+  'pluginParams', // shown separately if needed
   'adapterGroupScales',
-  'coverArtSubject', 'qualityEvalTarget',
+  'coverArtSubject',
+  'qualityEvalTarget',
 ]);
 
 function formatValue(val: unknown): string {
@@ -127,44 +143,45 @@ interface DiffRow {
   valueB: string;
 }
 
-function computeDiffs(paramsA: Record<string, any> | undefined, paramsB: Record<string, any> | undefined): DiffRow[] {
-  const allKeys = new Set([
-    ...Object.keys(paramsA || {}),
-    ...Object.keys(paramsB || {}),
-  ]);
+function computeDiffs(
+  paramsA: Record<string, unknown> | undefined,
+  paramsB: Record<string, unknown> | undefined,
+): DiffRow[] {
+  const allKeys = new Set([...Object.keys(paramsA || {}), ...Object.keys(paramsB || {})]);
   const diffs: DiffRow[] = [];
 
   for (const key of allKeys) {
     if (SKIP_KEYS.has(key)) continue;
-    const a = (paramsA || {} as any)[key];
-    const b = (paramsB || {} as any)[key];
+    const a = (paramsA || {})[key];
+    const b = (paramsB || {})[key];
     const fa = formatValue(a);
     const fb = formatValue(b);
     if (fa !== fb) {
       diffs.push({
         key,
-        label: PARAM_LABELS[key] || key,
+        label: PARAM_LABELS[key as keyof typeof PARAM_LABELS] || key,
         valueA: fa,
         valueB: fb,
       });
     }
   }
-  return diffs.sort(byText(x => x.label));
+  return diffs.sort(byText((x) => x.label));
 }
 
 export const ABCompareModal: React.FC = () => {
   const backdropDismiss = useBackdropDismiss(closeModal);
-  const isOpen = useABCompareSelector(s => s.isModalOpen);
-  const trackA = useABCompareSelector(s => s.trackA);
-  const trackB = useABCompareSelector(s => s.trackB);
-  const { } = useTranslation();
+  const isOpen = useABCompareSelector((s) => s.isModalOpen);
+  const trackA = useABCompareSelector((s) => s.trackA);
+  const trackB = useABCompareSelector((s) => s.trackB);
+  useTranslation();
 
   if (!isOpen || !trackA || !trackB) return null;
 
   const diffs = computeDiffs(trackA.generationParams, trackB.generationParams);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" {...backdropDismiss}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" {...backdropDismiss}>
       <div
         className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-white/10 w-full max-w-2xl max-h-[80vh] overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
@@ -173,9 +190,14 @@ export const ABCompareModal: React.FC = () => {
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-white/10">
           <div className="flex items-center gap-3">
             <ArrowLeftRight size={20} className="text-pink-500" />
-            <h2 className="text-lg font-bold text-zinc-900 dark:text-white">A/B Parameter Comparison</h2>
+            <h2 className="text-lg font-bold text-zinc-900 dark:text-white">
+              A/B Parameter Comparison
+            </h2>
           </div>
-          <button onClick={closeModal} className="p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/5 transition-colors">
+          <button
+            onClick={closeModal}
+            className="p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/5 transition-colors"
+          >
             <X size={18} className="text-zinc-500" />
           </button>
         </div>
@@ -186,20 +208,24 @@ export const ABCompareModal: React.FC = () => {
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
               A
             </span>
-            <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200 mt-1 truncate">{trackA.title || 'Untitled'}</p>
+            <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200 mt-1 truncate">
+              {trackA.title || 'Untitled'}
+            </p>
           </div>
           <div className="text-center">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20">
               B
             </span>
-            <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200 mt-1 truncate">{trackB.title || 'Untitled'}</p>
+            <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200 mt-1 truncate">
+              {trackB.title || 'Untitled'}
+            </p>
           </div>
         </div>
 
         {/* Diff Table */}
         <div className="flex-1 overflow-y-auto px-6 py-3">
           {diffs.length === 0 ? (
-            <div className="text-center py-12 text-zinc-500">
+            <div className="flex h-full min-h-[240px] flex-col items-center justify-center text-center text-zinc-500">
               <ArrowLeftRight size={32} className="mx-auto mb-3 opacity-30" />
               <p className="text-sm font-medium">No parameter differences found</p>
               <p className="text-xs mt-1">Both tracks used identical generation settings</p>
@@ -215,10 +241,19 @@ export const ABCompareModal: React.FC = () => {
               </thead>
               <tbody>
                 {diffs.map((d) => (
-                  <tr key={d.key} className="border-b border-zinc-100 dark:border-white/5 hover:bg-zinc-50 dark:hover:bg-white/[0.02]">
-                    <td className="py-2 pr-4 text-xs font-medium text-zinc-700 dark:text-zinc-300">{d.label}</td>
-                    <td className="py-2 text-center text-xs font-mono text-blue-600 dark:text-blue-400 max-w-[200px] truncate">{d.valueA}</td>
-                    <td className="py-2 text-center text-xs font-mono text-orange-600 dark:text-orange-400 max-w-[200px] truncate">{d.valueB}</td>
+                  <tr
+                    key={d.key}
+                    className="border-b border-zinc-100 dark:border-white/5 hover:bg-zinc-50 dark:hover:bg-white/[0.02]"
+                  >
+                    <td className="py-2 pr-4 text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                      {d.label}
+                    </td>
+                    <td className="py-2 text-center text-xs font-mono text-blue-600 dark:text-blue-400 max-w-[200px] truncate">
+                      {d.valueA}
+                    </td>
+                    <td className="py-2 text-center text-xs font-mono text-orange-600 dark:text-orange-400 max-w-[200px] truncate">
+                      {d.valueB}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -228,7 +263,9 @@ export const ABCompareModal: React.FC = () => {
 
         {/* Footer */}
         <div className="px-6 py-3 border-t border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-black/20 flex items-center justify-between">
-          <span className="text-xs text-zinc-500">{diffs.length} {plural(diffs.length, 'difference')} found</span>
+          <span className="text-xs text-zinc-500">
+            {diffs.length} {plural(diffs.length, 'difference')} found
+          </span>
           <button
             onClick={closeModal}
             className="px-4 py-2 rounded-lg text-xs font-semibold bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-300 dark:hover:bg-zinc-700 transition-colors"
@@ -241,4 +278,3 @@ export const ABCompareModal: React.FC = () => {
   );
 };
 
-export default ABCompareModal;

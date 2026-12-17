@@ -4,6 +4,7 @@
 // helpers only decide what the card, row and table show.
 
 import type { Song } from '@/types';
+import { songParams as params } from '@/utils/songs/params';
 
 /**
  * Trailing model tags people leave on a title when comparing writers —
@@ -14,14 +15,14 @@ import type { Song } from '@/types';
  * "Title - Something" is far more likely to be part of the name than a tag.
  */
 const MODEL_TAG = new RegExp(
-  '\\s*[-–—(\\[]\\s*' +                                   // the separator
-  '(?:claude\\s+|anthropic\\s+|openai\\s+|google\\s+)?' + // optional vendor
-  '(?:opus|sonnet|haiku|fable|gpt|chatgpt|gemini|grok|llama|mistral|mixtral|' +
-  'qwen|deepseek|kimi|glm|command-?r|phi|nova|o[13-9])' + // the family
-  '[\\d.\\s-]*' +                                         // version, e.g. " 5", "-4.1"
-  '(?:mini|pro|turbo|preview|flash|thinking|max|air)?' +  // and its variant
-  '[\\d.\\s-]*' +
-  '[)\\]]?\\s*$',                                         // optional closer
+  '\\s*[-–—(\\[]\\s*' + // the separator
+    '(?:claude\\s+|anthropic\\s+|openai\\s+|google\\s+)?' + // optional vendor
+    '(?:opus|sonnet|haiku|fable|gpt|chatgpt|gemini|grok|llama|mistral|mixtral|' +
+    'qwen|deepseek|kimi|glm|command-?r|phi|nova|o[13-9])' + // the family
+    '[\\d.\\s-]*' + // version, e.g. " 5", "-4.1"
+    '(?:mini|pro|turbo|preview|flash|thinking|max|air)?' + // and its variant
+    '[\\d.\\s-]*' +
+    '[)\\]]?\\s*$', // optional closer
   'i',
 );
 
@@ -30,10 +31,6 @@ export function stripModelTag(title: string): string {
   const stripped = title.replace(MODEL_TAG, '').trim();
   // Never strip a title down to nothing — a song called "Opus 5" keeps its name.
   return stripped || title.trim();
-}
-
-function params(song: Song): any {
-  return (song.generationParams || song.generation_params) as any;
 }
 
 /** Who the song is by, from Song Info or the row itself. Empty when unset. */

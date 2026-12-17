@@ -7,7 +7,14 @@ export function lossDescentRate(means: number[]): number | null {
 }
 
 /** estimating / reached / stalled / unlikely before the cap / ETA, each with the cap time. */
-export function lossTargetEta(i: { current: number | undefined; rate: number | null; target: number; remaining: number; paceMs: number; capMs: number }): string {
+export function lossTargetEta(i: {
+  current: number | undefined;
+  rate: number | null;
+  target: number;
+  remaining: number;
+  paceMs: number;
+  capMs: number;
+}): string {
   const cap = formatDurationMs(i.capMs);
   if (i.rate === null || i.current === undefined) return `target ETA estimating · cap ${cap}`;
   if (i.current <= i.target) return `target reached · cap ${cap}`;

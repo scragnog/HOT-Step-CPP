@@ -1,5 +1,7 @@
+import { logDebug, logWarn } from '@/utils/log';
 import { openStormStream } from '../services/stormStreamTransport';
 import { useRef, useState, useCallback, useEffect } from 'react';
+import { errorMessage } from '@/utils/format/errorMessage';
 // Moved out to utils/audio/wavStream.ts when the MM3 player needed the same parser —
 // same function, same behaviour, one copy.
 import { extractWav } from '@/utils/audio/wavStream';
@@ -85,6 +87,12 @@ export function useStreamAudio(streamId = 'default') {
     }
 
     rafRef.current = requestAnimationFrame(tick);
+  }, [streamId]);
+
+  const sendControl = useCallback(async (key: string, value: unknown) => {
+    try {
+      await apiClient.post('/generate/storm/control', { streamId, [key]: value }, { silent: true });
+    } catch { /* control POST is best-effort */ }
   }, [streamId]);
 
   const start = useCallback(async (params: Record<string, unknown>) => {
@@ -205,8 +213,9 @@ export function useStreamAudio(streamId = 'default') {
         }
       }
     } catch (e: unknown) {
-      const err = e as Error;
-      if (err.name !== 'AbortError') setState(p => ({ ...p, error: err.message }));
+      // A thrown string or non-Error has no `name`; the old `e as Error` cast
+      // made that read `undefined` and the check silently pass.
+      if (!(e instanceof Error && e.name === 'AbortError')) setState(p => ({ ...p, error: errorMessage(e) }));
     } finally {
       aliveRef.current = false;
       cancelAnimationFrame(rafRef.current);
@@ -216,17 +225,17 @@ export function useStreamAudio(streamId = 'default') {
       }
       if (recordingTimerRef.current) { clearInterval(recordingTimerRef.current); recordingTimerRef.current = null; }
       setState(p => ({ ...p, isPlaying: false, bufferPaused: false, isRecording: false, recordingTime: 0 }));
-      try { ac.close(); } catch {}
+      try { ac.close(); } catch { /* best-effort cleanup; nothing to report */ }
       acRef.current = null; gainRef.current = null; recordingDestRef.current = null;
     }
-  }, [state.volume, tick]);
+  }, [sendControl, state.volume, streamId, tick]);
 
   const stop = useCallback(async () => {
     aliveRef.current = false;
     cancelAnimationFrame(rafRef.current);
     try { await apiClient.post('/generate/storm/stop', { streamId }, { silent: true }); } catch { /* teardown continues */ }
     abortRef.current?.abort();
-    try { acRef.current?.close(); } catch {}
+    try { acRef.current?.close(); } catch { /* best-effort cleanup; nothing to report */ }
     acRef.current = null; gainRef.current = null;
     slotTimesRef.current = [];
     slotDurationsRef.current = [];
@@ -264,7 +273,7 @@ export function useStreamAudio(streamId = 'default') {
   const startRecording = useCallback(() => {
     const ac  = acRef.current;
     const g   = gainRef.current;
-    if (!ac || !g || !aliveRef.current) { console.warn('[Record] no active stream'); return; }
+    if (!ac || !g || !aliveRef.current) { logWarn('useStreamAudio', '[Record] no active stream'); return; }
     if (mediaRecorderRef.current) return; // already recording
 
     // Tap the master gain → MediaStreamDestination
@@ -297,7 +306,7 @@ export function useStreamAudio(streamId = 'default') {
       elapsed += 1;
       setState(p => ({ ...p, recordingTime: elapsed }));
     }, 1000);
-    console.log('[Record] started');
+    logDebug('useStreamAudio', '[Record] started');
   }, []);
 
   const stopRecording = useCallback(() => {
@@ -305,25 +314,19 @@ export function useStreamAudio(streamId = 'default') {
     if (!mr || mr.state === 'inactive') return;
     mr.stop(); // triggers onstop → download
     if (recordingDestRef.current && gainRef.current) {
-      try { gainRef.current.disconnect(recordingDestRef.current); } catch {}
+      try { gainRef.current.disconnect(recordingDestRef.current); } catch { /* best-effort cleanup; nothing to report */ }
       recordingDestRef.current = null;
     }
     if (recordingTimerRef.current) { clearInterval(recordingTimerRef.current); recordingTimerRef.current = null; }
     setState(p => ({ ...p, isRecording: false, recordingTime: 0 }));
-    console.log('[Record] stopped — downloading');
+    logDebug('useStreamAudio', '[Record] stopped — downloading');
   }, []);
-
-  const sendControl = useCallback(async (key: string, value: unknown) => {
-    try {
-      await apiClient.post('/generate/storm/control', { streamId, [key]: value }, { silent: true });
-    } catch { /* control POST is best-effort */ }
-  }, [streamId]);
 
   useEffect(() => () => {
     aliveRef.current = false;
     cancelAnimationFrame(rafRef.current);
     abortRef.current?.abort();
-    try { acRef.current?.close(); } catch {}
+    try { acRef.current?.close(); } catch { /* best-effort cleanup; nothing to report */ }
   }, []);
 
   return { ...state, start, stop, setVolume, setXfadeBeats, setBpm, setMaxBuffer, sendControl, startRecording, stopRecording, setCrossfadeGain, shiftNextSlot, getNextBeatTime };

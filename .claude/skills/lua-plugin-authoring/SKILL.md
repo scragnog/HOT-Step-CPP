@@ -160,13 +160,13 @@ function process(latents, B, C_lat, W, C_aud, final_samples, upscale_factor, vae
 end
 ```
 
-Selected per request via JSON field `postprocess_plugin` (`engine/src/request.cpp:214-215`; UI param `postprocessPlugin` → `server/src/services/generation/translateParams.ts:341-343`). The UI sends it only when the master post-processing toggle and the postprocess toggle are both on (`ui/src/stores/globalParamsStore.ts:990`). Unknown name or a failed `process()` → warning + automatic fallback to the built-in tiled decoder (`pipeline-synth-ops.cpp:1708-1712, 1778-1780`). This path uses Lua tables with transposes on both sides: deliberately not zero-copy. Reference implementation: `plugins/postprocess/md_audio_tiled.lua` + `md_audio_tiled_core.lua` (the `require()`-a-`_core`-module pattern). Full contract: [reference.md](reference.md).
+Selected per request via JSON field `postprocess_plugin` (`engine/src/request.cpp:214-215`; UI param `postprocessPlugin` → `server/src/services/generation/translateParams.ts:341-343`). The UI sends it only when the master post-processing toggle and the postprocess toggle are both on (`ui/src/stores/params/derived.ts:415-417`). Unknown name or a failed `process()` → warning + automatic fallback to the built-in tiled decoder (`pipeline-synth-ops.cpp:1708-1712, 1778-1780`). This path uses Lua tables with transposes on both sides: deliberately not zero-copy. Reference implementation: `plugins/postprocess/md_audio_tiled.lua` + `md_audio_tiled_core.lua` (the `require()`-a-`_core`-module pattern). Full contract: [reference.md](reference.md).
 
 ## Declared UI params and how values reach your plugin
 
 Schema (extracted at `lua-plugin.h:391-461`): four types: `slider` (`default`/`min`/`max`/`step`), `select` (`default` + `options` as `{value=,label=}` tables or bare strings), `toggle` (bool `default`), `text` (string `default`). Common fields: `key`, `label`, `hint`, `visible_when = { key = "...", equals = "..." }` (string-compared against a sibling param's current value; a boolean or number `equals` is formatted like JavaScript's `String()`, :442-457). Field reference + JSON shape: [reference.md](reference.md).
 
-Flow: engine `GET /plugins` → Node proxy `GET /api/plugins` (60 s cache, empty lists on engine failure) → UI `PluginControls` (`ui/src/components/global-bar/PluginControls.tsx`) stores flat strings in `{ "pluginName:paramKey": "value" }`, persisted under localStorage key `hs-pluginParams` for ACE and `hs-pluginParams@<backend>` for other backends (`BACKEND_SCOPED_FIELDS` and `scopedKey()`, `ui/src/stores/globalParamsStore.ts:225, :246-249`) → request field `plugin_params` (`translateParams.ts:336-338`) → engine parses (`hot-step-server.cpp:1021-1046`, `[DIAG] Parsed N plugin_params` in the log) → before every Lua call, `lua_inject_params` (`lua-plugin.h:587-613`) filters by `"<plugin.name>:"` prefix and sets a fresh `params` global. Coercion: numeric string → number, `"true"`/`"false"` → boolean, else string.
+Flow: engine `GET /plugins` → Node proxy `GET /api/plugins` (60 s cache, empty lists on engine failure) → UI `PluginControls` (`ui/src/components/global-bar/PluginControls.tsx`) stores flat strings in `{ "pluginName:paramKey": "value" }`, persisted under localStorage key `hs-pluginParams` for ACE and `hs-pluginParams@<backend>` for other backends (`BACKEND_SCOPED_FIELDS` and `scopedKey()`, `ui/src/stores/params/persist.ts:38-49,71`) → request field `plugin_params` (`translateParams.ts:336-338`) → engine parses (`hot-step-server.cpp:1021-1046`, `[DIAG] Parsed N plugin_params` in the log) → before every Lua call, `lua_inject_params` (`lua-plugin.h:587-613`) filters by `"<plugin.name>:"` prefix and sets a fresh `params` global. Coercion: numeric string → number, `"true"`/`"false"` → boolean, else string.
 
 Param traps:
 - **`params` and any key may be nil** (untouched params are absent from the map). Always default: `local x = (params and params.x) or 0.5`.
@@ -211,7 +211,7 @@ Param traps:
 | `server/src/routes/plugins.ts` | Node proxy `/api/plugins` + 60 s cache + `/reload` |
 | `server/src/services/generation/translateParams.ts` | UI params → engine request JSON (`plugin_params`, `postprocess_plugin`) |
 | `ui/src/components/global-bar/PluginControls.tsx` | Renders declared params, per-param and per-plugin reset; accent map |
-| `ui/src/stores/globalParamsStore.ts` | `hs-pluginParams` localStorage persistence (per backend) |
+| `ui/src/stores/params/persist.ts` | `hs-pluginParams` localStorage persistence (per backend) |
 | `engine/plugins/` + `plugins/` | Built-in and community plugin tiers |
 | `docs/dev/plugins-authoring.md` | Committed authoring guide, all plugin types and backends |
 | `plugins/README.md` | Community plugins folder README: points at the authoring guide; its full-loop solver section is accurate |
@@ -249,7 +249,8 @@ The plugin layer never had an ACE dependency: every `lua_call_*` takes raw
 | MiniMax-Music3 flow DiT | `minimax/mm3-plugins.h` | sigma ascends, latents channel-major: the bridge flips both |
 | StableStep / SA3 refine and `/sa3-synth` | `sa3-refine.h` | `t` already descends like ACE; latents channel-major |
 | YuE2 NAR decoder | `yue2/yue2-nar-graph.h`, `yue2/yue2-nar-loop.h` | solvers and schedulers only, from an allowlist; time-major, `n = frames * 64` |
-| HeartMuLa HeartCodec flow decode | `heartmula/codec-plugins.h` | MM3's sampler shape (t ascends), but time-major `[frames][256]`, so the bridge only negates; full-loop solvers refused; guidance only when codec guidance > 1 || Flash DiT | `flash/flash-plugins.h` | `step()`, full-loop and schedulers. Time-major `[frames][128]`, t descends 1 to 0, with a fresh solve per streaming window. Guidance scale 1 |
+| HeartMuLa HeartCodec flow decode | `heartmula/codec-plugins.h` | MM3's sampler shape (t ascends), but time-major `[frames][256]`, so the bridge only negates; full-loop solvers refused; guidance only when codec guidance > 1 |
+| Flash DiT | `flash/flash-plugins.h` | `step()`, full-loop and schedulers. Time-major `[frames][128]`, t descends 1 to 0, with a fresh solve per streaming window. Guidance scale 1 |
 
 **The layout trap, twice learned:** `apg_project()` (`guidance/apg-core.h`)
 normalises per channel over time and indexes `[t*Oc + c]`: it is hard-wired to

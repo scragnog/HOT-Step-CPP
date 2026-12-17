@@ -6,8 +6,11 @@ import { attachHoldout, captureJointOverrides, submitJointStart } from './yue2Jo
 import type { Yue2PreparationSummary } from '@/services/trainingPreparationApi';
 
 test('joint command captures current form and preparation before the chain starts', () => {
-  const form = { ...YUE2_JOINT_FORM_DEFAULTS, saveEvery: 17,
-    preview: { ...YUE2_JOINT_FORM_DEFAULTS.preview, seconds: 12, parallel: true } } as Yue2JointTrainRequest;
+  const form = {
+    ...YUE2_JOINT_FORM_DEFAULTS,
+    saveEvery: 17,
+    preview: { ...YUE2_JOINT_FORM_DEFAULTS.preview, seconds: 12, parallel: true },
+  } as Yue2JointTrainRequest;
   const prepare = { force: false } as Yue2AitkPrepareRequest;
   const captured = captureJointOverrides(form, prepare, true, 'CUDA0', '');
   form.saveEvery = 99;
@@ -52,9 +55,15 @@ test('direct start captures one joint-only operation with the current source and
   const overrides = { steps: 71, lyricTiming: false, autoPrepare: true };
   const received: unknown[] = [];
   const runner = {
-    getContext: async () => ({ dataset: { id: 'album', revision: 7 },
-      source: { kind: 'dataset-sources' as const, id: 'album', revision: 'source-3' } }),
-    start: async (snapshot: Parameters<typeof submitJointStart>[2] extends { start: (s: infer S) => unknown } ? S : never) => {
+    getContext: async () => ({
+      dataset: { id: 'album', revision: 7 },
+      source: { kind: 'dataset-sources' as const, id: 'album', revision: 'source-3' },
+    }),
+    start: async (
+      snapshot: Parameters<typeof submitJointStart>[2] extends { start: (s: infer S) => unknown }
+        ? S
+        : never,
+    ) => {
       received.push(snapshot);
       return { id: 'pipeline-1' } as Yue2PreparationSummary;
     },
@@ -63,8 +72,16 @@ test('direct start captures one joint-only operation with the current source and
   overrides.steps = 99;
   assert.equal(result.id, 'pipeline-1');
   assert.equal(received.length, 1);
-  const snapshot = received[0] as { operation: { idempotencyKey: string }; dataset: { revision: number };
-    sources: { revision: string }[]; payload: { mode: string; stages: string[]; recipes: { joint: { overrides: { steps: number }; version: number } } } };
+  const snapshot = received[0] as {
+    operation: { idempotencyKey: string };
+    dataset: { revision: number };
+    sources: { revision: string }[];
+    payload: {
+      mode: string;
+      stages: string[];
+      recipes: { joint: { overrides: { steps: number }; version: number } };
+    };
+  };
   assert.equal(snapshot.operation.idempotencyKey, 'same-click');
   assert.equal(snapshot.dataset.revision, 7);
   assert.equal(snapshot.sources[0].revision, 'source-3');
@@ -76,24 +93,36 @@ test('direct start captures one joint-only operation with the current source and
 
 test('direct start keeps the clicked worker and form while context is pending', async () => {
   const overrides = { steps: 71, preview: { seconds: 12 } };
-  let releaseContext!: (context: Awaited<ReturnType<Parameters<typeof submitJointStart>[2]['getContext']>>) => void;
-  const context = new Promise<Awaited<ReturnType<Parameters<typeof submitJointStart>[2]['getContext']>>>(resolve => {
+  let releaseContext!: (
+    context: Awaited<ReturnType<Parameters<typeof submitJointStart>[2]['getContext']>>,
+  ) => void;
+  const context = new Promise<
+    Awaited<ReturnType<Parameters<typeof submitJointStart>[2]['getContext']>>
+  >((resolve) => {
     releaseContext = resolve;
   });
   let submitted: ReturnType<typeof import('./yue2JointCommand').captureJointStart> | undefined;
   let selectedWorker = { kind: 'remote' as const, name: 'worker-a' };
-  const pending = submitJointStart('album', overrides, {
-    getContext: async () => context,
-    start: async snapshot => {
-      submitted = snapshot;
-      return { id: 'pipeline-1' } as Yue2PreparationSummary;
+  const pending = submitJointStart(
+    'album',
+    overrides,
+    {
+      getContext: async () => context,
+      start: async (snapshot) => {
+        submitted = snapshot;
+        return { id: 'pipeline-1' } as Yue2PreparationSummary;
+      },
     },
-  }, 'clicked', selectedWorker);
+    'clicked',
+    selectedWorker,
+  );
   selectedWorker = { kind: 'remote', name: 'worker-b' };
   overrides.steps = 99;
   overrides.preview.seconds = 60;
-  releaseContext({ dataset: { id: 'album', revision: 7 },
-    source: { kind: 'dataset-sources', id: 'album', revision: 'source-3' } });
+  releaseContext({
+    dataset: { id: 'album', revision: 7 },
+    source: { kind: 'dataset-sources', id: 'album', revision: 'source-3' },
+  });
   await pending;
   assert.equal(selectedWorker.name, 'worker-b');
   assert.deepEqual(submitted?.worker, { kind: 'remote', name: 'worker-a' });
@@ -103,33 +132,59 @@ test('direct start keeps the clicked worker and form while context is pending', 
 
 test('direct start surfaces context and admission failures without a second submission', async () => {
   let calls = 0;
-  const failContext = { getContext: async () => { throw new Error('stale source'); },
-    start: async () => { calls++; return {} as Yue2PreparationSummary; } };
+  const failContext = {
+    getContext: async () => {
+      throw new Error('stale source');
+    },
+    start: async () => {
+      calls++;
+      return {} as Yue2PreparationSummary;
+    },
+  };
   await assert.rejects(submitJointStart('album', {}, failContext, 'stale'), /stale source/);
   assert.equal(calls, 0);
-  const failAdmission = { getContext: async () => ({ dataset: { id: 'album', revision: 7 },
-    source: { kind: 'dataset-sources' as const, id: 'album', revision: 'source-3' } }),
-    start: async () => { calls++; throw new Error('Run preparation first'); } };
-  await assert.rejects(submitJointStart('album', {}, failAdmission, 'missing'), /Run preparation first/);
+  const failAdmission = {
+    getContext: async () => ({
+      dataset: { id: 'album', revision: 7 },
+      source: { kind: 'dataset-sources' as const, id: 'album', revision: 'source-3' },
+    }),
+    start: async () => {
+      calls++;
+      throw new Error('Run preparation first');
+    },
+  };
+  await assert.rejects(
+    submitJointStart('album', {}, failAdmission, 'missing'),
+    /Run preparation first/,
+  );
   assert.equal(calls, 1);
 });
 
 test('direct start preserves active-pipeline and prerequisite refusals from the runner', async () => {
-  const context = { dataset: { id: 'album', revision: 7 },
-    source: { kind: 'dataset-sources' as const, id: 'album', revision: 'source-3' } };
-  for (const reason of ['Active preparation pipeline for this dataset',
-    'Missing latent cache; use Perform all stages', 'Dataset changed before admission']) {
+  const context = {
+    dataset: { id: 'album', revision: 7 },
+    source: { kind: 'dataset-sources' as const, id: 'album', revision: 'source-3' },
+  };
+  for (const reason of [
+    'Active preparation pipeline for this dataset',
+    'Missing latent cache; use Perform all stages',
+    'Dataset changed before admission',
+  ]) {
     let submissions = 0;
-    const runner = { getContext: async () => context, start: async () => {
-      submissions++;
-      throw new Error(reason);
-    } };
-    await assert.rejects(submitJointStart('album', { steps: 71 }, runner, reason),
-      error => error instanceof Error && error.message === reason);
+    const runner = {
+      getContext: async () => context,
+      start: async () => {
+        submissions++;
+        throw new Error(reason);
+      },
+    };
+    await assert.rejects(
+      submitJointStart('album', { steps: 71 }, runner, reason),
+      (error) => error instanceof Error && error.message === reason,
+    );
     assert.equal(submissions, 1);
   }
 });
-
 
 test('joint preview request preserves AR scale and fills older forms with 0.6', () => {
   assert.equal(YUE2_JOINT_FORM_DEFAULTS.preview.arScale, 0.6);
@@ -144,12 +199,25 @@ test('joint preview request preserves AR scale and fills older forms with 0.6', 
 });
 
 test('planner gate settings are captured with the form and the shown songs ride in the request', () => {
-  const form = { ...YUE2_JOINT_FORM_DEFAULTS, narExtraSteps: 250, plannerGate: { every: 10, patience: 3 } } as Yue2JointTrainRequest;
+  const form = {
+    ...YUE2_JOINT_FORM_DEFAULTS,
+    narExtraSteps: 250,
+    plannerGate: { every: 10, patience: 3 },
+  } as Yue2JointTrainRequest;
   const captured = captureJointOverrides(form, {} as Yue2AitkPrepareRequest, false, '', '');
   form.plannerGate!.every = 99;
   assert.deepEqual(captured.plannerGate, { every: 10, patience: 3 });
   attachHoldout(captured, ['a', 'c']);
   assert.deepEqual(captured.plannerGate, { every: 10, patience: 3, holdoutIds: ['a', 'c'] });
   // Off by default: nothing is sent.
-  assert.equal(captureJointOverrides({ ...YUE2_JOINT_FORM_DEFAULTS } as Yue2JointTrainRequest, {} as Yue2AitkPrepareRequest, false, '', '').plannerGate, undefined);
+  assert.equal(
+    captureJointOverrides(
+      { ...YUE2_JOINT_FORM_DEFAULTS } as Yue2JointTrainRequest,
+      {} as Yue2AitkPrepareRequest,
+      false,
+      '',
+      '',
+    ).plannerGate,
+    undefined,
+  );
 });

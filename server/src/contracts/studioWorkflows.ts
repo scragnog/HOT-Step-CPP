@@ -9,7 +9,7 @@
 // dictionary (generation.ts, generationControls.ts) are published
 // separately; this file does not cover them.
 
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { writtenSongIntentSchema } from './resolution.js';
 
 // ── Insta-Gen (kinds: insta-preview, insta-direct, insta-approve) ──────────

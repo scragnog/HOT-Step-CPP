@@ -144,7 +144,8 @@ static bool mm3_train_micro_ckpt(MM3Model & m, ggml_backend_sched_t sched, const
                                  const std::vector<float> & cond_h, const std::vector<float> & tgt_h,
                                  const std::vector<float> & fourier_h, int64_t crop,
                                  const MM3CkptPlan & plan, MM3CkptBufs * bufs, float * loss_out,
-                                 std::string * err) {
+                                 std::string * err, MM3DitAttnMode attn_mode = MM3_DIT_ATTN_EXACT,
+                                 ggml_prec attn_prec = GGML_PREC_DEFAULT) {
     const MM3DitConfig & c  = m.synth_cfg.dit;
     const int64_t        IC = (int64_t) c.in_channels;
     const int64_t        CD = (int64_t) c.condition_dim;
@@ -174,6 +175,7 @@ static bool mm3_train_micro_ckpt(MM3Model & m, ggml_backend_sched_t sched, const
             return false;
         ggml_set_input(in->xt); ggml_set_input(in->cond); ggml_set_input(in->fourier);
         ggml_set_input(in->positions); ggml_set_input(in->vtarget); ggml_set_input(in->seq_zeros);
+        in->attn_mode = attn_mode; in->attn_prec_req = attn_prec;
         return true;
     };
     auto upload_inputs = [&](const MM3TrainInputs & in) {
@@ -195,6 +197,7 @@ static bool mm3_train_micro_ckpt(MM3Model & m, ggml_backend_sched_t sched, const
         if (!ctx) { if (err) *err = "ckpt phase1 ctx failed"; return false; }
         ggml_cgraph *    gf  = ggml_new_graph_custom(ctx, MAX_NODES, false);
         MM3TrainInputs   in{};
+        in.attn_mode = attn_mode; in.attn_prec_req = attn_prec;
         if (!gf || !make_inputs(ctx, &in)) { ggml_free(ctx); if (err) *err = "ckpt phase1 build failed"; return false; }
 
         ggml_tensor * h = mm3_dt_prologue(ctx, m, ad, in);
@@ -226,6 +229,7 @@ static bool mm3_train_micro_ckpt(MM3Model & m, ggml_backend_sched_t sched, const
         if (!ctx) { if (err) *err = "ckpt segment ctx failed"; return false; }
         ggml_cgraph *    gf  = ggml_new_graph_custom(ctx, MAX_NODES, true);
         MM3TrainInputs   in{};
+        in.attn_mode = attn_mode; in.attn_prec_req = attn_prec;
         if (!gf || !make_inputs(ctx, &in)) { ggml_free(ctx); if (err) *err = "ckpt segment build failed"; return false; }
 
         ggml_tensor * h = nullptr;

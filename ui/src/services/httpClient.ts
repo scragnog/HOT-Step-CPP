@@ -16,6 +16,8 @@
 
 import { getAuthToken, handleFailure, http, SLOW_ROUTE_TIMEOUT_MS } from './axiosClient';
 import { ApiError, HttpStatus } from './apiError';
+import { readSseFrames } from './sseFrames';
+import { parseJson } from '@/utils/json';
 export { ApiError, HttpStatus };
 
 /** Trailing options every entrypoint accepts, so a query function can pass
@@ -48,8 +50,20 @@ export interface ApiClientConfig {
   mediaRoot?: string;
 }
 
-function axiosOpts(opts: ClientOptions): { signal?: AbortSignal; timeout?: number; headers?: Record<string, string>; baseURL?: string; responseType?: 'json' | 'blob' } {
-  const out: { signal?: AbortSignal; timeout?: number; headers?: Record<string, string>; baseURL?: string; responseType?: 'json' | 'blob' } = {};
+function axiosOpts(opts: ClientOptions): {
+  signal?: AbortSignal;
+  timeout?: number;
+  headers?: Record<string, string>;
+  baseURL?: string;
+  responseType?: 'json' | 'blob';
+} {
+  const out: {
+    signal?: AbortSignal;
+    timeout?: number;
+    headers?: Record<string, string>;
+    baseURL?: string;
+    responseType?: 'json' | 'blob';
+  } = {};
   if (opts.signal) out.signal = opts.signal;
   if (opts.timeout !== undefined) out.timeout = opts.timeout;
   if (opts.baseURL !== undefined) out.baseURL = opts.baseURL;
@@ -61,7 +75,12 @@ function axiosOpts(opts: ClientOptions): { signal?: AbortSignal; timeout?: numbe
 /** A non-OK response on a fetch-based SSE route (streamEvents, consumeSSE):
  *  the same ApiError and global catch as any other request — handleFailure
  *  throws, so awaiting this never returns. */
-export async function sseFailure(res: Response, method: string, url: string, skip?: boolean): Promise<never> {
+async function sseFailure(
+  res: Response,
+  method: string,
+  url: string,
+  skip?: boolean,
+): Promise<never> {
   const body = await res.json().catch(() => null);
   handleFailure({ status: res.status, body, method, url, skip });
 }
@@ -86,9 +105,18 @@ export class ApiClient {
   /** The one JSON request path every verb below delegates to, and what
    *  domain clients (workflowApi's revisionedRequest) use for a method the
    *  verbs don't name. Failures come back as ApiError from the interceptor. */
-  async request<T>(method: string, path: string, body?: unknown, opts: ClientOptions = {}): Promise<T> {
+  async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    opts: ClientOptions = {},
+  ): Promise<T> {
     const { data } = await http.request<T>({
-      method: method.toUpperCase(), url: path, data: body, baseURL: this.base, ...axiosOpts(opts),
+      method: method.toUpperCase(),
+      url: path,
+      data: body,
+      baseURL: this.base,
+      ...axiosOpts(opts),
     });
     return data;
   }
@@ -121,11 +149,15 @@ export class ApiClient {
   upload<T>(
     path: string,
     files: { field: string; file: File | Blob; name?: string }[],
-    opts: ClientOptions & { fields?: Record<string, string>; onProgress?: (fraction: number) => void } = {},
+    opts: ClientOptions & {
+      fields?: Record<string, string>;
+      onProgress?: (fraction: number) => void;
+    } = {},
   ): Promise<T> {
     const form = new FormData();
     for (const [key, value] of Object.entries(opts.fields ?? {})) form.append(key, value);
-    for (const { field, file, name } of files) form.append(field, file, name ?? (file instanceof File ? file.name : undefined));
+    for (const { field, file, name } of files)
+      form.append(field, file, name ?? (file instanceof File ? file.name : undefined));
 
     return new Promise<T>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
@@ -141,7 +173,10 @@ export class ApiClient {
       let idle: ReturnType<typeof setTimeout> | undefined;
       const watch = () => {
         clearTimeout(idle);
-        idle = setTimeout(() => { stalled = true; xhr.abort(); }, idleMs);
+        idle = setTimeout(() => {
+          stalled = true;
+          xhr.abort();
+        }, idleMs);
       };
       xhr.upload.onprogress = (e) => {
         watch();
@@ -149,26 +184,45 @@ export class ApiClient {
       };
       xhr.upload.onload = () => clearTimeout(idle);
       if (opts.signal) {
-        if (opts.signal.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+        if (opts.signal.aborted) {
+          reject(new DOMException('Aborted', 'AbortError'));
+          return;
+        }
         opts.signal.addEventListener('abort', () => xhr.abort());
       }
       // handleFailure throws (it is written for the axios interceptor's promise
       // chain); inside an event handler that throw would be uncaught and this
       // promise would hang, so route it through reject instead.
       const fail = (info: Parameters<typeof handleFailure>[0]) => {
-        try { handleFailure(info); } catch (err) { reject(err); }
+        try {
+          handleFailure(info);
+        } catch (err) {
+          reject(err);
+        }
       };
       xhr.onload = () => {
         clearTimeout(idle);
-        let parsed: unknown;
-        try { parsed = JSON.parse(xhr.responseText); } catch { /* non-JSON error page */ }
-        if (xhr.status >= 200 && xhr.status < 300) { resolve(parsed as T); return; }
-        fail({ status: xhr.status, body: parsed ?? null, method: 'POST', url: this.url(path), skip: opts.silent });
+        const parsed = parseJson<unknown>(xhr.responseText, undefined);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(parsed as T);
+          return;
+        }
+        fail({
+          status: xhr.status,
+          body: parsed ?? null,
+          method: 'POST',
+          url: this.url(path),
+          skip: opts.silent,
+        });
       };
-      xhr.onerror = () => { clearTimeout(idle); fail({ status: 0, body: null, method: 'POST', url: this.url(path), skip: opts.silent }); };
+      xhr.onerror = () => {
+        clearTimeout(idle);
+        fail({ status: 0, body: null, method: 'POST', url: this.url(path), skip: opts.silent });
+      };
       xhr.onabort = () => {
         clearTimeout(idle);
-        if (stalled) fail({ status: 0, body: null, method: 'POST', url: this.url(path), skip: opts.silent });
+        if (stalled)
+          fail({ status: 0, body: null, method: 'POST', url: this.url(path), skip: opts.silent });
         else reject(new DOMException('Aborted', 'AbortError'));
       };
       xhr.send(form);
@@ -187,43 +241,29 @@ export class ApiClient {
   }
 
   /** Read a Server-Sent-Events route that needs the bearer token, via fetch
-   *  rather than EventSource (which cannot send one). Splits frames the same
-   *  way `workflowApi.ts`'s `followJob` does; `onData` gets each frame's raw
-   *  `data:` payload to parse. Resolves when the server ends the stream;
+   *  rather than EventSource (which cannot send one). Splits frames through
+   *  `readSseFrames`; `onData` gets each frame's `data:` payload to parse.
+   *  Resolves when the server ends the stream;
    *  rejects on an aborted `signal` or a non-OK response (after throwing the
    *  same ApiError a JSON call would). Cancellation closes the underlying
    *  connection, unlike sharedEventSource's auto-reconnect streams. Stays on
    *  fetch deliberately — axios does not stream response bodies, and no
    *  default timeout applies to an open stream. */
-  async streamEvents(path: string, onData: (data: string) => void, opts: ClientOptions = {}): Promise<void> {
+  async streamEvents(
+    path: string,
+    onData: (data: string) => void,
+    opts: ClientOptions = {},
+  ): Promise<void> {
     const token = getAuthToken();
-    const res = await fetch(this.url(path), { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: opts.signal });
+    const res = await fetch(this.url(path), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: opts.signal,
+    });
     if (!res.ok) await sseFailure(res, 'GET', this.url(path), opts.silent);
     if (!res.body) return;
-    const reader = res.body.getReader();
-    // A throwing onData (or a read error) must not leave the body locked and
-    // the connection open — cancel() first (closes the underlying stream;
-    // a no-op if it already ended on its own), then release the lock so a
-    // caller that wraps the body elsewhere isn't stuck behind this reader.
-    try {
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let at;
-        while ((at = buffer.indexOf('\n\n')) >= 0) {
-          const frame = buffer.slice(0, at);
-          buffer = buffer.slice(at + 2);
-          const line = frame.split('\n').find(l => l.startsWith('data: '));
-          if (line) onData(line.slice(6));
-        }
-      }
-    } finally {
-      await reader.cancel().catch(() => {});
-      reader.releaseLock();
-    }
+    // The frame split and the lock release live in the one reader;
+    // `onData` gets each frame's payload and may throw (the body is cancelled).
+    await readSseFrames(res.body, ({ data }) => onData(data));
   }
 
   /** A `/audio` or `/references` URL for `<audio>`/`<img>` src. Relative to

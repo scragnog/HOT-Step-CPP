@@ -530,6 +530,10 @@ Since v1.4.1, release builds keep your library, downloaded models, adapters, set
 | `tmp/`, `cache/` | Reserved working folders |
 | `hot-step-data.json` | Marks the folder as a HOT-Step data folder |
 
+Training runs and datasets default to `library/training`. Models and adapters sit
+at the folder root, so they stay put across app upgrades; a folder you point
+somewhere else stays there too.
+
 Engine binaries, the bundled Node runtime, UI, shipped plugins, noise samples and `server/data/` catalogues stay in the app folder. MuScriptor uses the shipped `ace-midi` executable with weights from the data folder. Preserved Python environments may need rebuilding if an optional integration uses them after relocation.
 
 ## Upgrade to a new version

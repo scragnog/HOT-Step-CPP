@@ -17,9 +17,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { getSnapshot as getEngineSnapshot, seek, toggle } from '@/audio/engine';
-import {
-  LOOP_LEAD_SEC, LOOP_SLACK_SEC, PLAY_LEAD_SEC, type EditWord,
-} from './timingModel';
+import { LOOP_LEAD_SEC, LOOP_SLACK_SEC, PLAY_LEAD_SEC, type EditWord } from './timingModel';
 
 export interface WordPlaybackOptions {
   /** The word under the selection, if any. */
@@ -105,11 +103,8 @@ export function useWordPlayback({ selectedWord, span, line, currentTime }: WordP
 
   return {
     data: { loopWord, loopLine },
-    toggleLoop, toggleLineLoop, playFromWord,
+    toggleLoop,
+    toggleLineLoop,
+    playFromWord,
   };
 }
-
-/** The hook's whole return, so its shape is never written twice. */
-export type WordPlayback = ReturnType<typeof useWordPlayback>;
-/** What a component may call: the handlers, without the state. */
-export type WordPlaybackHandlers = Omit<WordPlayback, 'data'>;

@@ -14,10 +14,13 @@ import { usePersistedState } from '@/hooks/usePersistedState';
 
 export const CoverArtSubjectSection: React.FC = () => {
   const { t } = useTranslation();
-  const gp = useGlobalParamsStore(useShallow(s => ({
-    coverArtEnabled: s.coverArtEnabled, coverArtSubject: s.coverArtSubject,
-    setCoverArtSubject: s.setCoverArtSubject,
-  })));
+  const gp = useGlobalParamsStore(
+    useShallow((s) => ({
+      coverArtEnabled: s.coverArtEnabled,
+      coverArtSubject: s.coverArtSubject,
+      setCoverArtSubject: s.setCoverArtSubject,
+    })),
+  );
   const [open, setOpen] = usePersistedState('hs-coverArtSubjectOpen', false);
 
   // Only render when cover art is enabled
@@ -28,7 +31,7 @@ export const CoverArtSubjectSection: React.FC = () => {
       {/* Header */}
       <button
         type="button"
-        onClick={() => setOpen(o => !o)}
+        onClick={() => setOpen((o) => !o)}
         className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-pink-500/5 transition-colors"
       >
         <Image size={14} className="text-pink-400 flex-shrink-0" />
@@ -36,9 +39,7 @@ export const CoverArtSubjectSection: React.FC = () => {
           {t('coverArt.subjectTitle')}
         </span>
         {gp.coverArtSubject && (
-          <span className="text-[10px] text-pink-400/60 font-mono flex-shrink-0">
-            Custom
-          </span>
+          <span className="text-[10px] text-pink-400/60 font-mono flex-shrink-0">Custom</span>
         )}
         <ChevronDown
           size={14}
@@ -50,15 +51,13 @@ export const CoverArtSubjectSection: React.FC = () => {
       {open && (
         <div className="px-3 pb-3 pt-1 border-t border-pink-500/10 space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-[11px] text-zinc-500">
-              {t('coverArt.subjectLabel')}
-            </label>
+            <label className="text-[11px] text-zinc-500">{t('coverArt.subjectLabel')}</label>
             {gp.coverArtSubject && (
               <button
                 type="button"
                 onClick={() => gp.setCoverArtSubject('')}
                 className="flex items-center gap-1 text-[10px] text-zinc-500 hover:text-pink-400 transition-colors"
-                title={t('coverArt.subjectReset')}
+                data-tooltip={t('coverArt.subjectReset')}
               >
                 <RotateCcw size={10} />
                 {t('coverArt.subjectReset')}
@@ -72,12 +71,10 @@ export const CoverArtSubjectSection: React.FC = () => {
                        outline-none transition-colors resize-none"
             rows={3}
             value={gp.coverArtSubject}
-            onChange={e => gp.setCoverArtSubject(e.target.value)}
+            onChange={(e) => gp.setCoverArtSubject(e.target.value)}
             placeholder={t('coverArt.subjectPlaceholder')}
           />
-          <p className="text-[10px] text-zinc-600 leading-relaxed">
-            {t('coverArt.subjectHelp')}
-          </p>
+          <p className="text-[10px] text-zinc-600 leading-relaxed">{t('coverArt.subjectHelp')}</p>
         </div>
       )}
     </div>

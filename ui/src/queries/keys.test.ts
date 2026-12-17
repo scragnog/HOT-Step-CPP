@@ -5,7 +5,13 @@ import test, { after } from 'node:test';
 import { hashKey } from '@tanstack/react-query';
 import { createQueryClient as makeClient } from './client';
 import {
-  getSessionEpoch, normalizeFilters, resourceKey, scopeOf, serverKey, sharedKeys, startAuthSession,
+  getSessionEpoch,
+  normalizeFilters,
+  resourceKey,
+  scopeOf,
+  serverKey,
+  sharedKeys,
+  startAuthSession,
 } from './keys';
 import { listDatasets, setTrainingWorker } from '@/services/trainingApi';
 
@@ -15,14 +21,20 @@ import { listDatasets, setTrainingWorker } from '@/services/trainingApi';
 const made: ReturnType<typeof makeClient>[] = [];
 const createQueryClient = () => {
   const c = makeClient();
-  c.setDefaultOptions({ ...c.getDefaultOptions(), queries: { ...c.getDefaultOptions().queries, gcTime: Infinity } });
+  c.setDefaultOptions({
+    ...c.getDefaultOptions(),
+    queries: { ...c.getDefaultOptions().queries, gcTime: Infinity },
+  });
   made.push(c);
   return c;
 };
-after(() => made.forEach(c => c.clear()));
+after(() => made.forEach((c) => c.clear()));
 
 const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
 
 test('worker, local and shared scopes produce distinct keys', () => {
   const a = serverKey('training-data/datasets', { worker: 'A' });
@@ -61,7 +73,8 @@ test('resourceKey prefixes match by resource, scope and id', async () => {
     serverKey('training-data/dataset', { worker: 'A', id: 'd1' }),
   ];
   for (const k of keys) client.setQueryData(k, 1);
-  const hits = (key: readonly unknown[]) => client.getQueryCache().findAll({ queryKey: key }).length;
+  const hits = (key: readonly unknown[]) =>
+    client.getQueryCache().findAll({ queryKey: key }).length;
   assert.equal(hits(resourceKey('training-data/datasets')), 2);
   assert.equal(hits(resourceKey('training-data/datasets', { worker: 'A' })), 1);
   assert.equal(hits(resourceKey('training-data/dataset', undefined, 'd1')), 1);
@@ -74,12 +87,18 @@ test('a new auth session cancels and drops old auth queries, keeps public ones',
   const before = getSessionEpoch();
   const oldKey = sharedKeys.songs();
   let aborted = false;
-  const pending = client.query({
-    queryKey: oldKey,
-    queryFn: ({ signal }) => new Promise((_, reject) => {
-      signal.addEventListener('abort', () => { aborted = true; reject(new DOMException('Aborted', 'AbortError')); });
-    }),
-  }).catch(() => 'cancelled');
+  const pending = client
+    .query({
+      queryKey: oldKey,
+      queryFn: ({ signal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => {
+            aborted = true;
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        }),
+    })
+    .catch(() => 'cancelled');
   client.setQueryData(sharedKeys.vram(), { used: 1 });
 
   assert.equal(startAuthSession(client, 'token-1'), before, 'same token keeps the epoch');
@@ -99,7 +118,7 @@ test('simultaneous reads of one key share one request; another worker gets its o
   const real = globalThis.fetch;
   globalThis.fetch = (async (url: string) => {
     urls.push(String(url));
-    await new Promise(r => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 5));
     return json({ datasets: [] });
   }) as typeof fetch;
   try {
@@ -109,41 +128,65 @@ test('simultaneous reads of one key share one request; another worker gets its o
         listDatasets({ worker: scopeOf(queryKey)!.worker, signal }),
     });
     await Promise.all([
-      client.query(options('A')), client.query(options('A')), client.query(options('A')),
+      client.query(options('A')),
+      client.query(options('A')),
+      client.query(options('A')),
       client.query(options(null)),
     ]);
-    assert.deepEqual(urls.sort(), ['/api/training/datasets', '/api/workers/A/api/training/datasets']);
-  } finally { globalThis.fetch = real; client.clear(); }
+    assert.deepEqual(urls.sort(), [
+      '/api/training/datasets',
+      '/api/workers/A/api/training/datasets',
+    ]);
+  } finally {
+    globalThis.fetch = real;
+    client.clear();
+  }
 });
 
 test('the request goes where its key says, whatever the current selection', async () => {
   const client = createQueryClient();
   const urls: string[] = [];
   const real = globalThis.fetch;
-  globalThis.fetch = (async (url: string) => { urls.push(String(url)); return json({ datasets: [] }); }) as typeof fetch;
+  globalThis.fetch = (async (url: string) => {
+    urls.push(String(url));
+    return json({ datasets: [] });
+  }) as typeof fetch;
   try {
     setTrainingWorker('B');
     const queryKey = serverKey('training-data/datasets', { worker: 'A' });
-    await client.query({ queryKey, queryFn: ({ signal }) => listDatasets({ worker: scopeOf(queryKey)!.worker, signal }) });
+    await client.query({
+      queryKey,
+      queryFn: ({ signal }) => listDatasets({ worker: scopeOf(queryKey)!.worker, signal }),
+    });
     assert.deepEqual(urls, ['/api/workers/A/api/training/datasets']);
-  } finally { globalThis.fetch = real; setTrainingWorker(null); client.clear(); }
+  } finally {
+    globalThis.fetch = real;
+    setTrainingWorker(null);
+    client.clear();
+  }
 });
 
 test('cancelling a query aborts the fetch it started', async () => {
   const client = createQueryClient();
   const real = globalThis.fetch;
   let seen: AbortSignal | undefined;
-  globalThis.fetch = ((_url: string, init?: RequestInit) => new Promise((_, reject) => {
-    seen = init?.signal ?? undefined;
-    seen?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
-  })) as typeof fetch;
+  globalThis.fetch = ((_url: string, init?: RequestInit) =>
+    new Promise((_, reject) => {
+      seen = init?.signal ?? undefined;
+      seen?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    })) as typeof fetch;
   try {
     const queryKey = serverKey('training-data/datasets', { worker: null });
-    const run = client.query({ queryKey, queryFn: ({ signal }) => listDatasets({ worker: null, signal }) }).catch(e => e);
-    await new Promise(r => setTimeout(r, 0));
+    const run = client
+      .query({ queryKey, queryFn: ({ signal }) => listDatasets({ worker: null, signal }) })
+      .catch((e) => e);
+    await new Promise((r) => setTimeout(r, 0));
     await client.cancelQueries({ queryKey });
     await run;
     assert.equal(seen?.aborted, true);
     assert.equal(client.getQueryData(queryKey), undefined);
-  } finally { globalThis.fetch = real; client.clear(); }
+  } finally {
+    globalThis.fetch = real;
+    client.clear();
+  }
 });

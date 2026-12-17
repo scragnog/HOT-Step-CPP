@@ -1,3 +1,4 @@
+import { logDebug, logError, logWarn } from '@/utils/log';
 /**
  * pitchShift.ts — the file decks' route to the speakers, with a pitch shifter
  * in it.
@@ -27,6 +28,14 @@
  */
 
 import workletUrl from './pitchShiftWorklet.js?url';
+import { delay } from '@/utils/async/delay';
+
+declare global {
+  interface Window {
+    __hotMeasure?: typeof pitchMeasure;
+    __hotPitch?: () => Promise<Record<string, unknown>>;
+  }
+}
 
 let ctx: AudioContext | null = null;
 let input: GainNode | null = null;
@@ -50,9 +59,14 @@ export function pitchShiftError(): string | null {
 
 /** Fires once the shifter is in the chain. Returns an unsubscribe. */
 export function onPitchShiftReady(fn: () => void): () => void {
-  if (node) { fn(); return () => {}; }
+  if (node) {
+    fn();
+    return () => {};
+  }
   readyListeners.add(fn);
-  return () => { readyListeners.delete(fn); };
+  return () => {
+    readyListeners.delete(fn);
+  };
 }
 
 /**
@@ -69,7 +83,7 @@ export function setPitchRatio(r: number): void {
   // and a figure that keeps rising means audio is being produced slower than
   // realtime — the only way this node could drag the tempo.
   if (changed && r !== 1) {
-    setTimeout(() => { void pitchMeasure(); }, 1500);
+    void delay(1500).then(() => pitchMeasure());
   }
 }
 
@@ -93,7 +107,7 @@ function ensureGraph(): boolean {
     return true;
   } catch (err) {
     failure = `AudioContext unavailable: ${String(err)}`;
-    console.error('[pitchShift]', failure);
+    logError('pitchShift', 'could not create the audio graph', failure);
     return false;
   }
 }
@@ -118,12 +132,12 @@ async function loadWorklet(): Promise<void> {
     n.connect(tap);
     node = n;
     failure = null;
-    console.log('[pitchShift] shifter online');
+    logDebug('pitchShift', 'shifter online');
     for (const fn of readyListeners) fn();
     readyListeners.clear();
   } catch (err) {
     failure = String(err);
-    console.error('[pitchShift] shifter unavailable — the 44.1 kHz toggle will do nothing:', err);
+    logError('pitchShift', 'shifter unavailable — the 44.1 kHz toggle will do nothing:', err);
   } finally {
     installing = false;
   }
@@ -145,7 +159,7 @@ export function pitchAttachElement(el: HTMLMediaElement | null): void {
     // Already captured by something else. Leave it playing direct to the
     // speakers rather than losing its audio entirely.
     attached.add(el);
-    console.error('[pitchShift] could not capture deck element:', err);
+    logError('pitchShift', 'could not capture deck element:', err);
   }
 }
 
@@ -160,7 +174,7 @@ export function pitchResume(): void {
 // The play bar has four things that can make sound and three AudioContexts
 // between them, so "the pitch button did the wrong thing" has more than one
 // possible author. This dumps every one of them at once, on demand:
-// window.__hotPitch() in the console.
+// window.__hotPitch() in the browser console.
 
 type DeckProbe = () => Record<string, unknown>;
 let deckProbe: DeckProbe | null = null;
@@ -199,14 +213,14 @@ async function workletStats(): Promise<Record<string, number> | null> {
  * Whichever one reads ~0.919 instead of ~1.0 is the culprit, and they are
  * mutually exclusive, so this narrows it to one line.
  */
-export async function pitchMeasure(seconds = 4): Promise<void> {
+async function pitchMeasure(seconds = 4): Promise<void> {
   const el = deckProbe ? (deckProbe().audibleElement as HTMLMediaElement | null) : null;
   const a = await workletStats();
   const t0 = performance.now();
   const m0 = el?.currentTime ?? NaN;
   const c0 = ctx?.currentTime ?? NaN;
 
-  await new Promise((r) => setTimeout(r, seconds * 1000));
+  await delay(seconds * 1000);
 
   const b = await workletStats();
   const wall = (performance.now() - t0) / 1000;
@@ -221,32 +235,52 @@ export async function pitchMeasure(seconds = 4): Promise<void> {
   const starveRate = a && b ? (b.starves - a.starves) / wall : NaN;
 
   const f = (x: number) => (Number.isFinite(x) ? x.toFixed(4) : 'n/a');
-  console.log('[pitchShift] ── measured over ' + wall.toFixed(2) + ' s ──');
-  console.log('  media element advances     ' + f(mediaRate) + ' s/s   (1.0 = deck at normal speed)');
-  console.log('  audio context advances     ' + f(ctxRate) + ' s/s');
-  console.log('  worklet output             ' + f(outRate) + ' x realtime');
-  console.log('  worklet input consumed     ' + f(inRate) + ' x realtime');
-  console.log('  starved frames             ' + f(starveRate) + ' /s   (0 = healthy, >0 = producing too slowly)');
-  console.log('  ratio ' + ratio + '  active ' + String(b?.active) + '  ctx ' + sr + ' Hz');
+  logDebug('pitchShift', '── measured over ' + wall.toFixed(2) + ' s ──');
+  logDebug(
+    'pitchShift',
+    '  media element advances     ' + f(mediaRate) + ' s/s   (1.0 = deck at normal speed)',
+  );
+  logDebug('pitchShift', '  audio context advances     ' + f(ctxRate) + ' s/s');
+  logDebug('pitchShift', '  worklet output             ' + f(outRate) + ' x realtime');
+  logDebug('pitchShift', '  worklet input consumed     ' + f(inRate) + ' x realtime');
+  logDebug(
+    'pitchShift',
+    '  starved frames             ' +
+      f(starveRate) +
+      ' /s   (0 = healthy, >0 = producing too slowly)',
+  );
+  logDebug(
+    'pitchShift',
+    '  ratio ' + ratio + '  active ' + String(b?.active) + '  ctx ' + sr + ' Hz',
+  );
 
   if (Number.isFinite(mediaRate) && mediaRate < 0.97 && mediaRate > 0.85) {
-    console.warn('  VERDICT: the media element itself is running slow — the deck, not the shifter.');
+    logWarn(
+      'pitchShift',
+      '  VERDICT: the media element itself is running slow — the deck, not the shifter.',
+    );
   } else if (Number.isFinite(starveRate) && starveRate > sr * 0.02) {
-    console.warn('  VERDICT: the shifter is starving — it cannot produce at realtime.');
+    logWarn('pitchShift', '  VERDICT: the shifter is starving — it cannot produce at realtime.');
   } else if (Number.isFinite(outRate) && outRate < 0.97) {
-    console.warn('  VERDICT: the shifter is emitting fewer frames than realtime.');
+    logWarn('pitchShift', '  VERDICT: the shifter is emitting fewer frames than realtime.');
   } else {
-    console.warn('  VERDICT: every clock reads normal speed. Nothing here is changing tempo.');
+    logWarn(
+      'pitchShift',
+      '  VERDICT: every clock reads normal speed. Nothing here is changing tempo.',
+    );
   }
 }
 
 if (typeof window !== 'undefined') {
-  (window as unknown as Record<string, unknown>).__hotMeasure = pitchMeasure;
+  window.__hotMeasure = pitchMeasure;
 }
 
-export async function pitchDiagnostics(): Promise<Record<string, unknown>> {
+async function pitchDiagnostics(): Promise<Record<string, unknown>> {
   const worklet = await new Promise<unknown>((resolve) => {
-    if (!node) { resolve('no worklet node'); return; }
+    if (!node) {
+      resolve('no worklet node');
+      return;
+    }
     const timer = setTimeout(() => resolve('worklet did not answer'), 500);
     const once = (e: MessageEvent) => {
       if (e.data?.type !== 'stats') return;
@@ -273,9 +307,9 @@ export async function pitchDiagnostics(): Promise<Record<string, unknown>> {
 }
 
 if (typeof window !== 'undefined') {
-  (window as unknown as Record<string, unknown>).__hotPitch = async () => {
+  window.__hotPitch = async () => {
     const d = await pitchDiagnostics();
-    console.log('[pitchShift] diagnostics', d);
+    logDebug('pitchShift', 'diagnostics', d);
     return d;
   };
 }

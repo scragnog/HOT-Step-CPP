@@ -9,10 +9,10 @@ and request URL. Reads consume Query's AbortSignal and throw on HTTP failures.
 ## Consumer disposition
 
 | Consumer | Query resource or retained client work |
-| --- | --- |
+|---|---|
 | `hooks/usePluginRegistry.ts` and all sampler/global-bar callers | Shared `plugins`; reload invalidates that key for every observer |
 | `hooks/useCapabilities.ts`, `BackendCapabilityGate` and global-bar gates | Shared backend-scoped `capabilities`; backend store is a scoped compatibility projection |
-| `shared/VramIndicator.tsx`, `terminal/TerminalPanel.tsx` | Shared `vram`; loaded-model dropdown uses shared `loaded-models` only while open |
+| `shared/status/VramIndicator.tsx`, `terminal/TerminalPanel.tsx` | Shared `vram`; loaded-model dropdown uses shared `loaded-models` only while open |
 | `hooks/useEventSource.ts`, `terminal/TerminalPanel.tsx` | Shared log SSE connection and bounded log reducer; batches cleared on teardown |
 | `model-manager/useModelRegistry.ts` | `global-models/registry`, retained across modal remount |
 | `model-manager/useDownloadStream.ts` | Validated download frames update `global-models/downloads`; one underlying shared SSE connection |
@@ -22,7 +22,7 @@ and request URL. Reads consume Query's AbortSignal and throw on HTTP failures.
 | `BackendModelsDropdown.tsx`, `Yue2LmAdapterDropdown.tsx` | Backend-scoped `global-models/backend-models`; model selection/import remain explicit commands |
 | `Mm3LmAdapterDropdown.tsx` | `global-models/mm3-adapters` |
 | `PostProcessingDropdown.tsx` | Shared plugins plus `global-models/pp-vae`, `stablestep`, `sa3-adapters` |
-| `training-studio/Sa3TrainCard.tsx` | The same `global-models/sa3-adapters` list for its audition picker, read only while training targets this PC |
+| `training-studio/cards/Sa3TrainCard.tsx` | The same `global-models/sa3-adapters` list for its audition picker, read only while training targets this PC |
 | `GenerationDropdown.tsx`, `PostProcessingDropdown.tsx` | One `global-models/references` snapshot; upload/delete invalidates all consumers |
 | `CoverArtDropdown.tsx` | `shell-queue/cover-art-status` (owned by shell-queue's queue slice); download/cancel are explicit commands |
 | `AdaptersDropdown.tsx` | Folder-filtered `global-models/lm-adapters` and shared `adapter-scan`; scan is a read-only POST owned by Query, fresh per click and shared with shell-queue |
@@ -30,7 +30,7 @@ and request URL. Reads consume Query's AbortSignal and throw on HTTP failures.
 | `SeedManagerDrawer.tsx` | `shell-queue/seeds`; save/delete/favorite invalidates it; random GET remains an explicit selection command |
 | `MonitorBar.tsx`, `vstChainStore.ts`, `VstChainDropdown.tsx` | `global-models/monitor`, `vst-chain`, `vst-scan`; exact-key projections preserve existing store selectors |
 | `vstChainStore.ts` preset collection | Family-filtered `global-models/vst-presets` supplies authoritative reads through the existing injectable API; the collection retains unsaved edits, migration decisions and revision conflicts |
-| `globalParamsStore.ts` | Form state and local persistence; active-model PUT is a client-to-server mirror command, with no independent read |
+| `stores/params/` (behind `globalParamsStore.ts`) | Form state and local persistence; active-model PUT is a client-to-server mirror command, with no independent read |
 
 Mutations run once as explicit transport calls; they do not use query functions
 or automatic retry. Query cache updates and invalidations follow successful
@@ -48,10 +48,10 @@ All requests go through `http://localhost:3000` during the assigned runtime job.
 No app run belongs to this slice.
 
 | Endpoint | Expected cadence |
-| --- | --- |
+|---|---|
 | `GET /api/plugins` | One shared read on first use; reload invalidates all subscribers |
 | `GET /api/capabilities?backend=<id>` | One shared read per backend; 10 seconds while absent/down, stops when up |
-| `GET /api/logs/vram` | Shared 1500 ms poll while observed; the only reader is the Terminal box's VRAM badge (`shared/VramIndicator.tsx`) |
+| `GET /api/logs/vram` | Shared 1500 ms poll while observed; the only reader is the Terminal box's VRAM badge (`shared/status/VramIndicator.tsx`) |
 | `GET /api/logs/models-loaded` | 2000 ms only while unload dropdown is open |
 | `GET /api/model-manager/registry` | First use/stale remount; download completion, reconnect or deletion invalidates |
 | `GET /api/model-manager/downloads` | One shared SSE connection; no polling |

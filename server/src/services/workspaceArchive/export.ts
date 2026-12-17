@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Transform } from 'node:stream';
-import archiver from 'archiver';
+import { Archiver, ZipArchive } from 'archiver';
 import Database from 'better-sqlite3';
 import { parse as dotenvParse } from 'dotenv';
 import { backupDatabase } from '../../db/backup.js';
@@ -198,7 +198,7 @@ export async function exportWorkspace(o: ExportOptions): Promise<ExportResult> {
     if (b.length) ac.abort(new ExportError(`Export stopped: work started while it ran (${b.join('; ')})`, 409, { blockers: b }));
   }, o.recheckMs ?? 3000);
 
-  let archive: archiver.Archiver | null = null;
+  let archive: Archiver | null = null;
   let out: fs.WriteStream | null = null;
   /** The source file being read, so an abort can close it. */
   let reading: { rs: fs.ReadStream; hasher: Transform } | null = null;
@@ -245,7 +245,7 @@ export async function exportWorkspace(o: ExportOptions): Promise<ExportResult> {
     // ── Zip ──
     progress.phase = 'files';
     out = fs.createWriteStream(part, { flags: 'wx' });
-    archive = archiver('zip', { store: true });
+    archive = new ZipArchive({ store: true });
     const closed = new Promise<void>((resolve, reject) => { out!.on('close', resolve); out!.on('error', reject); });
     closed.catch(() => {});
     out.on('error', e => ac.abort(e));

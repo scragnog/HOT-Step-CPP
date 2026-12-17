@@ -1214,7 +1214,7 @@ test('versioned package unzipped over an old install: its in-app data moves besi
   // The flat engine still in the install folder is not the one config starts.
   const c = loadConfig(v.env);
   assert.equal(c.root, v.payload);
-  assert.equal(c.exe, path.join(v.payload, 'engine', 'ace-server.exe'));
+  assert.equal(c.exe, path.join(v.payload, 'engine', `ace-server${process.platform === 'win32' ? '.exe' : ''}`));
   assert.equal(c.data, l.library);
 });
 

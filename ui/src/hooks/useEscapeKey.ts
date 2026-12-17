@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useGlobalEvent } from './useGlobalEvent';
 
 /**
  * Run `onEscape` for an Escape keypress while `enabled`. The listener lives on
@@ -13,15 +13,11 @@ export function useEscapeKey(
   enabled = true,
   capture = false,
 ): void {
-  const handler = useRef(onEscape);
-  handler.current = onEscape;
-
-  useEffect(() => {
-    if (!enabled) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handler.current(e);
-    };
-    document.addEventListener('keydown', onKey, capture);
-    return () => document.removeEventListener('keydown', onKey, capture);
-  }, [enabled, capture]);
+  useGlobalEvent(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape') onEscape(e);
+    },
+    { enabled, capture, target: 'document' },
+  );
 }

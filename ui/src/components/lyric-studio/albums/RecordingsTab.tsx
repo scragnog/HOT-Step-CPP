@@ -9,10 +9,9 @@
  * Adapted for cpp engine: uses generateApi.status() per-job (no bulk history endpoint).
  */
 
-import { queryClient } from '@/queries/client';
-import { generationStatusOptions } from '@/queries/shell-queue/queue';
-import { useMutation } from '@tanstack/react-query';
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { recordingsOptions } from '@/queries/studios/recordings';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Play, Trash2, Headphones, ChevronDown, ChevronRight, Loader2, Clock, X, Filter, Download, ListPlus, Check } from 'lucide-react';
 import { lireekApi } from '@/services/lireekApi';
@@ -24,13 +23,12 @@ import { usePlaylist } from '@/stores/playlistStore';
 import { playFromList, songToTrack } from '@/stores/playbackStore';
 import { useDisguiseMode } from '@/hooks/useDisguiseMode';
 import { formatClock } from '@/utils/format/format';
+import { confirmAction } from '@/stores/confirmStore';
+import { confirmDeleteEntity } from '@/utils/confirmations';
 import { plural } from '@/utils/format/plural';
-
-interface SongGroup {
-  generation: Generation;
-  audioGens: AudioGeneration[];
-  songs: Song[];
-}
+import { useLatest } from '@/hooks/useLatest';
+import { EmptyState } from '@/components/shared/layout/EmptyState';
+import { IconButton } from '@/components/shared/controls/IconButton';
 
 interface RecordingsTabProps {
   generations: Generation[];
@@ -52,18 +50,9 @@ export const RecordingsTab: React.FC<RecordingsTabProps> = ({
   const { token } = useAuth();
   const { t } = useTranslation();
   const { disguiseArtist } = useDisguiseMode();
-  const [groups, setGroups] = useState<SongGroup[]>([]);
-  const [loading, setLoading] = useState(true);
+  const onSongCountChangeRef = useLatest(onSongCountChange);
   const [expandedGenId, setExpandedGenId] = useState<number | null>(null);
   const [localRefreshKey, setLocalRefreshKey] = useState(0);
-
-  const generationsRef = useRef(generations);
-  generationsRef.current = generations;
-
-  const genKey = useMemo(() => {
-    const ids = generations.map(g => g.id).sort().join(',');
-    return `${ids}|${filterGenerationId ?? 'all'}|${refreshKey}|${localRefreshKey}|${lyricsSetId ?? ''}`;
-  }, [generations, filterGenerationId, refreshKey, localRefreshKey, lyricsSetId]);
 
   const filteredGenerations = useMemo(() =>
     filterGenerationId
@@ -72,114 +61,32 @@ export const RecordingsTab: React.FC<RecordingsTabProps> = ({
     [generations, filterGenerationId]
   );
 
-  useEffect(() => {
-    if (!token || genKey === '|all') {
-      setLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-    const controller = new AbortController();
-    setGroups([]);
-    setLoading(true);
-
-    const load = async () => {
-      try {
-        let gens = filterGenerationId
-          ? generationsRef.current.filter(g => g.id === filterGenerationId)
-          : generationsRef.current;
-        // Songs from other albums rendered as this one ("Render as"/"Render from").
-        if (lyricsSetId && !filterGenerationId) {
-          try {
-            const { generations: foreign } = await lireekApi.getRenderedAs(lyricsSetId, { signal: controller.signal });
-            gens = [...gens, ...foreign];
-          } catch { /* older server: own songs only */ }
-        }
-
-        const results: SongGroup[] = [];
-        for (const gen of gens) {
-          try {
-            const res = await lireekApi.getAudioGenerations(gen.id, lyricsSetId, { signal: controller.signal });
-            if (res.audio_generations.length > 0) {
-              const songs: Song[] = [];
-              for (const ag of res.audio_generations) {
-                // Use pre-resolved audio URL from Lireek DB first
-                if (ag.audio_url) {
-                  songs.push({
-                    id: ag.hotstep_job_id || `ag-${ag.id}`,
-                    title: gen.title || 'Untitled',
-                    style: gen.caption || '',
-                    caption: gen.caption || '',
-                    lyrics: gen.lyrics || '',
-                    coverUrl: ag.cover_url || '',
-                    duration: gen.duration || 0,
-                    tags: [],
-                    audioUrl: ag.audio_url,
-                    masteredAudioUrl: ag.mastered_audio_url || '',
-                    created_at: ag.created_at,
-                  });
-                } else {
-                  // Fallback: check job status
-                  try {
-                    const status = await queryClient.query({ ...generationStatusOptions(ag.hotstep_job_id, { signal: controller.signal }), staleTime: 0 });
-                    if (status?.status === 'succeeded' && status.result?.audioUrls) {
-                      for (const audioUrl of status.result.audioUrls) {
-                        songs.push({
-                          id: ag.hotstep_job_id,
-                          title: gen.title || 'Untitled',
-                          style: gen.caption || '',
-                          caption: gen.caption || '',
-                          lyrics: gen.lyrics || '',
-                          coverUrl: '',
-                          duration: status.result.duration || 0,
-                          tags: [],
-                          audioUrl,
-                          masteredAudioUrl: status.result.masteredAudioUrl || '',
-                          noAdapterAudioUrl: status.result.noAdapterAudioUrl || '',
-                          created_at: ag.created_at,
-                        });
-                      }
-                      // Resolve in Lireek DB for next time
-                      const firstUrl = status.result.audioUrls[0];
-                      if (firstUrl) {
-                        lireekApi.resolveAudioGeneration(ag.hotstep_job_id, firstUrl).catch(() => {});
-                      }
-                    }
-                  } catch {
-                    console.warn(`[RecordingsTab] Could not resolve job ${ag.hotstep_job_id}`);
-                  }
-                }
-              }
-              if (songs.length > 0) {
-                results.push({ generation: gen, audioGens: res.audio_generations, songs });
-              }
-            }
-          } catch (err) {
-            console.error(`[RecordingsTab] Failed to get audio gens for gen ${gen.id}:`, err);
-          }
-        }
-
-        if (!cancelled) {
-          setGroups(results);
-          const totalSongs = results.reduce((n, g) => n + g.songs.length, 0);
-          onSongCountChange?.(totalSongs);
-        }
-      } catch (err) {
-        console.error('[RecordingsTab] Failed to load:', err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    load();
-    return () => { cancelled = true; controller.abort(); };
-  }, [genKey, token]);
+  const { data: groups = [], isLoading: loading } = useQuery({
+    ...recordingsOptions(generations, {
+      filterGenerationId,
+      lyricsSetId,
+      refreshKey,
+      localRefreshKey,
+    }),
+    enabled: !!token && generations.length > 0,
+  });
 
   useEffect(() => {
-    if (filterGenerationId && groups.length === 1) {
-      setExpandedGenId(groups[0].generation.id);
-    }
-  }, [filterGenerationId, groups.length]);
+    if (loading) return;
+    const totalSongs = groups.reduce((n, g) => n + g.songs.length, 0);
+    onSongCountChangeRef.current?.(totalSongs);
+  }, [groups, loading, onSongCountChangeRef]);
+
+  // Open the one group a filter narrowed to, once per (filter, group) pair.
+  // Both inputs are known during render (a prop and fetched state), so the
+  // render that first has both opens it without an effect's extra paint.
+  const autoExpandKey = filterGenerationId && groups.length === 1
+    ? `${filterGenerationId}:${groups[0].generation.id}` : null;
+  const [autoExpandedKey, setAutoExpandedKey] = useState<string | null>(null);
+  if (autoExpandKey !== autoExpandedKey) {
+    setAutoExpandedKey(autoExpandKey);
+    if (autoExpandKey !== null) setExpandedGenId(groups[0].generation.id);
+  }
 
   const deleteMut = useMutation({
     mutationFn: (ag: AudioGeneration) => lireekApi.deleteAudioGeneration(ag.id),
@@ -190,14 +97,18 @@ export const RecordingsTab: React.FC<RecordingsTabProps> = ({
     },
   });
 
-  const handleDeleteAudioGen = useCallback((ag: AudioGeneration) => {
-    if (!confirm('Delete this audio generation?')) return;
-    deleteMut.mutate(ag);
-  }, [deleteMut]);
+  const handleDeleteAudioGen = useCallback(
+    (ag: AudioGeneration) => {
+      void confirmAction(confirmDeleteEntity({ entity: 'audio generation' })).then((ok) => {
+        if (ok) deleteMut.mutate(ag);
+      });
+    },
+    [deleteMut],
+  );
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
+      <div className="flex h-full min-h-[240px] items-center justify-center">
         <Loader2 className="w-6 h-6 text-zinc-500 animate-spin" />
       </div>
     );
@@ -221,17 +132,12 @@ export const RecordingsTab: React.FC<RecordingsTabProps> = ({
         )}
 
         {groups.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center px-8">
-            <div className="w-14 h-14 rounded-full bg-white/5 flex items-center justify-center mb-4">
-              <Headphones className="w-7 h-7 text-zinc-600" />
-            </div>
-            <h3 className="text-base font-semibold text-zinc-600 dark:text-zinc-400 mb-2">
-              {filterGenerationId ? t('lyric.noGeneratedSongsYet') : t('lyric.noGeneratedSongsYet')}
-            </h3>
-            <p className="text-sm text-zinc-500 max-w-xs">
-              {t('lyric.goToGeneratedLyrics')}
-            </p>
-          </div>
+          <EmptyState
+            icon={Headphones}
+            title={t('lyric.noGeneratedSongsYet')}
+            hint={t('lyric.goToGeneratedLyrics')}
+            className="px-8"
+          />
         ) : (
           groups.map((group, idx) => {
             const isExpanded = expandedGenId === group.generation.id;
@@ -273,13 +179,16 @@ export const RecordingsTab: React.FC<RecordingsTabProps> = ({
                         {group.songs.map((song, idx) => {
                           const ag = group.audioGens[idx];
                           return (
-                            <div key={idx} className="flex items-center gap-3 px-4 py-2.5 hover:bg-white/[0.02] transition-colors">
-                              <button onClick={() => {
-                                playFromList(songToTrack(song), group.songs.map(songToTrack), 'lireek-recordings');
-                              }}
-                                className="w-8 h-8 rounded-full bg-pink-600/20 hover:bg-pink-600/30 flex items-center justify-center flex-shrink-0 transition-colors">
+                            <div key={song.id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-white/[0.02] transition-colors">
+                              <IconButton
+                                label={t('common.play', 'Play')}
+                                onClick={() => {
+                                  playFromList(songToTrack(song), group.songs.map(songToTrack), 'lireek-recordings');
+                                }}
+                                className="w-8 h-8 rounded-full bg-pink-600/20 hover:bg-pink-600/30 flex items-center justify-center flex-shrink-0 transition-colors"
+                              >
                                 <Play className="w-3.5 h-3.5 text-pink-400 ml-0.5" />
-                              </button>
+                              </IconButton>
                               <AddToPlaylistButton song={song} artistName={artistName} />
                               <div className="flex-1 min-w-0">
                                 <p className="text-sm text-zinc-700 dark:text-zinc-300 truncate">{song.title || `Song ${idx + 1}`}</p>
@@ -290,17 +199,21 @@ export const RecordingsTab: React.FC<RecordingsTabProps> = ({
                                   </p>
                                 )}
                               </div>
-                              <button onClick={() => downloadTrack(song)}
+                              <IconButton
+                                label={t('library.download', 'Download')}
+                                onClick={() => downloadTrack(song)}
                                 className="p-1.5 rounded-lg text-zinc-500 hover:text-blue-400 hover:bg-blue-500/10 transition-colors"
-                                title="Download">
+                              >
                                 <Download className="w-3.5 h-3.5" />
-                              </button>
+                              </IconButton>
                               {ag && (
-                                <button onClick={() => handleDeleteAudioGen(ag)}
+                                <IconButton
+                                  label={t('common.delete', 'Delete')}
+                                  onClick={() => handleDeleteAudioGen(ag)}
                                   className="p-1.5 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                                  title="Delete">
+                                >
                                   <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                </IconButton>
                               )}
                             </div>
                           );
@@ -321,6 +234,7 @@ export const RecordingsTab: React.FC<RecordingsTabProps> = ({
 // ── Add-to-playlist helper ───────────────────────────────────────────────────
 
 const AddToPlaylistButton: React.FC<{ song: Song; artistName?: string }> = ({ song, artistName }) => {
+  const { t } = useTranslation();
   const playlist = usePlaylist();
   const inPlaylist = playlist.isIn(song.id);
 
@@ -353,13 +267,15 @@ const AddToPlaylistButton: React.FC<{ song: Song; artistName?: string }> = ({ so
   };
 
   return (
-    <button onClick={toggle}
+    <IconButton
+      label={inPlaylist ? t('playlist.remove', 'Remove from playlist') : t('playlist.add', 'Add to playlist')}
+      onClick={toggle}
       className={`p-1 rounded-md transition-colors flex-shrink-0 ${
         inPlaylist ? 'text-pink-400 bg-pink-500/10 hover:bg-pink-500/20'
           : 'text-zinc-600 hover:text-pink-400 hover:bg-pink-500/10'
       }`}
-      title={inPlaylist ? 'Remove from playlist' : 'Add to playlist'}>
+    >
       {inPlaylist ? <Check className="w-3.5 h-3.5" /> : <ListPlus className="w-3.5 h-3.5" />}
-    </button>
+    </IconButton>
   );
 };

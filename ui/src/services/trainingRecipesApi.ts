@@ -16,7 +16,11 @@ export interface TrainingRecipe<T = Record<string, unknown>> {
   worker?: TrainingWorkerRef;
 }
 
-export function getTrainingRecipe<T>(family: TrainingRecipeFamily, preset?: string, opts: ReadOptions = {}): Promise<TrainingRecipe<T>> {
+export function getTrainingRecipe<T>(
+  family: TrainingRecipeFamily,
+  preset?: string,
+  opts: ReadOptions = {},
+): Promise<TrainingRecipe<T>> {
   const params = new URLSearchParams();
   if (preset) params.set('preset', preset);
   const worker = currentWorkerRef();
@@ -27,10 +31,17 @@ export function getTrainingRecipe<T>(family: TrainingRecipeFamily, preset?: stri
 
 /** Resolve a form at command time. The worker is captured in the operation
  *  envelope, so a later Train on switch cannot change the accepted recipe. */
-export function resolveTrainingRecipe<T>(family: TrainingRecipeFamily, overrides: Record<string, unknown>, preset?: string): Promise<TrainingRecipe<T>> {
+export function resolveTrainingRecipe<T>(
+  family: TrainingRecipeFamily,
+  overrides: Record<string, unknown>,
+  preset?: string,
+): Promise<TrainingRecipe<T>> {
   return trainingOperation('recipes', '/resolve', {
-    body: snapshotFor({ kind: `recipe:${family}`, idempotencyKey: newId(),
-      payload: { family, recipeVersion: 1, overrides, ...(preset ? { preset } : {}) } }),
+    body: snapshotFor({
+      kind: `recipe:${family}`,
+      idempotencyKey: newId(),
+      payload: { family, recipeVersion: 1, overrides, ...(preset ? { preset } : {}) },
+    }),
   });
 }
 
@@ -38,8 +49,14 @@ export function resolveTrainingRecipe<T>(family: TrainingRecipeFamily, overrides
  *  resolver captured its worker, before handing the body to that function. */
 export function assertRecipeWorker(recipe: Pick<TrainingRecipe, 'worker'>): void {
   const current = currentWorkerRef();
-  if (!recipe.worker || current.kind !== recipe.worker.kind
-      || (current.kind === 'remote' && (recipe.worker.kind !== 'remote' || current.name !== recipe.worker.name))) {
-    throw new Error('Training worker changed while the recipe was resolved. Review the form and start again.');
+  if (
+    !recipe.worker ||
+    current.kind !== recipe.worker.kind ||
+    (current.kind === 'remote' &&
+      (recipe.worker.kind !== 'remote' || current.name !== recipe.worker.name))
+  ) {
+    throw new Error(
+      'Training worker changed while the recipe was resolved. Review the form and start again.',
+    );
   }
 }

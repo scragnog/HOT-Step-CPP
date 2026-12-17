@@ -1,7 +1,7 @@
 // contracts/audioQueue.ts — wire schemas for the durable audio intent queue
 // (/api/audio-queue). zod 4; clients import the inferred types.
 
-import { z } from 'zod/v4';
+import { z } from 'zod';
 
 /** POST /api/audio-queue/items */
 export const enqueueAudioIntentSchema = z.object({

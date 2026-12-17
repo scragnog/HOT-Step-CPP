@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { PlaylistSidebar } from './PlaylistSidebar';
 import type { PlaylistItem } from '../../stores/playlistStore';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
+import { useLatest } from '@/hooks/useLatest';
 
 interface MobilePlaylistOverlayProps {
   isOpen: boolean;
@@ -33,8 +34,7 @@ export const MobilePlaylistOverlay: React.FC<MobilePlaylistOverlayProps> = ({
 }) => {
   const { t } = useTranslation();
   const overlayRef = useRef<HTMLDivElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const onCloseRef = useLatest(onClose);
 
   // a11y: focus in on open, Escape closes, focus returns to the opener on close.
   useFocusTrap(overlayRef, isOpen, { onEscape: () => onCloseRef.current() });
@@ -90,6 +90,6 @@ export const MobilePlaylistOverlay: React.FC<MobilePlaylistOverlayProps> = ({
         </div>
       </div>
     </div>,
-    document.body
+    document.body,
   );
 };

@@ -24,7 +24,7 @@ CMake 3.21 or later is required (`engine/CMakeLists.txt`).
 
 | Requirement | Notes |
 |---|---|
-| [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) | "Desktop development with C++" workload. CI pins VS 2022 because newer MSVC versions are rejected by CUDA 12.8 and 13.1 `nvcc` |
+| [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) | "Desktop development with C++" workload. CI pins VS 2022 because newer MSVC versions are rejected by CUDA 12.8 and 13.1 `nvcc` |
 | [CUDA Toolkit](https://developer.nvidia.com/cuda-downloads) 12.x or 13.x | For NVIDIA GPUs. Select "Visual Studio Integration" during install |
 | CMake 3.21+ | Usually included with the VS Build Tools |
 | Node.js 20 to 24 LTS | Use nvm to install 24 LTS |

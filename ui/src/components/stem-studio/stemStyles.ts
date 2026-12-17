@@ -1,0 +1,65 @@
+import type React from 'react';
+
+export const stemStyles: Record<string, React.CSSProperties> = {
+  noModelsWarning: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '8px 12px',
+    borderRadius: 8,
+    background: 'rgba(239,68,68,0.1)',
+    border: '1px solid rgba(239,68,68,0.25)',
+    color: '#ef4444',
+    fontSize: 12,
+    fontWeight: 500,
+  },
+  modelSelector: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '6px 10px',
+    borderRadius: 8,
+    background: 'rgba(167,139,250,0.06)',
+    border: '1px solid rgba(167,139,250,0.15)',
+  },
+  progressSection: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    padding: '10px 0',
+  },
+  progressLabel: {
+    fontSize: 12,
+    color: '#a78bfa',
+    fontWeight: 600,
+    whiteSpace: 'nowrap',
+  },
+  progressBar: {
+    flex: 1,
+    height: 6,
+    borderRadius: 3,
+    background: 'rgba(255,255,255,0.06)',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 3,
+    background: 'linear-gradient(90deg, #8b5cf6, #a78bfa)',
+    transition: 'width 0.3s ease',
+  },
+  progressPercent: {
+    fontSize: 11,
+    color: '#888',
+    fontFamily: 'monospace',
+    width: 32,
+    textAlign: 'right',
+  },
+  errorMsg: {
+    padding: '10px 14px',
+    borderRadius: 8,
+    background: 'rgba(239,68,68,0.1)',
+    border: '1px solid rgba(239,68,68,0.2)',
+    color: '#ef4444',
+    fontSize: 12,
+  },
+};

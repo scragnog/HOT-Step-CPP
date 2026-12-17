@@ -12,6 +12,8 @@
 //   6. no new native <select> / checkbox under ui/src outside shells (docs/dev/ui-design.md); the
 //      files that still have them are listed in ui-primitives-baseline.json, which
 //      only shrinks: --update-ui-baseline rewrites it after a conversion
+//   7. page formatting: compact tables, no alignment padding, no trailing whitespace or
+//      tabs, a newline at the end (docs/dev/docs-contributing.md § Rules for every page)
 // Exit 1 on any failure. Node builtins only.
 
 import fs from 'node:fs';
@@ -94,6 +96,9 @@ for (const file of [...tracked, ...untrackedNew]) {
   } catch (e) {
     // Only an untracked dangling symlink is skipped; a missing tracked doc is a real failure.
     if (e.code === 'ENOENT' && !trackedSet.has(file) && isDanglingSymlink(path.join(ROOT, file))) { warn.push(`${file}: unreadable (skipped - broken symlink)`); continue; }
+    // A tracked doc deleted from the worktree is a real failure, but reporting it beats crashing
+    // the whole check with a stack trace before the other sections have run.
+    if (e.code === 'ENOENT' && trackedSet.has(file)) { fail.push(`${file}: tracked in the index but missing from the worktree — commit the deletion, or restore the file`); continue; }
     throw e;
   }
   const text = raw.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
@@ -154,6 +159,48 @@ if (exists('FEATURES.md')) {
       else if (n < allowed) warn.push(`${file}: baseline allows ${allowed} native control(s) but ${n} remain — run check-docs.mjs --update-ui-baseline`);
     }
     for (const file of Object.keys(baseline)) if (!(file in counts)) warn.push(`${file}: in ui-primitives-baseline.json but clean — run check-docs.mjs --update-ui-baseline`);
+  }
+}
+
+// 7. Page formatting (docs/dev/docs-contributing.md § Rules for every page).
+// Tables are compact (|---|), prose is hand-wrapped at about 80 columns, and no line
+// carries trailing whitespace. Prettier formats the TypeScript, not the pages: it pads
+// every table column, which a cell of 250 characters turns into a 1000-character row.
+// Fenced blocks are skipped, because a Makefile recipe or a bibtex entry has its own rules.
+{
+  // A pipe escaped as \| and a pipe inside inline code are content, not a column break.
+  const countCells = (line) =>
+    Math.max(0, line.replace(/\\\|/g, 'ESC').replace(/`[^`]*`/g, 'CODE').split('|').length - 2);
+  for (const file of [...tracked, ...untrackedNew]) {
+    if (file.startsWith('.tmp/') || /(^|\/)\.hotstep-/.test(file)) continue;
+    let raw;
+    try {
+      raw = skipWorktree.has(file)
+        ? execFileSync('git', ['show', `:${file}`], { cwd: ROOT, encoding: 'utf8' })
+        : fs.readFileSync(path.join(ROOT, file), 'utf8');
+    } catch (e) {
+      // A tracked page missing from the worktree is section 4's failure, not this one.
+      if (e.code === 'ENOENT') continue;
+      throw e;
+    }
+    const lines = raw.split('\n');
+    if (raw && !raw.endsWith('\n')) fail.push(`${file}: no newline at end of file`);
+    let fenced = false;
+    let cols = null;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; cols = null; continue; }
+      if (fenced) continue;
+      if (line !== line.trimEnd()) fail.push(`${file}:${i + 1}: trailing whitespace`);
+      if (line.includes('\t')) fail.push(`${file}:${i + 1}: tab outside a code block`);
+      if (!line.startsWith('|')) { cols = null; continue; }
+      const n = countCells(line);
+      if (cols === null) cols = n;
+      else if (n !== cols) fail.push(`${file}:${i + 1}: table row has ${n} cells, the header has ${cols}`);
+      if (/^\|\s+-{3,}/.test(line)) fail.push(`${file}:${i + 1}: padded table separator, use |---|---|`);
+      const cells = line.replace(/`[^`]*`/g, 'CODE').split('|').slice(1, -1);
+      if (cells.some((cell) => /\S {2,}\S/.test(cell.trim()))) fail.push(`${file}:${i + 1}: table cell padded for alignment, cells are single-spaced`);
+    }
   }
 }
 

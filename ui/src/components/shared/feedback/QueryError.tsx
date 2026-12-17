@@ -16,22 +16,29 @@ interface Props {
   compact?: boolean;
 }
 
-export const QueryError: React.FC<Props> = ({ error, onRetry, message, className = '', compact = false }) => {
+export const QueryError: React.FC<Props> = ({
+  error,
+  onRetry,
+  message,
+  className = '',
+  compact = false,
+}) => {
   const detail = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   return (
     <div
       role="alert"
-      className={`flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-300 ${compact ? '' : 'my-1'} ${className}`}
+      className={`flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-700 dark:text-red-300 ${compact ? '' : 'my-1'} ${className}`}
     >
       <AlertTriangle size={12} className="flex-shrink-0" />
-      <span className="min-w-0 flex-1 truncate" title={detail || message}>
-        {message || 'Could not load this data.'}{detail ? ` ${detail}` : ''}
+      <span className="min-w-0 flex-1 truncate" data-tooltip={detail || message}>
+        {message || 'Could not load this data.'}
+        {detail ? ` ${detail}` : ''}
       </span>
       {onRetry && (
         <button
           type="button"
           onClick={() => onRetry()}
-          className="flex-shrink-0 inline-flex items-center gap-1 text-red-300/80 hover:text-red-200 transition-colors"
+          className="flex-shrink-0 inline-flex items-center gap-1 text-red-700/80 dark:text-red-300/80 hover:text-red-800 dark:hover:text-red-200 transition-colors"
         >
           <RotateCcw size={11} />
           Retry

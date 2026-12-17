@@ -1,5 +1,5 @@
 // Typed document contracts for ordered playlist snapshots and studio drafts.
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import type { TypedDocument } from './workflow.js';
 
 export const playlistItemSchema = z.object({

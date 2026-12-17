@@ -12,7 +12,7 @@
 // runners, workers and workflow jobs, from the captured snapshot.
 
 import { Router, type Request, type Response, type NextFunction } from 'express';
-import type { z } from 'zod/v4';
+import type { z } from 'zod';
 import {
   REMOTE_WORKER_CAPABILITIES, trainingSnapshotSchema,
   type TrainingOperationError, type TrainingSnapshot, type TrainingWorkerCapability, type TrainingWorkerRef,

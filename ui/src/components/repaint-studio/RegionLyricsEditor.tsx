@@ -13,6 +13,7 @@ import {
   type RegionLrcLine,
 } from '@/utils/lyrics/lrcUtils';
 import { plural } from '@/utils/format/plural';
+import { useLatest } from '@/hooks/useLatest';
 
 interface RegionLyricsEditorProps {
   /** Raw LRC text (null if no LRC available) */
@@ -52,19 +53,22 @@ export const RegionLyricsEditor: React.FC<RegionLyricsEditorProps> = ({
   // Editable texts for in-region lyric lines (not section headers)
   const regionLyricLines = useMemo(() => {
     if (!markedLines) return [];
-    return markedLines.filter(l => l.inRegion && l.sectionLabel === null);
+    return markedLines.filter((l) => l.inRegion && l.sectionLabel === null);
   }, [markedLines]);
 
   const [editedTexts, setEditedTexts] = useState<string[]>([]);
 
   // Reset edited texts when region or source changes
-  useEffect(() => {
-    setEditedTexts(regionLyricLines.map(l => l.text));
-  }, [regionLyricLines.length, regionStart, regionEnd, lrcText]);
+  const regionKey = `${lrcText}|${regionStart}|${regionEnd}|${regionLyricLines.map((l) => l.text).join('\u0000')}`;
+  const [regionOf, setRegionOf] = useState(regionKey);
+  if (regionOf !== regionKey) {
+    setRegionOf(regionKey);
+    setEditedTexts(regionLyricLines.map((l) => l.text));
+  }
 
   // Update a single line
   const handleLineEdit = useCallback((index: number, newText: string) => {
-    setEditedTexts(prev => {
+    setEditedTexts((prev) => {
       const next = [...prev];
       next[index] = newText;
       return next;
@@ -72,33 +76,41 @@ export const RegionLyricsEditor: React.FC<RegionLyricsEditorProps> = ({
   }, []);
 
   // Reconstruct and emit full lyrics whenever edits change
+  const onLyricsChangeRef = useLatest(onLyricsChange);
   useEffect(() => {
     if (!allLines || editedTexts.length === 0) return;
     const effEnd = regionEnd > 0 ? regionEnd : duration;
     const full = reconstructLyrics(allLines as RegionLrcLine[], editedTexts, regionStart, effEnd);
-    onLyricsChange(full);
-  }, [editedTexts, allLines, regionStart, regionEnd, duration]);
+    onLyricsChangeRef.current(full);
+  }, [allLines, duration, editedTexts, onLyricsChangeRef, regionEnd, regionStart]);
 
   // ── Fallback mode: plain textarea ──
   const [fallbackText, setFallbackText] = useState(fallbackLyrics);
-  useEffect(() => {
+  const [fallbackFrom, setFallbackFrom] = useState(fallbackLyrics);
+  if (fallbackFrom !== fallbackLyrics) {
+    setFallbackFrom(fallbackLyrics);
     setFallbackText(fallbackLyrics);
-  }, [fallbackLyrics]);
+  }
 
-  const handleFallbackChange = useCallback((text: string) => {
-    setFallbackText(text);
-    onLyricsChange(text);
-  }, [onLyricsChange]);
+  const handleFallbackChange = useCallback(
+    (text: string) => {
+      setFallbackText(text);
+      onLyricsChange(text);
+    },
+    [onLyricsChange],
+  );
 
   // Count stats
   const inRegionCount = regionLyricLines.length;
-  const sectionCount = markedLines?.filter(l => l.inRegion && l.sectionLabel !== null).length ?? 0;
+  const sectionCount =
+    markedLines?.filter((l) => l.inRegion && l.sectionLabel !== null).length ?? 0;
 
   // ── Render: LRC mode ──
   if (markedLines && markedLines.length > 0) {
     // Find first and last in-region line indices for scroll context
-    const firstInRegionIdx = markedLines.findIndex(l => l.inRegion);
-    const lastInRegionIdx = markedLines.length - 1 - [...markedLines].reverse().findIndex(l => l.inRegion);
+    const firstInRegionIdx = markedLines.findIndex((l) => l.inRegion);
+    const lastInRegionIdx =
+      markedLines.length - 1 - [...markedLines].reverse().findIndex((l) => l.inRegion);
 
     // Show a few lines of context before/after
     const CONTEXT = 3;
@@ -117,14 +129,19 @@ export const RegionLyricsEditor: React.FC<RegionLyricsEditorProps> = ({
               <span className="text-sm font-medium text-white">Region Lyrics</span>
             </div>
             <div className="flex items-center gap-3 text-xs text-zinc-500">
-              <span>{inRegionCount} {plural(inRegionCount, 'line')} in range</span>
+              <span>
+                {inRegionCount} {plural(inRegionCount, 'line')} in range
+              </span>
               {sectionCount > 0 && (
-                <span>{sectionCount} {plural(sectionCount, 'section')}</span>
+                <span>
+                  {sectionCount} {plural(sectionCount, 'section')}
+                </span>
               )}
             </div>
           </div>
           <p className="text-[11px] text-zinc-600 mt-1">
-            Edit the lyrics within the selected region. Lines outside the region are shown for context.
+            Edit the lyrics within the selected region. Lines outside the region are shown for
+            context.
           </p>
         </div>
 
@@ -145,16 +162,18 @@ export const RegionLyricsEditor: React.FC<RegionLyricsEditorProps> = ({
               return (
                 <div
                   key={`section-${globalIdx}`}
-                  className={`flex items-center gap-2 py-1.5 ${
-                    line.inRegion ? '' : 'opacity-30'
-                  }`}
+                  className={`flex items-center gap-2 py-1.5 ${line.inRegion ? '' : 'opacity-30'}`}
                 >
-                  <span className={`
+                  <span
+                    className={`
                     px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider
-                    ${line.inRegion
-                      ? 'bg-pink-500/20 text-pink-300 border border-pink-500/30'
-                      : 'bg-white/5 text-zinc-500 border border-white/5'}
-                  `}>
+                    ${
+                      line.inRegion
+                        ? 'bg-pink-500/20 text-pink-300 border border-pink-500/30'
+                        : 'bg-white/5 text-zinc-500 border border-white/5'
+                    }
+                  `}
+                  >
                     {line.sectionLabel}
                   </span>
                   <span className="text-[10px] text-zinc-600 font-mono">
@@ -169,17 +188,14 @@ export const RegionLyricsEditor: React.FC<RegionLyricsEditorProps> = ({
               const currentEditIdx = editableIdx;
               editableIdx++;
               return (
-                <div
-                  key={`lyric-${globalIdx}`}
-                  className="flex items-start gap-2 group"
-                >
+                <div key={`lyric-${globalIdx}`} className="flex items-start gap-2 group">
                   <span className="flex-shrink-0 text-[10px] text-pink-500/60 font-mono w-10 text-right pt-1.5">
                     {formatTime(line.time)}
                   </span>
                   <input
                     type="text"
                     value={editedTexts[currentEditIdx] ?? line.text}
-                    onChange={e => handleLineEdit(currentEditIdx, e.target.value)}
+                    onChange={(e) => handleLineEdit(currentEditIdx, e.target.value)}
                     className="flex-1 px-2.5 py-1 rounded-lg bg-pink-500/5 border border-pink-500/20 text-white text-sm
                       focus:outline-none focus:border-pink-500/50 focus:bg-pink-500/10 transition-colors
                       placeholder-zinc-600 font-mono"
@@ -191,10 +207,7 @@ export const RegionLyricsEditor: React.FC<RegionLyricsEditorProps> = ({
 
             // Out-of-region lyric: read-only context
             return (
-              <div
-                key={`ctx-${globalIdx}`}
-                className="flex items-start gap-2 opacity-25"
-              >
+              <div key={`ctx-${globalIdx}`} className="flex items-start gap-2 opacity-25">
                 <span className="flex-shrink-0 text-[10px] text-zinc-600 font-mono w-10 text-right pt-1.5">
                   {formatTime(line.time)}
                 </span>
@@ -208,7 +221,8 @@ export const RegionLyricsEditor: React.FC<RegionLyricsEditorProps> = ({
           {/* Indicator if there are hidden lines after */}
           {showEnd < markedLines.length - 1 && (
             <div className="text-[10px] text-zinc-600 text-center py-1">
-              ··· {markedLines.length - 1 - showEnd} later {plural(markedLines.length - 1 - showEnd, 'line')} ···
+              ··· {markedLines.length - 1 - showEnd} later{' '}
+              {plural(markedLines.length - 1 - showEnd, 'line')} ···
             </div>
           )}
         </div>
@@ -225,14 +239,14 @@ export const RegionLyricsEditor: React.FC<RegionLyricsEditorProps> = ({
           <span className="text-sm font-medium text-white">Lyrics</span>
         </div>
         <p className="text-[11px] text-amber-500/60 mt-1">
-          No timestamp data available — edit the lyrics for the section you want to change.
-          The engine will regenerate the selected time region using these lyrics.
+          No timestamp data available — edit the lyrics for the section you want to change. The
+          engine will regenerate the selected time region using these lyrics.
         </p>
       </div>
       <div className="flex-1 p-3">
         <textarea
           value={fallbackText}
-          onChange={e => handleFallbackChange(e.target.value)}
+          onChange={(e) => handleFallbackChange(e.target.value)}
           className="w-full h-full resize-none bg-black/20 border border-white/10 rounded-xl
             px-4 py-3 text-sm text-white placeholder-zinc-600 focus:outline-none
             focus:border-pink-500 transition-colors font-mono leading-relaxed"

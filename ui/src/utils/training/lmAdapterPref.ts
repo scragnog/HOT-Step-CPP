@@ -1,3 +1,4 @@
+import { readJson } from '@/utils/storage/storageJson';
 // lmAdapterPref.ts — the Lyric Studio "Use LM Adapter" toggle.
 //
 // Album presets can carry a planner-LM adapter alongside the DiT adapter, and
@@ -13,10 +14,5 @@ export const USE_LM_ADAPTER_KEY = 'lireek-useLmAdapter';
 
 /** True only when the user has explicitly ticked the box — default is OFF. */
 export function lmAdapterEnabled(): boolean {
-  try {
-    const raw = localStorage.getItem(USE_LM_ADAPTER_KEY);
-    return raw !== null && JSON.parse(raw) === true;
-  } catch {
-    return false;
-  }
+  return readJson<unknown>(USE_LM_ADAPTER_KEY, false) === true;
 }

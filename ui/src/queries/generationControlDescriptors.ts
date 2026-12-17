@@ -8,23 +8,31 @@ import { scopeOf, serverKey } from './keys';
 export function generationControlDescriptorsOptions() {
   return queryOptions({
     queryKey: serverKey('global-models/generation-control-descriptors', { auth: true }),
-    queryFn: ({ queryKey, signal }) => new ApiClient({ baseUrl: scopeOf(queryKey)!.api })
-      .get<CoreGenerationParamDescriptor[]>('/generation-controls/descriptors', { signal }),
+    queryFn: ({ queryKey, signal }) =>
+      new ApiClient({ baseUrl: scopeOf(queryKey)!.api }).get<CoreGenerationParamDescriptor[]>(
+        '/generation-controls/descriptors',
+        { signal },
+      ),
   });
 }
 
 type BackendControlKey = `backendParams.${string}`;
-export type BackendGenerationParamDescriptor = Omit<BackendExtensionParam, 'key'> & { key: BackendControlKey };
+export type BackendGenerationParamDescriptor = Omit<BackendExtensionParam, 'key'> & {
+  key: BackendControlKey;
+};
 
 const backendControlKey = (key: string): BackendControlKey => `backendParams.${key}`;
 
 export function backendControlDescriptorsOptions(backend: string) {
   return queryOptions({
     ...capabilitiesOptions(backend),
-    select: ({ extensions }): BackendGenerationParamDescriptor[] => extensions.map(({ key, visible_when, ...descriptor }) => ({
-      ...descriptor,
-      key: backendControlKey(key),
-      ...(visible_when && { visible_when: { ...visible_when, key: backendControlKey(visible_when.key) } }),
-    })),
+    select: ({ extensions }): BackendGenerationParamDescriptor[] =>
+      extensions.map(({ key, visible_when, ...descriptor }) => ({
+        ...descriptor,
+        key: backendControlKey(key),
+        ...(visible_when && {
+          visible_when: { ...visible_when, key: backendControlKey(visible_when.key) },
+        }),
+      })),
   });
 }

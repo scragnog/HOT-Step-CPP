@@ -13,8 +13,11 @@ import {
 //
 // What the knobs are, and why these defaults (docs/plans/2026-08-17-mm3-lm-route.md,
 // the ck800 ablation grid Rob eared through on 2026-08-20):
-//   - Attention 1.0 / MLP 0.5 ("mlp-half") is the production dial. Attention-only
-//     is clean but loses the artist; MLP-only keeps the voice and drifts genre.
+//   - Attention 1.0 / MLP 1.0 is the default since the acoustic loss landed
+//     (2026-08-25, MM3_LM_ADAPTER_DEFAULT_SCALES). MLP 0.5 ("mlp-half") was the
+//     crutch for semantic-only adapters and is still what a PRE-FIX adapter's
+//     sidecar recommends. Attention-only is clean but loses the artist;
+//     MLP-only keeps the voice and drifts genre.
 //   - The depth thirds are ADVANCED and default to 1.0 across the board. The late
 //     third is load-bearing for sequence termination: halving it produced fades
 //     and early/never-EOS; early-off produced chaos + runaway tempo.
@@ -31,7 +34,7 @@ import {
 import React, { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
-import { useGlobalParamsStore } from '@/stores/globalParamsStore';
+import { useGlobalParamsSlice } from '@/stores/globalParamsStore';
 import { Slider } from '@/components/shared/controls/Slider';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
@@ -40,6 +43,7 @@ import { isPresent } from '@/utils/guards';
 
 /** The Adapters section's own colour (GlobalParamBar.tsx accentColor="emerald"). */
 const ACCENT = 'emerald' as const;
+const MM3_LM_KEYS = ['backendParams', 'setBackendParam'] as const;
 
 /** Request-param keys, in the order the panel presents them. */
 const PARAM = {
@@ -70,8 +74,10 @@ function useMm3LmAdapters() {
 
 export const Mm3LmAdapterDropdown: React.FC = () => {
   const { t } = useTranslation();
-  const backendParams = useGlobalParamsStore(s => s.backendParams) as Record<string, unknown> | undefined;
-  const setBackendParam = useGlobalParamsStore(s => s.setBackendParam) as (key: string, v: unknown) => void;
+  const { backendParams, setBackendParam } = useGlobalParamsSlice(MM3_LM_KEYS) as {
+    backendParams: Record<string, unknown> | undefined;
+    setBackendParam: (key: string, v: unknown) => void;
+  };
   const { data, error } = useMm3LmAdapters();
   const [showDepth, setShowDepth] = useState(false);
 
@@ -133,7 +139,7 @@ export const Mm3LmAdapterDropdown: React.FC = () => {
   // One sentence covers the Attention/MLP pair rather than either dial alone,
   // so both labels open the same card.
   const groupsHint = t('globalBar.mm3LmGroupsHint',
-    'Attention 1.0 with MLP 0.5 is the tested dial: the artist\'s timbre lives largely in the MLP projections, and halving them keeps the identity while holding the genre steady. Attention alone renders clean but generic; MLP alone keeps the voice and drifts genre.');
+    'Attention 1.0 with MLP 1.0 is the default: an adapter trained with the acoustic loss holds the depth decoder\'s hidden state by itself, so it runs at full strength. An adapter trained before that fix still wants MLP 0.5 to 0.75, so use its sidecar\'s recommended scales or retrain it. Attention alone renders clean but generic; MLP alone keeps the voice and drifts genre.');
 
   return (
     <div className="space-y-3">
@@ -265,7 +271,7 @@ export const Mm3LmAdapterDropdown: React.FC = () => {
           <Slider
             label={t('globalBar.mm3LmAttention', 'Attention')}
             info={groupsHint}
-            infoMeta="attention 1.0 · MLP 0.5"
+            infoMeta="attention 1.0 · MLP 1.0"
             value={num(PARAM.attn, defaults.scaleAttn)}
             onChange={v => setBackendParam(PARAM.attn, v)}
             min={0} max={2} step={0.05} showInput
@@ -274,7 +280,7 @@ export const Mm3LmAdapterDropdown: React.FC = () => {
           <Slider
             label={t('globalBar.mm3LmMlp', 'MLP')}
             info={groupsHint}
-            infoMeta="attention 1.0 · MLP 0.5"
+            infoMeta="attention 1.0 · MLP 1.0"
             value={num(PARAM.mlp, defaults.scaleMlp)}
             onChange={v => setBackendParam(PARAM.mlp, v)}
             min={0} max={2} step={0.05} showInput
@@ -303,7 +309,7 @@ export const Mm3LmAdapterDropdown: React.FC = () => {
             <button
               type="button"
               onClick={() => applyScales(recommendedFor(selected))}
-              title={t('globalBar.mm3LmResetHint', 'Back to this adapter\'s recommended scales') as string}
+              data-tooltip={t('globalBar.mm3LmResetHint', 'Back to this adapter\'s recommended scales') as string}
               className="flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors"
             >
               <RotateCcw size={11} />
@@ -361,7 +367,9 @@ export const Mm3LmAdapterDropdown: React.FC = () => {
 
 /** Summary badge — adapter short name plus the two dials that matter. */
 export const Mm3LmAdapterBadge: React.FC = () => {
-  const backendParams = useGlobalParamsStore(s => s.backendParams) as Record<string, unknown> | undefined;
+  const { backendParams } = useGlobalParamsSlice(MM3_LM_KEYS) as {
+    backendParams: Record<string, unknown> | undefined;
+  };
   const params = backendParams ?? {};
   const selected = String(params[PARAM.adapter] ?? '');
 
@@ -376,7 +384,7 @@ export const Mm3LmAdapterBadge: React.FC = () => {
   return (
     <div className="flex items-center gap-1.5 min-w-0">
       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0" />
-      <span className="text-[10px] text-emerald-400 font-mono truncate max-w-[120px]" title={selected}>{short}</span>
+      <span className="text-[10px] text-emerald-400 font-mono truncate max-w-[120px]" data-tooltip={selected}>{short}</span>
       <span className="text-[10px] text-zinc-600 flex-shrink-0">
         a{dial(PARAM.attn, 1.0)}/m{dial(PARAM.mlp, 0.5)}{Number(params[PARAM.plan] ?? 1) < 1 ? `/p${dial(PARAM.plan, 1.0)}` : ''}
       </span>

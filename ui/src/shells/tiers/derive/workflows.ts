@@ -8,244 +8,25 @@ import type { Draft, EngineId, Json, Revision, Tier, Value, Workflow } from '../
 import { SAVED_VERSION } from '../definitions/types.ts';
 import { ENGINE_IDS, engineName, engineShort } from '../definitions/engines.ts';
 import { FACTORY_REVISIONS, FACTORY_WORKFLOWS } from '../definitions/factory.ts';
-import { HIDDEN_MODULES } from '../host/wired.ts';
 import { RETIRED } from '../definitions/retired.ts';
 import type { Role } from '../definitions/roles.ts';
 import { type Desk, type Index, has, resolve, roleKey } from './core.ts';
 import { cleanStates, cleanValues } from './values.ts';
-import { EN, list, msg, type Msg, type Slot } from './messages.ts';
+import { list, msg, type Msg, type Slot } from './messages.ts';
 import { migrate } from './records.ts';
 import { formatMsg, paramWords } from './strings.ts';
 import { defName, stepName, type StepWords } from './steps.ts';
+import './workflowsWords.ts';
+import {
+  NAME_MAX, DRAFT_NAME_MAX, DRAFT_MAX, normName, nameKey, sameName, emptySaved,
+  findWorkflow, revisionsOf, revNameClash, sameRev,
+  type Saved, type RevId,
+} from './workflowsNames.ts';
+export type { Saved as Saved, RevId as RevId, SaveCheck } from './workflowsNames.ts';
+export { NAME_MAX, DRAFT_NAME_MAX, DRAFT_MAX, normName, nameKey, sameName, emptySaved, findWorkflow, isFactory, revisionsOf, findRevision, wfNameClash, revNameClash, saveCheck } from './workflowsNames.ts';
 
 /* the content the records name (the main box, the lyrics) is found by its role (definitions/roles.ts); '' when nothing plays it */
 const role = (ix: Index, r: Role): string => roleKey(ix, r) ?? '';
-
-/* ---------------------------------------------------------------- the words */
-
-/** The core's words for saved work, added to the core's table (messages.ts EN) as this file loads. */
-const WORDS: { [id: string]: string } = {
-  'wf.step.open': 'Open "{name}"',
-  'wf.step.revert': 'Revert "{name}"',
-  'wf.step.load': 'Load "{name}"',
-  'wf.step.replace': 'Replace "{name}"',
-  'wf.step.update': 'Update "{name}"',
-  'wf.step.rename': 'Rename "{name}"',
-  'wf.step.delete': 'Delete "{name}"',
-  'wf.step.import': 'Import "{name}"',
-  'wf.step.save': 'Save "{name}"',
-  'wf.step.draftSave': 'Save draft',
-  'wf.step.draftDelete': 'Delete draft',
-  'wf.step.draftLoad': 'Load draft "{name}"',
-  'wf.put.record': 'Puts back {what}',
-  'wf.what.workflow': 'the "{name}" workflow',
-  'wf.what.revision': '{wf} › {name}',
-  'wf.what.draft': 'the draft',
-  'wf.what.drafts': 'the drafts',
-  'wf.what.settings': '{n, plural, one {# setting} other {# settings}}',
-  'wf.opened': 'Opened {name}',
-  'wf.reverted': 'Put back the modules of {name}',
-  'wf.loaded': 'Loaded {wf} › {name}{on}{inc}{un}',
-  'wf.loaded.on': ' on {engine}',
-  'wf.rev.reverted': 'Put back the settings of {name}{inc}{un}',
-  'wf.inc.lyrics': ', lyrics included',
-  'wf.inc.box': ', {box} included',
-  'wf.unloaded': ' · {files} unloaded',
-  'wf.saved.rev': 'Saved {wf} › {name} for {engine}',
-  'wf.saved.wf': 'Saved the "{name}" workflow',
-  'wf.saved.wf.more': 'Save a revision too',
-  'wf.replaced.rev': 'Replaced {wf} › {name}',
-  'wf.replaced.wf': 'Replaced the "{name}" workflow\'s layout',
-  'wf.updated.wf': 'Updated the "{name}" workflow\'s modules',
-  'wf.updated.rev': 'Updated {wf} › {name}',
-  'wf.renamed.wf': 'Renamed "{from}" to "{to}"',
-  'wf.renamed.rev': 'Renamed {wf} › "{from}" to "{to}"',
-  'wf.deleted.wf': 'Deleted the "{name}" workflow{n, plural, =0 {} one { and its # revision} other { and its # revisions}}',
-  'wf.deleted.rev': 'Deleted {wf} › {name}',
-  'wf.exported': 'Exported {wf} › {name}',
-  'wf.imported': '{replaced, select, true {Replaced} other {Imported}} {wf} › {name} ({engine}){notes}',
-  'wf.imported.notes': '. {notes}',
-  'wf.import.dropped': '{n, plural, one {# value didn\'t fit its control and was} other {# values didn\'t fit their controls and were}} left out',
-  'wf.import.limited': '{n, plural, one {# value was limited to its range} other {# values were limited to their range}}',
-  'wf.import.unknown': '{n, plural, one {# module isn\'t} other {# modules aren\'t}} known here',
-  'wf.import.cut': 'text too long for its field was shortened',
-  'wf.import.noWorkflow': 'the workflow the file names could not be read',
-  'wf.import.beside': 'filed as "{name}" beside the factory one',
-  'wf.import.notJson': 'That file isn\'t valid JSON',
-  'wf.import.notRevision': 'That file isn\'t a HOT-Step revision',
-  'wf.import.failed': 'That file couldn\'t be imported. Nothing was changed.',
-  'wf.taken.now': '"{old}" is taken now, so it keeps the name "{name}"',
-  'wf.taken.again': '"{name}" is taken now',
-  'wf.gone.wf': '"{name}" was deleted in another tab. Your desk is unchanged.',
-  'wf.gone.rev': '"{name}" was deleted in another tab. Your settings are unchanged.',
-  'wf.gone.here': 'That workflow is no longer here.',
-  'wf.name.empty': 'Give it a name first.',
-  'wf.name.factory': 'That name belongs to a factory workflow. Pick another.',
-  'wf.name.taken': 'The "{name}" workflow already exists. Pick another name.',
-  'wf.name.replace': 'The "{name}" workflow already exists. Replace overwrites its layout, and Undo brings it back.',
-  'rev.name.factory': 'That name belongs to a factory revision here. Pick another.',
-  'rev.name.taken': '"{name}" already exists under {wf}. Pick another name.',
-  'rev.name.replace': '"{name}" already exists under {wf}. Replace overwrites it, and Undo brings it back.',
-  'wf.hint.rev': 'Every setting for {engine}, saved under {wf}.{repaint}{moved}',
-  'wf.hint.repaint': ' Repaint’s region and settings stay with its song.',
-  'wf.hint.moved': ' The desk changed since you opened it: a revision keeps only settings, so save a new workflow to keep the new modules.',
-  'wf.hint.wf': 'Saves the desk layout. Settings go in a revision.',
-  'wf.saveAs.rev.title': 'A revision of {name}',
-  'wf.saveAs.rev.none': 'Open a workflow first',
-  'wf.row.label': '{name}, {tier}{n, plural, =0 {} one {, # revision} other {, # revisions}}{mod, select, true {, modified} other {}}',
-  'wf.row.tip': '{what} · {tier}',
-  'wf.row.modules': '{n, plural, one {# module} other {# modules}}',
-  'wf.row.count': '{n, plural, one {# revision} other {# revisions}}',
-  'wf.row.chev': 'Show the revisions of {name}',
-  'wf.row.openIn': 'Open in {tier}',
-  'wf.row.openIn.label': 'Open {name} in {tier}',
-  'rev.row.label': '{name}{mine, select, true {, yours} other {}}, {engine}{holds, select, lyrics {, holds lyrics} box {, holds a {box}} other {}}{mod, select, true {, modified} other {}}',
-  'rev.row.tip.load': 'Load {wf}, then this revision\'s settings',
-  'rev.row.tip.changed': '{n, plural, one {# setting} other {# settings}} changed since it was saved. The info button shows which.',
-  'rev.row.tip.content': 'What it holds besides settings (description, lyrics or song info) changed since it was saved',
-  'rev.row.tip.mod': 'Changed since it was saved',
-  'rev.row.holds.lyrics': 'Holds lyrics too',
-  'rev.row.holds.box': 'Holds a {box} too',
-  'rev.row.info': 'What {name} holds',
-  'rev.row.info.title': 'What it holds',
-  'rev.row.info.title.mod': 'What it holds, and what changed',
-  'wf.yours.empty': 'Save this desk as a workflow to see it here.',
-  'wf.yours.empty.revs': 'Save this desk as a workflow to see it here. Revisions you saved under a factory workflow are marked “yours” below.',
-  'wf.revert.wf.title': 'Put the workflow\'s modules back',
-  'wf.update.wf.title': 'Save the new layout into this workflow',
-  'wf.saveAs.wf.title': 'Save this desk as a workflow of your own',
-  'rev.revert.title': 'Put back the saved settings of {name}; the desk stays as it is',
-  'rev.update.title': 'Save the changes into this revision',
-  'rev.saveAs.title': 'Save these settings as a revision of your own',
-  'wf.saveAs.name': '{name} (mine)',
-  'rev.detail.empty': 'Every setting at its default.',
-  'rev.detail.content': 'Content',
-  'rev.detail.post': 'Post-processing',
-  'rev.detail.of': '{owner} · {label}',
-  'rev.detail.slot': '{type} · {v}',
-  'wf.box': '{e, select, minimax-m3 {caption} sa3 {prompt} heartmula {tags} other {description}}',
-  'wf.box.cap': '{e, select, minimax-m3 {Caption} sa3 {Prompt} heartmula {Tags} other {Description}}',
-  'rev.detail.lyrics': 'Lyrics',
-  'rev.detail.lines': '{n, plural, one {# line} other {# lines}}',
-  'rev.detail.quote': '“{text}”',
-  'value.auto': 'auto',
-  'store.skipped': '{n, plural, one {# {one} couldn\'t be read and was} other {# {many} couldn\'t be read and were}} skipped. A copy is kept in this browser; nothing was deleted',
-  'store.skipped.wf.one': 'saved workflow or revision',
-  'store.skipped.wf.many': 'saved workflows or revisions',
-  'store.skipped.draft.one': 'draft',
-  'store.skipped.draft.many': 'drafts',
-  'store.unreadable': 'Your {what} couldn\'t be read. A copy is kept in this browser; nothing was deleted',
-  'store.what.wf': 'saved workflows',
-  'store.what.drafts': 'drafts',
-  'store.desk': 'Your last desk couldn\'t be read, so this is a fresh desk. A copy is kept in this browser; nothing was deleted',
-  'desk.other': 'Another tab has a newer desk. This one still shows its own.',
-  'desk.other.use': 'Use that desk',
-  'desk.other.step': 'Use the other tab\'s desk',
-  'desk.other.taken': 'Now showing the other tab\'s desk',
-  'store.told': '{items}.',
-  'store.aside': 'Download the copy',
-  'store.aside.done': 'Downloaded the copies',
-  'store.failed': '{why}, so {what, select, desk {your desk} other {that}} wasn\'t saved. It is safe while this tab stays open.',
-  'store.why.full': 'This browser\'s storage is full',
-  'store.why.blocked': 'This browser isn\'t letting the page store anything',
-  'store.state.saved': 'Saved',
-  'store.state.failed': 'Not saved',
-  'store.state.tip': 'Your desk, songs and settings are kept in this browser as you work',
-  'store.state.tip.failed': '{why}, so the last change was not saved. Your work is safe while this tab stays open. Export what you need{full, select, true {, or free some space,} other {}} and it saves again.',
-  'draft.saved': 'Draft saved',
-  'draft.saved.room': 'Draft saved. The oldest one, "{name}", made room',
-  'draft.loaded': 'Loaded the draft{named, select, true { "{name}"} other {}}{on}',
-  'draft.deleted': 'Deleted the draft',
-  'draft.untitled': 'Untitled',
-  'draft.empty': 'Empty',
-  'draft.words': '{n, plural, one {# word} other {# words}}',
-  'draft.line': '“{line}”',
-  'draft.sub': '{when}{other, select, true { · {engine}} other {}} · {what}',
-  'draft.yesterday': 'Yesterday {time}',
-  'draft.same': 'Same as your last draft. Name it to keep a named copy.',
-  'draft.none': 'No drafts yet.',
-  'draft.load.title': 'Switches the engine to {engine} and loads the draft',
-  'draft.delete.label': 'Delete draft {name}',
-  'draft.about': '{box}{lyrics, select, true {, lyrics} other {}} and song info · last {n} kept',
-  'draft.about.title': 'Saves the {box}, {lyrics, select, true {lyrics} other {any lyrics kept for other engines}}, song info, with the engine they belong to',
-};
-for (const [id, text] of Object.entries(WORDS)) {
-  if (id in EN) throw new Error(`the core's word ${id} is defined twice`);
-  EN[id] = text;
-}
-
-/* ---------------------------------------------------------------- names (F-02, F-10)
-   One rule for every path that names a workflow or a revision: save, Save as, rename, import, the stored list and the
-   merge between tabs. A name is taken in its normalised form (NFC, trimmed, a run of white space as one space) and
-   compared in that form whatever its capitals, so two names that look the same are the same name, and no path can file
-   two records under one key. An exact match is looked up first, so a list saved before the rule that holds
-   "songwriter" beside the factory "Songwriter" still opens each. */
-
-export const NAME_MAX = 28;
-export const DRAFT_NAME_MAX = 40;
-export const DRAFT_MAX = 30;
-export const normName = (s: unknown): string => String(s ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
-export const nameKey = (s: unknown): string => normName(s).toLowerCase();
-export const sameName = (a: unknown, b: unknown): boolean => nameKey(a) === nameKey(b);
-
-/** The user's saved workflows and revisions. A revision names its workflow (`workflow`), so a workflow may be called
- *  anything, "__proto__" included (F-20). */
-export interface Saved { workflows: Workflow[]; revisions: Revision[] }
-export const emptySaved = (): Saved => ({ workflows: [], revisions: [] });
-
-/** A workflow by name, the user's or the factory's: an exact match first, then the same name. */
-export function findWorkflow(saved: Saved, name: string | null | undefined): { w: Workflow; user: boolean } | null {
-  if (name == null) return null;
-  const u = saved.workflows.find(w => w.name === name), f = FACTORY_WORKFLOWS.find(w => w.name === name);
-  if (u) return { w: u, user: true };
-  if (f) return { w: f, user: false };
-  const u2 = saved.workflows.find(w => sameName(w.name, name)), f2 = FACTORY_WORKFLOWS.find(w => sameName(w.name, name));
-  return u2 ? { w: u2, user: true } : f2 ? { w: f2, user: false } : null;
-}
-export const isFactory = (name: string): boolean => FACTORY_WORKFLOWS.some(w => w.name === name);
-
-/** A revision's identity: its workflow, its engine and its name. */
-export interface RevId { workflow: string; engine: EngineId; name: string }
-const sameRev = (r: RevId, id: RevId) => sameName(r.workflow, id.workflow) && r.engine === id.engine && sameName(r.name, id.name);
-/** The revisions under a workflow: the user's first, then the factory's. */
-export function revisionsOf(saved: Saved, wf: string): { r: Revision; user: boolean }[] {
-  return [...saved.revisions.filter(r => sameName(r.workflow, wf)).map(r => ({ r, user: true })), ...FACTORY_REVISIONS.filter(r => r.workflow === wf).map(r => ({ r, user: false }))];
-}
-/** A revision by its identity, the user's (exactly named first) or the factory's. */
-export function findRevision(saved: Saved, id: RevId, user?: boolean): Revision | null {
-  const mine = () => saved.revisions.find(r => r.workflow === id.workflow && r.engine === id.engine && r.name === id.name) ?? saved.revisions.find(r => sameRev(r, id));
-  const factory = () => FACTORY_REVISIONS.find(r => r.workflow === id.workflow && r.engine === id.engine && r.name === id.name);
-  return (user === false ? factory() : user === true ? mine() : mine() ?? factory()) ?? null;
-}
-
-/** Why a workflow cannot take this name (null: it can); `self` is the workflow being renamed. */
-export function wfNameClash(saved: Saved, name: string, self?: string): Msg | null {
-  if (FACTORY_WORKFLOWS.some(w => sameName(w.name, name) && w.name !== self)) return msg('wf.name.factory');
-  const c = saved.workflows.find(w => sameName(w.name, name) && w.name !== self);
-  return c ? msg('wf.name.taken', { name: c.name }) : null;
-}
-/** Why a revision cannot take this name under its workflow on its engine (null: it can). */
-export function revNameClash(saved: Saved, wf: string, engine: EngineId, name: string, self?: string): Msg | null {
-  if (FACTORY_REVISIONS.some(r => r.workflow === wf && r.engine === engine && sameName(r.name, name))) return msg('rev.name.factory');
-  const c = saved.revisions.find(r => sameName(r.workflow, wf) && r.engine === engine && sameName(r.name, name) && r.name !== self);
-  return c ? msg('rev.name.taken', { name: c.name, wf }) : null;
-}
-
-/** What Save does with a name: refuses it (said beside the field), asks to replace a record of the same name (whose
- *  own name is kept, C-02), or saves. */
-export type SaveCheck = { refuse: Msg } | { replace: string; says: Msg } | { ok: string };
-export function saveCheck(saved: Saved, as: 'rev' | 'wf', wf: string | null, engine: EngineId, typed: string): SaveCheck {
-  const n = normName(typed).slice(0, NAME_MAX).trim();
-  if (!n) return { refuse: msg('wf.name.empty') };
-  if (as === 'rev' && wf) {
-    if (FACTORY_REVISIONS.some(r => r.workflow === wf && r.engine === engine && sameName(r.name, n))) return { refuse: msg('rev.name.factory') };
-    const c = saved.revisions.find(r => sameName(r.workflow, wf) && r.engine === engine && sameName(r.name, n));
-    return c ? { replace: c.name, says: msg('rev.name.replace', { name: c.name, wf }) } : { ok: n };
-  }
-  if (FACTORY_WORKFLOWS.some(w => sameName(w.name, n))) return { refuse: msg('wf.name.factory') };
-  const c = saved.workflows.find(w => sameName(w.name, n));
-  return c ? { replace: c.name, says: msg('wf.name.replace', { name: c.name }) } : { ok: n };
-}
 
 /* ---------------------------------------------------------------- the lists, as pure operations
    Every change to the saved lists goes through these, by name, so an undo finds its record after a merge with another
@@ -376,7 +157,7 @@ export const mergeSaved = (base: Saved, ours: Saved, theirs: Saved): Saved =>
  *  Pedalboard, and without the Pedalboard there is no board. */
 export function layoutOf(ix: Index, w: Pick<Workflow, 'modules' | 'board'>): { mods: string[]; board: string[] } {
   const id = (x: string) => ix.formerIds.get(x) ?? x, def = (x: string) => ix.defs.find(d => d.id === id(x));
-  const mods = [...new Set(w.modules.map(id))].filter(x => { const d = def(x); return d?.kind === 'module' && !d.builtIn && !d.source && !HIDDEN_MODULES.has(d.id); });
+  const mods = [...new Set(w.modules.map(id))].filter(x => { const d = def(x); return d?.kind === 'module' && !d.builtIn && !d.source; });
   const order = new Map(ix.defs.filter(d => d.kind !== 'module').sort((a, b) => (a.kind === b.kind ? a.at - b.at : a.kind === 'pedal' ? -1 : 1)).map((d, i) => [d.id, i]));
   let board = [...new Set(w.board.map(id))].filter(x => order.has(x)).sort((a, b) => order.get(a)! - order.get(b)!);
   const holder = ix.defs.find(d => d.kind === 'module' && !!d.board);

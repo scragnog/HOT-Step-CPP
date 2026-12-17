@@ -1,3 +1,4 @@
+import { readJson } from '@/utils/storage/storageJson';
 /**
  * estimateDuration.ts — BPM + lyric-aware duration estimation.
  *
@@ -9,7 +10,7 @@
 
 const SECTION_RE = /^\[.+\]$/;
 
-export function estimateDuration(lyrics: string, bpm: number): number {
+function estimateDuration(lyrics: string, bpm: number): number {
   if (!lyrics.trim() || bpm <= 0) return 0;
 
   const barDuration = 240.0 / Math.max(bpm, 40);
@@ -39,12 +40,7 @@ export const LLM_DURATION_KEY = 'lireek-useLlmDuration';
 
 /** Read the persisted preference (defaults to true = use LLM duration) */
 export function getUseLlmDuration(): boolean {
-  try {
-    const raw = localStorage.getItem(LLM_DURATION_KEY);
-    return raw !== null ? JSON.parse(raw) : true;
-  } catch {
-    return true;
-  }
+  return readJson(LLM_DURATION_KEY, true);
 }
 
 /**

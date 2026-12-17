@@ -13,6 +13,8 @@ import { mergedSample, useTrainingStore } from '@/stores/trainingStore';
 import { useCaptionFile } from '@/components/training-studio/hooks/useCaptionFile';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { Toggle } from '@/components/shared/controls/Toggle';
+import { errorMessage } from '@/utils/format/errorMessage';
+import { Z } from '@/constants/zLayers';
 
 interface SampleDrawerProps {
   sampleId: string;
@@ -20,15 +22,15 @@ interface SampleDrawerProps {
 
 export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
   const { t } = useTranslation();
-  const datasetId = useTrainingStore(s => s.selectedDatasetId);
-  const sampleRaw = useTrainingStore(s => s.samplesById[sampleId]);
-  const pending = useTrainingStore(s => s.pendingEdits[sampleId]);
-  const sampleOrder = useTrainingStore(s => s.sampleOrder);
-  const saving = useTrainingStore(s => s.savingSampleIds.has(sampleId));
-  const editSample = useTrainingStore(s => s.editSample);
-  const flushSample = useTrainingStore(s => s.flushSample);
-  const revertSampleField = useTrainingStore(s => s.revertSampleField);
-  const setOpenSampleId = useTrainingStore(s => s.setOpenSampleId);
+  const datasetId = useTrainingStore((s) => s.selectedDatasetId);
+  const sampleRaw = useTrainingStore((s) => s.samplesById[sampleId]);
+  const pending = useTrainingStore((s) => s.pendingEdits[sampleId]);
+  const sampleOrder = useTrainingStore((s) => s.sampleOrder);
+  const saving = useTrainingStore((s) => s.savingSampleIds.has(sampleId));
+  const editSample = useTrainingStore((s) => s.editSample);
+  const flushSample = useTrainingStore((s) => s.flushSample);
+  const revertSampleField = useTrainingStore((s) => s.revertSampleField);
+  const setOpenSampleId = useTrainingStore((s) => s.setOpenSampleId);
 
   const sample = useMemo(() => mergedSample(sampleRaw, pending), [sampleRaw, pending]);
   const idx = sampleOrder.indexOf(sampleId);
@@ -37,31 +39,54 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
   // field, so it does not ride the store's optimistic edit path. Fetched when
   // the drawer opens on a sample; saved on blur; Escape reverts to last saved.
   // YuE2's planner caption (<stem>.yue2.txt) works the same way.
-  const worker = useTrainingStore(s => s.trainingWorker);
+  const worker = useTrainingStore((s) => s.trainingWorker);
   const enabled = !!datasetId && !!sampleId;
   const mm3File = useCaptionFile(tq.sampleMm3(worker, datasetId ?? '', sampleId), enabled);
   const yue2File = useCaptionFile(tq.sampleYue2(worker, datasetId ?? '', sampleId), enabled);
-  const { text: mm3, setText: setMm3, error: mm3Error, setError: setMm3Error, savedRef: mm3SavedRef } = mm3File;
-  const { text: yue2, setText: setYue2, error: yue2Error, setError: setYue2Error, savedRef: yue2SavedRef } = yue2File;
+  const {
+    text: mm3,
+    setText: setMm3,
+    error: mm3Error,
+    setError: setMm3Error,
+    savedText: mm3Saved,
+  } = mm3File;
+  const {
+    text: yue2,
+    setText: setYue2,
+    error: yue2Error,
+    setError: setYue2Error,
+    savedText: yue2Saved,
+  } = yue2File;
   const flushMm3 = () => {
-    if (!datasetId || mm3 === null || mm3 === mm3SavedRef.current) return;
+    if (!datasetId || mm3 === null || mm3 === mm3Saved) return;
     const text = mm3;
     saveSampleMm3(datasetId, sampleId, text, { worker })
-      .then(saved => { mm3File.saved(saved.text ?? text); setMm3Error(null); })
-      .catch((err: Error) => setMm3Error(err.message));
+      .then((saved) => {
+        mm3File.saved(saved.text ?? text);
+        setMm3Error(null);
+      })
+      .catch((err: unknown) => setMm3Error(errorMessage(err)));
   };
   const flushYue2 = () => {
-    if (!datasetId || yue2 === null || yue2 === yue2SavedRef.current) return;
+    if (!datasetId || yue2 === null || yue2 === yue2Saved) return;
     const text = yue2;
     saveSampleYue2(datasetId, sampleId, text, { worker })
-      .then(saved => { yue2File.saved(saved.text ?? text); setYue2Error(null); })
-      .catch((err: Error) => setYue2Error(err.message));
+      .then((saved) => {
+        yue2File.saved(saved.text ?? text);
+        setYue2Error(null);
+      })
+      .catch((err: unknown) => setYue2Error(errorMessage(err)));
   };
 
   if (!sample || !datasetId) return null;
 
   const readOnly = sample.labelStatus === 'processing' || sample.fileMissing;
-  const close = () => { void flushSample(sampleId); flushMm3(); flushYue2(); setOpenSampleId(null); };
+  const close = () => {
+    void flushSample(sampleId);
+    flushMm3();
+    flushYue2();
+    setOpenSampleId(null);
+  };
   const goto = (delta: number) => {
     const next = sampleOrder[idx + delta];
     if (!next) return;
@@ -74,20 +99,28 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
   const area = `w-full rounded-lg px-3 py-2 text-sm bg-zinc-100 dark:bg-black/20 border border-zinc-300 dark:border-white/10 text-zinc-800 dark:text-zinc-200 placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-amber-500 disabled:opacity-50`;
 
   return (
-    <div className="fixed inset-0 z-[140] flex justify-end">
-      <div className="absolute inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm" onClick={close} />
-      <div className="relative w-[560px] max-w-full h-full overflow-y-auto bg-white dark:bg-suno-card border-l border-zinc-200 dark:border-white/10 shadow-2xl flex flex-col gap-4 p-5">
+    <div className={`fixed inset-0 ${Z.drawer} flex justify-end`}>
+      <div
+        className="absolute inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm"
+        onClick={close}
+      />
+      <div className="relative w-[560px] max-w-full h-full overflow-y-auto bg-white dark:bg-zinc-900 border-l border-zinc-200 dark:border-white/10 shadow-2xl flex flex-col gap-4 p-5">
         {/* Header */}
         <div className="flex items-center gap-2">
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-zinc-900 dark:text-white truncate" title={sample.relPath}>{sample.filename}</div>
+            <div
+              className="text-sm font-bold text-zinc-900 dark:text-white truncate"
+              data-tooltip={sample.relPath}
+            >
+              {sample.filename}
+            </div>
             <div className="text-[11px] font-mono text-zinc-500 truncate">{sample.relPath}</div>
           </div>
           {saving && <Loader2 size={14} className="animate-spin text-amber-500" />}
           <button
             onClick={() => goto(-1)}
             disabled={idx <= 0}
-            title={t('trainingStudio.drawer.prev')}
+            aria-label={t('trainingStudio.drawer.prev')} data-tooltip={t('trainingStudio.drawer.prev')}
             className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-30 transition-colors"
           >
             <ChevronLeft size={16} />
@@ -95,14 +128,14 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
           <button
             onClick={() => goto(1)}
             disabled={idx < 0 || idx >= sampleOrder.length - 1}
-            title={t('trainingStudio.drawer.next')}
+            aria-label={t('trainingStudio.drawer.next')} data-tooltip={t('trainingStudio.drawer.next')}
             className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-30 transition-colors"
           >
             <ChevronRight size={16} />
           </button>
           <button
             onClick={close}
-            title={t('trainingStudio.drawer.close')}
+            aria-label={t('trainingStudio.drawer.close')} data-tooltip={t('trainingStudio.drawer.close')}
             className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
           >
             <X size={16} />
@@ -111,14 +144,22 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
 
         {/* Preview */}
         {!sample.fileMissing && (
-          <audio src={sampleAudioUrl(datasetId, sampleId)} controls className="w-full h-9" preload="none" />
+          <audio
+            src={sampleAudioUrl(datasetId, sampleId)}
+            controls
+            className="w-full h-9"
+            preload="none"
+          />
         )}
 
         {/* Caption */}
         <label className="flex flex-col gap-1.5">
           <ParamLabel
             label={t('trainingStudio.drawer.caption')}
-            info={t('trainingStudio.drawer.captionInfo', 'The style description this sample trains with, same text as the caption column in the grid. Blank falls back to the filename when the dataset is built. Saves automatically a moment after you stop typing, or right away when you leave the box.')}
+            info={t(
+              'trainingStudio.drawer.captionInfo',
+              'The style description this sample trains with, same text as the caption column in the grid. Blank falls back to the filename when the dataset is built. Saves automatically a moment after you stop typing, or right away when you leave the box.',
+            )}
             className="text-xs font-semibold text-zinc-600 dark:text-zinc-400"
           />
           <textarea
@@ -128,7 +169,9 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
             placeholder={t('trainingStudio.drawer.captionPlaceholder')}
             onChange={(e) => void editSample(sampleId, { caption: e.target.value })}
             onBlur={() => void flushSample(sampleId)}
-            onKeyDown={(e) => { if (e.key === 'Escape') revertSampleField(sampleId, 'caption'); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') revertSampleField(sampleId, 'caption');
+            }}
             className={area}
           />
         </label>
@@ -139,7 +182,10 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
         <label className="flex flex-col gap-1.5">
           <ParamLabel
             label={t('trainingStudio.drawer.mm3Caption')}
-            info={t('trainingStudio.drawer.mm3CaptionInfo', "MiniMax-Music3's own caption format (Global Metadata / Vocal Details / Arrangement), stored in a separate <stem>.mm3.txt file next to the audio rather than in the dataset row. Only an MM3 planner adapter trains on it. Saves when you leave the box; Escape reverts to the last saved text.")}
+            info={t(
+              'trainingStudio.drawer.mm3CaptionInfo',
+              "MiniMax-Music3's own caption format (Global Metadata / Vocal Details / Arrangement), stored in a separate <stem>.mm3.txt file next to the audio rather than in the dataset row. Only an MM3 planner adapter trains on it. Saves when you leave the box; Escape reverts to the last saved text.",
+            )}
             className="text-xs font-semibold text-zinc-600 dark:text-zinc-400"
           />
           {mm3 === null ? (
@@ -148,8 +194,10 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
             </div>
           ) : (
             <>
-              {mm3 === '' && mm3SavedRef.current === '' && !mm3Error && (
-                <span className="text-[11px] text-zinc-500">{t('trainingStudio.drawer.mm3Missing')}</span>
+              {mm3 === '' && mm3Saved === '' && !mm3Error && (
+                <span className="text-[11px] text-zinc-500">
+                  {t('trainingStudio.drawer.mm3Missing')}
+                </span>
               )}
               <textarea
                 rows={10}
@@ -158,11 +206,15 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
                 placeholder={t('trainingStudio.drawer.mm3Placeholder')}
                 onChange={(e) => setMm3(e.target.value)}
                 onBlur={flushMm3}
-                onKeyDown={(e) => { if (e.key === 'Escape') setMm3(mm3SavedRef.current); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setMm3(mm3Saved);
+                }}
                 className={`${area} font-mono text-xs leading-relaxed`}
               />
               {mm3Error && (
-                <span className="text-[11px] text-red-500 dark:text-red-400 break-words">{mm3Error}</span>
+                <span className="text-[11px] text-red-500 dark:text-red-400 break-words">
+                  {mm3Error}
+                </span>
               )}
             </>
           )}
@@ -174,7 +226,10 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
         <label className="flex flex-col gap-1.5">
           <ParamLabel
             label={t('trainingStudio.drawer.yue2Caption', 'YuE2 caption')}
-            info={t('trainingStudio.drawer.yue2CaptionInfo', 'The one-sentence caption YuE2’s planner is prompted with directly, stored in <stem>.yue2.txt next to the audio. Written by the same labeling pass as the other two captions; editing it here changes exactly what the planner sees during training. Saves when you leave the box; Escape reverts to the last saved text.')}
+            info={t(
+              'trainingStudio.drawer.yue2CaptionInfo',
+              'The one-sentence caption YuE2’s planner is prompted with directly, stored in <stem>.yue2.txt next to the audio. Written by the same labeling pass as the other two captions; editing it here changes exactly what the planner sees during training. Saves when you leave the box; Escape reverts to the last saved text.',
+            )}
             className="text-xs font-semibold text-zinc-600 dark:text-zinc-400"
           />
           {yue2 === null ? (
@@ -183,21 +238,33 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
             </div>
           ) : (
             <>
-              {yue2 === '' && yue2SavedRef.current === '' && !yue2Error && (
-                <span className="text-[11px] text-zinc-500">{t('trainingStudio.drawer.yue2Missing', 'No YuE2 caption yet — run the caption step (or Enhance → YuE2 caption) to write one.')}</span>
+              {yue2 === '' && yue2Saved === '' && !yue2Error && (
+                <span className="text-[11px] text-zinc-500">
+                  {t(
+                    'trainingStudio.drawer.yue2Missing',
+                    'No YuE2 caption yet — run the caption step (or Enhance → YuE2 caption) to write one.',
+                  )}
+                </span>
               )}
               <textarea
                 rows={4}
                 value={yue2}
                 disabled={readOnly}
-                placeholder={t('trainingStudio.drawer.yue2Placeholder', 'One sentence: language, genre, vocal, instruments, mood, production, BPM…')}
+                placeholder={t(
+                  'trainingStudio.drawer.yue2Placeholder',
+                  'One sentence: language, genre, vocal, instruments, mood, production, BPM…',
+                )}
                 onChange={(e) => setYue2(e.target.value)}
                 onBlur={flushYue2}
-                onKeyDown={(e) => { if (e.key === 'Escape') setYue2(yue2SavedRef.current); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setYue2(yue2Saved);
+                }}
                 className={`${area} font-mono text-xs leading-relaxed`}
               />
               {yue2Error && (
-                <span className="text-[11px] text-red-500 dark:text-red-400 break-words">{yue2Error}</span>
+                <span className="text-[11px] text-red-500 dark:text-red-400 break-words">
+                  {yue2Error}
+                </span>
               )}
             </>
           )}
@@ -208,16 +275,25 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
           accent="amber"
           checked={sample.isInstrumental}
           disabled={readOnly}
-          onChange={(checked) => { void editSample(sampleId, { isInstrumental: checked }); void flushSample(sampleId); }}
+          onChange={(checked) => {
+            void editSample(sampleId, { isInstrumental: checked });
+            void flushSample(sampleId);
+          }}
           label={t('trainingStudio.drawer.instrumental')}
-          info={t('trainingStudio.drawer.instrumentalInfo', 'Marks this sample as having no vocals, so training treats it as instrumental and skips the lyrics text. Off: the sample trains with its lyrics as written.')}
+          info={t(
+            'trainingStudio.drawer.instrumentalInfo',
+            'Marks this sample as having no vocals, so training treats it as instrumental and skips the lyrics text. Off: the sample trains with its lyrics as written.',
+          )}
         />
 
         {/* Lyrics */}
         <label className="flex flex-col gap-1.5 flex-1">
           <ParamLabel
             label={t('trainingStudio.drawer.lyrics')}
-            info={t('trainingStudio.drawer.lyricsInfo', 'Lyrics text this sample trains with, alongside its caption. Leave blank for instrumental tracks; use the Instrumental toggle above rather than an empty box, so the sample is flagged correctly everywhere else it is used.')}
+            info={t(
+              'trainingStudio.drawer.lyricsInfo',
+              'Lyrics text this sample trains with, alongside its caption. Leave blank for instrumental tracks; use the Instrumental toggle above rather than an empty box, so the sample is flagged correctly everywhere else it is used.',
+            )}
             className="text-xs font-semibold text-zinc-600 dark:text-zinc-400"
           />
           <textarea
@@ -227,7 +303,9 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
             placeholder={t('trainingStudio.drawer.lyricsPlaceholder')}
             onChange={(e) => void editSample(sampleId, { lyrics: e.target.value })}
             onBlur={() => void flushSample(sampleId)}
-            onKeyDown={(e) => { if (e.key === 'Escape') revertSampleField(sampleId, 'lyrics'); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') revertSampleField(sampleId, 'lyrics');
+            }}
             className={`${area} font-mono text-xs leading-relaxed`}
           />
         </label>
@@ -238,11 +316,14 @@ export const SampleDrawer: React.FC<SampleDrawerProps> = ({ sampleId }) => {
           {sample.key && <span>{sample.key}</span>}
           {sample.signature && <span>{sample.signature}</span>}
           {sample.language && <span>{sample.language}</span>}
-          {sample.labeledAt && <span>{t('trainingStudio.drawer.saved')} · {sample.labeledAt.slice(0, 10)}</span>}
+          {sample.labeledAt && (
+            <span>
+              {t('trainingStudio.drawer.saved')} · {sample.labeledAt.slice(0, 10)}
+            </span>
+          )}
         </div>
       </div>
     </div>
   );
 };
 
-export default SampleDrawer;

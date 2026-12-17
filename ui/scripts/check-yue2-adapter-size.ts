@@ -1,7 +1,7 @@
 // Run: npx tsx scripts/check-yue2-adapter-size.ts
 // The size estimate must reproduce the measured on-disk sizes of the two
 // shipped defaults; if the engine's shapes or export layout change, this fails.
-import { yue2AdapterHalfBytes as half } from '../src/utils/yue2AdapterSize';
+import { yue2AdapterHalfBytes as half } from '../src/utils/training/yue2AdapterSize';
 
 const mb = (b: number | null) => Math.round((2 * (b ?? NaN)) / 1e6);
 const lora = mb(half({ type: 'lora', rank: 64 }));

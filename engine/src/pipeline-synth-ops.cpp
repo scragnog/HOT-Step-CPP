@@ -1309,8 +1309,12 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
         static DitTrt s_trt;
         static bool   s_trt_ready = false;
         static std::string s_trt_onnx_path;
+        // The model key the static context was built for. `ctx->dit_key.path`
+        // may be a directory while `s_trt_onnx_path` holds the .onnx file inside
+        // it, so comparing the two would rebuild (or reload) on every request.
+        static std::string s_trt_key;
 
-        if (!s_trt_ready || s_trt_onnx_path != ctx->dit_key.path) {
+        if (!s_trt_ready || s_trt_key != ctx->dit_key.path) {
             // Need to build or load the TRT engine
             if (s_trt_ready) {
                 dit_trt_free(&s_trt);
@@ -1397,14 +1401,16 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
                 return -1;
             }
             s_trt_onnx_path = onnx_path;
+            s_trt_key = ctx->dit_key.path;
             s_trt_ready = true;
         }
 
         // LoRA adapter refitting: apply/revert/switch as needed
         // Non-bf16 engines (fp32 from FP8, etc.) need different merge math.
-        if (s_trt.io_dtype != DitTrt::IO_BF16) {
+        if (!dit_trt_caps::adapters_supported(s_trt.io_dtype)) {
             if (!ctx->dit_key.adapter_path.empty()) {
-                fprintf(stderr, "[Adapter-TRT] WARNING: LoRA adapters not yet supported with this engine I/O dtype, skipping\n");
+                fprintf(stderr, "%s\n",
+                        dit_trt_caps::adapter_skip_warning(ctx->dit_key.adapter_path, s_trt.io_dtype).c_str());
                 fflush(stderr);
             }
         } else {
@@ -1477,6 +1483,7 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
             dit_trt_free(&s_trt);
             s_trt_ready = false;
             s_trt_onnx_path.clear();
+            s_trt_key.clear();
             fprintf(stderr, "[DiT-TRT] Engine unloaded from VRAM\n");
         }
 

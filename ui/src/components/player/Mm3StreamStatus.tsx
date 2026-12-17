@@ -42,17 +42,25 @@ export const Mm3StreamStatus: React.FC<Mm3StreamStatusProps> = ({ jobId, interle
             {s.error} — the render itself is unaffected.
           </span>
         ) : s.chunks === 0 ? (
-          interleaved === false
-            ? 'streaming — audio starts once planning finishes (Require Natural Ending is on, or both model stacks would not fit in VRAM)'
-            : 'streaming — waiting for the first window…'
+          interleaved === false ? (
+            'streaming — audio starts once planning finishes (Require Natural Ending is on, or both model stacks would not fit in VRAM)'
+          ) : (
+            'streaming — waiting for the first window…'
+          )
         ) : (
           <>
             <span className="tabular-nums text-zinc-400">{mmss(s.received)}</span>
-            {s.expected > s.received && <> of <span className="tabular-nums">{mmss(s.expected)}</span></>}
+            {s.expected > s.received && (
+              <>
+                {' '}
+                of <span className="tabular-nums">{mmss(s.expected)}</span>
+              </>
+            )}
             {' ready to play'}
             {s.underruns > 0 && (
               <span className="text-amber-400">
-                {' · rebuffered '}{s.underruns}&times; (rendering slower than playback)
+                {' · rebuffered '}
+                {s.underruns}&times; (rendering slower than playback)
               </span>
             )}
           </>

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "index.html",
+    "src/**/*.test.{ts,tsx}",
+    "src/**/*.check.ts",
+    "scripts/**/*.{ts,tsx,mjs}"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "scripts/**/*.{ts,tsx,mjs}"
+  ],
+  "ignore": [
+    "scripts/skin-fixtures-shells/**",
+    "scripts/pwa-fixture.tsx",
+    "src/shells/tiers/**"
+  ],
+  "ignoreIssues": {
+    "src/services/generatePreflightApi.ts": [
+      "files"
+    ],
+    "src/skin-api/**": [
+      "exports",
+      "types"
+    ]
+  }
+}

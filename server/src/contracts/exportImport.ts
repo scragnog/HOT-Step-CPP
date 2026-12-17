@@ -5,7 +5,7 @@
 // as a multipart upload that becomes an asset id, and an export is resolved to
 // relative download URLs the client fetches itself.
 
-import { z } from 'zod/v4';
+import { z } from 'zod';
 
 export const audioFormat = z.enum(['wav', 'flac', 'opus', 'mp3']);
 export const audioVariant = z.enum(['original', 'mastered', 'noadapter', 'latent']);
