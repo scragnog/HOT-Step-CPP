@@ -75,8 +75,12 @@ function runOf(datasetId: string, runName: string) {
 
 // ── the ladder ───────────────────────────────────────────────────────────
 
-export const flashPreviewUrl = (run: string, file: string) =>
-  `/api/training/flash/preview?run=${encodeURIComponent(run)}&file=${encodeURIComponent(file)}`;
+export const flashPreviewUrl = (run: string, file: string, stage: 'lm' | 'dit' = 'lm') =>
+  `/api/training/flash/preview?run=${encodeURIComponent(run)}&file=${encodeURIComponent(file)}${stage === 'dit' ? '&stage=dit' : ''}`;
+
+/** With DiT trained alongside, a rung's take is rendered by the DiT stage with LM rung N and DiT
+ *  rung N together, into the DiT run folder; the LM folder then holds only the base take. */
+const ditTakesDir = (run: FlashRunInfo): string | null => run.manifest.dit ? flashDitRunDir(run.run) : null;
 
 /** GET /datasets/:id/flash-previews?run= */
 export function flashLadder(datasetId: string, runName: string): FlashLadderResponse {
@@ -88,7 +92,11 @@ export function flashLadder(datasetId: string, runName: string): FlashLadderResp
     reviewComplete: yue2ReviewComplete(run.dir),
     inUse: linked && run.steps.some(s => sameRef(linked, flashAdapterFile(run.dir, s))) ? linked : null,
     checkpoints: run.steps.map(step => ({ step, ref: flashAdapterFile(run.dir, step), loss: lossAt(log.loss, step) })),
-    previews: listFlashPreviews(run.dir).map(p => ({ ...p, audioUrl: p.pruned ? '' : flashPreviewUrl(run.run, p.file) })),
+    previews: [
+      ...listFlashPreviews(run.dir).map(p => ({ ...p, audioUrl: p.pruned ? '' : flashPreviewUrl(run.run, p.file) })),
+      ...(ditTakesDir(run) ? listFlashPreviews(ditTakesDir(run)!).filter(p => !p.base)
+        .map(p => ({ ...p, audioUrl: p.pruned ? '' : flashPreviewUrl(run.run, p.file, 'dit') })) : []),
+    ].sort((a, b) => a.step - b.step || Number(a.extra) - Number(b.extra) || a.ts - b.ts),
     blindLabels: flashBlindLabels(run.dir, run.run, run.steps),
     scores: listFlashRungScores(ds.id, run.run),
     album: getFlashAlbumScore(run.run),
@@ -117,17 +125,21 @@ async function renderLocked(datasetId: string, runName: string, step: number): P
     patchFlashManifest(run.dir, { previewPrompt: prompt });
   }
   const base = step === 0;
-  const extra = flashTakeDone(run.dir, step, base, preview.seed);
+  // A rung of a run that trained DiT alongside is heard as its rungs were, LM and DiT together.
+  const ditDir = ditTakesDir(run);
+  const ditAdapter = !base && ditDir && fs.existsSync(flashAdapterFile(ditDir, step)) ? flashAdapterFile(ditDir, step) : undefined;
+  const takeDir = ditAdapter ? ditDir! : run.dir;
+  const extra = flashTakeDone(takeDir, step, base, preview.seed);
   if (!reserveGpuForPreview()) throw fail(409, 'The GPU is busy with a training job or another preview; previews wait until it ends.');
   return runReservedPreview(() => runOnGpuLane(async () => {
     await evictOtherFamilies('flash');
     const seed = extra ? extraSeed(preview.seed) : preview.seed;
     const take = await renderFlashTake({
-      prompt: prompt!, adapter: base ? undefined : flashAdapterFile(run.dir, step), step, seed, scale: preview.adapterScale,
+      prompt: prompt!, adapter: base ? undefined : flashAdapterFile(run.dir, step), ditAdapter, step, seed, scale: preview.adapterScale,
       depth: recipe.depth, extra, loss: base ? undefined : lossAt(readFlashLog(run.dir).loss, step),
     });
-    const saved = saveFlashTake(run.dir, take);
-    return [{ ...saved, audioUrl: flashPreviewUrl(run.run, saved.file) }];
+    const saved = saveFlashTake(takeDir, take);
+    return [{ ...saved, audioUrl: flashPreviewUrl(run.run, saved.file, ditAdapter ? 'dit' : 'lm') }];
   }, { label: 'flash checkpoint preview', family: 'flash' }));
 }
 

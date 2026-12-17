@@ -196,6 +196,11 @@ There are two modes, and the Train page says which one a run will use:
 
 Turn **Render beside training when the card has room** off to force pausing.
 
+With **Train DiT alongside LM** on, previews always pause training, and each
+rung's take is rendered with that rung's LM and DiT adapters together. The ladder
+on **Review** plays those takes, and **Render more** on such a rung renders with
+both adapters too.
+
 ## Review
 
 The **Review** tab lists every Flash run with a saved rung, for every dataset,

@@ -19,7 +19,7 @@ const repo = await import('./datasetsRepo.js');
 const { syncYue2Mirror } = await import('./yue2Mirror.js');
 const { flashDatasetOnWorker, flashRunLiveOnWorker, readFlashRun } = await import('./flashRuns.js');
 const { flashDitRunDir, flashRunDir } = await import('./flashTrain.js');
-const { deleteFlashRun } = await import('./flashLadder.js');
+const { deleteFlashRun, flashLadder } = await import('./flashLadder.js');
 const { getDispatch, sameFlashRecipe, startDispatch, workerDatasetsDir, workerFlashMirrorFile, workerFlashMirrorManifest } = await import('./trainingWorkers.js');
 initDb();
 after(() => { closeDb(); fs.rmSync(root, { recursive: true, force: true }); });
@@ -314,4 +314,20 @@ test('the recipe a joined Flash batch stores is compared without key order, the 
   assert.equal(sameFlashRecipe({ preview: { enabled: true }, recipe: { saveEvery: 10, steps: 20 }, trainDit: true }, sent), true);
   assert.equal(sameFlashRecipe({ preview: { enabled: true }, recipe: { saveEvery: 10, steps: 40 }, trainDit: true }, sent), false);
   assert.equal(sameFlashRecipe(undefined, sent), false);
+});
+
+// ── Review: a run that trained DiT alongside keeps its rung takes in the DiT folder ──
+
+test('the ladder of a run that trained DiT alongside plays the DiT folder takes, the base from the LM folder', () => {
+  dataset('ds-ladder', 'ladder', path.join(root, 'src', 'ladder'));
+  const name = 'ladder-20261217-010000';
+  const lm = flashRunDir(name), dit = flashDitRunDir(name);
+  put(path.join(lm, 'hotstep-run.json'), manifest(name, 'ds-ladder', { datasetSlug: 'ladder', outcome: 'finished', dit: { encoderId: 'enc', state: 'finished' } }));
+  put(path.join(lm, 'adapter-step000010.safetensors'), 'LM');
+  const take = (step: number, base = false) => JSON.stringify({ id: `t${step}`, step, base, seed: 1, extra: false, ts: step, seconds: 1, caption: '' });
+  put(path.join(lm, 'previews', 'base.wav'), 'W'); put(path.join(lm, 'previews', 'base.wav.json'), take(0, true));
+  put(path.join(dit, 'adapter-step000010.safetensors'), 'DIT');
+  put(path.join(dit, 'previews', 'step000010.wav'), 'W'); put(path.join(dit, 'previews', 'step000010.wav.json'), take(10));
+  const ladder = flashLadder('ds-ladder', name);
+  assert.deepEqual(ladder.previews.map(p => [p.step, p.audioUrl.includes('stage=dit')]), [[0, false], [10, true]]);
 });
