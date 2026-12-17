@@ -27,7 +27,7 @@ blocks another person.
 
 | Work | Detail | Starts when |
 |---|---|---|
-| The 7 dead-code clients (`/stream-sessions`, `recombineStems`, the training defaults three) | [frontend-architecture.md](frontend-architecture.md) § Dead code | Each is deleted in the change that lands its panel in the workflow runner. Re-checked 2026-12-16: `dead-code:exports` reports 7 exports plus the ignored `Yue2Arrangement` type; the file-level `npm run dead-code` gate is clean. |
+| The dead exports: 7 route clients (`/stream-sessions`, `recombineStems`, the training defaults three), 3 checkpoint-ladder default exports, and 3 unused types (`TrainingPreviewSource`, `Mm3Rung`, `Yue2Arrangement`) | [frontend-architecture.md](frontend-architecture.md) § Dead code | Re-checked 2026-12-17: `dead-code:exports` reports 10 exports and 3 types; the file-level `npm run dead-code` gate is clean. Delete each route client when its panel lands in the workflow runner. Remove the ladder defaults and unused types in a separate UI cleanup after checking for dynamic imports. |
 | The shared primitives still to create | [frontend-architecture.md](frontend-architecture.md) § Shared primitives still to create | When the second consumer's change needs one. A single call site is not shared code. |
 | The gated classes with sites left | [frontend-architecture.md](frontend-architecture.md) § Gated classes with sites left | With the file that owns the sites, because a count only falls. |
 | Model catalogue virtualisation | [frontend-architecture.md](frontend-architecture.md) § Waiting on a trigger | A rendered list passes 200 rows. |

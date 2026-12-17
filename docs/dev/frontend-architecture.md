@@ -224,15 +224,16 @@ touched:
 ### Dead code
 
 `npm run dead-code` covers files and dependencies, and it is clean: no module
-and no package is unused. `npm run dead-code:exports` reports 8 exports and
-types that nothing imports — it reported 172 before every symbol that only
-its own file used stopped being exported. That list is the first place to
-look before writing a helper, and it sorts into three classes:
+and no package is unused. `npm run dead-code:exports` reports 13 symbols:
+10 exports and 3 types that nothing imports — it reported 172 before every
+symbol that only its own file used stopped being exported. That list is the
+first place to look before writing a helper, and it sorts into these classes:
 
 | Class | Count | What to do |
 |---|---|---|
 | A client for a route the UI never calls | 7 | each wraps a route that works and a panel that does not exist yet: `/stream-sessions`' three (`getStreamSession` through `streamSessionOptions`, `streamRecording`, `streamRecordingExportUrl`), `recombineStems`, and the training defaults three (`getDatasetJson`, `getTrainingDefaults`, `putTrainingDefaults`). Counted 2026-12-16 |
-| The skin contract, which `knip.json` does not count as a consumer | 1 | `Yue2Arrangement`: `ignoreIssues` hides `src/skin-api/**`, and its imports go with its exports |
+| Unused component defaults and aliases | 3 exports, 2 types | `FlashCheckpointLadder`, `Mm3CheckpointLadder`, and `ScoredCheckpointLadder` default exports; `TrainingPreviewSource` and `Mm3Rung` types. Nothing imports them; remove them in a separate UI cleanup after checking for dynamic imports. Counted 2026-12-17 |
+| The skin contract, which `knip.json` does not count as a consumer | 1 type | `Yue2Arrangement`: `ignoreIssues` hides `src/skin-api/**`, and its imports go with its exports |
 | The generated tiers shells | 174, ignored | written by `scripts/import-tiers.mjs`, so everything they import is invisible to knip |
 
 Five rules follow. A shape carries `export` only when another module
