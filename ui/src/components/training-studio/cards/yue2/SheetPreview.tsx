@@ -1,9 +1,7 @@
 // SheetPreview.tsx — the YuE2 lead-sheet section: the rendered score and the
 // audio preview, under SheetCard.
 //
-// Cut from Yue2ArTrainCard.tsx (frontend-architecture.md §6, one part per
-// commit). Nothing here starts a job: it reads what the sheet stage already
-// wrote. `reloadKey` changes whenever the manifest's abc/abc_error counts do (a
+// Nothing here starts a job: it reads what the sheet stage already wrote. `reloadKey` changes whenever the manifest's abc/abc_error counts do (a
 // run or re-run finished), which is the cue to refetch the picker list.
 
 import { useQuery } from '@tanstack/react-query';

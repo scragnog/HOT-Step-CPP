@@ -1,4 +1,4 @@
-// audioQueueProjection.ts — server queue rows projected into the local queue.
+// projection.ts — server queue rows projected into the local queue.
 //
 // The queue store keeps the state machine; this module owns the shapes a server
 // snapshot projects into. Everything here is pure: no module state, no reads, no

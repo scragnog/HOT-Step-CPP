@@ -1,4 +1,4 @@
-// audioQueueStore.fakes.ts — in-memory indexedDB and /api/audio-queue
+// fakes.ts — in-memory indexedDB and /api/audio-queue
 // fakes for audioGenQueueStore's own migration/rollback tests. Not imported
 // by the app. Modeled on services/preferencesTestFake.ts (same idea, a
 // different route surface); reuses its MemoryStorage.

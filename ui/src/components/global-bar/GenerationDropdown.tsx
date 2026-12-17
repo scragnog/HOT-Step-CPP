@@ -1,7 +1,6 @@
 // GenerationDropdown.tsx — DiT generation settings for the global param bar
 //
-// Adapted from the DiT section of create/GenerationSettings.tsx; it reads the
-// global params store rather than props.
+// It reads the global params store rather than props.
 //
 // The panel was one 1,428-line component: every control stated its own label,
 // help text, bounds and reset value beside the store field it used. Each block is

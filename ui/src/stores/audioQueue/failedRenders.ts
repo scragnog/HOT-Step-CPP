@@ -1,5 +1,5 @@
 /**
- * audioQueueFailedRenders.ts — Lyric Studio renders that never reached the
+ * failedRenders.ts — Lyric Studio renders that never reached the
  * audio queue.
  *
  * A render can fail before the server queues any audio: the song or preset

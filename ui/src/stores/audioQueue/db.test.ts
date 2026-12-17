@@ -1,4 +1,4 @@
-// audioQueueDb.test.ts — the pure half of the read-only legacy queue module.
+// db.test.ts — the pure half of the read-only legacy queue module.
 //
 // The IndexedDB plumbing cannot run in the test harness (no indexedDB), but the
 // restore sanitiser is pure and is what turns a queue persisted mid-render into

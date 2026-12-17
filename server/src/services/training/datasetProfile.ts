@@ -325,7 +325,7 @@ export function saveDatasetProfile(p: DatasetProfile): string {
 // ponytail: one measure, fitted on the tuned recipe. Its ceiling is that the
 // relation is unconfirmed under base-matched; the opt-in runs are the test.
 // Replace with a rule refitted on base-matched album scores once there are
-// enough (dataset-profile-report.ts).
+// enough (server/scripts/dataset-profile-report.ts).
 export { CALIBRATION_REFERENCE_MINUTES, calibrateYue2Length, type Yue2Calibration } from '../../contracts/trainingRecipes.js';
 
 function matchingDatasetProfile(slug: string, files: string[]): DatasetProfile | null {

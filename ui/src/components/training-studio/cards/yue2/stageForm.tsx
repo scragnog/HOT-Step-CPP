@@ -1,7 +1,5 @@
 // stageForm.tsx — the three fields every YuE2 AR stage form draws: a number, a
-// text and a checkbox. They were local to Yue2ArTrainCard.tsx, which
-// frontend-architecture.md §6 cuts into one file per stage; the fields move out
-// first so each stage file imports them rather than copying them.
+// text and a checkbox. Each stage file imports them rather than copying them.
 //
 // The class recipes they share with the card body live in lib/yue2CardUi.ts.
 

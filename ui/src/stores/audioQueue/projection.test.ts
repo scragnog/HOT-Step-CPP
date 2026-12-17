@@ -1,4 +1,4 @@
-// audioQueueProjection.test.ts — the pure queue projection, without the store.
+// projection.test.ts — the pure queue projection, without the store.
 //
 // The projection moved out of audioGenQueueStore so it could
 // be tested with no window, IndexedDB or Query cache. These cases pin the parts

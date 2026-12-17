@@ -1,4 +1,4 @@
-// audioQueueDb.ts — the read-only v1.3.x browser queue database.
+// db.ts — the read-only v1.3.x browser queue database.
 //
 // The queue store keeps the state machine; this module owns the IndexedDB
 // plumbing it reads once at boot. The database is never written

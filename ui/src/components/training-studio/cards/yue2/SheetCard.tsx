@@ -1,8 +1,7 @@
 // SheetCard.tsx — YuE2 stage 3: the SheetSage2 lead sheet (`abc`/`abc_error`).
 //
-// Cut from Yue2ArTrainCard.tsx (frontend-architecture.md §6, one part per
-// commit). Independent of codes/stems/align: SheetSage2 reads a source's own
-// audio, not its codes or cursor spans. What it produces feeds --abc-dropout on
+// Independent of codes/stems/align: SheetSage2 reads a source's own audio, not
+// its codes or cursor spans. What it produces feeds --abc-dropout on
 // the joint trainer (Yue2AitkTrainCard), not this card; the preview below it is
 // SheetPreview.tsx.
 

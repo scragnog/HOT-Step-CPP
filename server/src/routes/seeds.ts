@@ -308,14 +308,3 @@ router.post('/:name/favorite', (req, res) => {
 });
 
 export default router;
-
-// ─── Mount instructions ───────────────────────────────────────────────────────
-//
-// In your main server entry (app.ts or server.ts), add:
-//
-//   import seedsRouter from './routes/seeds.js';
-//   app.use('/api/seeds', seedsRouter);
-//
-// Add BEFORE the generate router registration so /api/seeds/random and
-// /api/seeds/favorites don't get caught by /api/seeds/:name.
-// (Express matches routes in registration order.)

@@ -1,7 +1,6 @@
 // AlignCard.tsx — YuE2 stage 5: lyric cursor spans (the `cursor/` cache).
 //
-// Cut from Yue2ArTrainCard.tsx (frontend-architecture.md §6, one part per
-// commit). It reads `status` as a PROP from the one useYue2ArStatus() call in
+// It reads `status` as a PROP from the one useYue2ArStatus() call in
 // Yue2TrainStages, which owns the loading gate and the status-fetch error
 // banner, and it writes into the same yue2_preprocess.json stage 1 starts.
 //

@@ -27,12 +27,7 @@ function reactProps(el: Element) {
   return props!;
 }
 
-register(
-  'data:text/javascript,' +
-    encodeURIComponent(
-      'export async function load(url, ctx, next) { if (url.endsWith(".css")) return { format: "module", source: "export default {}", shortCircuit: true }; return next(url, ctx); }',
-    ),
-);
+register('../../../stores/cssStubLoader.mjs', import.meta.url);
 Object.assign(globalThis, {
   React: await import('react'),
   localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },

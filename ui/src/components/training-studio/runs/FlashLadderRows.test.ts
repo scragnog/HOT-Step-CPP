@@ -2,15 +2,18 @@
 // how each take ended, no loss beside a rung, "Use this rung".
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { register } from 'node:module';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import type { FlashLadderPreview, FlashLadderResponse } from '../../../../../server/src/contracts/flashTraining';
 import { FLASH_RECIPE_DEFAULTS } from '../../../../../server/src/contracts/flashTraining';
-import { ScoredLadderRows, type ScoredPreview, type ScoredReviewState } from './ScoredLadderRows';
+import type { ScoredPreview, ScoredReviewState } from './ScoredLadderRows';
 
+register('../../../stores/cssStubLoader.mjs', import.meta.url);
 await i18n.use(initReactI18next).init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
+const { ScoredLadderRows } = await import('./ScoredLadderRows');
 
 const take = (o: Partial<FlashLadderPreview> = {}): FlashLadderPreview => ({
   id: 't', step: 250, base: false, file: 'step-000250.wav', audioUrl: '/api/training/flash/preview?run=r&file=step-000250.wav',

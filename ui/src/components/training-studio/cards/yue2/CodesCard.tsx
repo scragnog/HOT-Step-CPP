@@ -1,11 +1,10 @@
 // CodesCard.tsx — YuE2 stage 2: the discrete codes the AR half predicts.
 //
-// Cut from Yue2ArTrainCard.tsx (frontend-architecture.md §6, one part per
-// commit), which retired once this was its last stage. `status` arrives as a
-// PROP from the one useYue2ArStatus() call in Yue2TrainStages, which owns the
-// loading gate and the status-fetch error banner; the card writes into the same
-// yue2_preprocess.json stage 1 starts. The defaults are not duplicated here:
-// every number is a view of `status.defaults`.
+// `status` arrives as a PROP from the one useYue2ArStatus() call in
+// Yue2TrainStages, which owns the loading gate and the status-fetch error
+// banner; the card writes into the same yue2_preprocess.json stage 1 starts.
+// The defaults are not duplicated here: every number is a view of
+// `status.defaults`.
 //
 // NO LICENCE BANNER: Yue2TrainStages renders YUE2_LICENSE_NOTICE once.
 

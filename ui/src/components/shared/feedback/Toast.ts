@@ -1,4 +1,4 @@
-// Toast.tsx — the app's one way to show a toast.
+// Toast.ts — the app's one way to show a toast.
 //
 // Everything goes to the react-toastify stack mounted in main.tsx: top right,
 // stacked, auto-dismissing, paused on hover. Studios used to draw their own

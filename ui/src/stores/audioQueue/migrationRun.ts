@@ -1,5 +1,5 @@
 /**
- * audioQueueMigrationRun.ts — the one-shot import of a v1.3.x browser queue,
+ * migrationRun.ts — the one-shot import of a v1.3.x browser queue,
  * and its recovery path.
  *
  * The backup is saved and read back before anything is sent; once the import

@@ -1,7 +1,6 @@
 // StemsCard.tsx — YuE2 stage 2a: the vocal stems the aligner reads.
 //
-// Cut from Yue2ArTrainCard.tsx (frontend-architecture.md §6, one part per
-// commit). `status` arrives as a PROP from the one useYue2ArStatus() call in
+// `status` arrives as a PROP from the one useYue2ArStatus() call in
 // Yue2TrainStages, which owns the loading gate and the status-fetch error
 // banner; the card writes into the same yue2_preprocess.json stage 1 starts.
 // It reads status.stages.align because the server reports these counts with the
