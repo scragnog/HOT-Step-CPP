@@ -20,7 +20,7 @@ import {
   type Yue2ReviewRow
 } from '@/services/trainingApi';
 import { cleanupMm3Checkpoint, finishReviewBatch, pickFromLadder, selectMm3Checkpoint, type ReviewPick } from '@/services/trainingReviewApi';
-import { scoredOverall as mm3Overall } from './ScoredLadderRows';
+import { scoredOverall as mm3Overall } from './scoredLadderModel';
 import { awaitingReview, selectFinishable } from './reviewRows';
 import { useTrainingStore } from '@/stores/trainingStore';
 import { ConfirmDialog } from '@/components/shared/overlays/ConfirmDialog';

@@ -16,6 +16,7 @@ import { errorMessage } from '@/utils/format/errorMessage';
 import { structureHash } from '@/utils/lyrics/yue2Prepare';
 import type { useCoverStudioState } from './useCoverStudioState';
 import type { useCoverSheetPrep } from './useCoverSheetPrep';
+import { coverAdapterOptions } from './coverAdapterOptions';
 
 type Deps = Pick<
   ReturnType<typeof useCoverStudioState> &
@@ -88,27 +89,8 @@ export function useCoverGenerationHelpers(st: Deps) {
   const activeYue2Ar = renderSelection.lmAdapterAr;
   const activeYue2Nar = renderSelection.lmAdapterNar;
   const targetYue2Artist = renderSelection.artist;
-  const adapterOptions = (kind: 'ar' | 'nar') => [
-    { value: '', label: `Base ${kind.toUpperCase()}` },
-    ...(yue2Models?.lmAdapters || [])
-      .filter(
-        (path) =>
-          (yue2Models?.lmAdapterMeta?.[path] as { kind?: string } | undefined)?.kind === kind,
-      )
-      .map((path) => ({
-        value: path,
-        label: yue2Models?.lmAdapterMeta?.[path]?.label || path.split(/[\\/]/).pop() || path,
-      })),
-    ...((kind === 'ar' ? yue2Ar : yue2Nar) &&
-    !(yue2Models?.lmAdapters || []).includes(kind === 'ar' ? yue2Ar : yue2Nar)
-      ? [
-          {
-            value: kind === 'ar' ? yue2Ar : yue2Nar,
-            label: (kind === 'ar' ? yue2Ar : yue2Nar).split(/[\\/]/).pop() || 'Album adapter',
-          },
-        ]
-      : []),
-  ];
+  const adapterOptions = (kind: 'ar' | 'nar') =>
+    coverAdapterOptions(kind, yue2Models, yue2Ar, yue2Nar);
 
   /** The draft a render or Build reads: the source's own, or for an imported MusicXML score a score-only
    *  draft made now (the score is its whole source, and it comes approved). */

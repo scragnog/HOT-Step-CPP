@@ -30,6 +30,11 @@ jobs:
       - name: Install
         run: npm ci --ignore-scripts
         working-directory: ui
+      - name: Install server dependencies
+        # The UI imports shared contracts under server/src/, so the UI
+        # typecheck resolves packages (dotenv, @types/node) from server/.
+        run: npm ci --ignore-scripts
+        working-directory: server
       - name: Typecheck
         run: npx tsc -b
         working-directory: ui

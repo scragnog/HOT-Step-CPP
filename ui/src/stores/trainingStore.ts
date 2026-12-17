@@ -21,6 +21,7 @@ import type {
   TrainLmEpoch,
 } from '@/services/trainingApi';
 import { createDatasetSlice } from './training/datasets';
+import { createPipelineSlice } from './training/pipelines';
 import { createSampleSlice } from './training/samples';
 import {
   blankTrainSeries,
@@ -48,6 +49,7 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
   // The slice modules behind the barrel. Every export name
   // and action is unchanged, so the store's importers did not move.
   ...createDatasetSlice(set, get),
+  ...createPipelineSlice(set, get),
   ...createSampleSlice(set, get),
   ...STREAM_INITIAL,
   applyStreamEvent: (ev) => reduceStreamEvent(set, get, ev),
@@ -407,33 +409,6 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
   },
   cancelYue2Batch: (id) =>
     workerCommand(set, get, (t) => trainingApi.cancelYue2Batch(id, t), 'yue2Batches'),
-
-  startPipeline: async (input) => {
-    const worker = get().trainingWorker;
-    const pipeline = await writeAndInvalidate(
-      queryClient,
-      () => trainingApi.startPipeline(input, { worker }),
-      keysPlan(tq.pipelines(worker).queryKey),
-    );
-    return pipeline;
-  },
-  cancelPipeline: (id) =>
-    workerCommand(set, get, (t) => trainingApi.cancelPipeline(id, t), 'pipelines'),
-  pausePipeline: (id) =>
-    workerCommand(set, get, (t) => trainingApi.pausePipeline(id, t), 'pipelines'),
-  resumePipeline: (id) =>
-    workerCommand(set, get, (t) => trainingApi.resumePipeline(id, t), 'pipelines'),
-  deletePipelineRecord: (id, withDatasets) =>
-    workerCommand(
-      set,
-      get,
-      (t) => trainingApi.deletePipelineRecord(id, withDatasets, t),
-      'pipelines',
-    ),
-  clearFailedPipelines: (ids) =>
-    workerCommand(set, get, (t) => trainingApi.clearFailedPipelines(ids, t), 'pipelines'),
-  clonePipeline: (id) =>
-    workerCommand(set, get, (t) => trainingApi.clonePipeline(id, t), 'pipelines'),
 
 }));
 

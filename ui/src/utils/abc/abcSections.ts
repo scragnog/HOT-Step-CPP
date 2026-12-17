@@ -119,7 +119,7 @@ export function lyricAlignmentBlocks(lyrics: string) {
   for (const [i, line] of linesOf(lyrics).entries()) {
     const tag = LYRIC_TAG.exec(line);
     if (tag) {
-      blocks.push({ label: tag[1].trim(), lines: [line.slice(tag[0].length).trim()] });
+      blocks.push({ label: (tag[1] ?? '').trim(), lines: [line.slice(tag[0].length).trim()] });
     } else if (blocks.length) {
       blocks.at(-1)!.lines.push(line);
     } else if (line.trim() && !untagged) {

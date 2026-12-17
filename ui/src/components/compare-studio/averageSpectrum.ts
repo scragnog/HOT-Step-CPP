@@ -3,8 +3,6 @@
 // before playback and independent of the audition gains.
 import { FULL_SCALE_POWER } from '@/components/shared/visual/spectrumPlot';
 
-export { FULL_SCALE_POWER };
-
 const FFT_SIZE = 8192;
 const MAX_FRAMES = 96;
 const RENDER_QUANTUM = 128;

@@ -31,17 +31,12 @@
 import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
 import { config } from '../config.js';
+import type { GpuInfo } from '../contracts/settings.js';
 
 const execFileAsync = promisify(execFile);
 
-export interface NvidiaGpu {
-  /** nvidia-smi index — PCI bus order, NOT the CUDA device index. */
-  index: number;
-  /** "GPU-xxxxxxxx-...." — stable, order-independent, accepted by CUDA_VISIBLE_DEVICES. */
-  uuid: string;
-  name: string;
-  memoryMB: number;
-}
+/** The wire contract's name for this shape; kept as an alias here. */
+export type NvidiaGpu = GpuInfo;
 
 const SMI_ARGS = [
   '--query-gpu=index,uuid,name,memory.total',
