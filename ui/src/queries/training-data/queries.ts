@@ -19,7 +19,7 @@ import { apiClient } from '@/services/httpClient';
 import { browseOptions } from '@/queries/shell-queue/settings';
 import type { LmSize } from '@/services/trainingApi';
 import { pollWhile } from '@/queries/contract';
-import type { FlashStatusResponse } from '../../../../server/src/contracts/flashTraining';
+import type { FlashReviewRow, FlashStatusResponse } from '../../../../server/src/contracts/flashTraining';
 import type { HeartmulaPreviewListResponse, HeartmulaStatusResponse } from '../../../../server/src/contracts/heartmulaTraining';
 
 /** One captioned track in a YuE2 source dataset. The caption a render
@@ -67,6 +67,7 @@ export const TD = {
   heartmulaStatus: 'training-data/heartmula-status',
   heartmulaPreviews: 'training-data/heartmula-previews',
   flashStatus: 'training-data/flash-status',
+  flashReview: 'training-data/flash-review',
 } as const satisfies Record<string, Resource>;
 
 /** The worker captured in a key; reads never consult the live selection. */
@@ -201,6 +202,13 @@ export const trainingQueries = {
     // A cancelled trainer is still saving after the job reads cancelled: poll until the server clears activeRun.
     // A training worker's runs land here by the mirror with no job here: poll while one may arrive.
     refetchInterval: pollWhile<FlashStatusResponse>(data => busy || !!data?.activeRun || !!data?.remoteActive),
+  }),
+  /** Flash Review: every dataset's runs (this PC's, mirrored ones included). Polls while one trains. */
+  flashReview: () => queryOptions({
+    queryKey: serverKey(TD.flashReview, { worker: null }),
+    queryFn: ({ signal }) => api.getFlashReview({ signal }),
+    staleTime: 0,
+    refetchInterval: pollWhile<{ rows: FlashReviewRow[] }>(data => !!data?.rows.some(r => r.state === 'running')),
   }),
   /** Takes of one HeartMuLa run; polls while the job runs or a take moves. */
   heartmulaPreviews: (worker: Worker, id: string, run: string, busy: boolean) => queryOptions({

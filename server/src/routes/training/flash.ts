@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response, Router } from 'express';
-import type { FlashTrainStarted } from '../../contracts/flashTraining.js';
+import type { FlashReviewRow, FlashTrainStarted } from '../../contracts/flashTraining.js';
 import { selectedGpuMemoryMB } from '../../services/gpuDevices.js';
 import * as repo from '../../services/training/datasetsRepo.js';
 import { buildSamples } from '../../services/training/datasetScan.js';
@@ -14,7 +14,9 @@ import { hasActivePipeline } from '../../services/training/pipelineRunner.js';
 import { trainingOp, TrainingOperationFailure } from '../../services/training/operations.js';
 import { flashPrepared, readFlashCorpusTrigger } from '../../services/training/flashPrepare.js';
 import { deleteFlashRun, flashLadder, renderFlashLadderTake, setFlashReviewComplete } from '../../services/training/flashLadder.js';
-import { readFlashRun } from '../../services/training/flashRuns.js';
+import { flashRunLiveOnWorker, flashRunSummary, listFlashRunsByDataset, readFlashRun } from '../../services/training/flashRuns.js';
+import { flashRunOrigin } from '../../services/training/yue2Mirror.js';
+import { yue2ReviewComplete, yue2RunFinished } from '../../services/training/yue2AitkRuns.js';
 import { flashStatus, flashTrainability } from '../../services/training/flashStatus.js';
 import type { FlashPrepareJobOpts } from '../../services/training/flashRunner.js';
 import type { FlashTrainJobOpts } from '../../services/training/flashRunner.js';
@@ -128,6 +130,25 @@ export function mountFlashTrainingRoutes(router: Router): void {
     const job = queue.startFlashTrainJob(ds.id, opts);
     const started: FlashTrainStarted = { jobId: job.id, run, previewMode: opts.previewMode };
     res.status(202).json({ ...started, job: queue.toSummary(job) });
+  }));
+
+  /** GET /flash-review — every dataset's Flash runs with a saved rung, newest first: the Review page. */
+  router.get('/flash-review', trainingOp(async () => {
+    const rows: FlashReviewRow[] = [];
+    for (const [datasetId, runs] of listFlashRunsByDataset()) {
+      const ds = repo.getDataset(datasetId);
+      if (!ds) continue;
+      const job = queue.activeJobForDataset(ds.id);
+      const live = job?.kind === 'flash-train' ? (job.opts as { run?: string } | undefined)?.run : undefined;
+      for (const r of runs) {
+        if (!r.steps.length) continue;
+        const s = flashRunSummary(r, r.run === live || flashRunLiveOnWorker(r.run));
+        rows.push({ datasetId: ds.id, datasetName: ds.name || ds.slug, run: r.run, state: s.state, step: s.step, steps: s.steps,
+          checkpoints: s.checkpoints, ditCheckpoints: s.dit ? s.dit.checkpoints.length : null, createdAt: r.manifest.createdAt,
+          origin: flashRunOrigin(r.run), reviewed: yue2ReviewComplete(r.dir), finished: yue2RunFinished(r.dir) });
+      }
+    }
+    return { rows: rows.sort((a, b) => b.createdAt - a.createdAt) };
   }));
 
   /** GET /datasets/:id/flash-previews?run= */

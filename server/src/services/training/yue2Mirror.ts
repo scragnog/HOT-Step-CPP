@@ -573,6 +573,11 @@ function refuseLinks(...dirs: string[]): void {
   }
 }
 
+/** The worker a Flash run was mirrored from, or null when it was trained here. */
+export function flashRunOrigin(run: string): string | null {
+  return readMm3Records(flashRecordsPath()).find(r => r.run === run && !r.discarded)?.worker ?? null;
+}
+
 /** One worker run, under its lock. */
 async function mirrorFlashRun(w: WorkerInfo, st: WorkerState, errors: string[], run: FlashMirrorRun): Promise<{ counted: boolean; active: boolean }> {
   const skip = { counted: false, active: false };

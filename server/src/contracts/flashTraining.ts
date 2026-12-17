@@ -8,6 +8,7 @@
 // Routes these types describe (all scoped by the dataset, never by a path the
 // browser supplies), mounted under /api/training:
 //   GET    /datasets/:id/flash                       -> FlashStatusResponse
+//   GET    /flash-review                             -> { rows: FlashReviewRow[] }  (every dataset's runs, newest first)
 //   POST   /datasets/:id/flash-prepare               <- FlashPrepareRequest, -> { jobId, job }  (202)
 //   POST   /datasets/:id/flash-train                 <- FlashTrainRequest,   -> FlashTrainStarted & { job }  (202)
 //   GET    /datasets/:id/flash-previews?run=         -> FlashLadderResponse
@@ -175,6 +176,25 @@ export interface FlashBatchRecipe extends Omit<FlashTrainRequest, 'resumeRun'> {
 export interface FlashBatchRequest {
   datasetIds: string[];
   recipe: FlashBatchRecipe;
+}
+
+/** One run on the Review page, which lists every dataset's Flash runs (a batch spreads them). */
+export interface FlashReviewRow {
+  datasetId: string;
+  datasetName: string;
+  run: string;
+  state: FlashRunState;
+  step: number;
+  steps: number;
+  /** LM rungs saved; DiT rungs when the run trained DiT. */
+  checkpoints: number;
+  ditCheckpoints: number | null;
+  createdAt: number;
+  /** The training worker it was mirrored from; null when trained here. */
+  origin: string | null;
+  reviewed: boolean;
+  /** A rung was picked and the run cleaned up. */
+  finished: boolean;
 }
 
 export interface FlashTrainStarted {

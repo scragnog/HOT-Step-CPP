@@ -31,7 +31,7 @@ import type {
   HeartmulaStatusResponse, HeartmulaTrainRequest,
 } from '../../../server/src/contracts/heartmulaTraining';
 import type {
-  FlashBatchRecipe, FlashDatasetAssets, FlashLadderPreview, FlashLadderResponse, FlashPrepareRequest, FlashStatusResponse, FlashTrainRequest, FlashTrainStarted,
+  FlashBatchRecipe, FlashDatasetAssets, FlashReviewRow, FlashLadderPreview, FlashLadderResponse, FlashPrepareRequest, FlashStatusResponse, FlashTrainRequest, FlashTrainStarted,
 } from '../../../server/src/contracts/flashTraining';
 import { byNumber } from '@/utils/sort';
 
@@ -1529,6 +1529,11 @@ export interface TrainingAdapterHit {
 // ── Flash LM LoRA (contracts/flashTraining.ts) ────────────────────────────
 // Flash trains on this PC only: the status, ladder and review routes are local,
 // and a job start follows "Train on" like every other target's.
+
+/** Every dataset's Flash runs, newest first: the Review page (a batch spreads runs over datasets). */
+export function getFlashReview(opts?: ReadOptions): Promise<{ rows: FlashReviewRow[] }> {
+  return localRequest('/flash-review', undefined, opts);
+}
 
 export function getFlashStatus(id: string, opts?: ReadOptions): Promise<FlashStatusResponse> {
   return localRequest(`/datasets/${encodeURIComponent(id)}/flash`, undefined, opts);

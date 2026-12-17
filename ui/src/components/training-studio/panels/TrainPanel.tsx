@@ -25,8 +25,9 @@ export const TrainPanel: React.FC<{ target: TrainingTargetId; section?: Training
 
   // Review is the plug-in's own page (HeartMuLa's checkpoint previews, Flash's ladder); it sits here for the job stream above.
   if (section === 'review' && plugin.renderReview) {
-    return detail
-      ? <div className="flex flex-col gap-4">{plugin.renderReview({ datasetId: detail.id, slug: detail.slug, trigger: detail.customTag || '', section })}</div>
+    // Flash's Review lists every dataset's runs, so it needs no open dataset.
+    return detail || target === 'flash'
+      ? <div className="flex flex-col gap-4">{plugin.renderReview({ datasetId: detail?.id ?? '', slug: detail?.slug ?? '', trigger: detail?.customTag || '', section })}</div>
       : <p className="text-xs text-zinc-500">{t('trainingStudio.heartmula.reviewPickDataset', 'Open a dataset to review its checkpoint previews.')}</p>;
   }
 

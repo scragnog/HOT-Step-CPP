@@ -198,6 +198,12 @@ Turn **Render beside training when the card has room** off to force pausing.
 
 ## Review
 
+The **Review** tab lists every Flash run with a saved rung, for every dataset,
+newest first, so the runs of a Train multiple batch are all in one place. Each row
+names its dataset, its LM and DiT rungs and its state, and a run copied from a
+training worker says which one. Choose a row to open its dataset and its ladder
+below the list. No dataset needs to be open first.
+
 The ladder is YuE2's listening test. Rungs are lettered blindly so step order does
 not show; score each one for **likeness** and **corruption**, add notes and an
 album verdict, and a scoreboard ranks them by your scores. The training loss is
