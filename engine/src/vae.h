@@ -1,6 +1,8 @@
 // vae.h: AutoencoderOobleck decoder (audio VAE) via ggml
 //
 // Architecture: conv1(64->2048,k=7) -> 5xblock(snake+convT+3xresunit) -> snake+conv2(128->2,k=7)
+// Widths and residual-unit count are read from the weight shapes at load, so a slimmer
+// decoder with the same layout (DreamVAE: conv1 64->1024, 2 residual units) also loads.
 // ResUnit(ch, dil): skip=x -> snake->conv(k=7,dil)->snake->conv(k=1)->+skip
 // Snake: x + sin^2(e^a * x) * (1/e^b)  [decomposed: mul->sin->sqr->mul->add]
 // ConvT: ggml_conv_transpose_1d (standard upstream op)
@@ -39,6 +41,7 @@ struct VAEBlock {
     struct ggml_tensor *sa, *sb;    // snake exp(a/b) [1, in_ch]
     struct ggml_tensor *ctw, *ctb;  // conv_transpose F16 [IC, K*OC] pre-transposed for GEMM, bias [out_ch]
     int                 in_ch, out_ch, stride, kernel;
+    int                 n_ru;           // residual units in use: 3 stock, 2 DreamVAE
     VAEResUnit          ru[3];
 };
 
@@ -436,9 +439,61 @@ static void vae_ggml_load(VAEGGML * m, const char * path) {
     ws.st    = &st;
 
     static const int strides[]   = { 10, 6, 4, 4, 2 };
-    static const int in_ch[]     = { 2048, 1024, 512, 256, 128 };
-    static const int out_ch[]    = { 1024, 512, 256, 128, 128 };
-    static const int dilations[] = { 1, 3, 9 };
+    static const int dilations[] = { 1, 3, 9 };  // 3^r; a 2-unit block uses the first two
+
+    // Topology from the weight_v shapes (ggml order: conv [K, IC, OC], conv-transpose [K, OC, IC]).
+    // Stock Oobleck: conv1 64->2048, 3 residual units per block. DreamVAE: 64->1024, 2 units.
+    // Strides, kernels and the 64-channel latent are fixed; anything else is refused.
+    int in_ch[5], out_ch[5], n_ru[5];
+    auto has_wv = [&](const std::string & pfx) {
+        int     nd;
+        int64_t ne[4];
+        return ws.shape((pfx + ".weight_v").c_str(), nd, ne);
+    };
+    // Checks <pfx>.weight_v against [e0, e1, e2, 1] (-1 = any value) and returns its shape in ne.
+    int64_t ne[4];
+    auto    check_wv = [&](const std::string & pfx, int64_t e0, int64_t e1, int64_t e2) {
+        int nd;
+        if (!ws.shape((pfx + ".weight_v").c_str(), nd, ne)) {
+            fprintf(stderr, "[VAE] FATAL: unsupported decoder topology in %s: '%s.weight_v' is missing\n", path,
+                    pfx.c_str());
+            exit(1);
+        }
+        if ((e0 >= 0 && ne[0] != e0) || (e1 >= 0 && ne[1] != e1) || (e2 >= 0 && ne[2] != e2) || ne[3] != 1) {
+            auto dim = [](int64_t v) { return v >= 0 ? std::to_string(v) : std::string("*"); };
+            fprintf(stderr,
+                    "[VAE] FATAL: unsupported decoder topology in %s: '%s.weight_v' is [%lld, %lld, %lld, %lld], "
+                    "expected [%s, %s, %s, 1]\n",
+                    path, pfx.c_str(), (long long) ne[0], (long long) ne[1], (long long) ne[2], (long long) ne[3],
+                    dim(e0).c_str(), dim(e1).c_str(), dim(e2).c_str());
+            exit(1);
+        }
+    };
+    check_wv("decoder.conv1", 7, 64, -1);
+    int  width = (int) ne[2];
+    char topo[512];
+    int  tn = snprintf(topo, sizeof(topo), "conv1 64->%d", width);
+    for (int i = 0; i < 5; i++) {
+        std::string bp = "decoder.block." + std::to_string(i);
+        in_ch[i]       = width;
+        check_wv(bp + ".conv_t1", 2 * strides[i], -1, width);
+        out_ch[i] = width = (int) ne[1];
+        n_ru[i]           = has_wv(bp + ".res_unit3.conv1") ? 3 : 2;
+        if (has_wv(bp + ".res_unit4.conv1")) {
+            fprintf(stderr, "[VAE] FATAL: unsupported decoder topology in %s: %s has more than 3 residual units\n",
+                    path, bp.c_str());
+            exit(1);
+        }
+        for (int r = 0; r < n_ru[i]; r++) {
+            std::string rp = bp + ".res_unit" + std::to_string(r + 1);
+            check_wv(rp + ".conv1", 7, width, width);
+            check_wv(rp + ".conv2", 1, width, width);
+        }
+        tn += snprintf(topo + tn, sizeof(topo) - tn, ", blk%d %d->%d s%d ru%d", i, in_ch[i], out_ch[i], strides[i],
+                       n_ru[i]);
+    }
+    check_wv("decoder.conv2", 7, width, 2);
+    fprintf(stderr, "[VAE] Decoder topology: %s, conv2 %d->2\n", topo, width);
 
     // Phase 1: create tensor metadata (no_alloc context)
     size_t                  ctx_size = ggml_tensor_overhead() * 200;
@@ -446,8 +501,8 @@ static void vae_ggml_load(VAEGGML * m, const char * path) {
     m->weight_ctx                    = ggml_init(p);
     struct ggml_context * ctx        = m->weight_ctx;
 
-    m->c1w = ggml_new_tensor_3d(ctx, GGML_TYPE_F16, 7, 64, 2048);
-    m->c1b = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 2048);
+    m->c1w = ggml_new_tensor_3d(ctx, GGML_TYPE_F16, 7, 64, in_ch[0]);
+    m->c1b = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, in_ch[0]);
 
     for (int i = 0; i < 5; i++) {
         VAEBlock & b = m->blk[i];
@@ -455,12 +510,13 @@ static void vae_ggml_load(VAEGGML * m, const char * path) {
         b.out_ch     = out_ch[i];
         b.stride     = strides[i];
         b.kernel     = strides[i] * 2;
+        b.n_ru       = n_ru[i];
         int C        = out_ch[i];
         b.sa         = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, in_ch[i]);
         b.sb         = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, in_ch[i]);
         b.ctw        = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, in_ch[i], b.kernel * out_ch[i]);
         b.ctb        = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, out_ch[i]);
-        for (int r = 0; r < 3; r++) {
+        for (int r = 0; r < b.n_ru; r++) {
             VAEResUnit & ru = b.ru[r];
             ru.dilation     = dilations[r];
             ru.s1a          = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, C);
@@ -473,9 +529,9 @@ static void vae_ggml_load(VAEGGML * m, const char * path) {
             ru.c2b          = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, C);
         }
     }
-    m->sa  = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, 128);
-    m->sb  = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, 128);
-    m->c2w = ggml_new_tensor_3d(ctx, GGML_TYPE_F16, 7, 128, 2);
+    m->sa  = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, width);
+    m->sb  = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, width);
+    m->c2w = ggml_new_tensor_3d(ctx, GGML_TYPE_F16, 7, width, 2);
 
     // Phase 2: allocate backend buffer
     BackendPair bp = backend_init("VAE");
@@ -501,7 +557,7 @@ static void vae_ggml_load(VAEGGML * m, const char * path) {
         vae_load_snake_inv(b.sb, ws, blk_pfx + ".snake1.beta");
         vae_fuse_wn_ct(b.ctw, ws, blk_pfx + ".conv_t1");
         vae_load_bias(b.ctb, ws, blk_pfx + ".conv_t1.bias");
-        for (int r = 0; r < 3; r++) {
+        for (int r = 0; r < b.n_ru; r++) {
             VAEResUnit & ru = b.ru[r];
             std::string  rp = blk_pfx + ".res_unit" + std::to_string(r + 1);
             vae_load_snake(ru.s1a, ws, rp + ".snake1.alpha");
@@ -682,8 +738,8 @@ static struct ggml_tensor * vae_ggml_build_graph(struct ggml_context * ctx,
         x            = vae_snake(ctx, x, b.sa, b.sb);
         int pad      = (b.kernel - b.stride) / 2;
         x            = vae_conv_t1d(ctx, b.ctw, b.ctb, x, b.stride, pad, b.out_ch);
-        // 3 res units
-        for (int r = 0; r < 3; r++) {
+        // residual units (3 stock, 2 DreamVAE)
+        for (int r = 0; r < b.n_ru; r++) {
             x = vae_res_unit(ctx, &b.ru[r], x);
         }
     }
