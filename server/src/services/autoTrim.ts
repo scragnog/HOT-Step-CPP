@@ -109,6 +109,9 @@ export interface AutoTrimResult {
   originalDurationSec: number;
   trimmedDurationSec: number;
   trimPointSec: number;
+  /** Set when trimmed: the cut and fade, so trimWavFile() can repeat them on another copy. */
+  trimSample?: number;
+  fadeSamples?: number;
 }
 
 /**
@@ -226,6 +229,27 @@ export function autoTrimSilence(
   // Clean endings already have natural silence — no fade needed.
   const actualFadeMs = forcedTrim ? fadeMs : 0;
   const fadeSamples = Math.floor((actualFadeMs / 1000) * info.sampleRate);
+  trimWavBuffer(wavPath, buf, info, trimSample, fadeSamples);
+  return {
+    trimmed: true,
+    originalDurationSec: totalDurationSec,
+    trimmedDurationSec: trimTimeSec,
+    trimPointSec: trimTimeSec,
+    trimSample,
+    fadeSamples,
+  };
+}
+
+/** Cut a WAV file at trimSample frames with a cosine fade over the last fadeSamples, in place. */
+export function trimWavFile(wavPath: string, trimSample: number, fadeSamples: number): void {
+  const buf = fs.readFileSync(wavPath);
+  trimWavBuffer(wavPath, buf, parseWavHeader(buf), trimSample, fadeSamples);
+}
+
+function trimWavBuffer(wavPath: string, buf: Buffer, info: ReturnType<typeof parseWavHeader>,
+  trimSample: number, fadeSamples: number): void {
+  const frameSize = (info.bitsPerSample / 8) * info.numChannels;
+  const bytesPerSample = info.bitsPerSample / 8;
   const fadeStart = Math.max(0, trimSample - fadeSamples);
 
   // Create new buffer with trimmed data
@@ -269,12 +293,5 @@ export function autoTrimSilence(
 
   // Write back
   fs.writeFileSync(wavPath, newBuf);
-
-  return {
-    trimmed: true,
-    originalDurationSec: totalDurationSec,
-    trimmedDurationSec: trimTimeSec,
-    trimPointSec: trimTimeSec,
-  };
 }
 

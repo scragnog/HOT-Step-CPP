@@ -3960,6 +3960,18 @@ int main(int argc, char ** argv) {
             json_error(res, 400, "model must be a file name");
             return;
         }
+        if (strength == 0.0f) {  // off: return the audio as sent, no weights needed
+            int     n0 = 0, sr0 = 0;
+            float * pcm = audio_read_buf((const uint8_t *) req.body.data(), req.body.size(), &n0, &sr0);
+            if (!pcm || n0 <= 0) {
+                free(pcm);
+                json_error(res, 400, "Failed to decode audio");
+                return;
+            }
+            res.set_content(audio_encode_wav(pcm, n0, sr0, wav_fmt_param(req)), "audio/wav");
+            free(pcm);
+            return;
+        }
         std::string weights;
         for (const std::string dir : { std::string(models_dir) + REGISTRY_SEP + "flash", std::string(models_dir) }) {
             const std::string candidate = dir + REGISTRY_SEP + name;
@@ -3978,11 +3990,6 @@ int main(int argc, char ** argv) {
         if (!planar || n <= 0) {
             free(planar);
             json_error(res, 400, "Failed to decode audio");
-            return;
-        }
-        if (strength == 0.0f) {
-            res.set_content(audio_encode_wav(planar, n, sr, wav_fmt_param(req)), "audio/wav");
-            free(planar);
             return;
         }
         std::vector<float> out;

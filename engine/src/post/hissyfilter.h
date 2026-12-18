@@ -390,6 +390,11 @@ static bool hissy_run(const char * weights_path, const float * planar, int n, in
                       std::vector<float> & out, HissyReport & report, std::string & err, float chunk_s = 10.0f) {
     const auto started = std::chrono::steady_clock::now();
     for (size_t i = 0; i < 2 * (size_t) n; i++) report.peak_in = std::max(report.peak_in, std::fabs(planar[i]));
+    if (strength <= 0.0f) {  // off: no weights needed, audio unchanged
+        out.assign(planar, planar + 2 * (size_t) n);
+        report.peak_out = report.peak_in;
+        return true;
+    }
     Hissyfilter h;
     if (!hissy_load(&h, weights_path, err)) {
         hissy_free(&h);

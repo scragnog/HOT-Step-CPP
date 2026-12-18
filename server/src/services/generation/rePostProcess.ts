@@ -310,6 +310,7 @@ export function startRePostProcess(song: any, params: PostProcessParams): RePost
 
     const masteredUrl = result.masteredUrls[0] || '';
     if (result.warnings?.length) job.warnings = result.warnings;
+    if (!masteredUrl && result.errors?.length) throw new Error(result.errors.join('; '));
     if (!masteredUrl && result.warnings?.length) {
       job.status = 'succeeded';
       job.stage = result.warnings.join('; ');

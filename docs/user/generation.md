@@ -241,7 +241,8 @@ set (5 to 30, default 15). After rendering, the audio is scanned from the end fo
 natural ending, a gap of silence of at least two seconds inside the buffer. If one is
 found the track is cut there with no fade. If not, it is cut at your requested length and
 faded out over Fade-Out seconds (0.5 to 5, default 2). The trim happens before
-post-processing, so every later stage works on the trimmed audio.
+post-processing, so every later stage works on the trimmed audio. Hissyfilter is the
+exception: it filters the untrimmed render, then makes the same cut and fade.
 
 Auto-trim only acts when you set a duration. With duration on Auto the LM picks the length
 and no buffer is added. MiniMax-Music3 ignores the buffer entirely.

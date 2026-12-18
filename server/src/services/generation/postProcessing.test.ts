@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { config } from '../../config.js';
 import { aceClient } from '../aceClient.js';
-import { encodeWav } from './audioLevel.js';
+import { encodeWav, readWav } from './audioLevel.js';
 import { runPostProcessingChain, scoreRawTracks } from './postProcessing.js';
 import { requestedPpStages, startRePostProcess } from './rePostProcess.js';
 
@@ -135,4 +135,41 @@ test('Hissyfilter runs first, strength 0 skips it, missing weights only warn', a
   assert.deepEqual(missing.masteredUrls, ['']);
   assert.match(missing.warnings?.[0] ?? '', /weights are not installed/);
   assert.deepEqual(fs.readFileSync(path.join(dir, 'raw.wav')), source);
+});
+
+test('Hissyfilter filters the untrimmed render, then repeats the trim; real failures surface', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hissy-trim-'));
+  t.mock.getter(config.data, 'audioDir', () => dir);
+  t.mock.getter(config.vst, 'chainFile', () => path.join(dir, 'empty-vst-chain.json'));
+  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+  const wav = (n: number) => encodeWav({ channels: [new Float32Array(n).fill(0.5)], sampleRate: 48000,
+    numChannels: 1, sourceFormat: 's16' }, 's16');
+  const untrimmed = wav(960);
+  fs.writeFileSync(path.join(dir, 'raw.wav'), wav(600));
+  fs.writeFileSync(path.join(dir, 'raw.wav.prehissy.wav'), untrimmed);
+  let seen: Buffer | undefined;
+  t.mock.method(aceClient, 'submitHissyfilter', async (input: Buffer) => { seen = input; return { status: 200, body: input }; });
+  const result = await runPostProcessingChain(['/audio/raw.wav'], { hissyEnabled: true,
+    hissyPreTrim: [{ source: path.join(dir, 'raw.wav.prehissy.wav'), trimSample: 600, fadeSamples: 100 }] },
+    1, 'test', () => {}, () => {});
+  assert.deepEqual(seen, untrimmed, 'Hissyfilter must see the untrimmed render');
+  const out = readWav(path.join(dir, 'raw_mastered.wav'));
+  assert.equal(result.masteredUrls[0], '/audio/raw_mastered.wav');
+  assert.equal(out.channels[0].length, 600, 'the trim is repeated on the filtered copy');
+  assert.ok(Math.abs(out.channels[0][499] - 0.5) < 1e-3 && Math.abs(out.channels[0][599]) < 0.05, 'and so is the fade');
+
+  fs.rmSync(path.join(dir, 'raw_mastered.wav'));
+  t.mock.method(aceClient, 'submitHissyfilter', async () => ({ status: 500, body: 'graph allocation failed' }));
+  const failed = await runPostProcessingChain(['/audio/raw.wav'], { hissyEnabled: true }, 1, 'test', () => {}, () => {});
+  assert.deepEqual(failed.masteredUrls, ['']);
+  assert.equal(failed.warnings, undefined);
+  assert.match(failed.errors?.[0] ?? '', /graph allocation failed/);
+  const reprocess = startRePostProcess({ id: 'hissy-fixture', audio_url: '/audio/raw.wav',
+    generation_params: '{}' }, { hissyEnabled: true });
+  const deadline = Date.now() + 2000;
+  while ((reprocess.status === 'pending' || reprocess.status === 'running') && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(reprocess.status, 'failed');
+  assert.match(reprocess.error ?? '', /graph allocation failed/);
 });

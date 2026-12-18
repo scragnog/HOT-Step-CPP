@@ -20,6 +20,7 @@ import { runVocalNaturalizer, type NaturalizerParams } from './vocalNaturalizer.
 import { evaluateAudioQuality, formatQualityLog, type QualityResult } from './audioQualityEvaluator.js';
 import { tokenizeForSa3, buildStableStepPrompt } from '../sa3Tokenizer.js';
 import { wavDurationSec } from '../audioCrop.js';
+import { trimWavFile } from '../autoTrim.js';
 import { stemCacheKey, readStemCache, writeStemCache } from './stemCache.js';
 import { runMm3Refiner, normalizeMm3RefinerParams, type Mm3RefinerParams } from './mm3Refiner.js';
 
@@ -105,6 +106,10 @@ export interface PostProcessParams extends Mm3RefinerParams {
    *  works on the decoder's 480-sample STFT grid. Strength 0..1.5, default 1. */
   hissyEnabled?: boolean;
   hissyStrength?: number;
+  /** Per track: the untrimmed render, when auto-trim already cut the raw file.
+   *  Hissyfilter filters this copy and then repeats the same cut and fade, so
+   *  it never sees a trimmed end. The caller owns and deletes the file. */
+  hissyPreTrim?: Array<{ source: string; trimSample: number; fadeSamples: number } | null>;
   ppVaeReencode?: boolean;
   ppVaeBlend?: number;
   // StableStep — SA3 (Stable Audio 3) SDEdit refine of the instrumental
@@ -228,6 +233,9 @@ export interface PostProcessResult {
   /** Declined optional stages. Re-processing can keep the raw track and
    *  report a warning rather than fail when no stage produced a master. */
   warnings?: string[];
+  /** Stages that failed outright. Re-processing reports these as the error
+   *  when no stage produced a master. */
+  errors?: string[];
 }
 
 // ── Shared vocal separation ─────────────────────────────────────────────────
@@ -416,6 +424,7 @@ export async function runPostProcessingChain(
   const qualityScores: TrackQualityScores[] = [];
   const timing: Array<{ name: string; ms: number }> = [];
   const warnings: string[] = [];
+  const errors: string[] = [];
   const qeOn = !!params.qualityEvalEnabled;
   const qeTarget = params.qualityEvalTarget || 'unmastered';
 
@@ -469,21 +478,25 @@ export async function runPostProcessingChain(
       const started = performance.now();
       setStage(`Hissyfilter${totalTracks > 1 ? ` (${i+1}/${totalTracks})` : ''}...`);
       try {
-        const res = await aceClient.submitHissyfilter(fs.readFileSync(processedPath), hissyStrength, 'f32');
+        const pre = params.hissyPreTrim?.[i];
+        const input = fs.readFileSync(pre && fs.existsSync(pre.source) ? pre.source : processedPath);
+        const res = await aceClient.submitHissyfilter(input, hissyStrength, 'f32');
         if (Buffer.isBuffer(res.body)) {
           fs.writeFileSync(processedPath, res.body);
+          if (pre && fs.existsSync(pre.source)) trimWavFile(processedPath, pre.trimSample, pre.fadeSamples);
           anyStageRan = true;
           log('INFO', `[Hissyfilter] Strength ${hissyStrength} applied to ${audioFilename}`);
         } else {
+          // 501 is a declined stage (no weights); anything else is a failure.
           const message = res.status === 501
             ? `[Hissyfilter] Skipped: the weights are not installed (Model Manager, Flash)`
-            : `[Hissyfilter] Failed (non-fatal): ${res.body}`;
-          warnings.push(message);
+            : `[Hissyfilter] Failed (${res.status}): ${res.body}`;
+          (res.status === 501 ? warnings : errors).push(message);
           log('WARNING', message);
         }
       } catch (err: any) {
-        warnings.push(`[Hissyfilter] Failed (non-fatal): ${err.message}`);
-        log('WARNING', `[Hissyfilter] Failed (non-fatal): ${err.message}`);
+        errors.push(`[Hissyfilter] Failed: ${err.message}`);
+        log('WARNING', `[Hissyfilter] Failed: ${err.message}`);
       }
       timing.push({ name: 'Hissyfilter', ms: Math.round(performance.now() - started) });
     }
@@ -1069,7 +1082,7 @@ export async function runPostProcessingChain(
     }
   }
 
-  return { masteredUrls, qualityScores, timing, ...(warnings.length ? { warnings } : {}) };
+  return { masteredUrls, qualityScores, timing, ...(warnings.length ? { warnings } : {}), ...(errors.length ? { errors } : {}) };
 }
 
 // ── WAV mix helpers (StableStep recombine) ─────────────────────────
