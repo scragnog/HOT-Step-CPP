@@ -1,5 +1,20 @@
 # Flash audio-to-latent encoder
 
+## MS2 bake-off helpers
+
+The `ms2-bakeoff-*.py` scripts compare the MS2 and Roman V2 references with
+the native Roman encoder and build a blind listening study. Run each with
+`--help` for its required paths. The work directory contains `ms2/` and
+`roman/` (upstream code and weights), `holdout/audio/` and `holdout/latents/`
+(`hold01` through `hold12`), and `real/` (`real01.wav` through `real06.wav`).
+Use `flash-corpus` to make a fresh holdout and `flash-prepare` to produce
+`native/latents/a01.npy` through `a12.npy` in matching order. The evaluation
+scripts write `results/`; the sheet helper writes its blind key in the work
+directory, outside the sheet. Generate `index.html` from `study.json` with
+the ear-test-scoresheet generator. Keep the work directory and its private
+library key out of version control. The native benchmark runs on the GPU worker
+and reports total GPU memory including other resident processes.
+
 ## Translator data pilot
 
 `select_translator_data.py --datasets <library> --exclude-albums <holdout.json>
