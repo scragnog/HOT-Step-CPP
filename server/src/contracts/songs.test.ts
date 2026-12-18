@@ -79,3 +79,22 @@ test('bulk delete reports its count; deleting an unknown song is 404', async () 
   assert.deepEqual([res.status, res.body], [200, { success: true, deletedCount: 1 }]);
   assert.equal((await call('DELETE', '/never')).status, 404);
 });
+
+test('a malformed JSON column does not break list, recent, or edit responses', async () => {
+  const db = database.getDb();
+  db.prepare('UPDATE songs SET tags = ?, generation_params = ? WHERE id = ?').run('bad tags', 'bad params', 'song-1');
+  const list = await call('GET', '');
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.body.songs.find((song: Song) => song.id === 'song-1').tags, []);
+  const recent = await call('GET', '/recent');
+  assert.equal(recent.status, 200);
+  assert.equal(recent.body.songs.find((song: Song) => song.id === 'song-1').source, 'create');
+  for (const route of ['?source=cover-studio', '/recent?source=cover-studio']) {
+    const filtered = await call('GET', route);
+    assert.equal(filtered.status, 200);
+    assert.deepEqual(filtered.body.songs, []);
+  }
+  const updated = await call('PATCH', '/song-1', { title: 'Still editable' });
+  assert.equal(updated.status, 200);
+  assert.deepEqual(updated.body.song.tags, []);
+});

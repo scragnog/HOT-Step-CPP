@@ -27,16 +27,30 @@ const router = Router();
 const refsDir = path.join(config.data.dir, 'references');
 fs.mkdirSync(refsDir, { recursive: true });
 
+/** Extensions convertToWav/runMastering actually read. The upload is screened
+ *  on this before anything lands in the references folder. */
+const REFERENCE_EXTENSIONS = new Set(['.wav', '.mp3', '.flac', '.ogg', '.aac', '.m4a']);
+
 // Multer for reference file uploads
 const upload = multer({
   dest: refsDir,
   limits: { fileSize: 100 * 1024 * 1024 }, // 100MB max
   fileFilter: (_req, file, cb) => {
-    const allowed = ['audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/mp3', 'audio/flac',
-                     'audio/ogg', 'audio/aac', 'audio/mp4', 'application/octet-stream'];
-    cb(null, true); // Accept all — we'll check extension
+    cb(null, REFERENCE_EXTENSIONS.has(path.extname(file.originalname).toLowerCase()));
   },
 });
+
+/** The absolute path of one reference named by a request, or null. A reference
+ *  is one path segment directly inside refsDir: separators, `.`/`..`, drive
+ *  letters and NUL bytes are refused, and the resolved path must still sit
+ *  under refsDir. Used by every route that takes a name from the client. */
+export function referenceFile(name: unknown): string | null {
+  if (typeof name !== 'string' || !name || name !== name.trim() || name === '.' || name === '..') return null;
+  if (/[\\/:\0]/.test(name) || name !== path.basename(name)) return null;
+  const root = path.resolve(refsDir) + path.sep;
+  const abs = path.resolve(refsDir, name);
+  return abs.startsWith(root) ? abs : null;
+}
 
 /** Resolve tool paths — both live in the same build directory as ace-server */
 function getToolPath(name: string): string {
@@ -174,21 +188,25 @@ export async function runMastering(targetPath: string, referencePath: string, ou
 }
 
 // ── POST /upload-reference ──────────────────────────────────
-router.post('/upload-reference', upload.single('file'), async (req, res) => {
+router.post('/upload-reference', (req, res, next) => {
+  if (!getUserId(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  next();
+}, upload.single('file'), async (req, res) => {
   try {
-    const userId = getUserId(req);
-    if (!userId) { res.status(401).json({ error: 'Unauthorized' }); return; }
-
     const file = req.file;
-    if (!file) { res.status(400).json({ error: 'No file uploaded' }); return; }
+    if (!file) {
+      res.status(400).json({ error: 'Choose a WAV, MP3, FLAC, OGG, AAC or M4A file' });
+      return;
+    }
 
     // Sanitize original filename
     const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const ext = path.extname(safeName).toLowerCase();
+    const originalExt = path.extname(safeName);
+    const ext = originalExt.toLowerCase();
 
     // Engine only supports WAV and MP3 — convert anything else to WAV on upload
     const needsConvert = ext !== '.wav' && ext !== '.mp3';
-    const baseName = path.basename(safeName, ext);
+    const baseName = path.basename(safeName, originalExt);
     const targetName = needsConvert ? `${baseName}.wav` : safeName;
 
     // Avoid overwriting existing files
@@ -248,15 +266,13 @@ router.delete('/references/:name', (req, res) => {
   const userId = getUserId(req);
   if (!userId) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
-  const filePath = path.join(refsDir, req.params.name);
-  if (!fs.existsSync(filePath)) {
-    res.status(404).json({ error: 'Reference not found' });
+  const filePath = referenceFile(req.params.name);
+  if (!filePath) {
+    res.status(400).json({ error: 'Invalid path' });
     return;
   }
-
-  // Security: ensure the path is within refsDir
-  if (!filePath.startsWith(refsDir)) {
-    res.status(400).json({ error: 'Invalid path' });
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: 'Reference not found' });
     return;
   }
 
@@ -270,9 +286,16 @@ router.post('/run', async (req, res) => {
   const userId = getUserId(req);
   if (!userId) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
-  const { songId, referenceName } = req.body;
-  if (!songId || !referenceName) {
+  const { songId, referenceName } = req.body ?? {};
+  if (typeof songId !== 'string' || !songId || typeof referenceName !== 'string' || !referenceName) {
     res.status(400).json({ error: 'songId and referenceName are required' });
+    return;
+  }
+  // The name is a client value: confine it to the references folder before it
+  // is handed to the mastering binary as an input path.
+  const referencePath = referenceFile(referenceName);
+  if (!referencePath) {
+    res.status(400).json({ error: 'Invalid reference name' });
     return;
   }
 
@@ -285,7 +308,6 @@ router.post('/run', async (req, res) => {
     const audioUrl = song.audio_url; // e.g. /audio/uuid.wav
     const audioFilename = path.basename(audioUrl);
     const targetPath = path.join(config.data.audioDir, audioFilename);
-    const referencePath = path.join(refsDir, referenceName);
 
     if (!fs.existsSync(targetPath)) {
       res.status(404).json({ error: `Audio file not found: ${audioFilename}` });

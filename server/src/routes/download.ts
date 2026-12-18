@@ -200,7 +200,8 @@ const downloadHandler = (save: boolean) => async (req: Request, res: Response) =
   }
   const { id } = req.params;
   const format = (req.query.format as string || 'wav').toLowerCase();
-  const bitrate = parseInt(req.query.bitrate as string) || 192;
+  const requestedBitrate = typeof req.query.bitrate === 'string' ? parseInt(req.query.bitrate, 10) : NaN;
+  const bitrate = Number.isFinite(requestedBitrate) ? Math.min(512, Math.max(8, requestedBitrate)) : 192;
   const version = (req.query.version as string || 'original').toLowerCase();
   const artistName = (req.query.artist as string || '').trim();
   const prepend = (req.query.prepend as string || '').trim();

@@ -22,6 +22,7 @@
 import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
+import { parseJsonArray, parseJsonObject } from '../utils/jsonColumn.js';
 import { config } from '../config.js';
 import type {
   ListSeedsResponse, ListFavoritesResponse, FavoriteSeedEntry, RandomSeedResponse, GetSeedResponse,
@@ -32,23 +33,47 @@ const router = Router();
 
 // ─── Storage root ─────────────────────────────────────────────────────────────
 
+/** A refusal the API error handler answers with 400 rather than 500. */
+function refused(message: string): Error {
+  return Object.assign(new Error(message), { status: 400 });
+}
+
+/** True when `target` is `root` or below it. */
+function isInside(root: string, target: string): boolean {
+  const rel = path.relative(root, target);
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+}
+
 function seedsRoot(): string {
-  // config.data.dir is the data root (matches scragnog's generate.ts pattern)
-  const dir = (config as any)?.data?.dir ?? (config as any)?.data?.audioDir ?? './output';
-  return path.join(dir, 'seeds');
+  return path.join(config.data.dir, 'seeds');
+}
+
+/** Resolve an optional seed subfolder inside the seed root. */
+export function resolveSeedsDir(root: string, subdir = ''): string {
+  if (/[\0:]/.test(subdir) || path.win32.isAbsolute(subdir)) throw refused('Invalid seed subfolder');
+  const dir = path.resolve(root, subdir.replaceAll('\\', '/'));
+  if (!isInside(path.resolve(root), dir)) throw refused('Invalid seed subfolder');
+  return dir;
+}
+
+/** Resolve one seed file. Underscore-prefixed names are reserved for the index. */
+export function resolveSeedFile(root: string, name: string, subdir = ''): string {
+  // Sanitize name — strip path separators and shell-hostile chars
+  const safe = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 200);
+  if (!safe || safe.startsWith('_')) throw refused('Seed name is reserved');
+  return path.join(resolveSeedsDir(root, subdir), `${safe}.json`);
 }
 
 function seedsDir(subdir = ''): string {
-  const base = seedsRoot();
-  const dir  = subdir ? path.join(base, subdir) : base;
+  const dir = resolveSeedsDir(seedsRoot(), subdir);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
 function seedPath(name: string, subdir = ''): string {
-  // Sanitize name — strip path separators and shell-hostile chars
-  const safe = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 200);
-  return path.join(seedsDir(subdir), `${safe}.json`);
+  const file = resolveSeedFile(seedsRoot(), name, subdir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return file;
 }
 
 function favoritesPath(): string {
@@ -60,14 +85,18 @@ function favoritesPath(): string {
 
 function loadFavorites(): string[] {
   try {
-    const raw = fs.readFileSync(favoritesPath(), 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return parseJsonArray(fs.readFileSync(favoritesPath(), 'utf8')).filter((name): name is string => typeof name === 'string');
   } catch { return []; }
 }
 
-function saveFavorites(list: string[]): void {
-  try { fs.writeFileSync(favoritesPath(), JSON.stringify(list, null, 2), 'utf8'); } catch {}
+function saveFavorites(list: string[]): boolean {
+  try {
+    fs.writeFileSync(favoritesPath(), JSON.stringify(list, null, 2), 'utf8');
+    return true;
+  } catch (e) {
+    console.error('[seeds] favorites write failed:', e);
+    return false;
+  }
 }
 
 function listSeedNames(subdir = ''): string[] {
@@ -80,12 +109,25 @@ function listSeedNames(subdir = ''): string[] {
   } catch { return []; }
 }
 
-function readSeedFile(name: string, subdir = ''): { seed: number; saved_at: string; metadata: Record<string, unknown> } | null {
+function parseSeed(value: unknown): number {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+}
+
+function readSeedFile(name: string, subdir = '') {
   const p = seedPath(name, subdir);
-  if (!fs.existsSync(p)) return null;
   try {
-    const raw = fs.readFileSync(p, 'utf8');
-    return JSON.parse(raw);
+    const parsed = parseJsonObject(fs.readFileSync(p, 'utf8'));
+    const seed = parseSeed(parsed.seed);
+    if (!Number.isFinite(seed)) return null;
+    const meta = parsed.metadata;
+    const metadata = meta && typeof meta === 'object' && !Array.isArray(meta) ? meta as Record<string, unknown> : {};
+    return {
+      seed,
+      saved_at: typeof parsed.saved_at === 'string' ? parsed.saved_at : '',
+      description: typeof metadata.description === 'string' ? metadata.description : '',
+      tags: Array.isArray(metadata.tags) ? metadata.tags.filter((tag): tag is string => typeof tag === 'string') : [],
+    };
   } catch { return null; }
 }
 
@@ -124,8 +166,8 @@ router.get('/', (req, res) => {
       name,
       seed:        data?.seed ?? null,
       saved_at:    data?.saved_at ?? null,
-      description: (data?.metadata?.description as string) || '',
-      tags:        (data?.metadata?.tags as string[]) || [],
+      description: data?.description ?? '',
+      tags: data?.tags ?? [],
       favorite:    favorites.includes(name),
     };
   });
@@ -138,7 +180,10 @@ router.get('/favorites', (_req, res) => {
   const favorites = loadFavorites();
   const seeds = favorites
     .map(name => {
-      const data = readSeedFile(name);
+      // A stale or hand-edited entry (a reserved name, a deleted folder) is
+      // skipped rather than failing the whole list.
+      let data: ReturnType<typeof readSeedFile> = null;
+      try { data = readSeedFile(name); } catch { /* unresolvable entry */ }
       return data ? { name, seed: data.seed, saved_at: data.saved_at, favorite: true } : null;
     })
     .filter((s): s is FavoriteSeedEntry => s !== null);
@@ -171,8 +216,8 @@ router.get('/:name', (req, res) => {
     name,
     seed:        data.seed,
     saved_at:    data.saved_at,
-    description: (data.metadata?.description as string) || '',
-    tags:        (data.metadata?.tags as string[]) || [],
+    description: data.description,
+    tags: data.tags,
     favorite:    favorites.includes(name),
   } satisfies GetSeedResponse);
 });
@@ -180,16 +225,17 @@ router.get('/:name', (req, res) => {
 // POST /api/seeds — save a seed
 //   body: { name: string, seed: number, description?: string, tags?: string[] }
 router.post('/', (req, res) => {
-  const { name, seed, description = '', tags = [], subdir = '' } = req.body;
+  const { name, seed, description = '', tags = [], subdir = '' } = req.body ?? {};
 
   if (!name || typeof name !== 'string' || !name.trim()) {
     return res.status(400).json({ error: 'name is required' });
   }
-  if (seed === undefined || seed === null || isNaN(Number(seed))) {
+  const seedNum = parseSeed(seed);
+  if (!Number.isFinite(seedNum)) {
     return res.status(400).json({ error: 'seed must be a number' });
   }
 
-  const seedVal = Math.max(0, Math.min(Number(seed), 9007199254740991));
+  const seedVal = Math.max(0, Math.min(Math.trunc(seedNum), Number.MAX_SAFE_INTEGER));
   const meta    = {
     description: String(description).slice(0, 500),
     tags:        Array.isArray(tags) ? tags.map(String) : [],
@@ -215,7 +261,10 @@ router.delete('/:name', (req, res) => {
     // Also remove from favorites if present
     const favs = loadFavorites();
     const next = favs.filter(f => f !== name);
-    if (next.length !== favs.length) saveFavorites(next);
+    if (next.length !== favs.length && !saveFavorites(next)) {
+      res.status(500).json({ error: 'seed deleted, but the favorites index could not be updated' });
+      return;
+    }
     res.json({ ok: true, deleted: name } satisfies DeleteSeedResponse);
   } catch (e) {
     res.status(500).json({ error: 'delete failed' });
@@ -225,6 +274,9 @@ router.delete('/:name', (req, res) => {
 // POST /api/seeds/:name/favorite — toggle favorite
 router.post('/:name/favorite', (req, res) => {
   const { name } = req.params;
+  // Only a name a seed file can answer to belongs in the index, so a reserved
+  // or escaping name is refused here instead of becoming a dead entry.
+  seedPath(name);
   const favs     = loadFavorites();
   const idx      = favs.indexOf(name);
   let nowFavorite: boolean;
@@ -237,19 +289,8 @@ router.post('/:name/favorite', (req, res) => {
     nowFavorite = true;
   }
 
-  saveFavorites(favs);
+  if (!saveFavorites(favs)) return res.status(500).json({ error: 'failed to save favorites' });
   res.json({ ok: true, name, favorite: nowFavorite } satisfies ToggleFavoriteResponse);
 });
 
 export default router;
-
-// ─── Mount instructions ───────────────────────────────────────────────────────
-//
-// In your main server entry (app.ts or server.ts), add:
-//
-//   import seedsRouter from './routes/seeds.js';
-//   app.use('/api/seeds', seedsRouter);
-//
-// Add BEFORE the generate router registration so /api/seeds/random and
-// /api/seeds/favorites don't get caught by /api/seeds/:name.
-// (Express matches routes in registration order.)

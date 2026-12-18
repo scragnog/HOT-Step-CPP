@@ -194,6 +194,17 @@ test('DELETE /:jobId removes the fixture directory; a second delete 404s', async
   assert.equal(again.status, 404);
 });
 
+test('Stem Studio validates file and job names and can still serve saved stems', async () => {
+  const bad = await get('/api/stem-studio/fixture-extract-1/stem/vocals.wav');
+  assert.equal(bad.status, 400);
+  const missingJob = await get('/api/stem-studio/unknown.job/result');
+  assert.equal(missingJob.status, 404);
+  const stem = await fetch(base + '/api/stem-studio/fixture-extract-1/stem/vocals');
+  assert.equal(stem.status, 200);
+  assert.equal(stem.headers.get('content-type'), 'audio/wav');
+  await stem.arrayBuffer();
+});
+
 test('DELETE /all clears every job directory', async () => {
   writeFixtureJob('fixture-clear-all', { id: 'fixture-clear-all', type: 'extract', completedStems: [], tracks: [], createdAt: new Date().toISOString() });
   const res = await fetch(`${base}/api/stem-studio/all`, { method: 'DELETE' });
@@ -283,6 +294,17 @@ test('POST /recombine forwards the real { id, stems } payload and relays success
   const failed = await fetch(`${base}/api/supersep/recombine`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
   assert.equal(failed.status, 409);
   assert.deepEqual(await failed.json(), { error: 'Job not complete' });
+});
+
+test('SuperSep validates proxy parameters and recombination before forwarding', async (t) => {
+  const fake = fakeAceServer({});
+  t.after(fake.restore);
+  assert.equal((await get('/api/supersep/invalid.id/progress')).status, 400);
+  assert.equal((await get('/api/supersep/job-1/stem/abc')).status, 400);
+  const invalidLevel = await post('/api/supersep/separate?level=6', { audioUrl: '/audio/none.wav' });
+  assert.deepEqual(invalidLevel, { status: 400, body: { error: 'level must be an integer from 0 to 5' } });
+  assert.equal((await post('/api/supersep/recombine', { id: 'job-1', stems: [{ index: -1 }] })).status, 400);
+  assert.deepEqual(fake.seen, []);
 });
 
 test('STEM_TRACK_NAMES matches the twelve tracks the UI and layer-render both rely on', () => {

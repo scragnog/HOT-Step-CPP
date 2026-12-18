@@ -10,6 +10,7 @@
 // variant renders and candidates live in services/songBuilder/sectionOps.ts,
 // and each section's renders run as a builder-section workflow job.
 
+import { parseJsonArray } from '../utils/jsonColumn.js';
 import { Router, type Request, type Response } from 'express';
 import { randomUUID } from 'crypto';
 import { getDb } from '../db/database.js';
@@ -39,7 +40,7 @@ function resolveSongs(ids: string[]): any[] {
   return ids
     .map(id => byId.get(id))
     .filter(Boolean)
-    .map((s: any) => ({ ...s, tags: JSON.parse(s.tags || '[]'), is_public: !!s.is_public }));
+    .map((s: any) => ({ ...s, tags: parseJsonArray(s.tags), is_public: !!s.is_public }));
 }
 
 /** Load a project's sections (ordered by position) with resolved candidate + chosen songs. */
@@ -49,7 +50,7 @@ function loadSections(projectId: string): any[] {
     .all(projectId) as any[];
 
   return sections.map(sec => {
-    const candidateIds: string[] = JSON.parse(sec.candidate_song_ids || '[]');
+    const candidateIds = parseJsonArray(sec.candidate_song_ids).filter((id): id is string => typeof id === 'string');
     const candidates = resolveSongs(candidateIds);
     const chosen = sec.chosen_song_id ? resolveSongs([sec.chosen_song_id])[0] || null : null;
     return { ...sec, candidate_song_ids: candidateIds, candidates, chosen };

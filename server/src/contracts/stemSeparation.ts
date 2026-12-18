@@ -39,11 +39,14 @@ export const STEM_TRACK_NAMES = [
  *  this schema does not type-check them beyond that. */
 export const stemExtractRequestSchema = z.object({
   sourceAudioUrl: truthyRequired,
-  sourceFileName: z.unknown(),
+  // `.optional()` is load-bearing on Zod 4: `z.unknown()` alone is
+  // *nonoptional*, so an omitted key would now be rejected instead of
+  // reaching the route's `|| <default>` fallback.
+  sourceFileName: z.unknown().optional(),
   tracks: z.array(z.unknown()).min(1),
-  style: z.unknown(),
-  lyrics: z.unknown(),
-  ditSettings: z.unknown(),
+  style: z.unknown().optional(),
+  lyrics: z.unknown().optional(),
+  ditSettings: z.unknown().optional(),
 });
 export type StemExtractRequest = z.infer<typeof stemExtractRequestSchema>;
 
@@ -55,8 +58,8 @@ export type StemExtractRequest = z.infer<typeof stemExtractRequestSchema>;
  *  validation error. Returns `{ id }`, same polling contract as `/extract`. */
 export const stemSupersepRequestSchema = z.object({
   sourceAudioUrl: truthyRequired,
-  sourceFileName: z.unknown(),
-  level: z.unknown(),
+  sourceFileName: z.unknown().optional(),
+  level: z.unknown().optional(),
 });
 export type StemSupersepRequest = z.infer<typeof stemSupersepRequestSchema>;
 
@@ -96,13 +99,18 @@ export interface StemStorageStats { totalBytes: number; jobCount: number; stemCo
 // ── routes/supersep.ts (ace-server proxy) ──────────────────────────────────
 
 /** POST /api/supersep/separate?level=0..5. `audioUrl` must resolve to a file
- *  already on disk under `/references/` or `/audio/`; 400 `audioUrl required
- *  in request body` if missing, 400 `Audio conversion failed: ...` if it
- *  cannot be read into an engine-compatible format. On success, returns
+ *  already on disk under `/references/` or `/audio/`; 400 `level must be an
+ *  integer from 0 to 5` when the query value is not one, 400 `audioUrl
+ *  required in request body` if missing, 400 `Audio conversion failed: ...`
+ *  if it cannot be read into an engine-compatible format. On success, returns
  *  ace-server's own `/supersep/separate` response verbatim (`{ id }` at the
  *  time of writing, but this route does not parse or constrain it). */
 export const supersepSeparateRequestSchema = z.object({ audioUrl: z.string().min(1) });
 export type SupersepSeparateRequest = z.infer<typeof supersepSeparateRequestSchema>;
+
+/** Every `:jobId` must match `[A-Za-z0-9_-]{1,64}` and every stem index
+ *  `\d{1,3}`. Anything else is answered 400 before ace-server is called, so
+ *  a path param can never add or rewrite an upstream query parameter. */
 
 /** GET /api/supersep/:jobId/progress. Node does not check ace-server's HTTP
  *  status here — it decodes the upstream JSON and always replies 200 with
@@ -131,8 +139,10 @@ export interface SupersepResultResponse { stems: SupersepStemMeta[] }
  *  `{ error: 'Failed to fetch stem' }`, discarding whatever ace-server
  *  actually said. */
 
-/** POST /api/supersep/recombine. Forwarded to ace-server's
- *  `/supersep/recombine` verbatim — Node applies no schema to the request.
+/** POST /api/supersep/recombine. Validated against
+ *  `supersepRecombineRequestSchema` first: 400 `id and a well-formed stems
+ *  list are required` when the body is not `{ id, stems? }` with numeric
+ *  volumes and boolean mutes; otherwise that parsed payload is forwarded.
  *  The real wire shape ace-server requires (engine/tools/hot-step-server.cpp
  *  `svr.Post("/supersep/recombine", ...)`) is `{ id, stems: [{ index,
  *  volume?, muted? }] }`: 400 `Missing id` without `id`; a `stems` entry

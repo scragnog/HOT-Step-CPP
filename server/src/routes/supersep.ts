@@ -11,11 +11,22 @@ import { Router } from 'express';
 import { config } from '../config.js';
 import { ensureEngineFormat } from '../services/audioConvert.js';
 import path from 'path';
-import { supersepSeparateRequestSchema } from '../contracts/stemSeparation.js';
+import { supersepRecombineRequestSchema, supersepSeparateRequestSchema } from '../contracts/stemSeparation.js';
 
 const router = Router();
 
 const ACE_URL = config.aceServer.url;
+
+/** Engine job ids and stem indexes are opaque tokens that go straight into an
+ *  ace-server URL, so only URL-safe characters are accepted. */
+const JOB_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const STEM_INDEX = /^\d{1,3}$/;
+const MAX_LEVEL = 5;
+
+/** The param when it matches, else null (the caller answers 400). */
+function token(pattern: RegExp, raw: string): string | null {
+  return pattern.test(raw) ? raw : null;
+}
 
 // POST /api/supersep/separate
 // Body (JSON): { audioUrl: "/references/uuid.flac" }
@@ -26,7 +37,11 @@ const ACE_URL = config.aceServer.url;
 // Reads the file from disk, converts non-WAV/MP3 to WAV, forwards to ace-server.
 router.post('/separate', async (req, res) => {
   try {
-    const level = parseInt(String(req.query.level ?? '0'), 10);
+    const rawLevel = req.query.level ?? '0';
+    const level = typeof rawLevel === 'string' && /^\d{1,2}$/.test(rawLevel) ? Number(rawLevel) : NaN;
+    if (!Number.isInteger(level) || level < 0 || level > MAX_LEVEL) {
+      return res.status(400).json({ error: `level must be an integer from 0 to ${MAX_LEVEL}` });
+    }
     const parsed = supersepSeparateRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'audioUrl required in request body' });
@@ -85,9 +100,11 @@ router.post('/separate', async (req, res) => {
 
 // GET /api/supersep/:jobId/progress
 router.get('/:jobId/progress', async (req, res) => {
+  const jobId = token(JOB_ID, req.params.jobId);
+  if (!jobId) { res.status(400).json({ error: 'Invalid job id' }); return; }
   try {
     const aceRes = await fetch(
-      `${ACE_URL}/supersep/progress?id=${req.params.jobId}`
+      `${ACE_URL}/supersep/progress?id=${encodeURIComponent(jobId)}`
     );
     const data = await aceRes.json();
     res.json(data);
@@ -100,8 +117,10 @@ router.get('/:jobId/progress', async (req, res) => {
 // The engine keeps every job resident (its pool has no eviction); Cover
 // Studio calls this when a split is cleared or replaced (#132).
 router.post('/:jobId/release', async (req, res) => {
+  const jobId = token(JOB_ID, req.params.jobId);
+  if (!jobId) { res.status(400).json({ error: 'Invalid job id' }); return; }
   try {
-    const aceRes = await fetch(`${ACE_URL}/supersep/release?id=${req.params.jobId}`, { method: 'POST' });
+    const aceRes = await fetch(`${ACE_URL}/supersep/release?id=${encodeURIComponent(jobId)}`, { method: 'POST' });
     res.status(aceRes.ok ? 200 : aceRes.status).json({ ok: aceRes.ok });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -110,9 +129,11 @@ router.post('/:jobId/release', async (req, res) => {
 
 // GET /api/supersep/:jobId/result
 router.get('/:jobId/result', async (req, res) => {
+  const jobId = token(JOB_ID, req.params.jobId);
+  if (!jobId) { res.status(400).json({ error: 'Invalid job id' }); return; }
   try {
     const aceRes = await fetch(
-      `${ACE_URL}/supersep/result?id=${req.params.jobId}`
+      `${ACE_URL}/supersep/result?id=${encodeURIComponent(jobId)}`
     );
     if (!aceRes.ok) {
       return res.status(aceRes.status).json(await aceRes.json());
@@ -126,16 +147,19 @@ router.get('/:jobId/result', async (req, res) => {
 
 // GET /api/supersep/:jobId/stem/:index — proxy WAV download
 router.get('/:jobId/stem/:index', async (req, res) => {
+  const jobId = token(JOB_ID, req.params.jobId);
+  const index = token(STEM_INDEX, req.params.index);
+  if (!jobId || !index) { res.status(400).json({ error: 'Invalid job id or stem index' }); return; }
   try {
     const aceRes = await fetch(
-      `${ACE_URL}/supersep/serve?id=${req.params.jobId}&stem=${req.params.index}`
+      `${ACE_URL}/supersep/serve?id=${encodeURIComponent(jobId)}&stem=${index}`
     );
     if (!aceRes.ok) {
       return res.status(aceRes.status).json({ error: 'Failed to fetch stem' });
     }
     const buf = Buffer.from(await aceRes.arrayBuffer());
     res.set('Content-Type', 'audio/wav');
-    res.set('Content-Disposition', `attachment; filename="stem_${req.params.index}.wav"`);
+    res.set('Content-Disposition', `attachment; filename="stem_${index}.wav"`);
     res.send(buf);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -144,11 +168,19 @@ router.get('/:jobId/stem/:index', async (req, res) => {
 
 // POST /api/supersep/recombine — remix stems and return WAV
 router.post('/recombine', async (req, res) => {
+  // The body reaches ace-server verbatim, so it is checked against the
+  // published shape first: an id, and stem volumes/mutes that are numbers and
+  // booleans rather than whatever JSON happened to arrive.
+  const parsed = supersepRecombineRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'id and a well-formed stems list are required' });
+    return;
+  }
   try {
     const aceRes = await fetch(`${ACE_URL}/supersep/recombine`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req.body),
+      body: JSON.stringify(parsed.data),
     });
     if (!aceRes.ok) {
       return res.status(aceRes.status).json(await aceRes.json());

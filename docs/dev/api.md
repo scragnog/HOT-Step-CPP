@@ -18,6 +18,19 @@ or as integers in the JSON body of `POST /api/training/datasets/:id/yue2-cleanup
 An omitted value defaults to `step`. The Training Studio confirms cleanup through
 [the revision-checked review operation](frontend-training.md#review).
 
+Mastering reference uploads accept WAV, MP3, FLAC, OGG, AAC and M4A file extensions.
+The mastering run and delete endpoints take a single reference filename.
+Audio download and save requests clamp numeric bitrates to 8–512 kbps and use
+192 kbps when no numeric bitrate is supplied.
+
+Seed subfolders are relative to the seed library. Names beginning with an underscore
+are reserved. Seed creation accepts finite numbers and numeric strings and stores
+an integer in the range 0 through JavaScript's maximum safe integer.
+The SuperSep proxy accepts integer separation levels from 0 through 5.
+
+Song and Song Builder reads use empty arrays or objects when a stored JSON value
+cannot be decoded into the expected shape.
+
 The C++ engine has its own HTTP API on port 8085, used only by the Node server. Its request
 format is documented in [engine/docs/ARCHITECTURE.md](../../engine/docs/ARCHITECTURE.md).
 

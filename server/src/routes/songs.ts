@@ -21,6 +21,7 @@ import {
   getRePostProcessJob, findRePostProcessJobBySong,
 } from '../services/generation/rePostProcess.js';
 import { importTrackFile, IMPORT_EXTENSIONS } from '../services/library/importTrack.js';
+import { parseJsonArray, parseJsonObject } from '../utils/jsonColumn.js';
 import { SONG_EDITABLE_FIELDS } from '../contracts/songs.js';
 import { planZipEntries, parseZipIds, streamZip, MAX_ZIP_IDS, MAX_ZIP_BYTES } from '../services/library/exportZip.js';
 import { revealCommand, resolveSongAudioPath } from '../services/downloadSave.js';
@@ -66,7 +67,7 @@ router.get('/', (req, res) => {
   let query = 'SELECT * FROM songs WHERE user_id = ?';
   const params: any[] = [userId];
   if (source) {
-    query += ` AND json_extract(generation_params, '$.source') = ?`;
+    query += ` AND CASE WHEN json_valid(generation_params) THEN json_extract(generation_params, '$.source') END = ?`;
     params.push(source);
   }
   query += ' ORDER BY created_at DESC';
@@ -76,7 +77,7 @@ router.get('/', (req, res) => {
   // Parse tags JSON string
   const parsed = songs.map((s: any) => ({
     ...s,
-    tags: JSON.parse(s.tags || '[]'),
+    tags: parseJsonArray(s.tags),
     is_public: !!s.is_public,
   }));
 
@@ -109,7 +110,7 @@ router.get('/recent', (req, res) => {
   const params: any[] = [userId];
 
   if (source && source !== 'all') {
-    query += ` AND json_extract(generation_params, '$.source') = ?`;
+    query += ` AND CASE WHEN json_valid(generation_params) THEN json_extract(generation_params, '$.source') END = ?`;
     params.push(source);
   }
 
@@ -144,7 +145,7 @@ router.get('/recent', (req, res) => {
 
   // Build normalized response
   const result = songs.map((s: any) => {
-    const genParams = JSON.parse(s.generation_params || '{}');
+    const genParams = parseJsonObject(s.generation_params);
     const lireekMeta = lireekMetaMap.get(s.audio_url);
     return {
       id: s.id,
@@ -190,7 +191,7 @@ router.get('/:id', (req, res) => {
   res.json({
     song: {
       ...song,
-      tags: JSON.parse(song.tags || '[]'),
+      tags: parseJsonArray(song.tags),
       is_public: !!song.is_public,
     },
   });
@@ -270,7 +271,7 @@ router.post('/', (req, res) => {
 
   const song = getDb().prepare('SELECT * FROM songs WHERE id = ?').get(songId) as any;
   res.json({
-    song: { ...song, tags: JSON.parse(song.tags || '[]'), is_public: !!song.is_public },
+    song: { ...song, tags: parseJsonArray(song.tags), is_public: !!song.is_public },
   });
 });
 
@@ -302,7 +303,7 @@ router.post('/import', importUpload.array('audio', 50), async (req, res) => {
         originalName: file.originalname,
         description,
       });
-      songs.push({ ...song, tags: JSON.parse(song.tags || '[]'), is_public: !!song.is_public });
+      songs.push({ ...song, tags: parseJsonArray(song.tags), is_public: !!song.is_public });
     } catch (err: any) {
       console.error(`[Import] ${file.originalname} failed:`, err.message);
       errors.push({ file: file.originalname, error: err.message });
@@ -355,7 +356,7 @@ router.patch('/:id', (req, res) => {
 
   const updated = getDb().prepare('SELECT * FROM songs WHERE id = ?').get(req.params.id) as any;
   res.json({
-    song: { ...updated, tags: JSON.parse(updated.tags || '[]'), is_public: !!updated.is_public },
+    song: { ...updated, tags: parseJsonArray(updated.tags), is_public: !!updated.is_public },
   });
 });
 
@@ -746,7 +747,7 @@ router.post('/:id/fade', (req, res) => {
 
 /** The song row's generation params, or an empty object when it has none. */
 function generationParams(song: any): any {
-  try { return JSON.parse(song?.generation_params || '{}') || {}; } catch { return {}; }
+  return parseJsonObject(song?.generation_params);
 }
 
 /** A JSON sidecar as an object, or null when it is missing or unreadable. */
@@ -1148,8 +1149,8 @@ router.post('/:id/retranscribe', async (req, res) => {
     const audioPath = path.join(config.data.audioDir, audioFilename);
     if (!fs.existsSync(audioPath)) return res.status(404).json({ error: 'Audio file not found' });
 
-    const genParams = song.generation_params ? JSON.parse(song.generation_params) : {};
-    const sourceLyrics = genParams.lyrics || song.lyrics || '';
+    const genParams = parseJsonObject(song.generation_params);
+    const sourceLyrics = (typeof genParams.lyrics === 'string' && genParams.lyrics) || song.lyrics || '';
     if (!sourceLyrics.trim()) {
       return res.status(400).json({ error: 'No source lyrics available' });
     }
