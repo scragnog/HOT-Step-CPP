@@ -238,9 +238,11 @@ changed the song enough to need it.
 New and refined titles end with the name of the model that wrote them, for
 example "Title - Model Name".
 
-"Curated Profile" (building a profile from hand-picked songs across several
-albums, offered on an artist with two or more albums) is present in the UI but
-its backend endpoint is not implemented yet. Expect it to fail.
+For an artist with two or more albums, choose **Build Curated Profile**, then
+pick songs with lyrics from the artist's albums. Lyric Studio uses the selected
+profiling model and saves the result to a dedicated **Curated Profile** album.
+Building it again replaces the song selection in that album. Any album you
+created with the same name keeps its songs.
 
 MM3 and YuE2 caption source pickers (nearest tempo / named track / custom)
 follow the active engine's capability manifest and appear when the album's own

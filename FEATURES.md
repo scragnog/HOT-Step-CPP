@@ -227,6 +227,7 @@ AI-assisted lyric writing from a learned style profile, plus caption-based sound
 | Randomize timbre | Pick a random reference track per render. |
 | Master to Album Track | Masters every render to a random track from the album's training dataset, with Mastering on and the VST chain skipped. |
 | Bulk operations | Batch Genius fetches, profile builds, lyric generation with fill-to-target, audio renders and preset assignment. Profile builds and lyric runs can process several artists at once. |
+| Curated profiles | Build a lyric profile from selected songs across one artist's albums. |
 | Agent access | Drive Lyric Studio from Claude Code or Codex through the [MCP server](tools/mcp-lyricstudio/README.md). |
 
 <!-- TODO(verify): Editable system prompts. The saved prompt_<name> settings are only read back by GET /api/lireek/prompts (server/src/routes/lireek.ts); no generation path reads them, so an edit has no effect yet. Reported as a bug. -->

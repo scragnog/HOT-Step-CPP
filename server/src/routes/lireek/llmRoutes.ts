@@ -7,6 +7,7 @@
 import type { Router, Request, Response } from 'express';
 import * as db from '../../db/lireekDb.js';
 import * as llmService from '../../services/lireek/llmService.js';
+import { buildCuratedProfile, curatedProfileRequest, CuratedSelectionError } from '../../services/lireek/curatedProfile.js';
 import * as profilerService from '../../services/lireek/profilerService.js';
 import { computeAlbumEnrichment } from '../../services/lireek/prompts.js';
 import type { LLMProvider } from '../../services/lireek/llm/base.js';
@@ -462,13 +463,43 @@ ${body}`,
 
   // ── Curated Profile ─────────────────────────────────────────────────────────
 
-  router.post('/artists/:id/curated-profile', async (_req: Request, res: Response) => {
-    res.status(501).json({ error: 'Curated profiles not yet implemented in TS' });
-  });
+  function curatedProfileHandler(stream: boolean) {
+    return async (req: Request, res: Response) => {
+      let sendSse: ReturnType<typeof initSse> | undefined;
+      try {
+        const artistId = Number(param(req, 'id'));
+        if (!Number.isSafeInteger(artistId) || artistId <= 0) {
+          throw new CuratedSelectionError('Artist not found', 404);
+        }
+        const { selections, provider, model } = curatedProfileRequest(req.body);
+        const result = await buildCuratedProfile(
+          artistId, selections, provider, model,
+          stream ? (artist, album, songs, providerName, modelName) => {
+            const emit = sendSse = initSse(res);
+            return profilerService.buildProfile(artist, album, songs, providerName, modelName,
+              phase => emit('phase', { phase }), text => emit('chunk', { text }));
+          } : undefined,
+        );
+        if (sendSse) {
+          sendSse('complete', result);
+          res.end();
+        } else {
+          res.json(result);
+        }
+      } catch (err) {
+        const error = err instanceof Error ? err.message : 'Curated profile build failed';
+        if (sendSse) {
+          sendSse('error', { error });
+          res.end();
+        } else {
+          res.status(err instanceof CuratedSelectionError ? err.status : 500).json({ error });
+        }
+      }
+    };
+  }
 
-  router.post('/artists/:id/curated-profile-stream', async (_req: Request, res: Response) => {
-    res.status(501).json({ error: 'Curated profiles not yet implemented in TS' });
-  });
+  router.post('/artists/:id/curated-profile', curatedProfileHandler(false));
+  router.post('/artists/:id/curated-profile-stream', curatedProfileHandler(true));
 
   // ── Generate Style Caption ─────────────────────────────────────────────────
 
