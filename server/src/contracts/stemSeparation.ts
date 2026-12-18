@@ -39,9 +39,9 @@ export const STEM_TRACK_NAMES = [
  *  this schema does not type-check them beyond that. */
 export const stemExtractRequestSchema = z.object({
   sourceAudioUrl: truthyRequired,
-  // `.optional()` is load-bearing on Zod 4: `z.unknown()` alone is
-  // *nonoptional*, so an omitted key would now be rejected instead of
-  // reaching the route's `|| <default>` fallback.
+  // `.optional()` keeps an omitted key valid so it reaches the route's
+  // `|| <default>` fallback. Harmless on Zod 3; required if we move to
+  // Zod 4, where a bare `z.unknown()` key is no longer optional.
   sourceFileName: z.unknown().optional(),
   tracks: z.array(z.unknown()).min(1),
   style: z.unknown().optional(),
