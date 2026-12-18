@@ -445,12 +445,32 @@ static void vae_ggml_load(VAEGGML * m, const char * path) {
     // Stock Oobleck: conv1 64->2048, 3 residual units per block. DreamVAE: 64->1024, 2 units.
     // Strides, kernels and the 64-channel latent are fixed; anything else is refused.
     int in_ch[5], out_ch[5], n_ru[5];
-    auto has_wv = [&](const std::string & pfx) {
-        int     nd;
-        int64_t ne[4];
-        return ws.shape((pfx + ".weight_v").c_str(), nd, ne);
+    // A residual unit is present if any of its tensors is; then all of them must be.
+    static const char * ru_parts[] = { ".snake1.alpha",   ".snake1.beta",  ".conv1.weight_v", ".conv1.weight_g",
+                                       ".conv1.bias",     ".snake2.alpha", ".snake2.beta",    ".conv2.weight_v",
+                                       ".conv2.weight_g", ".conv2.bias" };
+    auto has_any = [&](const std::string & rp) {
+        for (const char * part : ru_parts) {
+            int     nd;
+            int64_t ne[4];
+            if (ws.shape((rp + part).c_str(), nd, ne)) return true;
+        }
+        return false;
     };
-    // Checks <pfx>.weight_v against [e0, e1, e2, 1] (-1 = any value) and returns its shape in ne.
+    auto require_all = [&](const std::string & rp) {
+        for (const char * part : ru_parts) {
+            int     nd;
+            int64_t ne[4];
+            if (!ws.shape((rp + part).c_str(), nd, ne)) {
+                fprintf(stderr,
+                        "[VAE] FATAL: unsupported decoder topology in %s: incomplete residual unit, '%s%s' is missing\n",
+                        path, rp.c_str(), part);
+                exit(1);
+            }
+        }
+    };
+    // Checks <pfx>.weight_v is rank 3 and matches [e0, e1, e2] (-1 = any value); returns its shape in ne.
+    // Rank matters: weight-norm fusion groups by the outermost dim, so a stray leading 1 would fuse wrongly.
     int64_t ne[4];
     auto    check_wv = [&](const std::string & pfx, int64_t e0, int64_t e1, int64_t e2) {
         int nd;
@@ -459,12 +479,12 @@ static void vae_ggml_load(VAEGGML * m, const char * path) {
                     pfx.c_str());
             exit(1);
         }
-        if ((e0 >= 0 && ne[0] != e0) || (e1 >= 0 && ne[1] != e1) || (e2 >= 0 && ne[2] != e2) || ne[3] != 1) {
+        if (nd != 3 || (e0 >= 0 && ne[0] != e0) || (e1 >= 0 && ne[1] != e1) || (e2 >= 0 && ne[2] != e2)) {
             auto dim = [](int64_t v) { return v >= 0 ? std::to_string(v) : std::string("*"); };
             fprintf(stderr,
-                    "[VAE] FATAL: unsupported decoder topology in %s: '%s.weight_v' is [%lld, %lld, %lld, %lld], "
-                    "expected [%s, %s, %s, 1]\n",
-                    path, pfx.c_str(), (long long) ne[0], (long long) ne[1], (long long) ne[2], (long long) ne[3],
+                    "[VAE] FATAL: unsupported decoder topology in %s: '%s.weight_v' is rank %d [%lld, %lld, %lld, "
+                    "%lld] (ggml order), expected rank 3 [%s, %s, %s]\n",
+                    path, pfx.c_str(), nd, (long long) ne[0], (long long) ne[1], (long long) ne[2], (long long) ne[3],
                     dim(e0).c_str(), dim(e1).c_str(), dim(e2).c_str());
             exit(1);
         }
@@ -478,14 +498,15 @@ static void vae_ggml_load(VAEGGML * m, const char * path) {
         in_ch[i]       = width;
         check_wv(bp + ".conv_t1", 2 * strides[i], -1, width);
         out_ch[i] = width = (int) ne[1];
-        n_ru[i]           = has_wv(bp + ".res_unit3.conv1") ? 3 : 2;
-        if (has_wv(bp + ".res_unit4.conv1")) {
+        n_ru[i]           = has_any(bp + ".res_unit3") ? 3 : 2;
+        if (has_any(bp + ".res_unit4")) {
             fprintf(stderr, "[VAE] FATAL: unsupported decoder topology in %s: %s has more than 3 residual units\n",
                     path, bp.c_str());
             exit(1);
         }
         for (int r = 0; r < n_ru[i]; r++) {
             std::string rp = bp + ".res_unit" + std::to_string(r + 1);
+            require_all(rp);
             check_wv(rp + ".conv1", 7, width, width);
             check_wv(rp + ".conv2", 1, width, width);
         }
