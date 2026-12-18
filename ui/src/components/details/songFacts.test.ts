@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BACKEND_LABELS, buildFactGroups, buildTrackChips, songBackend } from './songFacts';
+import { BACKEND_LABELS, buildFactGroups, buildTrackChips, songBackend, yue2Score } from './songFacts';
 import { normalizeSong } from '@/services/api';
 import type { Song } from '@/types';
 
@@ -137,4 +137,16 @@ test('MM3 Flow CFG hides float32 noise in saved tracks', () => {
   assert.equal(flowCfg(1.625), '1.625');
   assert.equal(flowCfg(0), '0');
   assert.equal(flowCfg(undefined), undefined);
+});
+
+test('the saved lead sheet uses YuE2 ABC only, including older request records', () => {
+  const saved = 'X:1\nK:D\nD|';
+  const older = 'X:1\nK:G\nG|';
+  const score = (backend: string, fields: object) => yue2Score(normalizeSong({
+    backend, generation_params: JSON.stringify(fields),
+  }));
+  assert.equal(score('yue2', { yue2Abc: saved, yue2Request: { abc: older } }), saved);
+  assert.equal(score('yue2', { yue2Abc: ' ', yue2Request: { abc: older } }), older);
+  assert.equal(score('yue2', {}), '');
+  assert.equal(score('ace', { yue2Abc: saved }), '');
 });

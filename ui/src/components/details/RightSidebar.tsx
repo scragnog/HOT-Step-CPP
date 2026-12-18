@@ -13,9 +13,10 @@ import { HoverFullText } from '@/components/shared/controls/HoverFullText';
 import { SongActionsMenu } from '@/components/shared/songs/SongActionsMenu';
 import { CoverImage } from '@/components/shared/songs/CoverImage';
 import { displayTitle, songArtist, songSubject } from '@/utils/songDisplay';
+import { useYue2LeadSheet } from '@/components/cover-studio/build/useYue2LeadSheet';
 import { Yue2CoverDrift } from './Yue2CoverDrift';
 import {
-  BACKEND_LABELS, buildFactGroups, buildTrackChips, flashScore, songBackend,
+  BACKEND_LABELS, buildFactGroups, buildTrackChips, flashScore, songBackend, yue2Score,
   type Fact,
 } from './songFacts';
 
@@ -56,6 +57,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
   const backend = songBackend(song);
   const score = flashScore(song);
+  const leadSheet = yue2Score(song);
   const chips = React.useMemo(() => buildTrackChips(song), [song]);
   const groups = React.useMemo(() => buildFactGroups(song), [song]);
   const artist = songArtist(song);
@@ -233,6 +235,12 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           </Collapsible>
         )}
 
+        {leadSheet && (
+          <Collapsible title={t('details.yue2LeadSheet', 'YuE2 lead sheet')} defaultOpen={false}>
+            <SongLeadSheet key={song.id} abc={leadSheet} />
+          </Collapsible>
+        )}
+
         {backend === 'yue2' && <Yue2CoverDrift song={song} />}
 
         {/* Lyrics */}
@@ -247,6 +255,20 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     </div>
   );
 };
+
+function SongLeadSheet({ abc }: { abc: string }) {
+  const { t } = useTranslation();
+  const { notation, audio, previewValid } = useYue2LeadSheet({ abc, maxHeight: '50vh' });
+  return (
+    <>
+      {!previewValid && <p className="text-xs text-amber-700 dark:text-amber-300">
+        {t('details.yue2LeadSheetUnavailable', 'This ABC score could not be displayed.')}
+      </p>}
+      {notation}
+      {audio}
+    </>
+  );
+}
 
 /** One label → value line. Deliberately plain: a dozen gradient tiles read as
  *  decoration, a list of aligned pairs reads as data. */

@@ -7,22 +7,14 @@
 // (the engine skips its own plan stage), Retry plans again with a fresh seed,
 // Cancel renders nothing.
 //
-// Playback is abcjs's own SynthController, the same one the Training Studio
-// sheet preview uses; the first Play click is the user gesture the browser
-// needs before an AudioContext may make sound, and it also fetches abcjs's
-// soundfont from its default CDN. Nothing is bundled.
-
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import ReactDOM from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { createScoreController, reportScorePlaybackError, scoreSynthOptions, withBundledScorePrograms } from '@/utils/abc/abcScorePlayback';
 import { AlertTriangle, CheckCircle2, Download, Loader2, Minimize2, RefreshCw, X } from 'lucide-react';
-import abcjs from 'abcjs';
-import 'abcjs/abcjs-audio.css';
-import { followNoteInBox } from '@/utils/abc/abcFollow';
 import { saveText } from '@/utils/storage/saveFile';
 import { formatClock } from '@/utils/format/format';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
+import { useYue2LeadSheet } from '@/components/cover-studio/build/useYue2LeadSheet';
 import { alignLyrics, shiftToRequestedKey, transposeAbc } from './scoreTransforms';
 
 export interface Yue2ScorePreviewData {
@@ -52,8 +44,11 @@ interface Props {
 
 export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onContinue, onRetry, onAbcChange, lyrics, onLyricsChange, requestedKey, onMinimize, onCancel }) => {
   const { t } = useTranslation();
-  const scoreRef = useRef<HTMLDivElement | null>(null);
-  const audioRef = useRef<HTMLDivElement | null>(null);
+  const { notation, audio } = useYue2LeadSheet({
+    abc: open ? data?.abc ?? '' : '',
+    maxHeight: '50vh',
+    delay: 300,
+  });
   const [seedText, setSeedText] = useState('');
   const [shiftText, setShiftText] = useState('0');
   const shiftValid = /^[+-]?0*(?:[0-9]|1[0-2])$/.test(shiftText);
@@ -84,43 +79,6 @@ export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onCo
   });
   const seedNum = seedText.trim() === '' ? undefined : Number(seedText);
   const seedBad = seedNum !== undefined && !Number.isInteger(seedNum);
-
-  useEffect(() => {
-    if (!open || !data?.abc || !scoreRef.current) return;
-    // Typing re-renders; wait for a pause so each keystroke does not rebuild the synth.
-    let stop: (() => void) | undefined;
-    const timer = window.setTimeout(() => { stop = draw(); }, 300);
-    return () => { window.clearTimeout(timer); stop?.(); };
-    function draw(): (() => void) | undefined {
-    if (!data || !scoreRef.current) return;
-    scoreRef.current.innerHTML = '';
-    let tunes: ReturnType<typeof abcjs.renderAbc> | undefined;
-    try {
-      tunes = abcjs.renderAbc(scoreRef.current, data.abc, { responsive: 'resize', add_classes: true });
-    } catch {
-      return;
-    }
-    if (!tunes?.[0] || !audioRef.current || !abcjs.synth.supportsAudio()) return;
-    audioRef.current.innerHTML = '';
-    const control = createScoreController();
-    const box = scoreRef.current.parentElement;
-    let lit: Element[] = [];
-    control.load(audioRef.current, {
-      onStart() { lit.forEach(el => el.classList.remove('abcjs-highlight')); lit = []; },
-      onEvent(ev: { elements?: Element[][] }) {
-        lit.forEach(el => el.classList.remove('abcjs-highlight'));
-        lit = (ev.elements ?? []).flat();
-        lit.forEach(el => el.classList.add('abcjs-highlight'));
-        followNoteInBox(lit[0], box);
-      },
-      onFinished() { lit.forEach(el => el.classList.remove('abcjs-highlight')); lit = []; },
-    }, { displayLoop: false, displayRestart: true, displayPlay: true, displayProgress: true, displayWarp: false });
-    void control.setTune(withBundledScorePrograms(tunes[0]), false, scoreSynthOptions).catch(reportScorePlaybackError);
-    // Continue/Cancel/Retry all close or replace the sheet; the synth keeps
-    // playing on its own AudioContext unless it is told to stop.
-    return () => { try { control.pause(); } catch { /* nothing was playing */ } };
-    }
-  }, [open, data?.abc]);
 
   // The whole score is already in the client, so this needs no server round-trip.
   // MuseScore, EasyABC and abcjs all read plain ABC, so a text blob is enough.
@@ -184,14 +142,8 @@ export const Yue2ScorePreviewModal: React.FC<Props> = ({ open, data, error, onCo
                   {data.health.sections.length ? ` · ${data.health.sections.join(' → ')}` : ''}
                 </span>
               </div>
-              {/* Same paper as the Training Studio sheet viewer: white, black
-                  ink, the playing note lit amber. Two nested divs on purpose —
-                  abcjs's responsive mode rewrites the inline style of the div
-                  it renders into, so the scroll box must be its parent. */}
-              <div className="bg-white rounded-lg border border-zinc-200 dark:border-white/10 overflow-y-auto overflow-x-hidden" style={{ maxHeight: '50vh' }}>
-                <div ref={scoreRef} className="text-black p-2 [&_svg]:fill-current [&_.abcjs-highlight]:fill-amber-500 [&_.abcjs-highlight]:stroke-amber-500" />
-              </div>
-              <div ref={audioRef} className="text-xs" />
+              {notation}
+              {audio}
               <div className="flex flex-wrap items-end gap-2 text-xs">
                 <div>
                   <ParamLabel label={t('createPanel.scoreTranspose', 'Transpose (semitones)')} info={t('createPanel.scoreTransposeInfo', 'Shift the score by -12 to +12 semitones.')} />

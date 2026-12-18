@@ -8,6 +8,10 @@ panel all live alongside it and are covered on this page too.
 
 ![Library](../../images/hot-step-library.webp)
 
+Open **YuE2 lead sheet** in Song Details to view and play the stored ABC score
+for a YuE2 track. This view is read-only. The score player synthesizes the
+notation, and the main player plays the rendered track.
+
 ## Where to find it
 
 Sidebar entry: Library. No model or backend has to be loaded first, it works

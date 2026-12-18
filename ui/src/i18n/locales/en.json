@@ -2845,6 +2845,8 @@
     "fade.curve.scurve": "S-curve",
     "fade.curve.scurveHint": "Eased at both ends.",
     "details.songDetails": "Song Details",
+    "details.yue2LeadSheet": "YuE2 lead sheet",
+    "details.yue2LeadSheetUnavailable": "This ABC score could not be displayed.",
     "details.pause": "Pause",
     "details.play": "Play",
     "details.reusePrompt": "Edit",
