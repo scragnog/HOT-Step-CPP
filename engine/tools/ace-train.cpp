@@ -432,7 +432,8 @@ static void print_usage(void) {
             "  flash-prepare  A labelled album folder -> tokens, top-k labels and optional DiT latents.\n"
             "                --dataset <dataset.json or its folder> --out <dir> --mert <yue2-tok-*.gguf>\n"
             "                --head <flash-token-head-*.gguf> [--ffmpeg <path>]\n"
-            "                [--latent-encoder <id> --model-registry <json> --models <dir>]\n"
+            "                [--latent-encoder <id> --model-registry <json> --models <dir>\n"
+            "                 [--decoder <flash-decoder.gguf>: required by MS2] [--no-bass-patch: MS2 trunk only]]\n"
             "                [--plan-lm <flash-lm.gguf> [--plan-depth 2]: the base LM writes each plan].\n"
             "  flash-lm-train  ACE Music Flash LM LoRA on flash-corpus songs (exact music tokens).\n"
             "                --lm <lm.gguf> --corpus <dir> --out <dir> [--match <caption text>] [--holdout 3]\n"
@@ -4993,6 +4994,8 @@ static int cmd_flash_prepare(int argc, char ** argv) {
         else if (!strcmp(argv[i], "--latent-encoder")) a.latent_encoder = next("--latent-encoder");
         else if (!strcmp(argv[i], "--model-registry")) a.model_registry = next("--model-registry");
         else if (!strcmp(argv[i], "--models")) a.models = next("--models");
+        else if (!strcmp(argv[i], "--decoder")) a.decoder = next("--decoder");
+        else if (!strcmp(argv[i], "--no-bass-patch")) a.no_bass_patch = true;
         else if (!strcmp(argv[i], "--plan-lm")) a.plan_lm = next("--plan-lm");
         else if (!strcmp(argv[i], "--plan-depth")) a.plan_depth = atoi(next("--plan-depth"));
         else { fprintf(stderr, "ace-train flash-prepare: unknown option %s\n", argv[i]); return 2; }

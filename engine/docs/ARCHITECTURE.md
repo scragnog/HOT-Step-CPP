@@ -1416,6 +1416,8 @@ CUDA or any backend the head and MERT run on; TF32 is turned off before the firs
 | `--latent-encoder <id>` | off | Flash latent encoder registry ID. Writes `latents/<id>.npy` (float32 `[frames, 128]`) and adds `latents` and `latent_encoder` to each manifest row for `flash-dit-train` |
 | `--model-registry <json>` | required with encoder | Model catalogue. The selected file must have role `flash` and variant `latent-encoder` |
 | `--models <dir>` | required with encoder | Installed models root. The registry supplies the encoder's subdirectory and filename |
+| `--decoder <file>` | required by MS2 | Flash decoder GGUF. The MS2 encoder (GGUF architecture `flash-ms2-encoder`) renders its bass patch through the decoder's low corner; without it the run stops before `--out` is claimed. Roman V2 ignores it |
+| `--no-bass-patch` | off | MS2 only: write the trunk's latents without the bass patch, for parity checks |
 | `--plan-lm <file>` | off | Flash LM GGUF that writes each song's plan (no adapter, the dataset's bpm, duration, key and time signature given, its own caption and language). Adds `plan_text`, the plan verbatim, to each manifest row (`flash-lm-train` then uses it as the plan) and fills `plan_*` from it. Plans are written and the LM freed before MERT loads |
 | `--plan-depth <n>` | 2 | Core loop visits for `--plan-lm` |
 

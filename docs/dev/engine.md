@@ -171,7 +171,8 @@ and its audio) into songs `flash-lm-train` reads, with the token head instead of
 ```
 ace-train flash-prepare --dataset <dataset.json or its folder> --out DIR
     --mert <yue2-tok-*.gguf> --head <flash-token-head-*.gguf> [--ffmpeg <path>]
-    [--latent-encoder <registry-id> --model-registry <registry.json> --models <models-dir>]
+    [--latent-encoder <registry-id> --model-registry <registry.json> --models <models-dir>
+     [--decoder <flash-decoder.gguf>] [--no-bass-patch]]
     [--plan-lm <flash-lm.gguf> [--plan-depth 2]]
 ```
 
@@ -200,11 +201,35 @@ of the music, and its parsed fields as `plan_*` (the DiT trainer reads `plan_cap
 are written and the LM freed before MERT and the head load; a song with no complete plan in five
 attempts stops the run. Off by default until a listening test settles it.
 
-For DiT training, pass all three encoder flags. The registry selects the installed encoder by ID.
-`flash-latent-encoder-roman-v2-f16` is the AceSpecEncoder V2 port. It runs one forward pass per
-overlapping window of the same stereo PCM16 audio and writes contiguous float32 `[frames, 128]`
-rows to `latents/<id>.npy`. The manifest records the encoder ID and the relative latent path for
-`flash-dit-train`. Each latent row aligns with one music token at 25 Hz.
+For DiT training, pass all three encoder flags. The registry selects the installed encoder by ID,
+and the GGUF's architecture picks the port. Either one writes contiguous float32 `[frames, 128]`
+rows of the same stereo PCM16 audio to `latents/<id>.npy`. The manifest records the encoder ID and
+the relative latent path for `flash-dit-train`. Each latent row aligns with one music token at 25 Hz.
+
+- `flash-latent-encoder-ms2-f16`, the default, is the port of the
+  [MS2 latent encoder](https://huggingface.co/mcnameface/ACE-Music-v1-Flash-MS2-Latent-Encoder) by
+  mcnameface (`flash/flash-ms2-encoder.h`). It needs `--decoder`, the Flash decoder GGUF, and
+  refuses to run without it before `--out` is claimed. It encodes windows of 96 frames with 16 frames
+  of context on each side, hard cut, as the reference's `encode()` does. A trunk (STFT planes of mid,
+  side and their cross-spectrum, four strided conv blocks, twelve gated time blocks with dilated
+  depthwise convolutions) gives the latent. A bass patch then renders the trunk's latent through the
+  decoder's low corner below 375 Hz, compares that with the input's low mid spectrum and adds a
+  correction inside a 16-direction subspace. The decoder is borrowed, not copied: the encoder's graph
+  reads the loaded decoder's weight tensors, and only the bottleneck, the pre-split block and the
+  lowest 8 to 24 input bins of each stream block run. STFT features, the render's iSTFT and re-STFT
+  and the subspace projection run on the CPU in f32. `--no-bass-patch` writes the trunk alone, for
+  parity checks. Convert with `engine/tools/convert-flash-ms2.py` (F16 kernels and linear weights,
+  F32 norms, `mean`, `std` and `subspace`, 82 MB).
+- `flash-latent-encoder-roman-v2-f16` is the AceSpecEncoder V2 port (`flash/flash-spec-encoder.h`).
+  It runs one forward pass per overlapping 128-frame window and cross-fades the 32-frame overlaps.
+
+Against the PyTorch MS2 on the CPU in f32, on 12 Flash holdouts of 32 s each with true latents,
+the MS2 port's trunk cosine is at least .9999999 per clip (the reference's own CUDA bf16 run:
+.99998), its bass patch delta matches to at least 46 dB (bf16: 23 dB), and its latent error
+(.0306), bass error (0 semitones) and decoded SNR (13.25 dB mean) equal the reference's.
+Preparing the 12 songs with MS2 peaks about 0.7 GB above tokens only and 0.8 GB below Roman V2 on
+an RTX 5090, and its encode costs about 1.3 s per 32 s song, against 0.4 s for Roman V2: most of
+it is the CPU feature work. `engine/tools/flash-encoder/ms2-parity.py` runs the comparison.
 
 The native token path replaces `engine/tools/flash-encoder/prepare_album.py` for the LM. On two albums its manifests
 match the script's field for field and 97.7% of its tokens equal the script's. The rest are near

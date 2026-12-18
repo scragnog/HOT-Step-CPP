@@ -15,6 +15,13 @@ the ear-test-scoresheet generator. Keep the work directory and its private
 library key out of version control. The native benchmark runs on the GPU worker
 and reports total GPU memory including other resident processes.
 
+`ms2-parity.py` gates the native MS2 port against the PyTorch reference on the
+CPU in f32, with the reference's CUDA bf16 run beside each number as the
+yardstick. Give it the same holdout, plus two `flash-prepare` outputs with
+`--latent-encoder flash-latent-encoder-ms2-f16`: one as it runs, one with
+`--no-bass-patch`. It checks the trunk cosine, the bass patch delta, and the
+latent error, bass error and decoded SNR against the reference's.
+
 ## Translator data pilot
 
 `select_translator_data.py --datasets <library> --exclude-albums <holdout.json>

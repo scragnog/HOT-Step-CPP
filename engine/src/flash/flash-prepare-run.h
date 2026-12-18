@@ -2,11 +2,14 @@
 // flash/flash-prepare-run.h — `ace-train flash-prepare`: a labelled album folder -> Flash LM training
 // songs in the corpus layout `flash-lm-train` reads (manifest.jsonl + tokens/<id>.npy, and the head's
 // top 8 per frame in topk/<id>.ids.npy and topk/<id>.probs.npy for --soft). An optional registry
-// encoder also writes the stereo song's DiT target in latents/<id>.npy.
+// encoder also writes the stereo song's DiT target in latents/<id>.npy. The encoder GGUF's architecture
+// picks the port: Roman V2 (flash-spec-encoder.h) or MS2 (flash-ms2-encoder.h), which needs the Flash
+// decoder (--decoder) for its bass patch and never falls back to Roman.
 //
 //   ace-train flash-prepare --dataset <dataset.json or its folder> --out <dir>
 //                           --mert <yue2-tok-*.gguf> --head <flash-token-head-*.gguf> [--ffmpeg <path>]
-//                           [--latent-encoder <id> --model-registry <json> --models <dir>]
+//                           [--latent-encoder <id> --model-registry <json> --models <dir>
+//                            [--decoder <flash-decoder.gguf>] [--no-bass-patch]]
 //                           [--plan-lm <flash-lm.gguf> [--plan-depth 2]]
 //
 // The native port of prepare_album.py's select, stage, tokens and manifest steps (engine/tools/
@@ -41,6 +44,7 @@
 #include "yue2/yue2-mert.h"
 #include "flash/flash-token-head.h"
 #include "flash/flash-spec-encoder.h"
+#include "flash/flash-ms2-encoder.h"
 #include "flash/flash-pipeline.h"
 #include "yyjson.h"
 
@@ -59,7 +63,8 @@ extern char ** environ;
 
 struct FlashPrepareArgs {
     std::string dataset, out, mert, head, ffmpeg = "ffmpeg";
-    std::string latent_encoder, model_registry, models;
+    std::string latent_encoder, model_registry, models, decoder;
+    bool        no_bass_patch = false;  // MS2 trunk only, for parity checks
     std::string plan_lm;
     int         plan_depth = 2;
     int         seed = 1528;
@@ -98,6 +103,16 @@ static std::string flash_prepare_latent_encoder_path(const FlashPrepareArgs & a,
     }
     err = "unknown latent encoder registry ID: " + a.latent_encoder;
     return {};
+}
+
+// general.architecture of a GGUF, empty when it cannot be read.
+static std::string flash_prepare_gguf_arch(const std::string & path) {
+    gguf_context * g = gguf_init_from_file(path.c_str(), { /*no_alloc=*/true, /*ctx=*/nullptr });
+    if (!g) return {};
+    const int64_t key = gguf_find_key(g, "general.architecture");
+    std::string arch = key >= 0 && gguf_get_kv_type(g, key) == GGUF_TYPE_STRING ? gguf_get_val_str(g, key) : "";
+    gguf_free(g);
+    return arch;
 }
 
 // Python's str(x or "") of a JSON value: strings as they are, integers bare, floats with a ".0"
@@ -216,10 +231,26 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         return 1;
     }
     std::string err, encoder_path;
+    bool        ms2 = false;
     if (!a.latent_encoder.empty()) {
         encoder_path = flash_prepare_latent_encoder_path(a, err);
         if (encoder_path.empty()) {
             fprintf(stderr, "[flash-prepare] %s\n", err.c_str());
+            return 1;
+        }
+        const std::string arch = flash_prepare_gguf_arch(encoder_path);
+        ms2 = arch == "flash-ms2-encoder";
+        if (!ms2 && arch != "flash-spec-encoder") {
+            fprintf(stderr, "[flash-prepare] cannot use latent encoder %s: unsupported architecture \"%s\"\n", encoder_path.c_str(), arch.c_str());
+            return 1;
+        }
+        if (ms2 && (a.decoder.empty() || !pm_file_exists(a.decoder))) {
+            fprintf(stderr, "[flash-prepare] MS2 needs the Flash decoder, install flash-decoder-f16 (decoder not found: %s)\n",
+                    a.decoder.empty() ? "no --decoder given" : a.decoder.c_str());
+            return 1;
+        }
+        if (!ms2 && a.no_bass_patch) {
+            fprintf(stderr, "[flash-prepare] cannot use --no-bass-patch: only the MS2 encoder has a bass patch\n");
             return 1;
         }
     }
@@ -344,9 +375,21 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
 
     static Yue2MertModel m;
     static FlashTokHead  head;
-    flash::SpecEncoder   encoder;
-    if (!encoder_path.empty() && !encoder.load(encoder_path, err)) {
-        fprintf(stderr, "[flash-prepare] %s\n", err.c_str());
+    // MS2 borrows the decoder's weights; the guard outlives the encoder, so the decoder is freed last.
+    struct DecoderGuard {
+        flash::AudioDecoder m{};
+        bool                loaded = false;
+        ~DecoderGuard() { if (loaded) flash::audio_decoder_free(&m); }
+    } decoder;
+    flash::SpecEncoder encoder;
+    flash::Ms2Encoder  ms2_encoder;
+    if (ms2) {
+        flash::audio_decoder_load(&decoder.m, a.decoder.c_str());
+        decoder.loaded = true;
+    }
+    if (!encoder_path.empty() &&
+        !(ms2 ? ms2_encoder.load(encoder_path, &decoder.m, err) : encoder.load(encoder_path, err))) {
+        fprintf(stderr, "[flash-prepare] cannot load the latent encoder: %s\n", err.c_str());
         yyjson_doc_free(doc);
         return 1;
     }
@@ -405,7 +448,9 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
         const std::string latent_file = "latents/" + song.id + ".npy";
         if (!encoder_path.empty()) {
             std::vector<float> latent;
-            if (!encoder.encode(planar, planar + T48, (int) frames, latent, err) ||
+            const bool encoded = ms2 ? ms2_encoder.encode(planar, planar + T48, (int) frames, latent, err, !a.no_bass_patch)
+                                     : encoder.encode(planar, planar + T48, (int) frames, latent, err);
+            if (!encoded ||
                 !flash_prepare_write_npy(a.out + "/" + latent_file, "<f4", (size_t) frames, encoder.channels, latent.data())) {
                 fprintf(stderr, "[flash-prepare] %s: latent encode or write failed: %s\n", song.id.c_str(), err.c_str());
                 free(planar);
