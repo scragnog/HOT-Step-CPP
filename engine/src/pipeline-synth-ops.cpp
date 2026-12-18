@@ -1313,6 +1313,10 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
         static DitTrt s_trt;
         static bool   s_trt_ready = false;
         static std::string s_trt_onnx_path;
+        // What the last successful refit merged: adapter path, user scale and
+        // group scales (adapter_trt_apply reads the group scales too). Valid
+        // only while s_trt.current_adapter is set; a reload clears that.
+        static std::string s_trt_adapter_sig;
 
         // Resolve actual ONNX file: dit_key.path may be a directory or .onnx file
         std::string onnx_path;
@@ -1418,6 +1422,15 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
             auto t_adapter_wall = std::chrono::steady_clock::now();
             const std::string& want_adapter = ctx->dit_key.adapter_path;
             const std::string& have_adapter = s_trt.current_adapter;
+            std::string want_sig;
+            if (!want_adapter.empty()) {
+                const AdapterGroupScales & g = ctx->dit_key.adapter_group_scales;
+                char buf[160];
+                snprintf(buf, sizeof(buf), "|%a|%a|%a|%a|%a|%a|%a", ctx->dit_key.adapter_scale, g.self_attn,
+                         g.cross_attn, g.mlp, g.cond_embed, g.time_embed, g.proj_in);
+                want_sig = want_adapter + buf;
+            }
+            const std::string have_sig = have_adapter.empty() ? std::string() : s_trt_adapter_sig;
 
             if (want_adapter.empty() && !have_adapter.empty()) {
                 // Revert to base model
@@ -1429,8 +1442,9 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
                     fprintf(stderr, "[Adapter-TRT] Reverted in %lld ms\n", (long long)ms);
                     fflush(stderr);
                 }
-            } else if (!want_adapter.empty() && want_adapter != have_adapter) {
-                // Apply new adapter (or switch from one to another)
+            } else if (!want_adapter.empty() && want_sig != have_sig) {
+                // Apply a new adapter, or re-apply when its path, scale or
+                // group scales changed since the last refit.
                 if (!have_adapter.empty()) {
                     fprintf(stderr, "[Adapter-TRT] Switching adapter '%s' → '%s'\n",
                             have_adapter.c_str(), want_adapter.c_str());
@@ -1445,8 +1459,10 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
                                                ctx->dit_key.adapter_scale);
                 if (ms < 0) {
                     fprintf(stderr, "[Adapter-TRT] WARNING: adapter apply failed, continuing with base\n");
+                    s_trt_adapter_sig.clear();
                 } else {
                     fprintf(stderr, "[Adapter-TRT] Applied in %lld ms\n", (long long)ms);
+                    s_trt_adapter_sig = want_sig;
                 }
                 fflush(stderr);
             }

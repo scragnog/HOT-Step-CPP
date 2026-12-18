@@ -37,20 +37,22 @@ const soundFontEntries = (registry.files as RegistryFile[]).filter(file =>
 // Engine variant detection — controls which registry items are visible.
 // 'cuda' (default for legacy/pre-v1.1 builds) shows everything;
 // 'vulkan' or 'cpu' hides CUDA-specific files, packs, and runtime.
-// The marker decides which registry entries are offered, so a typo or torn
-// write is reported and read as 'cuda' instead of hiding every CUDA file.
-const ENGINE_VARIANTS = new Set(['cuda', 'vulkan', 'cpu']);
+// Only a missing marker means a legacy CUDA build. A torn or unreadable one is
+// reported and read as 'unknown' (non-CUDA), so a damaged CPU/Vulkan/ROCm
+// marker never starts CUDA runtime downloads.
+const ENGINE_VARIANTS = new Set(['cuda', 'vulkan', 'rocm', 'cpu', 'metal']);
 
 export function detectEngineVariant(engineDir = path.dirname(config.aceServer.exe)): string {
   const variantFile = path.join(engineDir, '.variant');
   try {
     const variant = fs.readFileSync(variantFile, 'utf-8').trim().toLowerCase();
     if (ENGINE_VARIANTS.has(variant)) return variant;
-    console.warn(`[ModelManager] .variant is not a known engine variant ("${variant}"); assuming cuda`);
+    console.warn(`[ModelManager] .variant is not a known engine variant ("${variant}"); treating it as non-CUDA`);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') console.warn('[ModelManager] could not read .variant:', err);
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return 'cuda'; // pre-v1.1 builds ship no marker
+    console.warn('[ModelManager] could not read .variant; treating it as non-CUDA:', err);
   }
-  return 'cuda'; // Assume CUDA if no marker
+  return 'unknown';
 }
 export const ENGINE_VARIANT = detectEngineVariant();
 
@@ -106,8 +108,7 @@ export function detectCudaMajorVersion(engineDir = path.dirname(config.aceServer
   const versionFile = path.join(engineDir, '.cuda-version');
   try {
     const raw = fs.readFileSync(versionFile, 'utf-8').trim();
-    const major = parseInt(raw, 10);
-    if (Number.isFinite(major)) return major;
+    if (/^\d+$/.test(raw)) return Number(raw);
     console.warn(`[ModelManager] .cuda-version is not a number ("${raw}"); assuming CUDA 13`);
   } catch (err) {
     // No marker is normal for a CUDA 13 build; anything else is a real read failure.
