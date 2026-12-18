@@ -61,4 +61,6 @@ export interface GenerationPreflight {
   /** What it can use without unloading another backend, GiB. */
   freeGb?: number;
   detail?: string;
+  /** Advisory warning shown before a render that will still run. */
+  warning?: string;
 }

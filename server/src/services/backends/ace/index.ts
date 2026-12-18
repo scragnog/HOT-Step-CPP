@@ -4,8 +4,12 @@
 // generation path. translateParams and the LM-echo body remain in the
 // generation module; this file does not move or rewrite that mapping.
 
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
 import { aceClient } from '../../aceClient.js';
 import { config } from '../../../config.js';
+import { readHostMemory } from '../../generation/hostMemory.js';
+import { aceAdmission, hasAceAdapter, isTrtDitModel, trtAdapterWarning } from './admission.js';
 import { isEngineSuspended, restartAceServer, stopAceServer } from '../../aceEngineProcess.js';
 import { engineReady } from '../../../engineState.js';
 import { runAceGeneration } from './generate.js';
@@ -197,6 +201,97 @@ function outcomeFromJob(job: GenerationJob): GenerationOutcome {
   };
 }
 
+/** Bytes of a model file the request names, or undefined when it is not a file
+ *  inside the models folder. The name arrives in a request body, so it is
+ *  resolved against that folder and must stay inside it. */
+function modelBytesOnDisk(name: string): number | undefined {
+  const root = resolve(config.aceServer.models);
+  const full = resolve(root, name);
+  if (full !== root && !full.startsWith(root + sep)) return undefined;
+  try {
+    const st = statSync(full);
+    return st.isFile() ? st.size : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The model set the request will actually load: its own names, with the
+ *  engine's defaults filling the slots the body leaves empty. The engine is only
+ *  asked when something is unnamed — a fully named request needs no call. */
+async function modelPick(
+  selection: Readonly<Record<string, string>>,
+): Promise<Record<'dit' | 'lm' | 'vae' | 'embedding', string>> {
+  const pick = {
+    dit: typeof selection.dit === 'string' ? selection.dit : '',
+    lm: typeof selection.lm === 'string' ? selection.lm : '',
+    vae: typeof selection.vae === 'string' ? selection.vae : '',
+    embedding: typeof selection.embedding === 'string' ? selection.embedding : '',
+  };
+  if (pick.dit && pick.lm && pick.vae && pick.embedding) return pick;
+  try {
+    const { default: defaults } = await aceClient.props();
+    // The engine's /props `default` object is not documented in this repo, so a
+    // slot is looked up under the spellings it has used. A slot none of them
+    // name stays empty and admission answers unknown rather than guessing.
+    const ALIASES: Record<string, string[]> = {
+      dit: ['dit', 'dit_model', 'synth', 'synth_model'],
+      lm: ['lm', 'lm_model'],
+      vae: ['vae', 'vae_model'],
+      embedding: ['embedding', 'embedding_model', 'text_enc', 'text_encoder'],
+    };
+    const fromEngine = (slot: string) => {
+      for (const key of ALIASES[slot] ?? [slot]) {
+        const value = defaults[key];
+        if (typeof value === 'string' && value) return value;
+      }
+      return '';
+    };
+    return {
+      dit: pick.dit || fromEngine('dit'),
+      lm: pick.lm || fromEngine('lm'),
+      vae: pick.vae || fromEngine('vae'),
+      embedding: pick.embedding || fromEngine('embedding'),
+    };
+  } catch {
+    // Engine down: measure what the request named. If that is nothing, admission
+    // answers unknown rather than guessing at defaults it cannot see.
+    return pick;
+  }
+}
+
+/** Last recorded TRT I/O dtype beside the cached engine file, or undefined. */
+function trtIoDtypeOnDisk(dit: string | undefined): string | undefined {
+  if (!dit || !isTrtDitModel(dit)) return undefined;
+  const root = resolve(config.aceServer.models);
+  const sidecar = (onnxPath: string): string | undefined => {
+    try {
+      const text = readFileSync(onnxPath.replace(/\.onnx$/i, '.engine') + '.io_dtype', 'utf8').trim().toLowerCase();
+      return text || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  for (const candidate of [resolve(root, dit), resolve(root, 'onnx', dit)]) {
+    if (candidate !== root && !candidate.startsWith(root + sep)) continue;
+    try {
+      const st = statSync(candidate);
+      if (st.isFile()) {
+        const found = sidecar(candidate);
+        if (found) return found;
+      } else if (st.isDirectory()) {
+        // Match the engine's choice: deterministic order, first dit*.onnx.
+        for (const name of readdirSync(candidate).sort()) {
+          const lower = name.toLowerCase();
+          if (!lower.endsWith('.onnx') || !lower.includes('dit')) continue;
+          return sidecar(resolve(candidate, name));
+        }
+      }
+    } catch { /* try the next location */ }
+  }
+  return undefined;
+}
+
 export const aceBackend: EngineBackend = {
   id: 'ace',
   displayName: 'ACE-Step 1.5',
@@ -219,6 +314,19 @@ export const aceBackend: EngineBackend = {
   models,
   operations: ACE_OPERATIONS,
   resolveRequest,
+  /** Host-memory admission (./admission.ts). The VRAM half of this question is
+   *  the engine's; ACE has no engine-side admission model, and a model set that
+   *  does not fit in system memory is what takes the machine down before the
+   *  render even starts. */
+  async preflight(envelope) {
+    const pick = await modelPick(envelope.models);
+    const warning = trtAdapterWarning(pick.dit, hasAceAdapter(envelope.submission), trtIoDtypeOnDisk(pick.dit));
+    return aceAdmission(pick, {
+      modelBytes: modelBytesOnDisk,
+      availableBytes: () => readHostMemory().availableBytes,
+      ...(warning ? { warning } : {}),
+    });
+  },
   async generate(job: GenerationJob, ctx: GenerationContext): Promise<GenerationOutcome> {
     await runAceGeneration(job, { pollUntilDone: ctx.pollUntilDone, signal: ctx.signal, pendingJobs: ctx.pendingJobs });
     return outcomeFromJob(job);
