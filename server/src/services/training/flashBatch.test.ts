@@ -35,7 +35,12 @@ const prepared = (over: Partial<FlashPreparedCorpus> = {}): FlashPreparedCorpus 
 test('Flash prepare is skipped only for a current corpus, with latents when DiT trains', () => {
   const recipe = { recipe: { steps: 10 }, trainDit: true, gpuUuid: 'GPU-1' };
   assert.equal(runner.flashBatchBody('prepare', recipe, prepared({ latentEncoderId: 'enc' })), null);
-  assert.deepEqual(runner.flashBatchBody('prepare', recipe, prepared()), { gpuUuid: 'GPU-1', latentEncoderId: 'flash-latent-encoder-roman-v2-f16' });
+  // MS2 unless only Roman V2 is installed; with neither, MS2, so the error names the file to install.
+  assert.deepEqual(runner.flashBatchBody('prepare', recipe, prepared()), { gpuUuid: 'GPU-1', latentEncoderId: 'flash-latent-encoder-ms2-f16' });
+  const roman = { id: 'flash-latent-encoder-roman-v2-f16', installed: true }, ms2 = { id: 'flash-latent-encoder-ms2-f16', installed: true };
+  assert.deepEqual(runner.flashBatchBody('prepare', recipe, prepared(), undefined, [roman]), { gpuUuid: 'GPU-1', latentEncoderId: roman.id });
+  assert.deepEqual(runner.flashBatchBody('prepare', recipe, prepared(), undefined, [roman, ms2]), { gpuUuid: 'GPU-1', latentEncoderId: ms2.id });
+  assert.deepEqual(runner.flashBatchBody('prepare', recipe, prepared(), undefined, [{ ...ms2, installed: false }]), { gpuUuid: 'GPU-1', latentEncoderId: ms2.id });
   assert.deepEqual(runner.flashBatchBody('prepare', { ...recipe, trainDit: false, prepare: { modelWrittenPlans: true } }, prepared({ stale: true })),
     { gpuUuid: 'GPU-1', modelWrittenPlans: true });
   assert.equal(runner.flashBatchBody('prepare', { recipe: {} }, prepared()), null);

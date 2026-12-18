@@ -17,7 +17,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { config } from '../../config.js';
 import { buildGpuEnv } from '../gpuDevices.js';
-import type { FlashPrepareRequest, FlashPreviewOptions, FlashRecipe } from '../../contracts/flashTraining.js';
+import { FLASH_DEFAULT_LATENT_ENCODER, type FlashPrepareRequest, type FlashPreviewOptions, type FlashRecipe } from '../../contracts/flashTraining.js';
 import { flashBackend } from '../backends/flash/index.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
 import { evictOtherFamilies } from '../generation/residency.js';
@@ -61,6 +61,7 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
     const missing = opts.sheetOnly ? [] : missingFlashModels('prepare', models);
     if (missing.length) throw new Error(`Flash training models are missing: ${missing.join(', ')}`);
     if (opts.latentEncoderId && !flashLatentEncoders().some(e => e.id === opts.latentEncoderId && e.installed)) throw new Error('Selected Flash latent encoder is not installed');
+    if (opts.latentEncoderId === FLASH_DEFAULT_LATENT_ENCODER && !models.decoder) throw new Error('MS2 needs the Flash decoder, install flash-decoder-f16');
     let planLm: string | undefined;
     if (opts.modelWrittenPlans) {
       // Use the same installed selection and fallback as checkpoint previews.
@@ -126,7 +127,7 @@ export async function runFlashPrepareJob(job: TrainingJob): Promise<void> {
     job.total = list.count; job.done = 0; job.failed = 0; job.currentSampleId = null;
     log(job, 'info', `Turning ${list.count} track(s) into Flash tokens (MERT, then the token head).`);
     await runYue2AceTrain(job, 'flash-prepare', buildFlashPrepareArgs({ dataset: path.dirname(list.file), out, mert: models.mert, head: models.head, planLm,
-      ...(opts.latentEncoderId ? { latent: { encoderId: opts.latentEncoderId, registry: flashRegistryPath(), models: config.aceServer.models } } : {}) }),
+      ...(opts.latentEncoderId ? { latent: { encoderId: opts.latentEncoderId, registry: flashRegistryPath(), models: config.aceServer.models, decoder: models.decoder || undefined } } : {}) }),
       YUE2_IDLE_MS, () => fs.existsSync(path.join(out, 'manifest.jsonl')) ? null : 'flash-prepare finished but wrote no manifest',
       (line, s) => {
         let m: RegExpExecArray | null;

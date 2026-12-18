@@ -3,7 +3,7 @@
 import { Database, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FLASH_DEFAULT_LATENT_ENCODER } from '../../../../../server/src/contracts/flashTraining';
+import { flashLatentEncoderFor } from '../../../../../server/src/contracts/flashTraining';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import type { FlashPrepareRequest, FlashStatusResponse } from '../../../../../server/src/contracts/flashTraining';
@@ -22,7 +22,7 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
   const { t } = useTranslation();
   const [includeLatents, setIncludeLatents] = useState(true);
   const [modelWrittenPlans, setModelWrittenPlans] = useState(true);
-  const [encoderId, setEncoderId] = useState(FLASH_DEFAULT_LATENT_ENCODER);
+  const [encoderId, setEncoderId] = useState(() => flashLatentEncoderFor(status.latentEncoders));
   const latentsLabel = t('trainingStudio.flash.prepareLatents', 'Also prepare DiT latents');
   const planLabel = t('trainingStudio.flash.modelWrittenPlans', 'Model-written plans');
   const job = useActiveTrainingJob();

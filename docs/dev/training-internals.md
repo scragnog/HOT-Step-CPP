@@ -865,6 +865,17 @@ installed encoder by registry ID with `--latent-encoder` and pass the catalogue 
 with `--model-registry` and `--models`. Each row of the float32 latent array matches the token
 at the same 25 Hz frame. Pass the prepared folder as `flash-dit-train --corpus`.
 
+The default encoder is the [MS2 latent encoder](https://huggingface.co/mcnameface/ACE-Music-v1-Flash-MS2-Latent-Encoder)
+by mcnameface (`flash-latent-encoder-ms2-f16`). Its bass patch renders through the Flash decoder,
+so the server passes the installed `flash-decoder-f16.gguf` as `--decoder` and fails the prepare
+with "MS2 needs the Flash decoder, install flash-decoder-f16" when it is missing; the engine never
+falls back to Roman V2 on its own. When no encoder is chosen, the app picks MS2 if it is installed,
+else Roman V2 if that is installed, else MS2 (`flashLatentEncoderFor` in
+`contracts/flashTraining.ts`). Corpora already prepared with Roman V2 keep their latents and stay
+current until they are prepared again. Convert MS2 with `engine/tools/convert-flash-ms2.py`, and
+gate it against the PyTorch reference with `engine/tools/flash-encoder/ms2-parity.py`, which
+needs one `flash-prepare` output with the bass patch and one with `--no-bass-patch`.
+
 To convert the AceSpecEncoder V2 checkpoint, run `tools/flash-head/convert_latent_encoder.py`.
 The converter folds weight normalization and exports the forward encoder weights. Run
 `engine/tools/flash-encoder/spec-encoder-ggml-parity.py` on a prepared PCM16 dataset to compare

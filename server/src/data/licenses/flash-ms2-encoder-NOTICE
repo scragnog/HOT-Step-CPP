@@ -1,0 +1,15 @@
+MS2 latent encoder
+
+The Flash MS2 latent encoder is a C++/ggml port of the MS2 latent encoder by
+mcnameface. It encodes 48 kHz stereo audio to ACE Music v1 Flash latents, and
+its bass patch runs the low corner of the Flash decoder. The converted GGUF
+holds the released weights, with the convolution kernels and linear weights in
+float16. The source code is available under the Apache License, Version 2.0.
+The weights are under the ACE Music v1 Flash Community License Agreement
+(LICENSE).
+
+ACE Music v1 Flash is licensed under the ACE Music v1 Flash Community License
+Agreement, Copyright (c) 2026 TimeDomain, Inc. All Rights Reserved.
+ACE Music: https://acemusic.ai
+
+Source: https://huggingface.co/mcnameface/ACE-Music-v1-Flash-MS2-Latent-Encoder/tree/5e03a95288047135273a99d13d5a33166d8d32f8

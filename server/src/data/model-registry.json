@@ -614,9 +614,10 @@
       "id": "flash-dit-training",
       "family": "flash",
       "name": "Flash DiT Training Pack",
-      "description": "The Flash latent encoder and DiT base for adapter training, plus the token and language models needed to prepare songs. Requires a CUDA engine.",
+      "description": "The MS2 latent encoder with the Flash decoder it renders its bass through, and the DiT base for adapter training, plus the token and language models needed to prepare songs. Requires a CUDA engine.",
       "fileIds": [
-        "flash-latent-encoder-roman-v2-f16",
+        "flash-latent-encoder-ms2-f16",
+        "flash-decoder-f16",
         "flash-dit-bf16",
         "flash-token-head-f16",
         "yue2-tok-f16",
@@ -11100,6 +11101,29 @@
       ]
     },
     {
+      "id": "flash-latent-encoder-ms2-f16",
+      "filename": "flash-latent-encoder-ms2-f16.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "Flash MS2 Latent Encoder (F16)",
+      "variant": "latent-encoder",
+      "quant": "F16",
+      "sizeBytes": 81960352,
+      "sha256": "1c5679aa031211eac451891e30ea0c722cd26b6ca081530556d7eac58faddba5",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "The default encoder for Flash DiT adapter training. The MS2 latent encoder by mcnameface encodes stereo dataset audio to 25 Hz latents, then corrects the bass through the Flash decoder, which must be installed too. Code Apache License 2.0; weights: ACE Music v1 Flash Community License.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        },
+        {
+          "filename": "flash-ms2-encoder-NOTICE"
+        }
+      ]
+    },
+    {
       "id": "flash-latent-encoder-roman-v2-f16",
       "filename": "flash-latent-encoder-roman-v2-f16.gguf",
       "role": "flash",
@@ -11111,7 +11135,7 @@
       "sizeBytes": 156178912,
       "sha256": "5420d7b1830d09284d7cd31d7ffb71c019378751676684a0df36d675c8acd6f4",
       "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
-      "description": "Optional for Flash DiT adapter training. AceSpecEncoder V2 by romananderson encodes stereo dataset audio to 25 Hz latents in one pass. Apache License 2.0.",
+      "description": "Optional for Flash DiT adapter training, superseded by MS2. AceSpecEncoder V2 by romananderson encodes stereo dataset audio to 25 Hz latents in one pass. Apache License 2.0.",
       "tags": [],
       "companions": [
         {

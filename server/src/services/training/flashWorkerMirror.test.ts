@@ -232,7 +232,7 @@ test('a Flash dispatch checks the worker after the push and sends the batch with
     for (let i = 0; i < 300 && getDispatch(w.name)?.running !== false; i++) await new Promise(r => setTimeout(r, 10));
     const items = getDispatch(w.name)!.items;
     assert.match(items[0].error ?? '', /missing Flash training files: flash-lm-bf16/);
-    assert.match(items[1].error ?? '', /latent encoder flash-latent-encoder-roman-v2-f16/);
+    assert.match(items[1].error ?? '', /latent encoder flash-latent-encoder-ms2-f16/);
     assert.equal(items[2].status, 'queued');
     assert.deepEqual(batches, [{ datasetIds: ['ds-ok'], recipe: { trainDit: true, recipe: { steps: 20, saveEvery: 10 }, prepare: { modelWrittenPlans: true } } }]);
 

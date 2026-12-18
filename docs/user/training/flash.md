@@ -33,9 +33,12 @@ Each dataset card shows two chips: **Tokens** (prepared songs) and **LM adapter*
   MERT audio model it reads and the Flash LM the adapter trains on. The Prepare and
   Train cards name any file that is missing.
 - **Also prepare DiT latents** is on by default and requires the **Flash DiT Training Pack**.
-  Pick an installed encoder from the registry. The default is the stereo latent
-  encoder V2. This preparation replaces the prior token corpus and records the
-  encoder used. Preparing latents does not start training.
+  Pick an installed encoder from the registry. The default is the MS2 latent
+  encoder by mcnameface, which also needs the Flash decoder installed (both are in
+  the pack). If only the older stereo latent encoder V2 is installed, that one is
+  the default. This preparation replaces the prior token corpus and records the
+  encoder used. Datasets prepared with V2 keep their latents until you prepare
+  them again. Preparing latents does not start training.
   **Perform all stages** prepares latents when the default encoder is installed;
   otherwise it prepares music tokens and model-written plans.
 

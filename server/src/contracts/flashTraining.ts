@@ -27,7 +27,15 @@
 
 /** Member of TRAINING_TARGET_IDS in ./training.ts. */
 export const FLASH_TARGET_ID = 'flash' as const;
-export const FLASH_DEFAULT_LATENT_ENCODER = 'flash-latent-encoder-roman-v2-f16';
+export const FLASH_DEFAULT_LATENT_ENCODER = 'flash-latent-encoder-ms2-f16';
+export const FLASH_ROMAN_LATENT_ENCODER = 'flash-latent-encoder-roman-v2-f16';
+
+/** The latent encoder a prepare uses when none is chosen: MS2 if installed, else Roman V2 if installed,
+ *  else MS2, so the missing-model error names the one to install. */
+export function flashLatentEncoderFor(encoders: ReadonlyArray<{ id: string; installed: boolean }> | undefined): string {
+  const has = (id: string) => !!encoders?.some(e => e.id === id && e.installed);
+  return !has(FLASH_DEFAULT_LATENT_ENCODER) && has(FLASH_ROMAN_LATENT_ENCODER) ? FLASH_ROMAN_LATENT_ENCODER : FLASH_DEFAULT_LATENT_ENCODER;
+}
 
 /** Job kinds the Flash pipeline submits. Members of TrainingJobKind. */
 export const FLASH_JOB_KINDS = ['flash-prepare', 'flash-train'] as const;

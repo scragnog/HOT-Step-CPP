@@ -8,7 +8,7 @@ import { Loader2, Play } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  FLASH_ADAPTER_TYPES, FLASH_DEFAULT_LATENT_ENCODER, FLASH_HOT_APPROVED, FLASH_RECIPE_DEFAULTS, FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe, type FlashStepStats,
+  FLASH_ADAPTER_TYPES, FLASH_HOT_APPROVED, FLASH_RECIPE_DEFAULTS, FLASH_LEGACY_ABC_SETTINGS, FLASH_PREVIEW_DEFAULTS, FLASH_PRESET_HEARD, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, flashLatentEncoderFor, flashPassesForSteps, type FlashPreviewOptions, type FlashRecipe, type FlashStepStats,
 } from '../../../../../server/src/contracts/flashTraining';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
@@ -139,7 +139,8 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const changed = flashChanged(recipe, defaults);
   const startBatch = () => {
     const { resumeRun: _resume, ...request } = flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined });
-    const encoder = status.latentEncoders.some(e => e.id === FLASH_DEFAULT_LATENT_ENCODER && e.installed) ? { latentEncoderId: FLASH_DEFAULT_LATENT_ENCODER } : {};
+    const encoderId = flashLatentEncoderFor(status.latentEncoders);
+    const encoder = status.latentEncoders.some(e => e.id === encoderId && e.installed) ? { latentEncoderId: encoderId } : {};
     const body = { ...request, trainDit, prepare: { modelWrittenPlans: true, ...encoder } };
     if (remote) {
       setDispatching(true);

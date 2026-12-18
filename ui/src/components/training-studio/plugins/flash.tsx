@@ -19,7 +19,7 @@ import { queryManager } from '@/queries/invalidation';
 import { trainingQueries } from '@/queries/training-data/queries';
 import { useTrainingStore } from '@/stores/trainingStore';
 import { flashChips, flashReadiness } from './chips';
-import { FLASH_DEFAULT_LATENT_ENCODER, type FlashReviewRow } from '../../../../../server/src/contracts/flashTraining';
+import { flashLatentEncoderFor, type FlashReviewRow } from '../../../../../server/src/contracts/flashTraining';
 
 // eslint-disable-next-line react-refresh/only-export-components -- The registry exports the plug-in; the page is private to it.
 function FlashPage({ context }: { context: TrainingRenderContext }) {
@@ -43,8 +43,10 @@ function FlashPage({ context }: { context: TrainingRenderContext }) {
         ? <>
           <TrainingAllStagesCard description={t('trainingStudio.flash.allPrepare', 'Runs lead sheets, then prepares music tokens. Training is on the Train page.')}
             disabled={view.busy || !!view.prepareBlockedReason}
-            onRun={() => view.onPrepare({ modelWrittenPlans: true, ...(status.latentEncoders.some(e => e.id === FLASH_DEFAULT_LATENT_ENCODER && e.installed)
-              ? { latentEncoderId: FLASH_DEFAULT_LATENT_ENCODER } : {}) })} />
+            onRun={() => {
+              const encoderId = flashLatentEncoderFor(status.latentEncoders);
+              view.onPrepare({ modelWrittenPlans: true, ...(status.latentEncoders.some(e => e.id === encoderId && e.installed) ? { latentEncoderId: encoderId } : {}) });
+            }} />
           <FlashSheetCard datasetId={context.datasetId} status={status} busy={view.busy} remote={worker !== null} onPrepare={view.onPrepare} />
           <FlashPrepareCard key={view.scopeKey} datasetId={context.datasetId} status={status} busy={view.busy} preparing={view.preparing}
             blockedReason={view.prepareBlockedReason} onPrepare={view.onPrepare} />

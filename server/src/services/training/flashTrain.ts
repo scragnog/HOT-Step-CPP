@@ -21,6 +21,8 @@ import { resolveYue2TokenizerModel } from './yue2Tokenize.js';
 /** Registry file ids (flash-lm-training pack) and the file names they land as. */
 const LM_FILE = 'flash-lm-bf16.gguf';
 const HEAD_FILE = 'flash-token-head-f16.gguf';
+/** The Flash decoder (registry `flash-decoder-f16`); the MS2 latent encoder renders its low band. */
+const DECODER_FILE = 'flash-decoder-f16.gguf';
 export const flashRegistryPath = () => path.join(PROJECT_ROOT, 'server', ...(PORTABLE_MODE ? ['data'] : ['src', 'data']), 'model-registry.json');
 
 export function flashLatentEncoders(): Array<{ id: string; name: string; installed: boolean }> {
@@ -40,12 +42,12 @@ function findFile(name: string, modelsDir?: string): string {
   return '';
 }
 
-export interface FlashTrainModels { lm: string; mert: string; head: string }
+export interface FlashTrainModels { lm: string; mert: string; head: string; decoder: string }
 
 /** The three training files; an empty string is a missing one. The LM is the converter's F16 file,
  *  which the registry ships as `flash-lm-bf16` (HOTSTEP-1583). */
 export function resolveFlashTrainModels(modelsDir?: string): FlashTrainModels {
-  return { lm: findFile(LM_FILE, modelsDir), mert: resolveYue2TokenizerModel('v9'), head: findFile(HEAD_FILE, modelsDir) };
+  return { lm: findFile(LM_FILE, modelsDir), mert: resolveYue2TokenizerModel('v9'), head: findFile(HEAD_FILE, modelsDir), decoder: findFile(DECODER_FILE, modelsDir) };
 }
 
 /** Registry ids of the pack files that are not installed (empty = ready). `need` limits the check to a stage. */
@@ -187,9 +189,10 @@ export function nextFlashPause(from: number, saveEvery: number, steps: number): 
 
 // ── argv ─────────────────────────────────────────────────────────────────
 
-export function buildFlashPrepareArgs(o: { dataset: string; out: string; mert: string; head: string; planLm?: string; latent?: { encoderId: string; registry: string; models: string } }): string[] {
+export function buildFlashPrepareArgs(o: { dataset: string; out: string; mert: string; head: string; planLm?: string; latent?: { encoderId: string; registry: string; models: string; decoder?: string } }): string[] {
   const args = ['flash-prepare', '--dataset', o.dataset, '--out', o.out, '--mert', o.mert, '--head', o.head];
   if (o.latent) args.push('--latent-encoder', o.latent.encoderId, '--model-registry', o.latent.registry, '--models', o.latent.models);
+  if (o.latent?.decoder) args.push('--decoder', o.latent.decoder);
   if (o.planLm) args.push('--plan-lm', o.planLm);
   return args;
 }

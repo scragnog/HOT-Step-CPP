@@ -148,6 +148,7 @@ test('prepare argv keeps its defaults and can add model-written plans and latent
   assert.deepEqual(buildFlashPrepareArgs({ ...options, latent }), [...base, ...latentArgs]);
   assert.deepEqual(buildFlashPrepareArgs({ ...options, planLm }), [...base, '--plan-lm', planLm]);
   assert.deepEqual(buildFlashPrepareArgs({ ...options, latent, planLm }), [...base, ...latentArgs, '--plan-lm', planLm]);
+  assert.deepEqual(buildFlashPrepareArgs({ ...options, latent: { ...latent, decoder: 'flash/dec.gguf' } }), [...base, ...latentArgs, '--decoder', 'flash/dec.gguf']);
 });
 
 test('a resume pins the previews to the run: only on/off and beside-or-pause can change', () => {
