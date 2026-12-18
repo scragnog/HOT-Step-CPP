@@ -837,6 +837,18 @@ inline bool modal_key_to_abc(const std::string & root, const std::string & mode,
     return true;
 }
 
+// A 7-accidental key (A#m, C#, Cb, Abm) has a conventional enharmonic with 5
+// (Bbm, Db, B, G#m); chords are already spelled flat or sharp from the relative
+// major, so the key line has to agree with them.
+inline std::string enharmonic_if_seven(const std::string & key, int root_pc, bool minor) {
+    const auto & table = key_signature_accidentals();
+    if (std::abs(table.at(key)) != 7) return key;
+    const bool flat_now = table.at(key) < 0;
+    const std::string alt = (flat_now ? sharp_pitch_names() : flat_pitch_names())[(size_t) root_pc] + (minor ? "m" : "");
+    auto it = table.find(alt);
+    return it != table.end() && std::abs(it->second) < 7 ? alt : key;
+}
+
 inline bool key_symbol_to_abc(const std::string & key_in, std::string & out, std::string * err) {
     std::string key = strip(key_in);
     std::string root, mode;
@@ -867,7 +879,7 @@ inline bool key_symbol_to_abc(const std::string & key_in, std::string & out, std
     std::string candidate = base + (mode == "minor" ? "m" : "");
     const auto & table = key_signature_accidentals();
     if (table.count(candidate)) {
-        out = candidate;
+        out = enharmonic_if_seven(candidate, root_pc, mode == "minor");
         return true;
     }
     bool use_flat = accidental.find('b') != std::string::npos;
@@ -881,7 +893,7 @@ inline bool key_symbol_to_abc(const std::string & key_in, std::string & out, std
         if (err) *err = "Cannot encode portable ABC key for '" + key + "'";
         return false;
     }
-    out = candidate;
+    out = enharmonic_if_seven(candidate, root_pc, mode == "minor");
     return true;
 }
 

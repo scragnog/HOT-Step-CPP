@@ -689,6 +689,7 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
           abc: params.yue2LyricScheduleAbc === true, leadSec: num(params.yue2LyricScheduleLeadSec, 0),
           behind: num(params.yue2LyricScheduleBehind, -1),
           inlineTempo: params.yue2TempoSource === 'score',
+          tempoFrom: typeof params.yue2Cover?.fullScore === 'string' ? params.yue2Cover.fullScore : undefined,
         });
         lyric_schedule = built.wire;
         notes.push(`Lyric schedule: ${scheduleMode}${scheduleMode === 'bias' ? ` ${built.wire.bias}` : ''}, `
