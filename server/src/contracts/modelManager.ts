@@ -44,6 +44,8 @@ export interface RegistryFileEntry {
   displayName: string;
   scale?: 'standard' | 'xl' | null;
   variant?: string | null;
+  /** Flash LMs trained without ABC score conditioning. */
+  noScore?: boolean;
   quant: string;
   sizeBytes: number;
   /** sha256 of the published file, lowercase hex. Declared on any entry whose

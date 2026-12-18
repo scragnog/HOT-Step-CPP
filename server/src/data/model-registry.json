@@ -11145,6 +11145,132 @@
       ]
     },
     {
+      "id": "flash-lm-king-balance-bf16",
+      "filename": "flash-lm-king-balance-bf16.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "King Balance Flash LM (BF16)",
+      "variant": "lm",
+      "noScore": true,
+      "quant": "BF16",
+      "sizeBytes": 4119343648,
+      "sha256": "e0babd144bcf0ccc37e5463c5254d5c7366aa2066ff8cebf0c9dc90bcd27b6db",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "LM-only post-train of ACE Music v1 Flash by longyu1315/king-balance-preview, trained without an ABC score. Uses the standard Flash DiT and decoder. Weights: ACE Music v1 Flash Community License.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-lm-king-balance-q4_k_m",
+      "filename": "flash-lm-king-balance-Q4_K_M.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "King Balance Flash LM (Q4_K_M)",
+      "variant": "lm",
+      "noScore": true,
+      "quant": "Q4_K_M",
+      "sizeBytes": 2194256608,
+      "sha256": "83f79ab54450913ba2b54b3b7515f75440989cc893f39eb28bdfbc5f2df0c714",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "LM-only post-train of ACE Music v1 Flash by longyu1315/king-balance-preview, trained without an ABC score. Uses the standard Flash DiT and decoder. Weights: ACE Music v1 Flash Community License.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-lm-king-balance-q8_0",
+      "filename": "flash-lm-king-balance-Q8_0.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "King Balance Flash LM (Q8_0)",
+      "variant": "lm",
+      "noScore": true,
+      "quant": "Q8_0",
+      "sizeBytes": 2833527520,
+      "sha256": "c52c2783708f9057d516f49345ea3e333e7977de736562893352f8e7dfa9dae4",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "LM-only post-train of ACE Music v1 Flash by longyu1315/king-balance-preview, trained without an ABC score. Uses the standard Flash DiT and decoder. Weights: ACE Music v1 Flash Community License.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-lm-king-diverse-bf16",
+      "filename": "flash-lm-king-diverse-bf16.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "King Diverse Flash LM (BF16)",
+      "variant": "lm",
+      "noScore": true,
+      "quant": "BF16",
+      "sizeBytes": 4119343648,
+      "sha256": "251873eb6527e097d33c2ee55112200476d929802399466f3e89d2d6b521bdbb",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "LM-only post-train of ACE Music v1 Flash by longyu1315/king-diverse-preview, trained without an ABC score. Uses the standard Flash DiT and decoder. Weights: ACE Music v1 Flash Community License.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-lm-king-diverse-q4_k_m",
+      "filename": "flash-lm-king-diverse-Q4_K_M.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "King Diverse Flash LM (Q4_K_M)",
+      "variant": "lm",
+      "noScore": true,
+      "quant": "Q4_K_M",
+      "sizeBytes": 2194256608,
+      "sha256": "2794a5bf195103d3eeac40e5af02b7d9bfe6013399ead1afb8d5cebe5e7254b4",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "LM-only post-train of ACE Music v1 Flash by longyu1315/king-diverse-preview, trained without an ABC score. Uses the standard Flash DiT and decoder. Weights: ACE Music v1 Flash Community License.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-lm-king-diverse-q8_0",
+      "filename": "flash-lm-king-diverse-Q8_0.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "King Diverse Flash LM (Q8_0)",
+      "variant": "lm",
+      "noScore": true,
+      "quant": "Q8_0",
+      "sizeBytes": 2833527520,
+      "sha256": "77fddbc420fb729c52697f2c5a4e0489675b2e10e582f99d39e9c86299ce481d",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "LM-only post-train of ACE Music v1 Flash by longyu1315/king-diverse-preview, trained without an ABC score. Uses the standard Flash DiT and decoder. Weights: ACE Music v1 Flash Community License.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
       "id": "flash-dit-bf16",
       "filename": "flash-dit-bf16.gguf",
       "role": "flash",

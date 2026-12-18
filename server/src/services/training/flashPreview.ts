@@ -18,7 +18,7 @@ import type { FlashLadderPreview } from '../../contracts/flashTraining.js';
 import { engineReady } from '../../engineState.js';
 import { aceClient, type AceJobStatus } from '../aceClient.js';
 import { isEngineSuspended } from '../aceEngineProcess.js';
-import { flashBackend } from '../backends/flash/index.js';
+import { flashBackend, flashLmScore } from '../backends/flash/index.js';
 import { flashCaption, flashLyrics, flashUsableSamples } from './flashPrepare.js';
 import type { FlashPreviewPrompt } from './flashRuns.js';
 import type { TrainingSample } from './types.js';
@@ -71,13 +71,14 @@ export interface FlashRenderInput {
 export async function renderFlashTake(input: FlashRenderInput): Promise<FlashTake> {
   if (isEngineSuspended() || !engineReady) throw new Error('The engine is not running; previews need it up');
   const models = await flashBackend.models!();
-  const [lm, dit, decoder] = (['lm', 'dit', 'decoder'] as const).map(k => String(models.defaults?.[k] ?? ''));
+  const { lm, abc } = flashLmScore({ flashAbc: input.abc }, String(models.defaults?.lm ?? ''), models.buckets.lm ?? []);
+  const [dit, decoder] = (['dit', 'decoder'] as const).map(k => String(models.defaults?.[k] ?? ''));
   const t0 = Date.now();
   const res = await fetch(config.aceServer.url + '/flash/synth', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       caption: input.prompt.caption, lyrics: input.prompt.lyrics, seed: input.seed, depth: input.depth, stream: false,
-      lm, dit, decoder, ...(input.abc !== undefined ? { abc: input.abc } : {}), ...(input.adapter ? { lora: input.adapter, lora_scale: input.scale } : {}),
+      lm, dit, decoder, abc, ...(input.adapter ? { lora: input.adapter, lora_scale: input.scale } : {}),
       ...(input.ditAdapter ? { dit_lora: input.ditAdapter, dit_lora_scale: input.scale } : {}),
     }),
     signal: AbortSignal.timeout(10_000),
@@ -104,7 +105,7 @@ export async function renderFlashTake(input: FlashRenderInput): Promise<FlashTak
       wav,
       record: {
         id: `${input.step}-${input.seed}-${t0}`, step: input.step, base: !input.adapter && !input.ditAdapter, file: '', seconds: wavSeconds(wav),
-        seed: input.seed, caption: input.prompt.caption, renderBase: lm || undefined, loss: input.loss,
+        seed: input.seed, caption: input.prompt.caption, renderBase: lm, loss: input.loss,
         ms: Date.now() - t0, ts: Date.now(), extra: input.extra, endedOnItsOwn: isEndedOnItsOwn(musicEnd),
       },
     };

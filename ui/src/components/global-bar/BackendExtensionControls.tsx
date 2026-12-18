@@ -13,12 +13,14 @@
 import React, { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { useQuery } from '@tanstack/react-query';
 import { useGlobalParamsStore } from '@/stores/globalParamsStore';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { Slider } from '@/components/shared/controls/Slider';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
-import { ToggleSwitch } from './BarSection';
+import { Toggle } from '@/components/shared/controls/Toggle';
+import { backendModelsOptions, registryOptions } from '@/queries/global-models/options';
 import type { BackendExtensionGroup, BackendExtensionParam } from '@/stores/backendStore';
 import { readJson, writeJson } from '@/utils/storage/storageJson';
 
@@ -57,8 +59,14 @@ export const BackendExtensionControls: React.FC<{
   // The dependency is looked up across ALL extensions, not just this group's,
   // so a control can depend on one that renders in another cluster.
   const { capabilities } = useCapabilities();
+  const flashLmControls = capabilities?.backend === 'flash' && group === 'lm';
+  const { data: models } = useQuery({ ...backendModelsOptions('flash'), enabled: flashLmControls });
+  const { data: registry } = useQuery({ ...registryOptions(), enabled: flashLmControls });
+  const scoreDisabled = flashLmControls && registry?.files.some(file =>
+    file.role === 'flash' && file.variant === 'lm' && file.noScore && file.filename === models?.defaults?.lm);
   const all = capabilities?.extensions ?? [];
   const valueOf = (key: string): unknown => {
+    if (scoreDisabled && key === 'flashAbc') return false;
     const dep = all.find((d) => d.key === key);
     return gp.backendParams?.[key] ?? dep?.default;
   };
@@ -74,11 +82,12 @@ export const BackendExtensionControls: React.FC<{
   });
 
   const renderParam = (p: BackendExtensionParam): React.ReactNode => {
-        const value = gp.backendParams?.[p.key] ?? p.default;
+        const locked = !!scoreDisabled && p.key === 'flashAbc';
+        const value = locked ? false : gp.backendParams?.[p.key] ?? p.default;
         // Icon only while the value has moved from the schema default, and
         // only for params that declare one — an undeclared default has
         // nothing to reset to.
-        const showReset = p.default !== undefined && value !== p.default;
+        const showReset = !locked && p.default !== undefined && value !== p.default;
         const resetParam = () => gp.setBackendParam?.(p.key, p.default);
         if (capabilities?.backend === 'flash' && p.key === 'flashSteps' && Number(value) === 0) {
           const solver = all.find(d => d.key === 'flashSampler');
@@ -119,15 +128,18 @@ export const BackendExtensionControls: React.FC<{
           return (
             <div key={p.key} className="flex items-start justify-between gap-3">
               <div className="flex-1 min-w-0">
-                <ParamLabel label={p.label} info={p.hint}
+                <ParamLabel label={p.label} info={locked ? 'The selected Flash LM skips ABC score writing.' : p.hint}
                   className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
                   onReset={showReset ? resetParam : undefined} />
               </div>
               <div className="pt-0.5">
-                <ToggleSwitch
+                <Toggle
+                  size="sm"
                   checked={!!value}
+                  disabled={locked}
+                  aria-label={p.label}
                   onChange={(on) => gp.setBackendParam?.(p.key, on)}
-                  accentColor={accentColor}
+                  accent={accentColor}
                 />
               </div>
             </div>

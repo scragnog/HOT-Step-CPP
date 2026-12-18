@@ -10,6 +10,8 @@ import { isEngineSuspended } from '../../aceEngineProcess.js';
 import { wavDurationSec } from '../../audioCrop.js';
 import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.js';
 import { flashCoverInput } from './cover.js';
+import type { RegistryFileEntry } from '../../../contracts/modelManager.js';
+import { flashRegistryPath } from '../../training/flashTrain.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
 import { runPostProcessingChain, scoreRawTracks, type TrackQualityScores } from '../../generation/postProcessing.js';
 import { startGenerationLog, logGeneration, logGenerationParams, finishGenerationLog, failGenerationLog } from '../../logger.js';
@@ -395,6 +397,23 @@ function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedReque
   };
 }
 
+const flashFiles: RegistryFileEntry[] = JSON.parse(fs.readFileSync(flashRegistryPath(), 'utf8')).files;
+const scorelessLms = new Set(flashFiles
+  .filter(file => file.role === 'flash' && file.variant === 'lm' && file.noScore)
+  .map(file => file.filename));
+
+export function flashLmScore(knobs: Readonly<Record<string, unknown>>, selected: string, available: readonly string[]) {
+  const lm = available.includes(selected) ? selected : available[0];
+  if (!lm) throw new Error('No Flash LM is available on this worker');
+  const cover = flashCoverInput(knobs.flashCover);
+  if (scorelessLms.has(lm)) {
+    if (cover) throw new Error('Flash Cover needs an ABC-capable LM. Select a standard Flash LM in Models.');
+    return { lm, abc: false };
+  }
+  const abc = cover ? true : knobs.flashAbc === undefined ? undefined : knobs.flashAbc !== false;
+  return { lm, abc, ...(cover && { score: cover.score }) };
+}
+
 async function generate(job: GenerationJob, ctx: GenerationContext): Promise<GenerationOutcome> {
   const started = performance.now();
   const { caption, lyrics, duration, seed: requestedSeed, title: inputTitle } = ctx.envelope.common;
@@ -418,9 +437,11 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   const seed = requestedSeed ?? randomInt(2 ** 32);
   // A chosen file deleted since falls back to the default, as the picker shows it.
   const listed = await props();
-  const [lm, dit, decoder] = ROLES.map(k => {
+  if (!listed) throw new Error('Could not resolve Flash models on this worker');
+  const { lm, abc, score } = flashLmScore(knobs, ctx.envelope.models.lm ?? '', listed.lm);
+  const [dit, decoder] = (['dit', 'decoder'] as const).map(k => {
     const name = ctx.envelope.models[k] ?? '';
-    return listed?.[k].includes(name) ? name : '';
+    return listed[k].includes(name) ? name : '';
   });
   // A job queued before these knobs existed lacks them; JSON drops the undefined ones and the
   // engine keeps its defaults.
@@ -430,12 +451,11 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     typeof knobs.flashPlanCaption === 'string' ? knobs.flashPlanCaption : undefined, adapterPaths);
   const wire = {
     caption: prompt.caption, lyrics, duration, seed, depth, stream, lm, dit, decoder, sampling,
-    score: flashCoverInput(knobs.flashCover)?.score,
+    score, abc,
     bpm: knobs.flashPlanBpm, keyscale: knobs.flashPlanKey, timesignature: knobs.flashPlanTimeSignature,
     language: knobs.flashPlanLanguage, plan_caption: plan?.caption, plan_caption_prompt: knobs.flashPlanCaptionPrompt,
     plan_triggers: words.length ? words : undefined,
     ...adapters,
-    abc: knobs.flashAbc === undefined ? undefined : knobs.flashAbc !== false,
     ...samplerPluginRequest,
     sampler: knobs.flashSampler,
     steps: knobs.flashSteps || undefined,  // 0: the solver's own count
@@ -478,7 +498,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
 
 async function finishJob(
   job: GenerationJob, ctx: GenerationContext, engineJob: string,
-  wire: { caption: string; lyrics: string; duration?: number; seed: number; stream: boolean;
+  wire: { caption: string; lyrics: string; duration?: number; seed: number; stream: boolean; abc?: boolean;
     lm: string; dit: string; decoder: string },
   knobs: Record<string, unknown>, inputTitle: string | undefined, started: number,
 ): Promise<GenerationOutcome> {
@@ -547,7 +567,7 @@ async function finishJob(
     ctx.signal.throwIfAborted();
     const stored = {
       backend: 'flash', caption: wire.caption, lyrics: wire.lyrics, seed: wire.seed, randomSeed: false,
-      duration: wire.duration, ...knobs, flashStream: wire.stream, flashPlan: plan, flashScore: abc ?? '',
+      duration: wire.duration, ...knobs, flashAbc: wire.abc, flashStream: wire.stream, flashPlan: plan, flashScore: abc ?? '',
       flashLm: models?.lm || wire.lm || undefined, flashDit: models?.dit || wire.dit || undefined,
       flashDecoder: models?.decoder || wire.decoder || undefined,
     };

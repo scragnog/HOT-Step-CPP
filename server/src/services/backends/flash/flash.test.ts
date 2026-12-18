@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { flashAdapters, flashBackend, flashExtensions, flashOptions, flashTriggerCaptions } from './index.js';
+import { flashAdapters, flashBackend, flashExtensions, flashLmScore, flashOptions, flashTriggerCaptions } from './index.js';
 
 const header = fs.readFileSync(fileURLToPath(new URL('../../../../../engine/src/flash/flash-pipeline.h', import.meta.url)), 'utf8');
 
@@ -146,4 +146,22 @@ test('Flash cover retains the transformed input and ignores the stored output sc
     { score: score + '<|im_end|>' }, { score: '' }, { sourceId: '' }, { keyShift: 13 }, { vocalOctave: 3 }]) {
     assert.throws(() => flashOptions({ flashCover: { ...flashCover, ...patch } }), /Invalid Flash cover/);
   }
+});
+
+test('Flash forces ABC off for every King LM and rejects approved-score covers', () => {
+  const base = 'flash-lm-Q8_0.gguf';
+  const input = { flashAbc: true };
+  const cover = { flashCover: { score: 'M:4/4\nK:C\nCDEF|', sourceId: '/references/source.wav', sourceLabel: 'Source', keyShift: 0, vocalOctave: 0 } };
+  for (const king of ['balance', 'diverse']) {
+    for (const quant of ['bf16', 'Q8_0', 'Q4_K_M']) {
+      const lm = 'flash-lm-king-' + king + '-' + quant + '.gguf';
+      assert.deepEqual(flashLmScore(input, lm, [base, lm]), { lm, abc: false });
+      assert.deepEqual(flashLmScore({}, '', [lm, base]), { lm, abc: false });
+      assert.deepEqual(flashLmScore(input, 'removed.gguf', [lm, base]), { lm, abc: false });
+      assert.throws(() => flashLmScore(cover, lm, [base, lm]), /Flash Cover needs an ABC-capable LM/);
+    }
+  }
+  assert.deepEqual(flashLmScore(input, '', [base]), { lm: base, abc: true });
+  assert.deepEqual(flashLmScore({ flashAbc: false }, base, [base]), { lm: base, abc: false });
+  assert.deepEqual(flashLmScore({}, base, [base]), { lm: base, abc: undefined });
 });
