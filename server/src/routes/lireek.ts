@@ -16,6 +16,7 @@ import {
   PROFILE_PROMPT_1, PROFILE_PROMPT_2, PROFILE_PROMPT_3,
   REFINEMENT_SYSTEM_PROMPT,
 } from '../services/lireek/prompts.js';
+import { PROFILE_PROMPT_SEPARATOR } from '../services/lireek/promptOverrides.js';
 import { registerCrudRoutes } from './lireek/crudRoutes.js';
 import { registerLlmRoutes } from './lireek/llmRoutes.js';
 import { registerMm3Routes } from './lireek/mm3Routes.js';
@@ -119,7 +120,7 @@ router.get('/prompts', (_req: Request, res: Response) => {
   const defaults: Record<string, string> = {
     generation_system: GENERATION_SYSTEM_PROMPT,
     metadata_system: SONG_METADATA_SYSTEM_PROMPT,
-    profile_system: [PROFILE_PROMPT_1, PROFILE_PROMPT_2, PROFILE_PROMPT_3].join('\n\n---\n\n'),
+    profile_system: [PROFILE_PROMPT_1, PROFILE_PROMPT_2, PROFILE_PROMPT_3].join(PROFILE_PROMPT_SEPARATOR),
     refine_system: REFINEMENT_SYSTEM_PROMPT,
   };
   const names = Object.keys(defaults);

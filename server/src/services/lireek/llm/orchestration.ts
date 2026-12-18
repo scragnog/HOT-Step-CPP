@@ -6,13 +6,10 @@
 
 import * as slopDetector from '../slopDetector.js';
 import {
-  GENERATION_SYSTEM_PROMPT,
   INSTRUMENTAL_MARKER,
   INSTRUMENTAL_METADATA_SYSTEM_PROMPT,
   buildInstrumentalMetadataPrompt,
   normalizeKeyScale,
-  SONG_METADATA_SYSTEM_PROMPT,
-  REFINEMENT_SYSTEM_PROMPT,
   TITLE_DERIVATION_PROMPT,
   MM3_CAPTION_SYSTEM_PROMPT,
   YUE2_CAPTION_SYSTEM_PROMPT,
@@ -32,6 +29,7 @@ import {
 import type { LyricsProfile } from '../profilerService.js';
 import { withModelSuffix } from '../modelName.js';
 import type { GenerationResponse, ChunkCallback, CallOptions } from './types.js';
+import { generationSystemPrompt, metadataSystemPrompt, refineSystemPrompt } from '../promptOverrides.js';
 import { getProvider } from './registry.js';
 import {
   stripThinkingBlocks, postprocessLyrics, fixSectionLabels,
@@ -108,7 +106,7 @@ async function planSongMetadata(
   const provider = getProvider(providerName);
   const prompt = buildMetadataPrompt(profile, usedSubjects, usedBpms, usedKeys, usedDurations, userSubject);
   console.log('[LLM] Planning song metadata via', providerName, modelName);
-  const responseJsonStr = await provider.call(cacheBustPrompt(SONG_METADATA_SYSTEM_PROMPT), prompt, modelName, onChunk, callOptions);
+  const responseJsonStr = await provider.call(cacheBustPrompt(metadataSystemPrompt()), prompt, modelName, onChunk, callOptions);
   const cleaned = stripThinkingBlocks(responseJsonStr);
   const cleanJson = cleaned.replace(/^```(?:json)?\s*|\s*```$/gm, '').trim();
   try {
@@ -247,7 +245,8 @@ export async function generateLyricsStreaming(
   if (metadata.subject) extraInstructions = `The song must be about: ${metadata.subject}\n\n${extraInstructions || ''}`;
   if (onPhase) onPhase("Writing lyrics…");
   const userPrompt = buildGenerationPrompt(profile, extraInstructions, metadata.duration, metadata.bpm, metadata.structure);
-  let raw = await provider.call(cacheBustPrompt(GENERATION_SYSTEM_PROMPT), userPrompt, effectiveModel, onChunk, callOptions);
+  const systemPrompt = generationSystemPrompt();
+  let raw = await provider.call(cacheBustPrompt(systemPrompt), userPrompt, effectiveModel, onChunk, callOptions);
 
   raw = stripThinkingBlocks(raw);
   raw = raw.replace(/<\|[a-z_]+\|>/g, '');
@@ -375,7 +374,7 @@ export async function generateLyricsStreaming(
     lyrics: raw, provider: providerName, model: effectiveModel, title,
     subject: metadata.subject, bpm: metadata.bpm, key: metadata.key,
     caption: metadata.caption, caption_mm3, caption_yue2, duration,
-    system_prompt: GENERATION_SYSTEM_PROMPT, user_prompt: userPrompt
+    system_prompt: systemPrompt, user_prompt: userPrompt
   };
 }
 
@@ -429,7 +428,8 @@ export async function refineLyricsStreaming(
   const slopScan = slopDetector.scanForSlop(originalLyrics);
   const foundSlop = [...slopScan.layers.blacklisted_words.found, ...slopScan.layers.blacklisted_phrases.found];
   const userPrompt = buildRefinementPrompt(originalLyrics, artistName, title, profile, foundSlop);
-  let raw = await provider.call(cacheBustPrompt(REFINEMENT_SYSTEM_PROMPT), userPrompt, effectiveModel, onChunk);
+  const systemPrompt = refineSystemPrompt();
+  let raw = await provider.call(cacheBustPrompt(systemPrompt), userPrompt, effectiveModel, onChunk);
 
   raw = stripThinkingBlocks(raw);
   raw = raw.replace(/<\|[a-z_]+\|>/g, '');
@@ -468,6 +468,6 @@ export async function refineLyricsStreaming(
   return {
     lyrics: raw, provider: providerName, model: effectiveModel, title: refinedTitle,
     subject: '', bpm: 0, key: '', caption: '', caption_mm3: '', duration: 0,
-    system_prompt: REFINEMENT_SYSTEM_PROMPT, user_prompt: userPrompt
+    system_prompt: systemPrompt, user_prompt: userPrompt
   };
 }
