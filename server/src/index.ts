@@ -287,24 +287,12 @@ import { killActiveChildren, recoverStaleJobs } from './services/training/labeli
 // in the release ZIP (they're ~530 MB). Download them from HuggingFace
 // before starting ace-server, with clear progress and error messages.
 
-import { modelDownloadService } from './services/modelDownloadService.js';
+import { modelDownloadService, ENGINE_VARIANT, CUDA_MAJOR } from './services/modelDownloadService.js';
 import { hasRuntimeFile } from './services/runtimeFiles.js';
-
-/** Detect CUDA major version from engine build marker */
-function detectCudaMajorVersion(): number {
-  try {
-    const versionFile = path.join(path.dirname(config.aceServer.exe), '.cuda-version');
-    if (fs.existsSync(versionFile)) {
-      return parseInt(fs.readFileSync(versionFile, 'utf-8').trim(), 10);
-    }
-  } catch {}
-  return 13; // Default: assume CUDA 13 (latest release)
-}
 
 /** IDs of registry files that must exist before engine start (CUDA only) */
 function getRequiredRuntimeIds(): string[] {
-  const cudaMajor = detectCudaMajorVersion();
-  if (cudaMajor <= 12) {
+  if (CUDA_MAJOR <= 12) {
     return ['cuda-rt-cublas-12', 'cuda-rt-cublaslt-12', 'cuda-rt-cudart-12'];
   }
   return ['cuda-rt-cublas', 'cuda-rt-cublaslt', 'cuda-rt-cudart'];
@@ -423,12 +411,7 @@ async function ensureRequiredRuntime(): Promise<{ ok: boolean; missing: string[]
 
   if (PORTABLE_MODE && process.platform === 'win32') {
     // CUDA runtime DLLs are only needed for CUDA builds — skip for Vulkan/CPU
-    const variantFile = path.join(path.dirname(config.aceServer.exe), '.variant');
-    const variant = fs.existsSync(variantFile)
-      ? fs.readFileSync(variantFile, 'utf-8').trim()
-      : 'cuda'; // Assume CUDA if no marker (pre-v1.1 builds)
-
-    if (variant === 'cuda') {
+    if (ENGINE_VARIANT === 'cuda') {
       try {
         setEngineReady(false, 'Downloading CUDA runtime...');
         const result = await ensureRequiredRuntime();
@@ -442,7 +425,7 @@ async function ensureRequiredRuntime(): Promise<{ ok: boolean; missing: string[]
         cudaReady = false;
       }
     } else {
-      console.log(`[Server] Build variant: ${variant} — skipping CUDA runtime download`);
+      console.log(`[Server] Build variant: ${ENGINE_VARIANT} — skipping CUDA runtime download`);
     }
   }
 

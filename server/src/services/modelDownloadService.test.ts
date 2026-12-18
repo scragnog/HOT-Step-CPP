@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { describeDownloadError, modelDownloadService } from './modelDownloadService.js';
+import { describeDownloadError, detectCudaMajorVersion, detectEngineVariant, modelDownloadService } from './modelDownloadService.js';
 
 const svc = modelDownloadService as any;
 
@@ -382,4 +382,22 @@ test('removing each registered SoundFont leaves custom and same-name banks elsew
   }
   assert.equal(fs.readFileSync(path.join(dir, 'custom.sf2'), 'utf8'), 'custom');
   assert.equal(fs.readFileSync(path.join(dir, 'custom.sf3'), 'utf8'), 'custom');
+});
+
+test('engine markers: torn or unknown values fall back loudly, missing ones quietly', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-markers-'));
+  try {
+    assert.equal(detectEngineVariant(dir), 'cuda');
+    assert.equal(detectCudaMajorVersion(dir), 13);
+    fs.writeFileSync(path.join(dir, '.variant'), 'Vulkan\n');
+    fs.writeFileSync(path.join(dir, '.cuda-version'), '12\n');
+    assert.equal(detectEngineVariant(dir), 'vulkan');
+    assert.equal(detectCudaMajorVersion(dir), 12);
+    fs.writeFileSync(path.join(dir, '.variant'), 'cdua');
+    fs.writeFileSync(path.join(dir, '.cuda-version'), '');
+    assert.equal(detectEngineVariant(dir), 'cuda');
+    assert.equal(detectCudaMajorVersion(dir), 13, 'a torn marker must not parse as NaN');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

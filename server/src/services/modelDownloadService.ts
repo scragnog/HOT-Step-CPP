@@ -37,16 +37,22 @@ const soundFontEntries = (registry.files as RegistryFile[]).filter(file =>
 // Engine variant detection — controls which registry items are visible.
 // 'cuda' (default for legacy/pre-v1.1 builds) shows everything;
 // 'vulkan' or 'cpu' hides CUDA-specific files, packs, and runtime.
-function detectEngineVariant(): string {
+// The marker decides which registry entries are offered, so a typo or torn
+// write is reported and read as 'cuda' instead of hiding every CUDA file.
+const ENGINE_VARIANTS = new Set(['cuda', 'vulkan', 'cpu']);
+
+export function detectEngineVariant(engineDir = path.dirname(config.aceServer.exe)): string {
+  const variantFile = path.join(engineDir, '.variant');
   try {
-    const variantFile = path.join(path.dirname(config.aceServer.exe), '.variant');
-    if (fs.existsSync(variantFile)) {
-      return fs.readFileSync(variantFile, 'utf-8').trim();
-    }
-  } catch {}
+    const variant = fs.readFileSync(variantFile, 'utf-8').trim().toLowerCase();
+    if (ENGINE_VARIANTS.has(variant)) return variant;
+    console.warn(`[ModelManager] .variant is not a known engine variant ("${variant}"); assuming cuda`);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') console.warn('[ModelManager] could not read .variant:', err);
+  }
   return 'cuda'; // Assume CUDA if no marker
 }
-const ENGINE_VARIANT = detectEngineVariant();
+export const ENGINE_VARIANT = detectEngineVariant();
 
 /**
  * What actually went wrong, in a form a user can act on or paste into an issue.
@@ -94,17 +100,22 @@ export function hfAuthHeader(url: URL, token?: string): Record<string, string> {
     : {};
 }
 
-// Detect CUDA major version for runtime DLL selection
-function detectCudaMajorVersion(): number {
+// Detect CUDA major version for runtime DLL selection. A torn marker used to
+// parse as NaN, which every `<= 12` check silently read as CUDA 13.
+export function detectCudaMajorVersion(engineDir = path.dirname(config.aceServer.exe)): number {
+  const versionFile = path.join(engineDir, '.cuda-version');
   try {
-    const versionFile = path.join(path.dirname(config.aceServer.exe), '.cuda-version');
-    if (fs.existsSync(versionFile)) {
-      return parseInt(fs.readFileSync(versionFile, 'utf-8').trim(), 10);
-    }
-  } catch {}
+    const raw = fs.readFileSync(versionFile, 'utf-8').trim();
+    const major = parseInt(raw, 10);
+    if (Number.isFinite(major)) return major;
+    console.warn(`[ModelManager] .cuda-version is not a number ("${raw}"); assuming CUDA 13`);
+  } catch (err) {
+    // No marker is normal for a CUDA 13 build; anything else is a real read failure.
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') console.warn('[ModelManager] could not read .cuda-version:', err);
+  }
   return 13; // Default: assume CUDA 13 (latest)
 }
-const CUDA_MAJOR = detectCudaMajorVersion();
+export const CUDA_MAJOR = detectCudaMajorVersion();
 
 // IDs of CUDA-only file entries
 const CUDA_ONLY_FILE_PREFIXES = ['cuda-rt-', 'supersep-rt-', 'trt-rt-', 'mm3-dit-trt-'];

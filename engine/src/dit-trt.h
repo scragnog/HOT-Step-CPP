@@ -14,6 +14,31 @@
 //    Load engine → Refit with base weights from ONNX → Run
 //    On adapter switch: refit with merged weights (~0.5s)
 
+#include <string>
+
+// Pure I/O-dtype capability decisions, available with or without the TensorRT
+// SDK so tests can use them. The values match the engine's detected I/O dtype.
+namespace dit_trt_caps {
+enum IODtype { IO_BF16 = 0, IO_FP16 = 1, IO_FP32 = 2 };
+
+inline const char * io_dtype_name(IODtype dtype) {
+    switch (dtype) {
+        case IO_BF16: return "bf16";
+        case IO_FP16: return "fp16";
+        case IO_FP32: return "fp32";
+        default:      return "unknown";
+    }
+}
+
+// LoRA refit only knows the bf16 engine layout; fp16/fp32 engines skip it.
+inline bool adapters_supported(IODtype dtype) { return dtype == IO_BF16; }
+
+inline std::string adapter_skip_warning(const std::string & adapter, IODtype dtype) {
+    return "[Adapter-TRT] WARNING: adapter '" + adapter + "' skipped: TensorRT engine I/O is " +
+           io_dtype_name(dtype) + ", not bf16; LoRA adapters need a bf16 engine I/O";
+}
+}  // namespace dit_trt_caps
+
 #ifdef HOT_STEP_TRT
 
 #include <string>
@@ -22,6 +47,7 @@
 #include <unordered_set>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <chrono>
 #include <thread>
@@ -98,7 +124,10 @@ struct DitTrt {
     // bf16: dynamo bf16_mixed export (standard path, needs bf16↔fp32 staging)
     // fp16: hypothetical fp16 export (needs fp16↔fp32 staging)
     // fp32: FP8 QDQ model from modelopt (no staging needed, direct upload)
-    enum IODtype { IO_BF16, IO_FP16, IO_FP32 };
+    using IODtype = dit_trt_caps::IODtype;
+    static constexpr IODtype IO_BF16 = dit_trt_caps::IO_BF16;
+    static constexpr IODtype IO_FP16 = dit_trt_caps::IO_FP16;
+    static constexpr IODtype IO_FP32 = dit_trt_caps::IO_FP32;
     IODtype io_dtype = IO_BF16;
 
     // Logger
@@ -547,8 +576,24 @@ inline bool dit_trt_load(
         } else {
             ctx->io_dtype = DitTrt::IO_BF16;
         }
-        const char* names[] = { "bf16", "fp16", "fp32" };
-        fprintf(stderr, "[DiT-TRT] I/O dtype: %s\n", names[ctx->io_dtype]);
+        fprintf(stderr, "[DiT-TRT] I/O dtype: %s\n", dit_trt_caps::io_dtype_name(ctx->io_dtype));
+        // Record the detected dtype beside the engine so the Node preflight
+        // (trtIoDtypeOnDisk) can warn about skipped adapters before a render.
+        if (engine_path && engine_path[0]) {
+            const std::string sidecar = std::string(engine_path) + ".io_dtype";
+            FILE * f = fopen(sidecar.c_str(), "wb");
+            if (!f) {
+                fprintf(stderr, "[DiT-TRT] warning: could not write %s\n", sidecar.c_str());
+            } else {
+                const char * name = dit_trt_caps::io_dtype_name(ctx->io_dtype);
+                const size_t n = strlen(name);
+                const bool wrote = fwrite(name, 1, n, f) == n && fputc('\n', f) != EOF;
+                const bool closed = fclose(f) == 0;
+                if (!wrote || !closed) {
+                    fprintf(stderr, "[DiT-TRT] warning: incomplete write to %s\n", sidecar.c_str());
+                }
+            }
+        }
     }
 
     auto t1 = std::chrono::steady_clock::now();
