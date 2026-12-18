@@ -1060,11 +1060,14 @@ runtime runs the alignment gate on one clean clip; `--audio-check` runs that gat
 and one aux-gradient graph pass on the clip, then exits. On the prepared 2026-12-14
 clip the gate passed (corr 0.8055, lag 0, SNR 4.0 dB), the aux graph returned
 `aux = 0.990645` and finite `|d aux/d x0| = 9.58e-2`. The base ConvRot CUDA op
-used to abort on this box (`convrot8.cu:404`): on the RTX 5090 the CUDA 12.4
-`cublasGemmEx` returns `CUBLAS_STATUS_NOT_SUPPORTED` for INT8 GEMM. `convrot8.cu`
-now runs a tiled `__dp4a` kernel for that status, with the same exact INT32 sum
-(checked against a scalar sum on random matrices), and reports the failed
-direction, shape and status before it asserts. On the prepared 2026-12-14
+still aborts on this box (`convrot8.cu:404`): on the RTX 5090 the CUDA 12.4
+`cublasGemmEx` returns `CUBLAS_STATUS_NOT_SUPPORTED` for INT8 GEMM. The tiled
+`__dp4a` fallback and its failed-direction/shape/status message exist only in
+HOT-ggml commit `d10d3595f`, which is not on the remote and not part of the
+pinned `engine/ggml` commit `ce6acc1e`; with the pinned submodule those ConvRot
+paths on CUDA 12.4 still abort. The prepared 2026-12-14 eval and joint step
+below were measured with a local HOT-ggml build that included the unpushed
+fallback, not with the pinned submodule. On the prepared 2026-12-14
 dataset with the ConvRot base, `--eval-base-loss` completed all 40 songs
 (`ar_ce_mean` 3.7355, `nar_mse_mean` 1.4109), and one joint step completed with
 and without `--audio-loss 1` (`--vae models/yue2/yue2-vae-standard-f32.gguf`):

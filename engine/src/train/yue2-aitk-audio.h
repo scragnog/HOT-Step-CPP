@@ -56,7 +56,13 @@ inline bool parse_sources(yyjson_val * root, const std::filesystem::path & base,
         }
         const std::filesystem::path p = std::filesystem::u8path(path);
         if (p.is_relative() && !base.empty()) {
-            path = (base / p).u8string();
+            const std::filesystem::path candidate = base / p;
+            std::error_code ec;
+            // Prefer the manifest folder, but keep a CWD-relative path when
+            // only that exists (a preprocess run with a relative --audio-dir).
+            if (std::filesystem::is_regular_file(candidate, ec) || !std::filesystem::is_regular_file(p, ec)) {
+                path = candidate.u8string();
+            }
         }
         Source src;
         src.path = path;

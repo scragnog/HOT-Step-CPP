@@ -5746,8 +5746,11 @@ static int run_decode_latent(const std::string & models_dir, const std::string &
     std::string gain_file = gain_path;
     if (gain_file.empty()) {
         gain_file = in_path;
-        const size_t dot = gain_file.rfind(".f32");
-        gain_file = (dot == std::string::npos ? gain_file : gain_file.substr(0, dot)) + ".gain";
+        const std::string ext = ".f32";
+        if (gain_file.size() > ext.size() && gain_file.compare(gain_file.size() - ext.size(), ext.size(), ext) == 0) {
+            gain_file.resize(gain_file.size() - ext.size());
+        }
+        gain_file += ".gain";
     }
     double gain_db = 0.0;
     if (FILE * gf = fopen(gain_file.c_str(), "rb")) {

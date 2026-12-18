@@ -130,11 +130,13 @@ struct Weights {
             if (shape_idx >= 0 && gguf_get_kv_type(file.gguf, shape_idx) == GGUF_TYPE_STRING &&
                 ggml_is_quantized(src->type) && ggml_n_dims(src) == 2) {
                 const char * shape = gguf_get_val_str(file.gguf, shape_idx);
-                int64_t      o0 = 0, o1 = 0, o2 = 0;
-                require(sscanf(shape, "%lld,%lld,%lld", (long long *) &o0, (long long *) &o1,
-                               (long long *) &o2) == 3 && o0 > 0 && o1 > 0 && o2 > 0 &&
-                        o0 * o1 == src->ne[0] && o2 == src->ne[1],
+                long long    p0 = 0, p1 = 0, p2 = 0;
+                int          used = 0;
+                require(sscanf(shape, "%lld,%lld,%lld%n", &p0, &p1, &p2, &used) == 3 && shape[used] == '\0' &&
+                        p0 > 0 && p1 > 0 && p2 > 0 && p0 <= src->ne[0] && p2 == src->ne[1] &&
+                        p0 * p1 == src->ne[0],
                         std::string(path) + ": invalid original shape for " + name);
+                const int64_t o0 = (int64_t) p0, o1 = (int64_t) p1, o2 = (int64_t) p2;
                 auto dst = ggml_new_tensor_3d(storage.ctx, GGML_TYPE_F32, o0, o1, o2);
                 ggml_set_name(dst, name);
                 const ggml_type_traits * traits = ggml_get_type_traits(src->type);

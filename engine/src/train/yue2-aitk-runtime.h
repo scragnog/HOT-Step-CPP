@@ -811,7 +811,7 @@ inline ParseResult parse(int argc, char ** argv, Config * config, std::string * 
                 !detail::decimal_i32(text.c_str(), &parsed.audio_frames) || parsed.audio_frames < 1) { if (error) *error = "--audio-frames must be a positive integer"; return ParseResult::error; }
         } else if (!std::strcmp(arg, "--audio-margin")) {
             std::string text; if (!detail::value(arg, argc, argv, &i, &text, error) ||
-                !detail::decimal_i32(text.c_str(), &parsed.audio_margin)) { if (error) *error = "--audio-margin must be a nonnegative integer"; return ParseResult::error; }
+                !detail::decimal_i32(text.c_str(), &parsed.audio_margin) || parsed.audio_margin < 1) { if (error) *error = "--audio-margin must be a positive integer (at least 1: the VAE decoder is one sample short of ratio*frames)"; return ParseResult::error; }
         } else if (!std::strcmp(arg, "--vae")) {
             if (!detail::value(arg, argc, argv, &i, &parsed.vae_path, error)) return ParseResult::error;
         } else if (!std::strcmp(arg, "--audio-check")) {

@@ -788,8 +788,8 @@ static void mm3_log_take_diag(const std::string & jid, int t, int K, const MM3Ge
     const uint64_t seed  = r.ar.seed ? r.ar.seed : req.gen.seed + (uint64_t) t;
     std::string blocks;
     double      last_top_share = 0.0;
-    int         max_run        = 0;
     const size_t n = r.ar.semantic_all.size();
+    int          max_run       = n > 0 ? 1 : 0;
     for (size_t off = 0; off < n; off += 625) {  // 625 frames = 25 s at 25 fps
         const size_t           end = std::min(n, off + 625);
         std::map<int32_t, int> freq;
@@ -818,7 +818,7 @@ static void mm3_log_take_diag(const std::string & jid, int t, int K, const MM3Ge
             "[MM3-Diag] %s: take %d/%d seed %llu round %d frames %lld cap %lld (%.1fs) %s rescued=%d%s "
             "adapter=%s mode=%s scale=%.2f/%.2f/%.2f plan=%.2f drift: distinct_25s=[%s] top_share_last=%.3f "
             "max_run=%d\n",
-            jid.c_str(), t, K, (unsigned long long) seed, r.round, (long long) frames, (long long) cap,
+            jid.c_str(), t + 1, K, (unsigned long long) seed, r.round, (long long) frames, (long long) cap,
             (double) cap / 25.0, capped ? "capped_at_frame_cap" : (ended ? "ended_eos" : "stopped_early"),
             r.rescued ? 1 : 0, extra.c_str(), req.lm_adapter.empty() ? "base" : req.lm_adapter.c_str(),
             req.lm_adapter.empty() ? "-" : req.lm_adapter_mode.c_str(), (double) sc.global, (double) sc.attn,

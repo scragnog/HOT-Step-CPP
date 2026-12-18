@@ -745,8 +745,21 @@ static int run_impl(Config config, std::string * error) {
             if (config.vae_path.empty()) { fail(error, "--audio-loss/--audio-check needs --vae <yue2-vae-standard-*.gguf>"); return 1; }
             const auto vpath = std::filesystem::u8path(config.vae_path);
             if (!std::filesystem::is_regular_file(vpath)) { fail(error, "--vae file not found"); return 1; }
+            // Probe the exact file named by --vae: discovery would otherwise pick
+            // the best-ranked yue2-vae-* file in its folder and silently ignore
+            // the requested path (or load a standard file when a dec2x/rs-x3 was named).
+            Yue2FileInfo vfi{};
+            Yue2VaeConfig vcfg{};
+            std::vector<std::string> vperrs;
+            yue2_probe_file(vpath.u8string(), &vfi, false, nullptr, &vcfg, &vperrs);
+            if (!vfi.probe_ok || vcfg.variant != "standard") {
+                const std::string why = !vfi.probe_ok ? (vperrs.empty() ? vfi.probe_error : vperrs[0])
+                                                       : ("variant is '" + vcfg.variant + "', expected 'standard'");
+                fail(error, ("--vae must be a yue2-vae-standard-*.gguf file: " + why).c_str()); return 1;
+            }
             const std::string vdir = vpath.parent_path().u8string();
             yue2_discover(&audio.vae, vdir.c_str());
+            audio.vae.vae_file[YUE2_VAE_STANDARD] = vfi;
             // Share the joint trainer's backend: the VAE weights and the decoder
             // twin live there, and the joint runtime owns that backend's lifetime.
             audio.vae.backend     = backend.value;
@@ -758,6 +771,9 @@ static int run_impl(Config config, std::string * error) {
             }
             audio.loaded = true;
             audio.vae.backend_ref = false;  // do not release the joint backend in yue2_unload
+            if ((int64_t) config.audio_frames * (int64_t) audio.vae.vae_cfg.downsampling_ratio < 2048) {
+                fail(error, "--audio-frames too short: the scored span must be at least 2048 samples (the widest STFT window)"); return 1;
+            }
             if (!yue2_al_init(audio.vae, config.audio_frames, config.audio_margin, &audio.al, error)) return 1;
             audio.al_ready = true;
             audio.refc.ffmpeg  = "ffmpeg";
@@ -1524,6 +1540,7 @@ static int run_impl(Config config, std::string * error) {
             std::fprintf(stderr, "[yue2-aitk] planner gate: every %d updates on %zu held-out songs; past %d epochs, %d readings not below best - %.3g freeze it, then %d decoder steps\n",
                          config.planner_gate_every, config.holdout_items.size(), config.planner_gate_min_epochs, config.planner_gate_patience,
                          (double) config.planner_gate_epsilon, config.nar_extra_steps);
+        bool audio_skip_warned = false;
         while (completed < end_step()) {
             if (yue2_aitk_cancel_requested()) {
                 if (completed > 0 && !save_checkpoint(completed)) { fail(error, "cancel checkpoint publication failed"); return 1; }
@@ -1576,15 +1593,27 @@ static int run_impl(Config config, std::string * error) {
             const bool audio_ready = [&]() {
                 if (!audio.al_ready || input.timestep > config.audio_tmax) return false;
                 const int64_t frames = (int64_t) sampled.batch.nar.semantic_tokens.size(), W = audio.al.win();
-                if (frames < W) return false;
+                if (frames < W) {
+                    if (!audio_skip_warned) { audio_skip_warned = true; std::fprintf(stderr, "[yue2-audio] warning: crop has %lld frames, shorter than the %lld-frame audio window; the audio term is skipped on these steps\n", (long long) frames, (long long) W); }
+                    return false;
+                }
                 const auto sit = audio_sources.find(item.id);
-                if (sit == audio_sources.end() || !sit->second.has_gain) return false;
+                if (sit == audio_sources.end() || !sit->second.has_gain) {
+                    if (!audio_skip_warned) { audio_skip_warned = true; std::fprintf(stderr, "[yue2-audio] warning: no source audio or loudness gain for item %s; the audio term is skipped\n", item.id.c_str()); }
+                    return false;
+                }
                 const int64_t s0 = (frames - W) / 2;
                 const int64_t fstart = (int64_t) sampled.crop.start + s0;
                 std::string rerr;
                 const std::vector<float> * track = yue2_al_ref_track(&audio.refc, sit->second.path, sit->second.gain_db, &rerr);
-                if (!track) return false;
-                if (!yue2_al_ref_slice(*track, (fstart + audio.al.margin) * audio.al.ratio, audio.al.samples(), &audio_ref)) return false;
+                if (!track) {
+                    if (!audio_skip_warned) { audio_skip_warned = true; std::fprintf(stderr, "[yue2-audio] warning: cannot decode reference audio %s (%s); the audio term is skipped\n", sit->second.path.c_str(), rerr.c_str()); }
+                    return false;
+                }
+                if (!yue2_al_ref_slice(*track, (fstart + audio.al.margin) * audio.al.ratio, audio.al.samples(), &audio_ref)) {
+                    if (!audio_skip_warned) { audio_skip_warned = true; std::fprintf(stderr, "[yue2-audio] warning: reference slice is out of range for %s (item %s); the audio term is skipped\n", sit->second.path.c_str(), item.id.c_str()); }
+                    return false;
+                }
                 input.audio_s0 = s0; input.audio_win = W; input.audio_weight = config.audio_loss;
                 input.audio_aux_grad = [&](const std::vector<float> & x0_hat, std::vector<float> * g, float * aux, std::string * e) {
                     return yue2_aitk::audio::aux_grad(audio.sched, audio.al, x0_hat, audio_ref, g, aux, e);
