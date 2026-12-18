@@ -22,7 +22,9 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
   const { t } = useTranslation();
   const [includeLatents, setIncludeLatents] = useState(true);
   const [modelWrittenPlans, setModelWrittenPlans] = useState(true);
-  const [encoderId, setEncoderId] = useState(() => flashLatentEncoderFor(status.latentEncoders));
+  // The default follows the installed encoders until the user picks one.
+  const [chosenEncoderId, setEncoderId] = useState<string | null>(null);
+  const encoderId = chosenEncoderId ?? flashLatentEncoderFor(status.latentEncoders);
   const latentsLabel = t('trainingStudio.flash.prepareLatents', 'Also prepare DiT latents');
   const planLabel = t('trainingStudio.flash.modelWrittenPlans', 'Model-written plans');
   const job = useActiveTrainingJob();

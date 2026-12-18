@@ -249,6 +249,12 @@ static int flash_prepare_run(const FlashPrepareArgs & a) {
                     a.decoder.empty() ? "no --decoder given" : a.decoder.c_str());
             return 1;
         }
+        // audio_decoder_load exits on a file it cannot read, so the header is checked before --out is claimed.
+        if (ms2 && flash_prepare_gguf_arch(a.decoder) != "ace-music-flash-audio-decoder") {
+            fprintf(stderr, "[flash-prepare] cannot use %s as the Flash decoder: not a Flash decoder GGUF; install flash-decoder-f16\n",
+                    a.decoder.c_str());
+            return 1;
+        }
         if (!ms2 && a.no_bass_patch) {
             fprintf(stderr, "[flash-prepare] cannot use --no-bass-patch: only the MS2 encoder has a bass patch\n");
             return 1;

@@ -11119,6 +11119,9 @@
           "filename": "LICENSE"
         },
         {
+          "filename": "NOTICE"
+        },
+        {
           "filename": "flash-ms2-encoder-NOTICE"
         }
       ]

@@ -70,11 +70,8 @@ def main():
     decoder_gpu = ms2.load_decoder(args.decoder, 'cuda')
     enc_cpu = ms2.load(str(args.weights), decoder_cpu, 'cpu')
     enc_gpu = ms2.load(str(args.weights), decoder_gpu, 'cuda')
-    rows = json.loads(args.out.read_text()) if args.out.exists() else []
-    done = {r['id'] for r in rows}
+    rows = []  # always fresh: a cached row would outlive changed native inputs
     for i, path in enumerate(sorted(args.audio.glob('*.wav')), 1):
-        if path.stem in done:
-            continue
         data, rate = sf.read(path, dtype='float32', always_2d=True)
         assert rate == 48000 and data.shape[1] == 2
         data = data[:len(data) // 1920 * 1920]

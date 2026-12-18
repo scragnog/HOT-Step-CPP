@@ -139,8 +139,10 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const changed = flashChanged(recipe, defaults);
   const startBatch = () => {
     const { resumeRun: _resume, ...request } = flashTrainRequest({ recipe, preview, gpuUuid: gpuUuid || undefined });
+    // With DiT on, the machine that prepares picks its own default encoder (flashBatchBody); a worker
+    // may have only Roman V2. Without DiT, latents are optional: this PC adds them if it can.
     const encoderId = flashLatentEncoderFor(status.latentEncoders);
-    const encoder = status.latentEncoders.some(e => e.id === encoderId && e.installed) ? { latentEncoderId: encoderId } : {};
+    const encoder = !trainDit && !remote && status.latentEncoders.some(e => e.id === encoderId && e.installed) ? { latentEncoderId: encoderId } : {};
     const body = { ...request, trainDit, prepare: { modelWrittenPlans: true, ...encoder } };
     if (remote) {
       setDispatching(true);
