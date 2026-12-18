@@ -282,3 +282,15 @@ test('an instrumental plan longer than the render cap is flagged; a vocal one is
   assert.equal(flag('', undefined).length, 0);
   assert.equal(flag('[Verse]\nla la', 360).length, 0);
 });
+
+test('a lyric section paired with a section that never sings is flagged', () => {
+  const score = (chorus: string) => ['X:1', 'M:4/4', 'L:1/4', 'Q:1/4=120', 'K:C',
+    '% Verse 1', 'V: Vocal', 'CDEF|', 'V: Ins', 'CDEF|',
+    '% Chorus', 'V: Vocal', `${chorus}|`, 'V: Ins', 'GABc|',
+    '% Guitar Solo', 'V: Vocal', 'z4|', 'V: Ins', 'GABc|', ''].join('\n');
+  const lyrics = '[Verse 1]\nla la\n[Chorus] oh oh\n[Guitar Solo]\n';
+  const flags = (abc: string, words = lyrics) => classifyYue2Score(abc, 'eos', words).legibility.flags;
+  assert.deepEqual(flags(score('z4')), ['lyric section(s) with no sung bar: Chorus']);
+  assert.deepEqual(flags(score('GABc')), [], 'every worded section sings; the solo may rest');
+  assert.deepEqual(flags(score('z4'), lyrics.replace('[Chorus]', '[Hook]')), [], 'labels that do not pair are not judged');
+});

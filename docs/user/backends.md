@@ -248,6 +248,14 @@ What sets it apart:
 - To start from a Flash song's score, choose **Render with YuE2** from its song
   menu. Create opens with the ABC, lyrics and style filled in. Review or edit them
   before you click **Generate**.
+- **Follow lyric tags** (Lead sheet section, on by default) makes the planner write one
+  section for each `[Tag]` line of the lyrics, in the same order, labelled with the tag's
+  own text, so the score pairs with the lyrics as written and needs no splitting or
+  relabelling. The planner still writes each section's music. Off, it picks its own
+  structure, which often adds an intro, interlude or outro, or folds a pre-chorus into the
+  verse. Lyrics with no tags plan freely either way, and a score you supply is used as is.
+  A followed plan can still leave a lyric block's section without a sung note; re-planning
+  treats that as a flag (below), and the preview lists it.
 - Tempo source defaults to the UI or preset BPM for the caption; lyric timing uses the
   score's Q: lines and ignores inline changes. Choose Score Q: to use its opening tempo
   in the caption and inline changes for lyric timing. This moves the bar grid and lyric
@@ -299,7 +307,8 @@ What sets it apart:
   score, an unnamed voice with `w:` lyric lines counts as vocal too. With
   **Re-plan flagged scores** (on by default) it also redraws a plan that passes but is
   illegible: one chord for the whole song, a riff looped for most of it, a vocal melody on
-  one or two pitches, or far fewer sections than the lyric. If no attempt is clean, the
+  one or two pitches, far fewer sections than the lyric, or (when the sections pair with
+  the lyric tags) a lyric block whose section has no sung note. If no attempt is clean, the
   least-flagged plan renders and the song's Plan facts and the generation log say so (a
   sign the adapter is not writing good plans); if every attempt is broken outright, the last
   one renders. With a joint-trained adapter picked, plans are judged against the adapter's own

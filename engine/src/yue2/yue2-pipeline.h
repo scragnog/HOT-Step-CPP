@@ -408,6 +408,21 @@ static bool yue2_run_plan_stage(Yue2Model & m, const BPETokenizer & tok, const Y
             text[(size_t) p]    = sg.abc_text;
         }
     }
+    // plan_follow_tags: song p's lyric tags, how many sections it has opened,
+    // and the ids queued to replace its own choice (fed one per step, so the
+    // lockstep batch holds). A drawn label line becomes "% <next tag>\n"; a
+    // label after the last tag, and an end before it, are swapped for each other.
+    const bool                        follow = req.plan_follow_tags && !req.plan_continue;
+    std::vector<std::vector<std::string>> tags((size_t) P);
+    std::vector<size_t>               opened((size_t) P, 0);
+    std::vector<std::vector<int32_t>> forced((size_t) P);
+    std::vector<size_t>               forced_at((size_t) P, 0);
+    if (follow) {
+        for (int p = 0; p < P; p++) {
+            tags[(size_t) p] = yue2_lyric_tags(songs[(size_t) plan_idx[(size_t) p]].lyrics);
+            fprintf(stderr, "[YuE2] plan song=%d follows %zu lyric tag(s)\n", plan_idx[(size_t) p], tags[(size_t) p].size());
+        }
+    }
     std::vector<bool>                 done((size_t) P, false);
     std::vector<int32_t>              next_ids((size_t) P, YUE2_ABC_END);
     std::vector<int32_t>              surv_ids;
@@ -432,10 +447,43 @@ static bool yue2_run_plan_stage(Yue2Model & m, const BPETokenizer & tok, const Y
                 next_ids[(size_t) p] = YUE2_ABC_END;  // passive row
                 continue;
             }
-            // The row is this step's scratch: the next decode overwrites it.
-            const int64_t tok_id = base + yue2_sample_row(logits.data() + (size_t) p * (size_t) W, W, sp, YUE2_ABC_END, 0,
-                                                          YUE2_EOD, history[(size_t) p], (int64_t) history[(size_t) p].size(), /*legacy_off=*/false,
-                                                          base, sg.rng, &surv_ids, &surv_vals);
+            const bool tagged = follow && !tags[(size_t) p].empty();
+            int64_t    tok_id;
+            if (forced_at[(size_t) p] < forced[(size_t) p].size()) {
+                tok_id = forced[(size_t) p][forced_at[(size_t) p]++];
+            } else {
+                // The row is this step's scratch: the next decode overwrites it.
+                tok_id = base + yue2_sample_row(logits.data() + (size_t) p * (size_t) W, W, sp, YUE2_ABC_END, 0,
+                                                YUE2_EOD, history[(size_t) p], (int64_t) history[(size_t) p].size(), /*legacy_off=*/false,
+                                                base, sg.rng, &surv_ids, &surv_vals);
+                if (tagged) {
+                    const std::vector<std::string> & tg = tags[(size_t) p];
+                    const std::string & t   = text[(size_t) p];
+                    size_t &            k   = opened[(size_t) p];
+                    const bool          end = tok_id == YUE2_ABC_END;
+                    const std::string   add = end ? std::string() : yue2_bpe_decode(&tok, { (int32_t) tok_id });
+                    const size_t        at  = end ? std::string::npos : yue2_plan_label_at(t, add);
+                    std::string         put;
+                    bool                stop = false;
+                    if (end && k < tg.size()) {
+                        put = (t.empty() || t.back() == '\n' ? "" : "\n") + std::string("% ") + yue2_plan_label_kind(tg[k++]) + "\n";
+                    } else if (at != std::string::npos) {
+                        put = add.substr(0, at);
+                        if (k < tg.size()) put += "% " + yue2_plan_label_kind(tg[k++]) + "\n";
+                        else stop = true;
+                    }
+                    if (!put.empty() || stop) {
+                        std::vector<int32_t> & q = forced[(size_t) p];
+                        q.clear();
+                        if (!put.empty()) {
+                            for (int id : yue2_bpe_encode(&tok, put)) q.push_back((int32_t) id);
+                        }
+                        if (stop) q.push_back(YUE2_ABC_END);
+                        forced_at[(size_t) p] = 1;
+                        tok_id                = q[0];
+                    }
+                }
+            }
             if (tok_id == YUE2_ABC_END) {
                 done[(size_t) p] = true;
                 sg.stage_end_reason[YUE2_STAGE_PLAN] = "eos";
@@ -444,6 +492,7 @@ static bool yue2_run_plan_stage(Yue2Model & m, const BPETokenizer & tok, const Y
             }
             history[(size_t) p].push_back((int32_t) tok_id);
             next_ids[(size_t) p] = (int32_t) tok_id;
+            if (tagged) text[(size_t) p] += yue2_bpe_decode(&tok, { (int32_t) tok_id });
             if (req.plan_continue) {
                 std::string & t    = text[(size_t) p];
                 const size_t  from = t.size();
@@ -480,6 +529,26 @@ static bool yue2_run_plan_stage(Yue2Model & m, const BPETokenizer & tok, const Y
         sg.score_abc = req.plan_continue ? text[(size_t) p].substr(0, cut[(size_t) p])
                                          : yue2_bpe_decode(&tok, sg.abc_ids);
         if (!done[(size_t) p]) sg.stage_end_reason[YUE2_STAGE_PLAN] = "limit_hit";
+        if (follow && !tags[(size_t) p].empty()) {
+            // Every '%' line is one this stage wrote; give the k-th its tag's own
+            // text, so the score pairs with the lyrics as written.
+            std::string out, line;
+            size_t      k = 0;
+            for (size_t pos = 0; pos < sg.score_abc.size();) {
+                size_t nl = sg.score_abc.find('\n', pos);
+                nl        = nl == std::string::npos ? sg.score_abc.size() : nl + 1;
+                line      = sg.score_abc.substr(pos, nl - pos);
+                if (line[0] == '%' && k < tags[(size_t) p].size()) {
+                    line = "% " + tags[(size_t) p][k++] + (line.back() == '\n' ? "\n" : "");
+                }
+                out += line;
+                pos = nl;
+            }
+            sg.score_abc = out;
+            sg.abc_ids.clear();
+            for (int id : yue2_bpe_encode(&tok, out)) sg.abc_ids.push_back((int32_t) id);
+            fprintf(stderr, "[YuE2] plan song=%d opened %zu of %zu tagged section(s)\n", b, opened[(size_t) p], tags[(size_t) p].size());
+        }
         fprintf(stderr, "[YuE2-AR-Tokens] plan song=%d n=%zu hash=%016llx\n", b, sg.abc_ids.size(),
                 (unsigned long long) yue2_token_hash(sg.abc_ids));
     }

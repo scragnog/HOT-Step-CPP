@@ -1140,6 +1140,18 @@ async function capabilities(): Promise<BackendCapabilities> {
         visible_when: { key: 'yue2Cot', not_equals: 'off' },
       },
       {
+        key: 'yue2FollowLyricTags',
+        type: 'toggle',
+        section: 'Lead sheet',
+        label: 'Follow lyric tags',
+        hint: 'The planner writes one section for each [Tag] line in the lyrics, in the same order, '
+            + 'labelled with the tag\'s own text, so the score pairs with the lyrics as you wrote them. '
+            + 'Off = the planner picks its own structure, which can add an intro, interlude or outro, '
+            + 'or split a block in two. Lyrics with no tags are planned freely either way.',
+        default: true,
+        visible_when: { key: 'yue2Cot', not_equals: 'off' },
+      },
+      {
         key: 'yue2TempoSource',
         type: 'select',
         section: 'Lead sheet',

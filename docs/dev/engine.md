@@ -1731,7 +1731,16 @@ per-song string and `yue2_plan_section_cut` (`yue2-request.h`) looks for a newli
 bytes, the prefix's last newline included; a hit cuts the text there, even inside a token,
 and ends the row as `section_end`. The returned score is that text, never a re-decode, so
 the prefix comes back byte-for-byte. `engine/tests/test-yue2-plan-continue.cpp` covers the
-parse, the stop rule and the tokenizer prefix property (`YUE2_TOKENIZER_DIR`). During the semantic stage, `GET /job` carries `songs_done`, a bitmask
+parse, the stop rule and the tokenizer prefix property (`YUE2_TOKENIZER_DIR`). With
+`plan_follow_tags`, each planning song reads its lyric tags (`yue2_lyric_tags`) and decodes its
+text token by token. A sampled token that opens a line with `%` is replaced by its bytes before
+the `%` plus `% <kind>\n` for the next tag (`yue2_plan_label_kind` maps "Verse 1" to `verse`,
+since the planner learned SheetSage's structure labels and wrote runaways on raw tag text in a
+probe), or by `ABC_END` once every tag has a section; an `ABC_END` drawn early becomes the next
+tag's label line instead. The replacement ids are queued and fed one per step, so the lockstep
+batch keeps its shape. After the loop the label lines are rewritten to the tags' own text and
+the score is re-encoded, so the result and the composer's `abc_ids` both carry `% Verse 1`. The
+same test covers the tag reader, the kind map and the label detector. During the semantic stage, `GET /job` carries `songs_done`, a bitmask
 of the batch's songs that have ended and are waiting on the rest (0 in every other stage and
 family). Once composing ends it also carries `nar_render`: `lane` when the render went to the NAR lane,
 `inline` when `yue2_overlap_ok` kept it on the work thread. The server hands its GPU lane to the

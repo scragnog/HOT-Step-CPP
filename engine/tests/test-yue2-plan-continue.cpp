@@ -125,9 +125,31 @@ static int test_tokenizer() {
     return 0;
 }
 
+// plan_follow_tags: the tags read from the lyrics, the label each is planned
+// as, and where a drawn token opens a label line.
+static void test_follow_tags() {
+    Yue2Request r;
+    CHECK(parses(R"({"style":"pop","cot":"full","plan_follow_tags":true})", &r) && r.plan_follow_tags);
+    CHECK(!parses(R"({"style":"pop","cot":"full","plan_follow_tags":1})"));
+    const auto tags = yue2_lyric_tags("[Verse 1]\nla la\n  [ Pre-Chorus ]\r\nla\nnot [a tag]\n[]\n[Outro - Instrumental] (hold on)\n");
+    CHECK(tags == std::vector<std::string>({ "Verse 1", "Pre-Chorus", "Outro - Instrumental" }));
+    CHECK(yue2_plan_label_kind("Verse 1") == "verse");
+    CHECK(yue2_plan_label_kind("Pre-Chorus") == "pre-chorus");
+    CHECK(yue2_plan_label_kind("Outro - Instrumental") == "outro");
+    CHECK(yue2_plan_label_kind("Instrumental - Guitar Solo") == "instrumental");
+    CHECK(yue2_plan_label_kind("Hook") == "chorus");
+    CHECK(yue2_plan_label_kind("Trap Interlude") == "interlude");  // "rap" inside a word does not count
+    CHECK(yue2_plan_label_kind("Spoken word") == "verse");
+    CHECK(yue2_plan_label_at("K:D\n", "% verse") == 0);
+    CHECK(yue2_plan_label_at("CDEF", "|\n%") == 2);
+    CHECK(yue2_plan_label_at("CDEF", "% x") == std::string::npos);  // mid-line, not a label
+    CHECK(yue2_plan_label_at("", "%") == 0);
+}
+
 int main() {
     test_parse();
     test_stop();
+    test_follow_tags();
     const int tok = test_tokenizer();
     std::printf("yue2 plan continue: %s\n", g_failed ? "FAIL" : "PASS");
     if (g_failed) return 1;

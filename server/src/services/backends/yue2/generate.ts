@@ -55,7 +55,7 @@ import { applyYue2DurationCap, YUE2_TRIM_FADE_SEC } from './durationCap.js';
 import { buildYue2LyricSchedule } from './lyricSchedule.js';
 import { openingScoreBpm } from './scoreClock.js';
 import { abcKeyString } from '../../training/abcSidecar.js';
-import { classifyYue2Score, repairYue2ScoreHeader, type Yue2ScoreHealth, yue2PlanUsable, yue2PickPlan, yue2PlanDraws, readYue2StyleNorms, type Yue2StyleNorms } from './scoreHealth.js';
+import { classifyYue2Score, lyricSectionTags, repairYue2ScoreHeader, type Yue2ScoreHealth, yue2PlanUsable, yue2PickPlan, yue2PlanDraws, readYue2StyleNorms, type Yue2StyleNorms } from './scoreHealth.js';
 import {
   yue2PickFromModels, yue2ResolvePick, yue2StackFrom, yue2PlanStackFrom, yue2PlanScaleDiffers, yue2CoverFromSubmission,
   type Yue2PersistedSelection, type Yue2CoverSubmission,
@@ -652,6 +652,17 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
   const abc = moveMelody ? yue2InstrumentalAbc(abcUsed!, notes, yue2InstrumentalMode(params)) : abcUsed;
   if (abcUsed && !lyrics && !moveMelody) notes.push('Instrumental: melody kept on Vocal, as the LM adapter trained it');
 
+  // Follow lyric tags (#434): the planner writes one section per [Tag] line,
+  // in order, labelled with the tag's text, so the score pairs with the lyrics
+  // as written. On by default; only meaningful when there is a plan to write.
+  const tagCount = lyricSectionTags(lyrics).length;
+  const plan_follow_tags = params.yue2FollowLyricTags !== false && cot !== 'off' && !abc && tagCount > 0;
+  if (plan_follow_tags) {
+    notes.push(yue2PropsCached()?.plan_follow_tags
+      ? `Planner follows the lyrics' ${tagCount} section tag(s).`
+      : 'Follow lyric tags is on, but this engine cannot follow them yet (update it): the planner chooses its own sections.');
+  }
+
   // C6 lyric schedule: ties each sung lyric block to its score section's
   // timing. Off by default (2026-10-12: condition strength 1 with the old
   // soft-by-default ruined lyric adherence) — soft (bias, -4) and hard (mask)
@@ -746,6 +757,7 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
     ...(synth_batch_size > 1 ? { synth_batch_size } : {}),
     ...(noise_seed !== undefined ? { noise_seed } : {}),
     ...(abc ? { abc } : {}),
+    ...(plan_follow_tags ? { plan_follow_tags } : {}),
     ...(lyric_schedule ? { lyric_schedule } : {}),
     ...(cfg_scale !== undefined ? { cfg_scale } : {}),
     ...(cfg_lyrics !== undefined ? { cfg_lyrics } : {}),

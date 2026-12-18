@@ -28,7 +28,7 @@ import path from 'node:path';
  *  (SheetSage transcribes melody, and rap has little), so a faithful adapter
  *  plans long vocal-silent stretches (2026-09-29: all 10 training sheets of a
  *  rap-metal album scored runaway, and its step-200 render raps throughout). */
-export type Yue2Check = 'silence' | 'thin-vocal' | 'section-loop' | 'ins-loop' | 'vocal-loop' | 'few-pitches' | 'few-chords' | 'sections';
+export type Yue2Check = 'silence' | 'thin-vocal' | 'section-loop' | 'ins-loop' | 'vocal-loop' | 'few-pitches' | 'few-chords' | 'sections' | 'unsung-sections';
 
 /** The checks a dataset's own sheets fail, so an adapter trained on it is not
  *  judged for them. Built once per run from the cache's lead sheets. */
@@ -124,6 +124,18 @@ const LYRIC_SECTION_TAG = /^\s*\[([^\]\n]+)\]/gm;
 
 export function lyricSectionTags(lyrics: string): string[] {
   return [...lyrics.matchAll(LYRIC_SECTION_TAG)].map(match => match[1].trim());
+}
+
+/** Each tagged lyric block's tag, and whether it has words (on the tag line or below). */
+function lyricTagBlocks(lyrics: string): Array<{ label: string; words: boolean }> {
+  const blocks: Array<{ label: string; words: boolean }> = [];
+  for (const line of lyrics.split(/\r?\n/)) {
+    const tag = /^\s*\[([^\]\n]+)\]/.exec(line);
+    if (tag) blocks.push({ label: tag[1].trim(), words: false });
+    const rest = tag ? line.slice(tag[0].length) : line;
+    if (blocks.length && /[\p{L}\p{N}]/u.test(rest)) blocks[blocks.length - 1].words = true;
+  }
+  return blocks;
 }
 
 export function withoutLyricSectionTags(lyrics: string): string {
@@ -327,6 +339,8 @@ export function classifyYue2Score(abc: string, endReason?: string, lyrics?: stri
   const vocalIds = vocalVoiceIds(abc);
   const exempt = new Set<Yue2Check>(norms?.exempt ?? []);
   const sections: string[] = [];
+  // Sounding Vocal bars per section, for the lyric pairing check below.
+  const sectionSung: number[] = [];
   let tempo: number | undefined;
   let meter: string | undefined;
   let inVocal = false;
@@ -341,7 +355,7 @@ export function classifyYue2Score(abc: string, endReason?: string, lyrics?: stri
     if (!line) continue;
     if (line.startsWith('%')) {
       const name = line.slice(1).trim();
-      if (name) sections.push(name.toLowerCase());
+      if (name) { sections.push(name.toLowerCase()); sectionSung.push(0); }
       continue;
     }
     if (/^Q:/.test(line)) {
@@ -359,6 +373,7 @@ export function classifyYue2Score(abc: string, endReason?: string, lyrics?: stri
     for (const segment of scoreBarSegments(line)) {
       (inVocal ? voices.vocal : voices.ins).push(segment);
       const grid = inVocal ? vocalGrid : insGrid;
+      if (hasNote(segment) && inVocal && sectionSung.length) sectionSung[sectionSung.length - 1]++;
       if (hasNote(segment)) grid.push(true);  // a multi-bar rest never plays, so it is one bar
       else for (let n = barsIn(segment); n > 0; n--) grid.push(false);
     }
@@ -389,6 +404,17 @@ export function classifyYue2Score(abc: string, endReason?: string, lyrics?: stri
   if (bars >= LONG_SCORE_BARS && soundShare < THIN_VOCAL_SHARE) failed.push('thin-vocal');
   if (instrumental && opts.maxSeconds && estSeconds && estSeconds > opts.maxSeconds) {
     legibility.flags.push(`instrumental plan wants ~${estSeconds}s, longer than the ${Math.round(opts.maxSeconds)}s the render can hold`);
+  }
+  // A score whose sections pair one to one with the lyric tags (Follow lyric
+  // tags plans them so): a block with words whose section never sings puts
+  // those words over an instrumental stretch.
+  const blocks = lyrics === undefined || instrumental ? [] : lyricTagBlocks(lyrics);
+  if (blocks.length && blocks.length === sections.length && blocks.every((b, i) => b.label.toLowerCase() === sections[i])) {
+    const unsung = blocks.filter((b, i) => b.words && !/\b(instrumental|solo|break|interlude)\b/i.test(b.label) && !sectionSung[i]).map(b => b.label);
+    if (unsung.length) {
+      legibility.failed.push('unsung-sections');
+      if (!exempt.has('unsung-sections')) legibility.flags.push(`lyric section(s) with no sung bar: ${unsung.join(', ')}`);
+    }
   }
   const base = { bars, vocalBars, vocalShare: Math.round(vocalShare * 1000) / 1000, longestSilentRun, sections, tempo, meter, estSeconds, legibility, failed };
   const fails = (check: Yue2Check) => failed.includes(check) && !exempt.has(check);

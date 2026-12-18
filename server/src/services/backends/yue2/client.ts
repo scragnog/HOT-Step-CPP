@@ -152,6 +152,8 @@ export interface Yue2Props {
   max_plan_batch?: number;
   /** plan_only + plan_continue + abc plans one section on from a kept score; absent on older engines. */
   plan_continue?: boolean;
+  /** plan_follow_tags: one planned section per lyric section tag; absent on older engines. */
+  plan_follow_tags?: boolean;
   nar_resident?: boolean;
   /** The checkpoint's sampler defaults per stage (GGUF yue2.sampling.*). */
   sampling?: { plan?: Yue2StageDefaults; semantic?: Yue2StageDefaults };
@@ -287,6 +289,10 @@ export interface Yue2SynthRequest {
    *  plan_max_tokens then caps generated tokens only. Engines that support
    *  it report props.plan_continue. */
   plan_continue?: boolean;
+  /** Plan one section per lyric section tag, in tag order, each labelled with
+   *  the tag's text. Songs without tags plan freely; ignored under
+   *  plan_continue. Engines that support it report props.plan_follow_tags. */
+  plan_follow_tags?: boolean;
   /** Stop after the semantic stage: the result body is the raw codec id
    *  stream as a JSON array. No NAR, no VAE. A planner probe for training. */
   semantic_only?: boolean;

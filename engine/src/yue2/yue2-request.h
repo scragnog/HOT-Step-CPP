@@ -28,6 +28,7 @@
 #include "yyjson.h"
 
 #include <atomic>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <utility>
@@ -36,6 +37,7 @@
 #include <random>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 enum Yue2NoiseSource { YUE2_NOISE_NATIVE = 0, YUE2_NOISE_FIXTURE = 1 };
 
@@ -134,6 +136,10 @@ struct Yue2Request {
     // that one section and stops at the next line starting with '%'. The
     // result is the prefix byte-for-byte plus the new section.
     bool        plan_continue = false;
+    // Follow the lyrics' section tags: the plan gets one section per tag, in
+    // tag order, each labelled with the tag's own text ("% Verse 1"). A song
+    // whose lyrics have no tags plans freely. Ignored under plan_continue.
+    bool        plan_follow_tags = false;
     // Stop after the semantic stage: the result is the raw codec id stream as
     // a JSON array, no NAR, no VAE, no audio. A training-time probe of the
     // planner (the AR half) alone.
@@ -372,6 +378,67 @@ static size_t yue2_plan_section_cut(const std::string & text, size_t from) {
     return at == std::string::npos ? std::string::npos : at + 1;
 }
 
+// plan_follow_tags: each lyric section tag in order, as the server's section
+// lint reads them: a line that opens, after any whitespace, with "[Tag]".
+static std::vector<std::string> yue2_lyric_tags(const std::string & lyrics) {
+    std::vector<std::string> tags;
+    for (size_t pos = 0; pos < lyrics.size();) {
+        size_t nl = lyrics.find('\n', pos);
+        if (nl == std::string::npos) nl = lyrics.size();
+        size_t i = lyrics.find_first_not_of(" \t\r\f\v", pos);
+        if (i < nl && lyrics[i] == '[') {
+            const size_t close = lyrics.find(']', i + 1);
+            if (close < nl) {
+                const std::string tag = lyrics.substr(i + 1, close - i - 1);
+                const size_t a = tag.find_first_not_of(" \t\r\f\v"), b = tag.find_last_not_of(" \t\r\f\v");
+                if (a != std::string::npos) tags.push_back(tag.substr(a, b - a + 1));
+            }
+        }
+        pos = nl + 1;
+    }
+    return tags;
+}
+
+// plan_follow_tags: the label the planner writes for a tag. It learned the
+// SheetSage structure labels ("verse", "pre-chorus", "interlude", ...), so a
+// tag like "Verse 1" or "Outro - Instrumental" is planned as the first such
+// word in it ("verse", "outro"); a tag with none is planned as a verse.
+static std::string yue2_plan_label_kind(const std::string & tag) {
+    static const char * const words[][2] = {
+        { "pre-chorus", "pre-chorus" }, { "pre chorus", "pre-chorus" }, { "prechorus", "pre-chorus" },
+        { "post-chorus", "post-chorus" }, { "post chorus", "post-chorus" }, { "postchorus", "post-chorus" },
+        { "intro", "intro" }, { "outro", "outro" }, { "verse", "verse" }, { "chorus", "chorus" },
+        { "bridge", "bridge" }, { "interlude", "interlude" }, { "instrumental", "instrumental" },
+        { "solo", "solo" }, { "rap", "rap" }, { "hook", "chorus" }, { "refrain", "chorus" },
+        { "break", "interlude" },
+    };
+    std::string low = tag;
+    for (char & c : low) c = (char) std::tolower((unsigned char) c);
+    auto letter = [&](size_t i) { return i < low.size() && std::isalpha((unsigned char) low[i]); };
+    size_t best = std::string::npos, best_len = 0;
+    const char * kind = "verse";
+    for (const auto & w : words) {
+        const size_t n = std::strlen(w[0]);
+        for (size_t at = low.find(w[0]); at != std::string::npos; at = low.find(w[0], at + 1)) {
+            if ((at > 0 && letter(at - 1)) || letter(at + n)) continue;
+            if (at < best || (at == best && n > best_len)) { best = at; best_len = n; kind = w[1]; }
+            break;
+        }
+    }
+    return kind;
+}
+
+// plan_follow_tags: where in `add` (bytes about to join `text`) a line opens
+// with '%', which starts a section, or npos.
+static size_t yue2_plan_label_at(const std::string & text, const std::string & add) {
+    for (size_t i = 0; i < add.size(); i++) {
+        if (add[i] != '%') continue;
+        const bool line_start = i > 0 ? add[i - 1] == '\n' : text.empty() || text.back() == '\n';
+        if (line_start) return i;
+    }
+    return std::string::npos;
+}
+
 // Parses `body` (a JSON object) into `out`. Does NOT resolve mode-dependent
 // defaults (cfg_scale/ode_steps/seed) — call yue2_request_resolve_defaults
 // next, once the LM config is available (needs the GGUF's own ode_steps/
@@ -453,6 +520,16 @@ static bool yue2_parse_request(const std::string & body, Yue2Request * out, std:
             return false;
         }
         out->plan_continue = yyjson_is_bool(v) && yyjson_get_bool(v);
+    }
+    if (yyjson_val * v = yyjson_obj_get(root, "plan_follow_tags")) {
+        if (!yyjson_is_bool(v) && !yyjson_is_null(v)) {
+            if (err) {
+                *err = "\"plan_follow_tags\" must be a boolean";
+            }
+            yyjson_doc_free(doc);
+            return false;
+        }
+        out->plan_follow_tags = yyjson_is_bool(v) && yyjson_get_bool(v);
     }
     if (out->plan_continue && !out->plan_only) {
         if (err) {
