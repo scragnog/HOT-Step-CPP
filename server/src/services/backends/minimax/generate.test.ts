@@ -5,10 +5,37 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   MM3_DEFAULT_FLOW_HOP, MM3_DEFAULT_STEPS, MM3_FP8_CALIB_PATH, applyMm3VramFit, mapMinimaxParams, minimaxStageText,
-  mm3LowStepShift, mm3StripTagDescriptors,
+  mm3AdapterLmProblem, mm3LowStepShift, mm3StripTagDescriptors, mm3TakeLogLine,
 } from './generate.js';
 import { mm3PlankDir } from './plank.js';
 import { listMm3LmAdapters } from './lmAdapter.js';
+
+test('MM3 per-take log line names the ending, the cap, the adapter and the handoff', () => {
+  const ended = mm3TakeLogLine({
+    take: 2, takes: 3, seed: '4243', frames: 600, durationS: 24, eos: true, capped: false, round: 1,
+    rescued: false, adapterPath: 'adapter_model.safetensors', adapterMode: 'runtime', adapterScale: 0.5, adapterPlan: 0.25,
+  });
+  assert.match(ended, /^\[MM3\] Take 2\/3: seed=4243 frames=600 duration=24s ended=eos round=1 rescued=no /);
+  assert.match(ended, /adapter=adapter_model\.safetensors mode=runtime scale=0\.50 plan=0\.25/);
+  const capped = mm3TakeLogLine({
+    take: 1, takes: 1, seed: '7', frames: 7500, durationS: 300, eos: false, capped: true, round: 0, rescued: false,
+  });
+  assert.match(capped, /ended=capped round=0 rescued=no adapter=base/);
+  const rescued = mm3TakeLogLine({
+    take: 1, takes: 1, seed: '9', frames: 800, durationS: 32, eos: true, capped: false, round: 2,
+    rescued: true, handoffCueS: 10.5, handoffEosS: 4.25,
+  });
+  assert.match(rescued, /ended=eos round=2 rescued=yes cue=10\.5s handoff_eos=4\.3s adapter=base/);
+});
+
+test('MM3 refuses an adapter render on an auto or f16 LM base', () => {
+  assert.equal(mm3AdapterLmProblem('q8_0', true), null);
+  assert.equal(mm3AdapterLmProblem('Q6_K', true), null);
+  assert.equal(mm3AdapterLmProblem('f16', false), null);
+  assert.match(mm3AdapterLmProblem('f16', true) ?? '', /q8_0/);
+  assert.match(mm3AdapterLmProblem('', true) ?? '', /auto \(f16\)/);
+  assert.match(mm3AdapterLmProblem(undefined, true) ?? '', /q8_0/);
+});
 
 test('MM3 stores the KV type and candidate count the engine VRAM fit ran, not what was sent', () => {
   const detail = (over: object) => ({ lm_kv_type: 'f16', fit_takes: 3, ...over }) as any;

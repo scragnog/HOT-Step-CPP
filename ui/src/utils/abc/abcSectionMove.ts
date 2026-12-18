@@ -7,82 +7,13 @@
 // marker in the gap. Bars are numbered as the server's scoreSections.ts does:
 // Vocal bars from 1, with `Z4` counting as four.
 
+import { barsOf, isMarker, isVocal, parseScore } from './abcScoreParse';
+import type { Bar, Group, Item, Part } from './abcScoreParse';
+export { isVocal, parseScore };
+export type { Bar, Group, Item, Part };
 import { abcSectionMarks, hasLyricTags, mergeLyricBlocks, relabelLyricBlock, sectionPairingError, splitLyricBlock } from './abcSections';
 import { byNumber } from '@/utils/sort';
 
-export interface Bar { text: string; start: number; count: number }
-// pre: the lines before this part's music since the last part (its V: line,
-// if it has one); header: the V: line governing it, own or inherited.
-export interface Part { pre: string[]; line: string; header: string | null; voice: string; bars: Bar[] }
-export interface Group { parts: Part[]; firstBar: number; bars: number }
-export type Item = { kind: 'line'; text: string } | { kind: 'marker'; text: string } | { kind: 'group'; group: Group };
-
-const isMarker = (line: string) => line.trim().startsWith('%') && !line.trim().startsWith('%%') && !!line.trim().slice(1).trim();
-const voiceOf = (line: string) => line.trim().slice(2).trim().split(/\s+/)[0] ?? '';
-export const isVocal = (line: string) => /vocal/i.test(voiceOf(line)) || /name="Vocal/i.test(line);
-
-/** A music line's bars, splitting on `|` outside chord quotes. */
-function barsOf(line: string, offset: number): Bar[] {
-  const bars: Bar[] = [];
-  let start = 0, quoted = false;
-  for (let i = 0; i <= line.length; i++) {
-    const c = line[i];
-    if (c === '"') quoted = !quoted;
-    if (i < line.length && (c !== '|' || quoted)) continue;
-    const text = line.slice(start, i);
-    if (text.trim()) {
-      const multi = text.trim().replace(/"[^"]*"/g, '').match(/^Z(\d*)$/);
-      bars.push({ text, start: offset + start, count: multi ? Math.max(1, Number(multi[1] || 1)) : 1 });
-    }
-    start = i + 1;
-  }
-  return bars;
-}
-
-export function parseScore(abc: string): { items: Item[]; groups: Group[] } | string {
-  const lines = abc.replace(/\r\n?/g, '\n').split('\n');
-  const keyLine = lines.findIndex(line => /^K:/.test(line.trim()));
-  if (keyLine < 0) return 'The score has no K: line.';
-  if (lines.some(line => /\|:|:\||\|\||\[\|/.test(line) && !line.trim().startsWith('%')))
-    return 'Repeats and double bar lines are not supported here; move the section in the ABC text.';
-  const voiced = lines.some((line, i) => i > keyLine && /^V:/.test(line.trim()));
-  const items: Item[] = [], groups: Group[] = [];
-  const parts: Part[] = [];
-  let header: string | null = null, group: Group | null = null, vocalBars = 0, offset = 0;
-  let pending: string[] = [];
-  const flush = () => { pending.forEach(text => items.push({ kind: 'line', text })); pending = []; };
-  lines.forEach((line, i) => {
-    const lineStart = offset;
-    offset += line.length + 1;
-    const text = line.trim();
-    if (i <= keyLine) { items.push({ kind: 'line', text: line }); return; }
-    if (isMarker(line)) { flush(); group = null; items.push({ kind: 'marker', text: line }); return; }
-    if (!text || text.startsWith('%') || /^[A-Za-z]:/.test(text)) {
-      if (/^V:/.test(text)) header = line;
-      pending.push(line);
-      return;
-    }
-    const voice = header ? voiceOf(header) : '';
-    if (!group || group.parts.some(part => part.voice === voice)) {
-      group = { parts: [], firstBar: vocalBars + 1, bars: 0 };
-      groups.push(group);
-      items.push({ kind: 'group', group });
-    }
-    const part: Part = { pre: pending, line, header, voice, bars: barsOf(line, lineStart) };
-    pending = [];
-    group.parts.push(part);
-    parts.push(part);
-    const count = part.bars.reduce((sum, bar) => sum + bar.count, 0);
-    if (!voiced || (header && isVocal(header))) { group.bars = count; vocalBars += count; }
-  });
-  flush();
-  if (voiced && !parts.some(part => part.header && isVocal(part.header))) return 'The score has no Vocal voice.';
-  return { items, groups };
-}
-
-/** The score bar (1-based, Vocal numbering) that the element at `char`
- *  belongs to, or null when it is not in a bar. A multi-bar rest gives its
- *  first bar. */
 export function barAtChar(abc: string, char: number): number | null {
   const parsed = parseScore(abc);
   if (typeof parsed === 'string') return null;
@@ -118,6 +49,15 @@ function splitBars(bars: Bar[], offset: number): [string[], string[]] | null {
 
 const barLine = (bars: string[]) => bars.map(bar => `${bar}|`).join('');
 
+/** `arr[i]`, which the edits below know exists: `scoreEditable` has already
+ *  counted the markers and refused an index outside them. A miss is a caller
+ *  bug, so it fails loudly rather than editing the wrong line. */
+const atIndex = <T>(arr: T[], i: number): T => {
+  const value = arr[i];
+  if (value === undefined) throw new Error(`No entry at index ${i}`);
+  return value;
+};
+
 /** The ABC with section `index` (its `% label` marker, in order) starting at
  *  score bar `bar`, or an error message. The bar must lie after the previous
  *  section's start and before the next one's. */
@@ -133,8 +73,10 @@ export function moveSectionStart(abc: string, index: number, bar: number): { abc
     const after = items.slice(items.indexOf(marker) + 1).find(item => item.kind === 'group');
     return after?.kind === 'group' ? after.group.firstBar : Infinity;
   };
-  const prev = index > 0 ? startOf(markers[index - 1]) : 0;
-  const next = index + 1 < markers.length ? startOf(markers[index + 1]) : Infinity;
+  const prevMarker = markers[index - 1];
+  const nextMarker = markers[index + 1];
+  const prev = index > 0 && prevMarker ? startOf(prevMarker) : 0;
+  const next = nextMarker ? startOf(nextMarker) : Infinity;
   const total = groups.reduce((sum, group) => sum + group.bars, 0);
   if (!Number.isInteger(bar) || bar <= prev || bar >= next || bar < 1 || bar > total)
     return { error: `${moving.text.trim().slice(1).trim()} can only move between bar ${prev + 1} and bar ${Math.min(next, total + 1) - 1}.` };
@@ -192,7 +134,7 @@ export function cutSection(abc: string, index: number): { abc: string } | { erro
       : item.kind === 'line' ? [['', [item.text]] as const] : [])
       for (const line of lines.filter(isField)) {
         if (!fields.has(voice)) fields.set(voice, new Map());
-        fields.get(voice)!.set(line.trim()[0], line);
+        fields.get(voice)!.set(line.trim().slice(0, 1), line);
       }
   const out: string[] = [];
   for (const item of kept) {
@@ -261,21 +203,27 @@ export function resectionScore(abc: string, sections: Array<{ label: string; bar
     if (item.kind === 'line') { out.push(item.text); continue; }
     const { group } = item;
     const cuts: typeof wanted = [];
-    while (next < wanted.length && wanted[next].bar < group.firstBar + group.bars) cuts.push(wanted[next++]);
+    while (next < wanted.length) {
+      const section = wanted[next];
+      if (!section || section.bar >= group.firstBar + group.bars) break;
+      cuts.push(section);
+      next++;
+    }
     if (!cuts.length) { group.parts.forEach(part => out.push(...part.pre, part.line)); continue; }
     const offsets = cuts.map(cut => cut.bar - group.firstBar);
     const pieces = group.parts.map(part => splitMany(part.bars, offsets));
     const counts = group.parts.map(part => part.bars.reduce((sum, b) => sum + b.count, 0));
     if (pieces.some(piece => !piece) || counts.some(count => count !== group.bars))
-      return { error: `The voices do not line up bar for bar around bar ${cuts[0].bar}; set the sections in the ABC text.` };
+      return { error: `The voices do not line up bar for bar around bar ${cuts[0]?.bar}; set the sections in the ABC text.` };
     // A part's own lines (its V: line, field lines) go before its first
     // piece; later pieces repeat its V: line.
     const started = group.parts.map(() => false);
-    pieces[0]!.forEach((_, k) => {
-      if (k > 0) out.push(`% ${cuts[k - 1].label}`);
+    pieces[0]?.forEach((_, k) => {
+      const cut = cuts[k - 1];
+      if (k > 0 && cut) out.push(`% ${cut.label}`);
       group.parts.forEach((part, p) => {
-        const bars = pieces[p]![k];
-        if (!bars.length) return;
+        const bars = pieces[p]?.[k];
+        if (!bars?.length) return;
         out.push(...(started[p] ? (part.header ? [part.header] : []) : part.pre), barLine(bars));
         started[p] = true;
       });
@@ -336,8 +284,10 @@ export function mergeScoreSections(abc: string, index: number, keep: 'first' | '
   const at = scoreEditable(abc, index, 2);
   if ('error' in at) return at;
   const { lines, markers } = at;
-  if (keep === 'second') lines[markers[index]] = lines[markers[index + 1]];
-  lines.splice(markers[index + 1], 1);
+  const first = atIndex(markers, index);
+  const second = atIndex(markers, index + 1);
+  if (keep === 'second') lines[first] = atIndex(lines, second);
+  lines.splice(second, 1);
   return { abc: lines.join('\n') };
 }
 
@@ -347,7 +297,8 @@ export function relabelScoreSection(abc: string, index: number, label: string): 
   if (bad) return { error: bad };
   const at = scoreEditable(abc, index, 1);
   if ('error' in at) return at;
-  at.lines[at.markers[index]] = relabelMarker(at.lines[at.markers[index]], label);
+  const line = atIndex(at.markers, index);
+  at.lines[line] = relabelMarker(atIndex(at.lines, line), label);
   return { abc: at.lines.join('\n') };
 }
 
@@ -358,7 +309,7 @@ export function splitScoreSection(abc: string, index: number, bar: number, label
   const at = scoreEditable(abc, index, 1);
   if ('error' in at) return at;
   // The new marker starts beside the old one, then moves to its bar.
-  at.lines.splice(at.markers[index] + 1, 0, `% ${label.trim()}`);
+  at.lines.splice(atIndex(at.markers, index) + 1, 0, `% ${label.trim()}`);
   return moveSectionStart(at.lines.join('\n'), index + 1, bar);
 }
 

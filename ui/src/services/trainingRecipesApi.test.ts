@@ -5,16 +5,31 @@ import { assertRecipeWorker, getTrainingRecipe, resolveTrainingRecipe } from './
 
 test('recipe reads follow the selected worker; resolution captures it and preserves zero and false', async () => {
   const saved = globalThis.fetch;
-  const calls: Array<{ url: string; body?: any }> = [];
+  const calls: Array<{ url: string; body?: unknown }> = [];
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    return new Response(JSON.stringify({ recipeVersion: 1, family: 'mm3-lm', worker: { kind: 'remote', name: 'Den' }, builtin: {}, stored: {},
-      resolved: {}, execution: { steps: 0, keepResumeState: false }, deferred: [] }), { status: 200 });
+    return new Response(
+      JSON.stringify({
+        recipeVersion: 1,
+        family: 'mm3-lm',
+        worker: { kind: 'remote', name: 'Den' },
+        builtin: {},
+        stored: {},
+        resolved: {},
+        execution: { steps: 0, keepResumeState: false },
+        deferred: [],
+      }),
+      { status: 200 },
+    );
   }) as typeof fetch;
   try {
     setTrainingWorker('Den');
     await getTrainingRecipe('mm3-lm', 'balanced');
-    const resolved = await resolveTrainingRecipe('mm3-lm', { steps: 0, keepResumeState: false }, 'balanced');
+    const resolved = await resolveTrainingRecipe(
+      'mm3-lm',
+      { steps: 0, keepResumeState: false },
+      'balanced',
+    );
     assert.doesNotThrow(() => assertRecipeWorker(resolved));
     setTrainingWorker(null);
     assert.throws(() => assertRecipeWorker(resolved), /worker changed/);

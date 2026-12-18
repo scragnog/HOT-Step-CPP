@@ -57,21 +57,35 @@ interface ContentSectionProps {
 }
 
 export const ContentSection: React.FC<ContentSectionProps> = ({
-  caption, onCaptionChange, lyrics, onLyricsChange,
-  instrumental, onInstrumentalChange,
-  title, onTitleChange, artist, onArtistChange, subject, onSubjectChange,
-  negativePrompt, onNegativePromptChange,
-  loraTrigger, onLoraTriggerChange,
-  beatIntro, onBeatIntroChange,
-  introBars, onIntroBarsChange,
-  autoExpand, onAutoExpandChange,
+  caption,
+  onCaptionChange,
+  lyrics,
+  onLyricsChange,
+  instrumental,
+  onInstrumentalChange,
+  title,
+  onTitleChange,
+  artist,
+  onArtistChange,
+  subject,
+  onSubjectChange,
+  negativePrompt,
+  onNegativePromptChange,
+  loraTrigger,
+  onLoraTriggerChange,
+  beatIntro,
+  onBeatIntroChange,
+  introBars,
+  onIntroBarsChange,
+  autoExpand,
+  onAutoExpandChange,
   wildcardSeed,
   captionReadOnly = false,
   yue2Mode = false,
   afterStyle,
 }) => {
   const { t } = useTranslation();
-  const tagsMode = useBackendStore(s => s.activeBackendId === 'heartmula');
+  const tagsMode = useBackendStore((s) => s.activeBackendId === 'heartmula');
   const tagWordCount = caption.trim() ? caption.trim().split(/\s+/).length : 0;
   const { capabilities } = useCapabilities();
   const hasMetadata = !!(title || artist || subject);
@@ -97,7 +111,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
   const autoExpandBtn = (
     <button
       onClick={() => onAutoExpandChange(!autoExpand)}
-      title={autoExpand ? t('contentSection.autoExpandOn') : t('contentSection.autoExpandOff')}
+      data-tooltip={autoExpand ? t('contentSection.autoExpandOn') : t('contentSection.autoExpandOff')}
       className={`text-[9px] px-1.5 py-0.5 rounded transition-colors ${
         autoExpand
           ? 'bg-amber-500/20 text-amber-600 dark:bg-amber-600/30 dark:text-amber-300 hover:bg-amber-500/30 dark:hover:bg-amber-600/50'
@@ -111,7 +125,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
   // Auto-expand when metadata is populated (e.g. from Send to Create)
   React.useEffect(() => {
     if (hasMetadata && !showMetadata) setShowMetadata(true);
-  }, [hasMetadata]);
+  }, [hasMetadata, setShowMetadata, showMetadata]);
 
   return (
     <div className="space-y-3">
@@ -120,14 +134,23 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
         <div className="flex items-center justify-between mb-1.5">
           <label className="text-xs font-medium text-zinc-500 uppercase tracking-wider">
             <ParamLabel
-              label={tagsMode ? t('contentSection.heartmulaTags', 'Tags') : t('contentSection.styleDescription')}
+              label={
+                tagsMode
+                  ? t('contentSection.heartmulaTags', 'Tags')
+                  : t('contentSection.styleDescription')
+              }
               className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
-              info={tagsMode
-                ? t('contentSection.heartmulaTagsInfo', 'Comma-separated genre, mood, instruments and vocal style for HeartMuLa. Lyrics go in the Lyrics field below.')
-                : t('contentSection.styleDescriptionInfo')}
+              info={
+                tagsMode
+                  ? t(
+                      'contentSection.heartmulaTagsInfo',
+                      'Comma-separated genre, mood, instruments and vocal style for HeartMuLa. Lyrics go in the Lyrics field below.',
+                    )
+                  : t('contentSection.styleDescriptionInfo')
+              }
             />
           </label>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {!captionReadOnly && hasWildcards(caption) && (
               <button
                 onClick={() => expandField(styleRef, onCaptionChange)}
@@ -138,8 +161,12 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
             )}
             {!yue2Mode && !tagsMode && autoExpandBtn}
             {/* Style presets write an ensemble description straight into the caption. */}
-            {!captionReadOnly && <StylePresetSelect caption={caption} onCaptionChange={onCaptionChange} />}
-            {!captionReadOnly && !tagsMode && <StyleGenreSelect caption={caption} onCaptionChange={onCaptionChange} />}
+            {!captionReadOnly && (
+              <StylePresetSelect caption={caption} onCaptionChange={onCaptionChange} />
+            )}
+            {!captionReadOnly && !tagsMode && (
+              <StyleGenreSelect caption={caption} onCaptionChange={onCaptionChange} />
+            )}
           </div>
         </div>
         <textarea
@@ -150,72 +177,88 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
               ? 'bg-zinc-100 dark:bg-zinc-900/50 text-zinc-500 dark:text-zinc-500 font-mono text-xs cursor-default'
               : 'bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20'
           }`}
-          placeholder={tagsMode ? t('contentSection.heartmulaTagsPlaceholder', 'indie folk, acoustic guitar, warm, female vocals') : 'Dreamy indie folk, warm acoustic guitar, soft female vocals, intricate fingerpicking...'}
+          placeholder={
+            tagsMode
+              ? t(
+                  'contentSection.heartmulaTagsPlaceholder',
+                  'indie folk, acoustic guitar, warm, female vocals',
+                )
+              : 'Dreamy indie folk, warm acoustic guitar, soft female vocals, intricate fingerpicking...'
+          }
           value={caption}
-          onChange={e => onCaptionChange(e.target.value)}
+          onChange={(e) => onCaptionChange(e.target.value)}
           rows={captionReadOnly ? 8 : 3}
         />
         {tagsMode && tagWordCount > HEARTMULA_TAG_WORD_LIMIT && (
           <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
-            {t('contentSection.heartmulaTagsLong', 'Long text ({{count}} words). HeartMuLa sings nonsense on prose captions. Use short comma-separated tags (under {{limit}} words).', { count: tagWordCount, limit: HEARTMULA_TAG_WORD_LIMIT })}
+            {t(
+              'contentSection.heartmulaTagsLong',
+              'Long text ({{count}} words). HeartMuLa sings nonsense on prose captions. Use short comma-separated tags (under {{limit}} words).',
+              { count: tagWordCount, limit: HEARTMULA_TAG_WORD_LIMIT },
+            )}
           </p>
         )}
-
       </div>
 
       {afterStyle}
 
       {/* LoRA trigger word + Beat intro/outro — compose-time caption helpers */}
-      {!yue2Mode && !tagsMode && <div className="flex flex-col gap-2">
-        {capabilities?.core.loraTrigger !== false && <div className="flex items-center gap-2">
-          <span className="flex items-center gap-1 text-[10px] text-zinc-500 shrink-0 w-20">
-            <Plug size={11} />
-            <ParamLabel
-              label={t('contentSection.loraTrigger')}
-              className="text-[10px] text-zinc-500"
-              info={t('contentSection.loraTriggerInfo')}
-            />
-          </span>
-          <input
-            type="text"
-            value={loraTrigger}
-            onChange={e => onLoraTriggerChange(e.target.value)}
-            placeholder={t('contentSection.loraTriggerPlaceholder')}
-            className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-xs text-zinc-700 dark:text-zinc-300 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 outline-none focus:border-pink-500/30 transition-colors"
-          />
-        </div>}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => onBeatIntroChange(!beatIntro)}
-            title={t('contentSection.beatIOTooltip')}
-            className={`flex items-center gap-1 text-[10px] px-2 py-0.5 rounded font-medium transition-colors shrink-0 border ${
-              beatIntro
-                ? 'bg-orange-500/15 text-orange-600 border-orange-500/40 dark:bg-orange-600/30 dark:text-orange-300 dark:border-orange-600/40'
-                : 'text-zinc-500 border-zinc-300 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-300'
-            }`}
-          >
-            <Drum size={11} /> {t('contentSection.beatIO')}
-          </button>
-          {beatIntro && (
-            <div className="flex items-center gap-1">
-              <span className="text-[9px] text-zinc-500 dark:text-zinc-600">{t('contentSection.bars')}:</span>
-              {([1, 2, 4, 8] as const).map(n => (
-                <button
-                  key={n}
-                  onClick={() => onIntroBarsChange(n)}
-                  className={`text-[9px] w-5 h-4 rounded font-medium transition-colors ${
-                    introBars === n
-                      ? 'bg-orange-500 text-white'
-                      : 'text-zinc-500 dark:text-zinc-600 hover:bg-zinc-200 dark:hover:bg-zinc-800'
-                  }`}
-                >
-                  {n}
-                </button>
-              ))}
+      {!yue2Mode && !tagsMode && (
+        <div className="flex flex-col gap-2">
+          {capabilities?.core.loraTrigger !== false && (
+            <div className="flex items-center gap-2">
+              <span className="flex items-center gap-1 text-[10px] text-zinc-500 shrink-0 w-20">
+                <Plug size={11} />
+                <ParamLabel
+                  label={t('contentSection.loraTrigger')}
+                  className="text-[10px] text-zinc-500"
+                  info={t('contentSection.loraTriggerInfo')}
+                />
+              </span>
+              <input
+                type="text"
+                value={loraTrigger}
+                onChange={(e) => onLoraTriggerChange(e.target.value)}
+                placeholder={t('contentSection.loraTriggerPlaceholder')}
+                className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-xs text-zinc-700 dark:text-zinc-300 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 outline-none focus:border-pink-500/30 transition-colors"
+              />
             </div>
           )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => onBeatIntroChange(!beatIntro)}
+              data-tooltip={t('contentSection.beatIOTooltip')}
+              className={`flex items-center gap-1 text-[10px] px-2 py-0.5 rounded font-medium transition-colors shrink-0 border ${
+                beatIntro
+                  ? 'bg-orange-500/15 text-orange-600 border-orange-500/40 dark:bg-orange-600/30 dark:text-orange-300 dark:border-orange-600/40'
+                  : 'text-zinc-500 border-zinc-300 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-300'
+              }`}
+            >
+              <Drum size={11} /> {t('contentSection.beatIO')}
+            </button>
+            {beatIntro && (
+              <div className="flex items-center gap-1">
+                <span className="text-[9px] text-zinc-500 dark:text-zinc-600">
+                  {t('contentSection.bars')}:
+                </span>
+                {([1, 2, 4, 8] as const).map((n) => (
+                  <button
+                    key={n}
+                    onClick={() => onIntroBarsChange(n)}
+                    className={`text-[9px] w-5 h-4 rounded font-medium transition-colors ${
+                      introBars === n
+                        ? 'bg-orange-500 text-white'
+                        : 'text-zinc-500 dark:text-zinc-600 hover:bg-zinc-200 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
-      </div>}
+      )}
 
       {/* Song Metadata (Title / Artist / Subject) — collapsible */}
       <div>
@@ -223,12 +266,16 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
           onClick={() => setShowMetadata(!showMetadata)}
           className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 uppercase tracking-wider hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors mb-1.5"
         >
-          {showMetadata
-            ? <ChevronDown size={12} className="text-zinc-500" />
-            : <ChevronRight size={12} className="text-zinc-500" />}
+          {showMetadata ? (
+            <ChevronDown size={12} className="text-zinc-500" />
+          ) : (
+            <ChevronRight size={12} className="text-zinc-500" />
+          )}
           {t('contentSection.songInfo')}
           {hasMetadata && (
-            <span className="text-[9px] text-pink-400/80 font-normal normal-case ml-1">{t('contentSection.populated')}</span>
+            <span className="text-[9px] text-pink-400/80 font-normal normal-case ml-1">
+              {t('contentSection.populated')}
+            </span>
           )}
         </button>
 
@@ -248,7 +295,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
                   className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 dark:text-zinc-400 dark:placeholder:text-zinc-600 focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20 outline-none transition-colors"
                   placeholder={t('contentSection.artistPlaceholder')}
                   value={artist}
-                  onChange={e => onArtistChange(e.target.value)}
+                  onChange={(e) => onArtistChange(e.target.value)}
                 />
               </div>
               <div>
@@ -264,7 +311,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
                   className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 dark:text-zinc-400 dark:placeholder:text-zinc-600 focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20 outline-none transition-colors"
                   placeholder={t('contentSection.titlePlaceholder')}
                   value={title}
-                  onChange={e => onTitleChange(e.target.value)}
+                  onChange={(e) => onTitleChange(e.target.value)}
                 />
               </div>
             </div>
@@ -281,7 +328,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
                 className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 dark:text-zinc-400 dark:placeholder:text-zinc-600 focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20 outline-none transition-colors"
                 placeholder={t('contentSection.subjectPlaceholder')}
                 value={subject}
-                onChange={e => onSubjectChange(e.target.value)}
+                onChange={(e) => onSubjectChange(e.target.value)}
               />
             </div>
           </div>
@@ -289,17 +336,19 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
       </div>
 
       {/* Instrumental toggle */}
-      {capabilities?.core.vocals !== false && <div className="flex items-center gap-1.5">
-        <Music size={14} className="text-zinc-500" />
-        <Toggle
-          accent="pink"
-          checked={instrumental}
-          onChange={onInstrumentalChange}
-          label={t('contentSection.instrumental')}
-          info={t('contentSection.instrumentalInfo')}
-          defaultValue={false}
-        />
-      </div>}
+      {capabilities?.core.vocals !== false && (
+        <div className="flex items-center gap-1.5">
+          <Music size={14} className="text-zinc-500" />
+          <Toggle
+            accent="pink"
+            checked={instrumental}
+            onChange={onInstrumentalChange}
+            label={t('contentSection.instrumental')}
+            info={t('contentSection.instrumentalInfo')}
+            defaultValue={false}
+          />
+        </div>
+      )}
 
       {/* Lyrics */}
       {capabilities?.core.vocals !== false && !instrumental && (
@@ -329,7 +378,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
             className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 dark:text-zinc-400 dark:placeholder:text-zinc-600 focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20 outline-none resize-vertical transition-colors font-mono leading-relaxed"
             placeholder={`[Verse 1]\nWalking through the morning light\nEvery shadow fading bright\n\n[Chorus]\nWe're alive, we're alive tonight...`}
             value={lyrics}
-            onChange={e => onLyricsChange(e.target.value)}
+            onChange={(e) => onLyricsChange(e.target.value)}
             rows={8}
           />
         </div>
@@ -342,7 +391,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
             className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:border-red-500/50 focus:ring-1 focus:ring-red-500/20 outline-none resize-none transition-colors"
             placeholder="jazz, acoustic, slow, ambient, piano, soft, classical..."
             value={negativePrompt}
-            onChange={e => onNegativePromptChange(e.target.value)}
+            onChange={(e) => onNegativePromptChange(e.target.value)}
             rows={2}
           />
         </Fold>
@@ -359,7 +408,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
             className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:border-red-500/50 focus:ring-1 focus:ring-red-500/20 outline-none resize-none transition-colors"
             placeholder="jazz, acoustic, slow, ambient, piano, soft, classical..."
             value={negativePrompt}
-            onChange={e => onNegativePromptChange(e.target.value)}
+            onChange={(e) => onNegativePromptChange(e.target.value)}
             rows={2}
           />
         </div>

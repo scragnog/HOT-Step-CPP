@@ -9,7 +9,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { stripTypeScriptTypes } from 'node:module';
 import ts from 'typescript';
 
 const STUB = new URL('./stubs.mjs', import.meta.url).href;
@@ -92,9 +91,7 @@ function rewrite(code, file) {
 export async function load(url, ctx, next) {
   if (url.startsWith('file:') && (url.endsWith('.ts') || url.endsWith('.tsx'))) {
     const file = fileURLToPath(url), text = fs.readFileSync(file, 'utf8');
-    let source = url.endsWith('.tsx')
-      ? ts.transpileModule(text, { fileName: file, compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, isolatedModules: true } }).outputText
-      : stripTypeScriptTypes(text);
+    let source = ts.transpileModule(text, { fileName: file, compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, isolatedModules: true } }).outputText;
     if (uiSrc(file)) source = rewrite(source, file);
     return { format: 'module', source, shortCircuit: true };
   }

@@ -1,27 +1,39 @@
-// StyledSelect.tsx — the app's dropdown look, for plain value lists.
+// StyledSelect.tsx — THE dropdown, for plain value lists. One body; `look`
+// picks the styling.
 //
 // The global param bar's model pickers (ModelSelect) established the house
-// dropdown style: a rounded-xl trigger with a rotating chevron, and a floating
+// dropdown style: a rounded trigger with a rotating chevron, and a floating
 // panel with a check on the selected row. That component is model-specific —
 // it hardcodes GGUF/SafeTensors format badges and a "Filter models…" box — so
 // panels that just need a styled list (the Training Studio, mostly) were left
 // on native <select>, which renders as an OS widget and looks nothing like the
 // rest of the app. This is the same look, generalised.
 //
+// Two looks, one behaviour:
+//
+//   * `accent` — the classic chrome and a per-call `accent` highlight, because
+//     the param bar is pink and the Training Studio is amber.
+//   * `kit` — the token chrome (index.css): the tint is the highlight, and the
+//     portalled panel carries the trigger's `data-tint` across, since the
+//     portal lives on <body>, outside the tint scope.
+//
+// `kit/Select` is a thin export of `look="kit"`, exactly as `kit/Slider` and
+// `kit/Toggle` wrap the control bodies. The portal, the flip and the follow-the-
+// trigger behaviour are the `AnchoredPopover` primitive's; the filter box and
+// the keyboard navigation exist once, here.
+//
 // Two differences from ModelSelect, both deliberate:
 //
-//   * The panel is PORTALLED and fixed-positioned, not absolutely positioned
-//     inside the trigger's parent. Training forms live inside <details> drawers
-//     and scrolling panes, and an absolute panel gets clipped by both. It also
-//     flips above the trigger when there is no room below.
-//   * `accent` picks the highlight colour, because the param bar is pink and
-//     the Training Studio is amber.
+//   * The panel is a portalled `AnchoredPopover`, not an absolutely positioned
+//     child of the trigger. Training forms live inside <details> drawers and
+//     scrolling panes, and an absolute panel gets clipped by both. The popover
+//     also flips above the trigger when there is no room below and follows it
+//     on scroll; that behaviour is the primitive's, not a copy of it here.
+//   * The list is keyboard-drivable even while closed: Down/Enter/Space open it.
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import ReactDOM from 'react-dom';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Search } from 'lucide-react';
-import { useClickOutside } from '@/hooks/useClickOutside';
-import { useGlobalEvent } from '@/hooks/useGlobalEvent';
+import { AnchoredPopover } from '@/components/shared/overlays/AnchoredPopover';
 
 export interface SelectOption<T extends string | number> {
   value: T;
@@ -31,11 +43,11 @@ export interface SelectOption<T extends string | number> {
   disabled?: boolean;
 }
 
-type Accent = 'pink' | 'amber' | 'sky' | 'emerald' | 'purple' | 'teal' | 'cyan' | 'violet';
+export type SelectAccent =
+  'pink' | 'amber' | 'sky' | 'emerald' | 'purple' | 'teal' | 'cyan' | 'violet';
 
-/** Tailwind needs whole class names in the source, so these cannot be built by
- *  interpolating the accent into a template string. */
-const ACCENT: Record<Accent, { focus: string; row: string; text: string; icon: string }> = {
+/** The classic chrome's per-call highlight. The kit look uses `TINT` instead. */
+const ACCENT: Record<SelectAccent, { focus: string; row: string; text: string; icon: string }> = {
   pink: {
     focus: 'focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20',
     row: 'bg-pink-500/10 dark:bg-pink-500/15',
@@ -86,19 +98,86 @@ const ACCENT: Record<Accent, { focus: string; row: string; text: string; icon: s
   },
 };
 
+/** One look for every kit select: the tint (docs/dev/ui-design.md). */
+const TINT = {
+  focus: 'focus-visible:border-tint/50 focus-visible:ring-1 focus-visible:ring-tint/30',
+  row: 'bg-tint/15',
+  text: 'text-tint-ink',
+  icon: 'text-tint-ink',
+};
+
 const SIZE = {
   sm: { trigger: 'px-2.5 py-1.5 text-xs', row: 'px-2.5 py-1.5 text-xs', chevron: 13 },
   md: { trigger: 'px-3 py-2 text-sm', row: 'px-3 py-2 text-sm', chevron: 14 },
 } as const;
 
-interface Props<T extends string | number> {
+type SelectLook = 'accent' | 'kit';
+
+/** Every class string that differs between the looks. The `${a.focus}` /
+ *  width / `className` parts are appended at the call site. */
+const CHROME: Record<
+  SelectLook,
+  {
+    trigger: string;
+    /** Layout only: the surface travels in `surface`. */
+    panel: string;
+    /** The panel's own chrome, replacing the popover shell's default. */
+    surface: string;
+    filterBar: string;
+    searchIcon: string;
+    filterInput: string;
+    empty: string;
+    option: string;
+    hint: string;
+    chevron: string;
+    placeholder: string;
+  }
+> = {
+  accent: {
+    trigger:
+      'flex items-center gap-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-white/10 text-zinc-800 dark:text-zinc-200 hover:border-zinc-400 dark:hover:border-white/20 outline-none transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-zinc-300 dark:disabled:hover:border-white/10',
+    panel: 'flex flex-col',
+    surface:
+      'rounded-xl bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-white/10 shadow-lg shadow-black/20 overflow-hidden',
+    filterBar: 'p-1.5 border-b border-zinc-200 dark:border-white/10',
+    searchIcon: 'text-zinc-400',
+    filterInput:
+      'w-full pl-7 pr-2 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 text-sm text-zinc-800 dark:text-zinc-200 placeholder-zinc-400 outline-none',
+    empty: 'px-3 py-2 text-sm text-zinc-400',
+    option: 'text-zinc-700 dark:text-zinc-200',
+    hint: 'block truncate text-[10px] text-zinc-500',
+    chevron: 'shrink-0 text-zinc-400 transition-transform duration-150',
+    placeholder: ' text-zinc-400',
+  },
+  kit: {
+    trigger:
+      'flex items-center gap-2 rounded-ctl kit-raised kit-lift text-ink kit-focus cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+    panel: 'flex flex-col',
+    surface: 'kit-raised kit-root rounded-panel overflow-hidden',
+    filterBar: 'p-1.5 border-b border-ink/10',
+    searchIcon: 'text-ink-muted',
+    filterInput:
+      'w-full pl-7 pr-2 py-1.5 rounded-ctl bg-surface-well border border-ink/10 text-sm text-ink placeholder-ink-muted/70 outline-none',
+    empty: 'px-3 py-2 text-sm text-ink-muted',
+    option: 'text-ink',
+    hint: 'block truncate text-[10px] text-ink-muted',
+    chevron: 'shrink-0 text-ink-muted transition-transform duration-150',
+    placeholder: ' text-ink-muted',
+  },
+};
+
+export interface SelectProps<T extends string | number> {
   value: T;
   onChange: (value: T) => void;
   options: Array<SelectOption<T>>;
   disabled?: boolean;
   /** Shown when `value` matches no option (e.g. an empty selection). */
   placeholder?: string;
-  accent?: Accent;
+  /** Styling family. Default `accent` (the classic chrome). */
+  look?: SelectLook;
+  /** The classic look's highlight colour. Ignored by `look="kit"`, where the
+   *  tint is the colour and a per-call accent would be a second design. */
+  accent?: SelectAccent;
   size?: keyof typeof SIZE;
   /** Extra classes on the trigger button — width, alignment, error borders. */
   className?: string;
@@ -116,16 +195,11 @@ interface Props<T extends string | number> {
   panelWidth?: number;
 }
 
-/** Where the floating panel goes, in viewport coordinates. */
-interface PanelPos {
-  left: number;
-  width: number;
-  /** Set for a panel that hangs below the trigger. */
-  top?: number;
-  /** Set instead of `top` when the panel flipped above it. */
-  bottom?: number;
-  maxHeight: number;
-}
+/** The narrowest panel: a trigger can be smaller than a readable list. */
+const MIN_PANEL_WIDTH = 140;
+
+/** Tallest panel before it scrolls, even in a tall window. */
+const MAX_PANEL_HEIGHT = 320;
 
 export function StyledSelect<T extends string | number>({
   value,
@@ -133,6 +207,7 @@ export function StyledSelect<T extends string | number>({
   options,
   disabled,
   placeholder = '—',
+  look = 'accent',
   accent = 'pink',
   size = 'md',
   className = '',
@@ -144,25 +219,29 @@ export function StyledSelect<T extends string | number>({
   'aria-label': ariaLabel,
   triggerLabel,
   panelWidth,
-}: Props<T>) {
+}: SelectProps<T>) {
   const [open, setOpen] = useState(false);
   const [focusIdx, setFocusIdx] = useState(-1);
   const [query, setQuery] = useState('');
-  const [pos, setPos] = useState<PanelPos | null>(null);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const a = ACCENT[accent];
+  const kit = look === 'kit';
+  const a = kit ? TINT : ACCENT[accent];
+  const c = CHROME[look];
   const s = SIZE[size];
 
   const withFilter = searchable ?? options.length >= 8;
   const q = query.trim().toLowerCase();
-  const filtered = q ? options.filter(o => o.label.toLowerCase().includes(q) || String(o.value).toLowerCase().includes(q)) : options;
+  const filtered = q
+    ? options.filter(
+        (o) => o.label.toLowerCase().includes(q) || String(o.value).toLowerCase().includes(q),
+      )
+    : options;
 
-  const selected = options.find(o => o.value === value);
+  const selected = options.find((o) => o.value === value);
 
   // Derived, not stored: `disabled` can flip to true from outside (a job
   // starts) while the panel is open, and a disabled control must never be left
@@ -174,39 +253,18 @@ export function StyledSelect<T extends string | number>({
    *  render for state that never comes from outside this component. */
   const openPanel = () => {
     setQuery('');
-    setFocusIdx(Math.max(0, options.findIndex(o => o.value === value)));
+    setFocusIdx(
+      Math.max(
+        0,
+        options.findIndex((o) => o.value === value),
+      ),
+    );
     setOpen(true);
   };
   const closePanel = () => {
     setOpen(false);
     setQuery('');
   };
-
-  const measure = useCallback(() => {
-    const el = triggerRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const below = window.innerHeight - r.bottom - 8;
-    const above = r.top - 8;
-    // Prefer below; flip only when below is genuinely cramped AND above is
-    // roomier, so a dropdown near the bottom of a long form stays readable.
-    const flip = below < 200 && above > below;
-    const width = Math.max(r.width, panelWidth ?? 0);
-    setPos({
-      left: Math.max(8, width > r.width ? r.right - width : r.left),
-      width,
-      ...(flip ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }),
-      maxHeight: Math.max(140, Math.min(320, flip ? above : below)),
-    });
-  }, [panelWidth]);
-
-  useLayoutEffect(() => { if (panelOpen) measure(); }, [panelOpen, measure]);
-  // `capture` so the panel also follows ancestors that scroll, not just window.
-  useGlobalEvent('scroll', measure, { enabled: panelOpen, capture: true });
-  useGlobalEvent('resize', measure, { enabled: panelOpen });
-
-  // Close on click outside either the trigger or the (portalled) panel.
-  useClickOutside([triggerRef, panelRef], () => setOpen(false), panelOpen);
 
   // Moving DOM focus into the filter box is a genuine external-system effect,
   // unlike the query/focus-row reset, which openPanel() does directly.
@@ -218,7 +276,9 @@ export function StyledSelect<T extends string | number>({
 
   useEffect(() => {
     if (!panelOpen || focusIdx < 0 || !listRef.current) return;
-    (listRef.current.children[focusIdx] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' });
+    (listRef.current.children[focusIdx] as HTMLElement | undefined)?.scrollIntoView({
+      block: 'nearest',
+    });
   }, [focusIdx, panelOpen]);
 
   const commit = (opt: SelectOption<T>) => {
@@ -234,11 +294,11 @@ export function StyledSelect<T extends string | number>({
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault();
-        setFocusIdx(i => Math.min(i + 1, filtered.length - 1));
+        setFocusIdx((i) => Math.min(i + 1, filtered.length - 1));
         break;
       case 'ArrowUp':
         e.preventDefault();
-        setFocusIdx(i => Math.max(i - 1, 0));
+        setFocusIdx((i) => Math.max(i - 1, 0));
         break;
       case 'Home':
         e.preventDefault();
@@ -289,109 +349,90 @@ export function StyledSelect<T extends string | number>({
         aria-haspopup="listbox"
         aria-label={ariaLabel}
         disabled={disabled}
-        title={title ?? selected?.label}
+        data-tooltip={title ?? selected?.label}
         onClick={() => (panelOpen ? closePanel() : openPanel())}
         onKeyDown={onTriggerKeyDown}
-        className={`${triggerLabel ? '' : 'w-full '}flex items-center gap-2 rounded-xl ${s.trigger}
-                    bg-zinc-100 dark:bg-zinc-800
-                    border border-zinc-300 dark:border-white/10
-                    text-zinc-800 dark:text-zinc-200
-                    hover:border-zinc-400 dark:hover:border-white/20
-                    ${a.focus}
-                    outline-none transition-colors cursor-pointer
-                    disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-zinc-300
-                    dark:disabled:hover:border-white/10 ${className}`}
+        className={`min-w-0 ${triggerLabel ? '' : 'w-full '}${c.trigger} ${s.trigger} ${a.focus} ${className}`}
       >
-        {triggerLabel ? <span className="truncate text-left">{triggerLabel}</span> : (
-          <span className={`truncate flex-1 text-left${selected ? '' : ' text-zinc-400'}`}>
+        {triggerLabel ? (
+          <span className="truncate text-left">{triggerLabel}</span>
+        ) : (
+          <span className={`truncate flex-1 min-w-0 text-left${selected ? '' : c.placeholder}`}>
             {selected ? selected.label : placeholder}
           </span>
         )}
-        <ChevronDown
-          size={s.chevron}
-          className={`shrink-0 text-zinc-400 transition-transform duration-150 ${panelOpen ? 'rotate-180' : ''}`}
-        />
+        <ChevronDown size={s.chevron} className={`${c.chevron} ${panelOpen ? 'rotate-180' : ''}`} />
       </button>
 
-      {panelOpen && pos && ReactDOM.createPortal(
-        <div
-          ref={panelRef}
-          data-portal-layer
-          className="fixed z-[9999] rounded-xl bg-white dark:bg-zinc-800
-                     border border-zinc-200 dark:border-white/10
-                     shadow-lg shadow-black/20 overflow-hidden"
-          style={{
-            left: pos.left,
-            width: pos.width,
-            minWidth: 140,
-            ...(pos.top !== undefined ? { top: pos.top } : { bottom: pos.bottom }),
-          }}
-        >
-          {withFilter && (
-            <div className="p-1.5 border-b border-zinc-200 dark:border-white/10">
-              <div className="relative">
-                <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={query}
-                  onChange={(e) => { setQuery(e.target.value); setFocusIdx(0); }}
-                  onKeyDown={navKeys}
-                  placeholder={searchPlaceholder}
-                  className={`w-full pl-7 pr-2 py-1.5 rounded-lg
-                              bg-zinc-100 dark:bg-zinc-900
-                              border border-zinc-200 dark:border-white/10
-                              text-sm text-zinc-800 dark:text-zinc-200 placeholder-zinc-400
-                              outline-none ${a.focus}`}
-                />
-              </div>
+      <AnchoredPopover
+        anchorRef={triggerRef}
+        open={panelOpen}
+        onClose={closePanel}
+        capHeight
+        maxHeight={MAX_PANEL_HEIGHT}
+        panelWidth={Math.max(panelWidth ?? 0, MIN_PANEL_WIDTH)}
+        // The kit's tint is a CSS variable set by a `data-tint` ancestor; the
+        // panel is portalled past it, so the attribute travels with the panel.
+        inheritTint={kit}
+        surfaceClassName={c.surface}
+        className={c.panel}
+      >
+        {withFilter && (
+          <div className={`shrink-0 ${c.filterBar}`}>
+            <div className="relative">
+              <Search
+                size={13}
+                className={`absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none ${c.searchIcon}`}
+              />
+              <input
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setFocusIdx(0);
+                }}
+                onKeyDown={navKeys}
+                placeholder={searchPlaceholder}
+                className={`${c.filterInput} ${a.focus}`}
+              />
             </div>
-          )}
-
-          <div
-            ref={listRef}
-            role="listbox"
-            className="overflow-auto py-1"
-            style={{ maxHeight: pos.maxHeight - (withFilter ? 46 : 0) }}
-          >
-            {filtered.length === 0 ? (
-              <div className="px-3 py-2 text-sm text-zinc-400">{emptyLabel}</div>
-            ) : (
-              filtered.map((opt, i) => {
-                const isSel = opt.value === value;
-                const isFocus = i === focusIdx;
-                return (
-                  <button
-                    key={String(opt.value)}
-                    type="button"
-                    role="option"
-                    aria-selected={isSel}
-                    disabled={opt.disabled}
-                    onClick={() => commit(opt)}
-                    onMouseEnter={() => setFocusIdx(i)}
-                    title={opt.hint ?? opt.label}
-                    className={`w-full flex items-start gap-2 text-left transition-colors ${s.row}
-                      ${isFocus && !opt.disabled ? a.row : ''}
-                      ${isSel ? a.text : 'text-zinc-700 dark:text-zinc-200'}
-                      ${opt.disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate">{opt.label}</span>
-                      {opt.hint && (
-                        <span className="block truncate text-[10px] text-zinc-500">{opt.hint}</span>
-                      )}
-                    </span>
-                    {isSel && <Check size={14} className={`shrink-0 mt-0.5 ${a.icon}`} />}
-                  </button>
-                );
-              })
-            )}
           </div>
-        </div>,
-        document.body,
-      )}
+        )}
+
+        <div ref={listRef} role="listbox" className="min-h-0 flex-1 overflow-auto py-1">
+          {filtered.length === 0 ? (
+            <div className={c.empty}>{emptyLabel}</div>
+          ) : (
+            filtered.map((opt, i) => {
+              const isSel = opt.value === value;
+              const isFocus = i === focusIdx;
+              return (
+                <button
+                  key={String(opt.value)}
+                  type="button"
+                  role="option"
+                  aria-selected={isSel}
+                  disabled={opt.disabled}
+                  onClick={() => commit(opt)}
+                  onMouseEnter={() => setFocusIdx(i)}
+                  data-tooltip={opt.hint ?? opt.label}
+                  className={`w-full flex items-start gap-2 text-left transition-colors ${s.row}
+                      ${isFocus && !opt.disabled ? a.row : ''}
+                      ${isSel ? a.text : c.option}
+                      ${opt.disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{opt.label}</span>
+                    {opt.hint && <span className={c.hint}>{opt.hint}</span>}
+                  </span>
+                  {isSel && <Check size={14} className={`shrink-0 mt-0.5 ${a.icon}`} />}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </AnchoredPopover>
     </>
   );
 }
-
-export default StyledSelect;

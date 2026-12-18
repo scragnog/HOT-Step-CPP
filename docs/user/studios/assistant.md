@@ -3,7 +3,6 @@
 A chat sidebar backed by an LLM you configure, with a live snapshot of your current settings on every message. Ask it to explain a control, recommend settings for a genre, troubleshoot a bad-sounding render, or write and rewrite lyrics and the style caption, then apply what it suggests with one click.
 
 ![Assistant](../../images/studio-assistant.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 

@@ -37,6 +37,8 @@ function atTier(s: DeskStore, tier: Tier): DeskStore {
 export function useModel<T>(fn: (s: DeskStore) => T, key: string, scope?: Scope): T {
   const last = useRef<Last<T> | null>(null), inTile = useContext(TierScope), sc = scope ?? inTile, tier = sc?.tier;
   const k = tier ? `${key}@${tier}` : key;
+  const fnRef = useRef(fn);
+  useEffect(() => { fnRef.current = fn; });
   useEffect(() => { if (!sc) return; sc.models.add(last); return () => { sc.models.delete(last); }; }, [sc]);
   const get = useCallback(() => {
     const s = useDesk.getState(), l = last.current;
@@ -45,11 +47,11 @@ export function useModel<T>(fn: (s: DeskStore) => T, key: string, scope?: Scope)
       if (!touched(l.reads, l.s, s)) { l.s = s; return l.v; }
     }
     tally('model');
-    const { v, reads } = readsOf(tier ? x => fn(atTier(x, tier)) : fn, s), json = JSON.stringify(v);
+    const { v, reads } = readsOf(tier ? x => fnRef.current(atTier(x, tier)) : fnRef.current, s), json = JSON.stringify(v);
     if (l && l.key === k && l.json === json) { last.current = { ...l, s, reads }; return l.v; }
     tally('model.changed');
     last.current = { s, key: k, json, v, reads };
     return v;
-  }, [k]); // eslint-disable-line react-hooks/exhaustive-deps -- fn is the same function of the store for one key
+  }, [k, tier]);
   return useSyncExternalStore(useDesk.subscribe, get);
 }

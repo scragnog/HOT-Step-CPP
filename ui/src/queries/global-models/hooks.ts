@@ -13,7 +13,10 @@ export const useVram = () => useQuery(vramOptions());
 export function useReferenceTracks() {
   const client = useQueryClient();
   const query = useQuery(referencesOptions());
-  const refresh = useCallback(() => queryManager.invalidate(client, referencesOptions().queryKey), [client]);
+  const refresh = useCallback(
+    () => queryManager.invalidate(client, referencesOptions().queryKey),
+    [client],
+  );
   const upload = useMutation({
     mutationFn: (file: File) => masteringApi.uploadReference(file),
     onSuccess: refresh,

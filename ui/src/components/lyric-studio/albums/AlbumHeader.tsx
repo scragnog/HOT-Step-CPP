@@ -1,17 +1,22 @@
 import { artworkSrc } from '@/utils/artworkSrc';
 import React from 'react';
-import { ChevronLeft, ChevronDown, ChevronRight, Settings2, FileText, Users, Music2, Headphones } from 'lucide-react';
-import type { Artist, LyricsSet, SongLyric } from '@/services/lireekApi';
-import { TripleProviderSelector, type ModelSelections } from '@/components/lyric-studio/write/ProviderSelector';
+import {
+  ChevronLeft,
+  ChevronDown,
+  ChevronRight,
+  Settings2,
+  FileText,
+  Users,
+  Music2,
+  Headphones,
+} from 'lucide-react';
+import type { Artist, LyricsSet } from '@/services/lireekApi';
+import { TripleProviderSelector } from '@/components/lyric-studio/write/ProviderSelector';
+import type { ModelSelections } from '@/components/lyric-studio/write/providerSelectorModel';
 import { useDisguiseMode } from '@/hooks/useDisguiseMode';
 import { plural } from '@/utils/format/plural';
-
-function parseSongs(songs: SongLyric[] | string): SongLyric[] {
-  if (typeof songs === 'string') {
-    try { return JSON.parse(songs); } catch { return []; }
-  }
-  return songs || [];
-}
+import { parseSongsColumn } from '@/utils/lyrics/songsColumn';
+import { headerGradient } from '@/utils/coverGradient';
 
 interface AlbumHeaderProps {
   artist: Artist;
@@ -26,20 +31,20 @@ interface AlbumHeaderProps {
 }
 
 export const AlbumHeader: React.FC<AlbumHeaderProps> = ({
-  artist, album, onBack, onOpenPreset, profileCount = 0, generationCount = 0, songCount = 0,
-  modelSelections, onModelSelectionsChange,
+  artist,
+  album,
+  onBack,
+  onOpenPreset,
+  profileCount = 0,
+  generationCount = 0,
+  songCount = 0,
+  modelSelections,
+  onModelSelectionsChange,
 }) => {
   const [imageError, setImageError] = React.useState(false);
   const [llmExpanded, setLlmExpanded] = React.useState(false);
-  const songs = parseSongs(album.songs);
+  const songs = parseSongsColumn(album.songs);
   const { disguiseArtist, disguiseAlbum, disguiseImageUrl } = useDisguiseMode();
-
-  const gradient = (name: string) => {
-    const hash = name.split('').reduce((a, c) => ((a << 5) - a + c.charCodeAt(0)) | 0, 0);
-    const h1 = Math.abs(hash) % 360;
-    const h2 = (h1 + 40) % 360;
-    return `linear-gradient(180deg, hsl(${h1}, 50%, 20%) 0%, hsl(${h2}, 40%, 12%) 100%)`;
-  };
 
   return (
     <div className="flex flex-col h-full bg-zinc-50 dark:bg-zinc-950/50">
@@ -57,15 +62,18 @@ export const AlbumHeader: React.FC<AlbumHeaderProps> = ({
           const dUrl = disguiseImageUrl(artist.image_url, artist.name);
           const dArtistName = disguiseArtist(artist.name);
           return dUrl && !imageError ? (
-          <img
-            src={artworkSrc(dUrl)}
-            alt={dArtistName}
-            className="w-full aspect-video object-cover"
-            onError={() => setImageError(true)}
-          />
-        ) : (
-          <div className="w-full aspect-video" style={{ background: gradient(dArtistName) }} />
-        );
+            <img
+              src={artworkSrc(dUrl)}
+              alt={dArtistName}
+              className="w-full aspect-video object-cover"
+              onError={() => setImageError(true)}
+            />
+          ) : (
+            <div
+              className="w-full aspect-video"
+              style={{ background: headerGradient(dArtistName) }}
+            />
+          );
         })()}
         <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-transparent to-transparent" />
       </div>
@@ -87,19 +95,25 @@ export const AlbumHeader: React.FC<AlbumHeaderProps> = ({
           {profileCount > 0 && (
             <div className="flex items-center gap-2 text-zinc-600 dark:text-zinc-400">
               <Users className="w-3.5 h-3.5" />
-              <span>{profileCount} {plural(profileCount, 'profile')}</span>
+              <span>
+                {profileCount} {plural(profileCount, 'profile')}
+              </span>
             </div>
           )}
           {generationCount > 0 && (
             <div className="flex items-center gap-2 text-zinc-600 dark:text-zinc-400">
               <Music2 className="w-3.5 h-3.5" />
-              <span>{generationCount} generated {plural(generationCount, 'lyric')}</span>
+              <span>
+                {generationCount} generated {plural(generationCount, 'lyric')}
+              </span>
             </div>
           )}
           {songCount > 0 && (
             <div className="flex items-center gap-2 text-zinc-600 dark:text-zinc-400">
               <Headphones className="w-3.5 h-3.5" />
-              <span>{songCount} generated {plural(songCount, 'song')}</span>
+              <span>
+                {songCount} generated {plural(songCount, 'song')}
+              </span>
             </div>
           )}
         </div>
@@ -126,10 +140,11 @@ export const AlbumHeader: React.FC<AlbumHeaderProps> = ({
           className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-zinc-200 dark:border-white/5 text-[11px] text-zinc-500 uppercase tracking-wider font-semibold transition-colors"
         >
           <span>LLM Models</span>
-          {llmExpanded
-            ? <ChevronDown className="w-3.5 h-3.5" />
-            : <ChevronRight className="w-3.5 h-3.5" />
-          }
+          {llmExpanded ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
         </button>
         {llmExpanded && (
           <div className="mt-2 animate-in slide-in-from-top-1 duration-150">

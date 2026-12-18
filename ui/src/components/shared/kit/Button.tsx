@@ -9,20 +9,38 @@ export type ButtonSize = 'sm' | 'md' | 'lg';
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 /** Whole class names: Tailwind only keeps classes it can see in the source. */
-const SIZE_CLASS: Record<ButtonSize, string> = { sm: 'kit-btn-sm', md: 'kit-btn-md', lg: 'kit-btn-lg' };
+const SIZE_CLASS: Record<ButtonSize, string> = {
+  sm: 'kit-btn-sm',
+  md: 'kit-btn-md',
+  lg: 'kit-btn-lg',
+};
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
-  primary: 'kit-btn-primary kit-fill', secondary: 'kit-btn-secondary kit-raised', ghost: 'kit-btn-ghost', danger: 'kit-btn-danger kit-raised',
+  primary: 'kit-btn-primary kit-fill',
+  secondary: 'kit-btn-secondary kit-raised',
+  ghost: 'kit-btn-ghost',
+  danger: 'kit-btn-danger kit-raised',
 };
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   size?: ButtonSize;
   variant?: ButtonVariant;
-  /** Square button for a lone icon. Prefer IconButton, which also demands a label. */
+  /** Square button for a lone icon. It always carries an `aria-label`; an icon
+   *  alone tells a screen reader nothing. */
   iconOnly?: boolean;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ size = 'md', variant = 'secondary', iconOnly = false, className = '', type = 'button', ...rest }, ref) => (
+  (
+    {
+      size = 'md',
+      variant = 'secondary',
+      iconOnly = false,
+      className = '',
+      type = 'button',
+      ...rest
+    },
+    ref,
+  ) => (
     <button
       ref={ref}
       type={type}
@@ -32,13 +50,3 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ),
 );
 Button.displayName = 'Button';
-
-export interface IconButtonProps extends Omit<ButtonProps, 'iconOnly' | 'aria-label'> {
-  /** Required: an icon alone tells a screen reader nothing. Also the tooltip. */
-  'aria-label': string;
-}
-
-export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
-  (props, ref) => <Button ref={ref} iconOnly title={props['aria-label']} {...props} />,
-);
-IconButton.displayName = 'IconButton';

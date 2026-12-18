@@ -101,6 +101,7 @@ tools/codegraph/node_modules/
 !tools/multi-gpu-check.mjs
 !tools/heartmula-quant-ladder.mjs
 !tools/sa3-training-reference.py
+!tools/test-queue.mjs
 !tools/sa3-training-block-fixture.py
 !tools/sa3-training-step-fixture.py
 !tools/sa3-training-check.mjs
@@ -164,9 +165,9 @@ Thumbs.db
 !.claude/skills/
 !.claude/settings.json
 .gemini/
-# Codex's own per-machine config. The SHARED Codex rules live in AGENTS.md,
-# which is committed; this holds sandbox/approval settings that are one
-# person's machine, not the project's.
+# Codex's own per-machine config. The shared rules live in AGENTS.md, which is
+# kept on disk and not tracked (see the bottom of this file); this holds
+# sandbox/approval settings that are one person's machine, not the project's.
 .codex/
 
 # Local dev-only scripts (dev-rebuild.bat is shared and tracked)
@@ -191,6 +192,10 @@ release/node_modules/
 release/package-lock.json
 release-staging/
 runtime/
+# …but not the app's own runtime hooks: "runtime/" above is the release bundle,
+# and it was swallowing ui/src/app/runtime/ out of every clone, so a fresh
+# checkout of the UI could not resolve ./runtime/useQueueRuntime and friends.
+!ui/src/app/runtime/
 *.tar.gz
 
 # Windows NUL device phantom

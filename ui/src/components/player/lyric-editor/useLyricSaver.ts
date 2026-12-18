@@ -1,3 +1,4 @@
+import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 // useLyricSaver.ts — writing the timings, and every way that can go wrong.
 //
 // The rules live here rather than in the modal: a write carries the revision it
@@ -11,13 +12,13 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { toast } from 'react-toastify';
 import { queryClient } from '@/queries/client';
 import { sharedKeys } from '@/queries/keys';
 import { saveLyricTimings } from '@/services/api';
 import { ApiError } from '@/services/httpClient';
 import { sidecarUrl, type LyricsJson } from '@/utils/lyrics/wordLrcUtils';
 import { AUTOSAVE_MS, cloneLines, type EditLine } from './timingModel';
+import { errorMessage } from '@/utils/format/errorMessage';
 
 const jsonKey = (audioUrl: string) => sharedKeys.lyricsJson(sidecarUrl(audioUrl, '.lyrics.json'));
 const lrcKey = (audioUrl: string) => sharedKeys.lrc(sidecarUrl(audioUrl, '.lrc'));
@@ -41,7 +42,14 @@ export interface LyricSaverOptions {
   revision?: number;
 }
 
-export function useLyricSaver({ audioUrl, lines, getLines, autoSave, enabled, revision }: LyricSaverOptions) {
+export function useLyricSaver({
+  audioUrl,
+  lines,
+  getLines,
+  autoSave,
+  enabled,
+  revision,
+}: LyricSaverOptions) {
   const { t } = useTranslation();
   const [baseline, setBaseline] = useState<string>(() => JSON.stringify(lines));
   /** The last saved array itself, so Revert does not have to reparse a string. */
@@ -53,7 +61,9 @@ export function useLyricSaver({ audioUrl, lines, getLines, autoSave, enabled, re
 
   const baselineRef = useRef(baseline);
   const staleRef = useRef(stale);
-  useLayoutEffect(() => { staleRef.current = stale; }, [stale]);
+  useLayoutEffect(() => {
+    staleRef.current = stale;
+  }, [stale]);
   const savingRef = useRef(false);
   const revisionRef = useRef<number>(Number(revision) || 0);
 
@@ -72,45 +82,56 @@ export function useLyricSaver({ audioUrl, lines, getLines, autoSave, enabled, re
     if (typeof nextRevision === 'number') revisionRef.current = nextRevision;
     setStale(false);
     setSaveError(false);
-    setTick(n => n + 1);
+    setTick((n) => n + 1);
   }, []);
 
-  const save = useCallback(async (opts: { silent?: boolean } = {}) => {
-    if (savingRef.current || staleRef.current) return;
-    const snapshot = getLines();
-    const serialized = JSON.stringify(snapshot);
-    if (serialized === baselineRef.current) return;
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      const result = await saveLyricTimings(audioUrl, snapshot, revisionRef.current);
-      await refreshSidecars(audioUrl);
-      baselineRef.current = serialized;
-      revisionRef.current = Number(result.revision) || revisionRef.current;
-      setBaseline(serialized);
-      setSavedLines(snapshot);
-      setSaveError(false);
-      if (!opts.silent) toast.success(t('lyrics.editor.saved', 'Timings saved'));
-      // Autosave is re-armed here, on the success path, rather than after the
-      // try with a flag. A failure therefore leaves it disarmed and waits for
-      // the user's Save instead of retrying every 1.2 s with a toast each time.
-      setTick(n => n + 1);
-    } catch (err: unknown) {
-      if (err instanceof ApiError && err.status === 409) {
-        setStale(true);
-        toast.error(t('lyrics.editor.staleToast', 'The timings changed on disk. Reload before saving.'));
-      } else {
-        setSaveError(true);
-        toast.error((err instanceof Error && err.message) || t('lyrics.editor.saveFailed', 'Could not save the timings'));
+  const save = useCallback(
+    async (opts: { silent?: boolean } = {}) => {
+      if (savingRef.current || staleRef.current) return;
+      const snapshot = getLines();
+      const serialized = JSON.stringify(snapshot);
+      if (serialized === baselineRef.current) return;
+      savingRef.current = true;
+      setSaving(true);
+      try {
+        const result = await saveLyricTimings(audioUrl, snapshot, revisionRef.current);
+        await refreshSidecars(audioUrl);
+        baselineRef.current = serialized;
+        revisionRef.current = Number(result.revision) || revisionRef.current;
+        setBaseline(serialized);
+        setSavedLines(snapshot);
+        setSaveError(false);
+        if (!opts.silent) toastSuccess(t('lyrics.editor.saved', 'Timings saved'));
+        // Autosave is re-armed here, on the success path, rather than after the
+        // try with a flag. A failure therefore leaves it disarmed and waits for
+        // the user's Save instead of retrying every 1.2 s with a toast each time.
+        setTick((n) => n + 1);
+      } catch (err: unknown) {
+        if (err instanceof ApiError && err.status === 409) {
+          setStale(true);
+          toastError(
+            t('lyrics.editor.staleToast', 'The timings changed on disk. Reload before saving.'),
+          );
+        } else {
+          setSaveError(true);
+          toastError(
+            err instanceof Error
+              ? errorMessage(err)
+              : t('lyrics.editor.saveFailed', 'Could not save the timings'),
+          );
+        }
+      } finally {
+        savingRef.current = false;
+        setSaving(false);
       }
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
-  }, [audioUrl, getLines, t]);
+    },
+    [audioUrl, getLines, t],
+  );
 
   const saveRef = useRef(save);
-  useLayoutEffect(() => { saveRef.current = save; }, [save]);
+  useLayoutEffect(() => {
+    saveRef.current = save;
+  }, [save]);
 
   /**
    * Push the next automatic write back, without switching autosave off.
@@ -122,14 +143,16 @@ export function useLyricSaver({ audioUrl, lines, getLines, autoSave, enabled, re
   const holdRef = useRef(0);
   const delayAutosave = useCallback((ms: number) => {
     holdRef.current = Date.now() + ms;
-    setTick(n => n + 1);
+    setTick((n) => n + 1);
   }, []);
 
   useEffect(() => {
     if (!autoSave || !enabled || stale) return;
     if (JSON.stringify(lines) === baselineRef.current) return;
     const wait = Math.max(AUTOSAVE_MS, holdRef.current - Date.now());
-    const timer = setTimeout(() => { void saveRef.current({ silent: true }); }, wait);
+    const timer = setTimeout(() => {
+      void saveRef.current({ silent: true });
+    }, wait);
     return () => clearTimeout(timer);
   }, [lines, tick, enabled, autoSave, stale]);
 
@@ -140,17 +163,15 @@ export function useLyricSaver({ audioUrl, lines, getLines, autoSave, enabled, re
     const next = cloneLines(fresh?.lines);
     const rev = Number(fresh?.revision) || 0;
     adopt(next, rev);
-    toast.info(t('lyrics.editor.reloaded', 'Reloaded the timings from disk'));
+    toastInfo(t('lyrics.editor.reloaded', 'Reloaded the timings from disk'));
     return { lines: next, revision: rev };
   }, [audioUrl, adopt, t]);
 
   return {
     data: { dirty, saving, saveError, stale, savedLines },
-    save, adopt, reload, delayAutosave,
+    save,
+    adopt,
+    reload,
+    delayAutosave,
   };
 }
-
-/** The hook's whole return, so its shape is never written twice. */
-export type LyricSaver = ReturnType<typeof useLyricSaver>;
-/** What a component may call: the handlers, without the state. */
-export type LyricSaverHandlers = Omit<LyricSaver, 'data'>;

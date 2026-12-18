@@ -10,13 +10,26 @@ import { useBackendStore } from '../stores/backendStore';
 import { useGlobalParamsStore } from '../stores/globalParamsStore';
 import { readParam } from '../app/paramStore';
 import type { IntentKit, SkinJson } from './types';
+import { readJson } from '@/utils/storage/storageJson';
 
 /** The app's Settings, as saved (`ace-settings`), over their defaults. */
 function readSettings(): AppSettings {
-  try {
-    const raw = localStorage.getItem('ace-settings');
-    return { ...DEFAULT_SETTINGS, ...(raw ? JSON.parse(raw) as Partial<AppSettings> : {}) };
-  } catch { return DEFAULT_SETTINGS; }
+  return { ...DEFAULT_SETTINGS, ...readJson<Partial<AppSettings>>('ace-settings', {}) };
+}
+
+function toSkinJson(value: unknown): SkinJson {
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (Array.isArray(value)) return value.map(toSkinJson);
+  if (typeof value === 'object') return toSkinObject(value);
+  return null;
+}
+
+function toSkinObject(value: object): Record<string, SkinJson> {
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, nested]) => nested !== undefined)
+      .map(([key, nested]) => [key, toSkinJson(nested)]),
+  );
 }
 
 /** Everything createIntent() (ui-next/src/derive/request.ts) needs from the app, read now: call
@@ -34,9 +47,9 @@ export function intentKit(): IntentKit {
       return out;
     },
     createContentParams: (content, opts) => createContentParams(content as never, opts as never) as Record<string, unknown>,
-    contentDefaults: createContentFromDraft({}) as unknown as Record<string, SkinJson>,
-    generationDefaults: GENERATION_DEFAULTS as unknown as Record<string, SkinJson>,
-    extensions: Object.fromEntries(Object.entries(caps).map(([id, c]) => [id, c.extensions as unknown as readonly { key: string; default?: SkinJson }[]])),
+    contentDefaults: toSkinObject(createContentFromDraft({})),
+    generationDefaults: GENERATION_DEFAULTS as Record<string, SkinJson>,
+    extensions: Object.fromEntries(Object.entries(caps).map(([id, c]) => [id, c.extensions as readonly { key: string; default?: SkinJson }[]])),
     durationMax: Object.fromEntries(Object.entries(caps).map(([id, c]) => [id, c.core.duration.max ?? null])),
     settings: {
       trigger: { triggerUseFilename: s.triggerUseFilename, triggerPlacement: s.triggerPlacement },

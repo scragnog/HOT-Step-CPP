@@ -25,7 +25,7 @@ them directly.
   and the actions it offers are its own.
 
 | Item | Kind | Engines | Params | Class | Its own parts, and why |
-| --- | --- | --- | --- | --- | --- |
+|---|---|---|---|---|---|
 | Prompt (`prompt`) | built in | all | 8 | Mostly bespoke | `promptBox`: the main box, its placeholder, Write it for me, Compose caption, the caption source, the trigger word and the imported latent are behaviour, not layout; its named steps are the definition's. |
 | Lyrics (`lyrics`) | built in | ace, mm3, yue2, hm | 4 | Mostly bespoke | `lyricSheet`: tag insertion at line boundaries, the structure strip, the line count and wildcard expansion. The foot (Instrumental, vocal gender) is data. |
 | Models (`models`) | built in | all | 5 | Mostly bespoke | `modelPicker`: server-listed files with VRAM figures. Each model choice is a declared parameter. |

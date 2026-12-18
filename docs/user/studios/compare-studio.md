@@ -3,7 +3,6 @@
 Side-by-side listening for takes you already generated. Put two or more songs in a session, play them against one shared playhead, flip between them instantly, and score each one. Use it for seed sweeps, plugin A/B tests and checkpoint ladders, anywhere you need to hear small differences fairly.
 
 ![Compare](../../images/studio-compare-studio.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 

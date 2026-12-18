@@ -7,7 +7,6 @@ one part of a track needs another pass (a flat chorus, a rough transition)
 rather than a full re-generation.
 
 ![Repaint](../../images/studio-repaint-studio.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 
@@ -29,17 +28,11 @@ become **Source** and **Lyrics** tabs at the top of the studio.
    browse, or click Pick from Library and choose a song. The library list
    searches titles, artists and styles. Picking a song also fills the lyrics
    and the Style Description from it.
-   The studio's fields also save to a server draft about a second after each
-   change. This browser's copy is still the one you edit. The draft belongs
-   to this browser: another browser or tool that edits the same draft never
-   overwrites your fields. If that happens, your next change is saved as a
-   new draft and a short note under the header says so. If a save fails, a
-   note says the draft wasn't saved; your edits stay in this browser, and the
-   next change tries again. To go back to a saved draft, open **Load saved
-   draft** under the header and pick one; if the form has edits not yet saved
-   to a draft, you are asked first. A draft whose uploaded source has gone
-   missing is reported as unavailable, so you can reupload it. Loading a
-   draft never starts a job.
+   The fields save to a server draft about a second after each change, under
+   [Cover Studio's draft rules](cover-studio.md#ace-workflow): the draft belongs to
+   this browser, a conflicting edit forks a new draft, and **Load saved draft**
+   under the header restores one. A draft whose source is missing is reported
+   as unavailable; loading a draft never starts a job.
 2. Set the region to regenerate by dragging the two handles of the range
    slider under the waveform, or type the Start/End fields directly. The region
    defaults to the middle third of the track when a source first loads.

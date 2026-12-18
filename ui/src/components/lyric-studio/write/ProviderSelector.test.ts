@@ -3,13 +3,13 @@
 // copy of ModelSelections that WrittenSongsTab/QueuePanel never saw, so the
 // job they queued still carried whatever loadSelections() returned on
 // LyricStudioV2's last unrelated render. Run with the server's tsx:
-//   (cd server && node --import tsx --test ../ui/src/components/lyric-studio/ProviderSelector.test.ts)
+//   (cd server && node --import tsx --test ../ui/src/components/lyric-studio/write/ProviderSelector.test.ts)
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { updateModelSelection, type ModelSelections } from './ProviderSelector.tsx';
+import { updateModelSelection, type ModelSelections } from './providerSelectorModel.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -43,7 +43,15 @@ for (const [file, rel] of [
 ]) {
   test(`${file} does not keep its own ModelSelections state`, () => {
     const source = readFileSync(join(here, rel), 'utf8');
-    assert.match(source, /modelSelections:\s*ModelSelections/, `${file} must accept modelSelections as a prop`);
-    assert.doesNotMatch(source, /useState(?:<[^>]*>)?\(\s*loadSelections\s*\)/, `${file} must not load its own selections copy`);
+    assert.match(
+      source,
+      /modelSelections:\s*ModelSelections/,
+      `${file} must accept modelSelections as a prop`,
+    );
+    assert.doesNotMatch(
+      source,
+      /useState(?:<[^>]*>)?\(\s*loadSelections\s*\)/,
+      `${file} must not load its own selections copy`,
+    );
   });
 }

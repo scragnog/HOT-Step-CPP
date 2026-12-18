@@ -19,8 +19,9 @@ plugins/
   docs/           user manuals for the plugins shipped here
 ```
 
-A file whose name contains `_constants`, `_math` or `_data`, or a `<name>_core.lua` next to
-a `<name>.lua`, is treated as a companion file and is not loaded as a plugin. Plugins
+A file whose name contains `_constants`, `_math`, `_data`, `_commons` or `_decomposer`, or a
+`<name>_core.lua` next to a `<name>.lua`, is treated as a companion file and is not loaded as
+a plugin. Plugins
 `require` companion files by name, and `require` only looks in the plugin's own folder.
 
 How to write one: [docs/dev/plugins-authoring.md](../docs/dev/plugins-authoring.md) has the

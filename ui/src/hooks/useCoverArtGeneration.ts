@@ -14,16 +14,18 @@
 import { useCallback, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import type { Song } from '@/types';
+import { songParams } from '@/utils/songs/params';
 import { ApiError, HttpStatus, apiClient } from '@/services/httpClient';
+import { errorMessage } from '@/utils/format/errorMessage';
 
 /** Build the metadata payload used for both preview and generation. */
 export function songPromptInputs(song: Song) {
-  const params: any = song.generationParams || (song as any).generation_params || {};
+  const params = songParams(song);
   return {
     title: song.title || '',
     style: song.style || params?.style || '',
     lyrics: song.lyrics || params?.lyrics || '',
-    subject: (song as any).cover_art_subject || params?.coverArtSubject || params?.subject || '',
+    subject: song.cover_art_subject || params?.coverArtSubject || params?.subject || '',
   };
 }
 
@@ -35,23 +37,30 @@ export function useCoverArtGeneration(song: Song | null, prompt: string) {
   const generateMut = useMutation({
     mutationFn: async () => {
       if (!song) throw new Error('No song selected');
-      return apiClient.post<{ jobId: string }>('/cover-art/generate', {
-        songId: song.id,
-        ...songPromptInputs(song),
-        prompt: prompt.trim(),
-      }, { silent: true });
+      return apiClient.post<{ jobId: string }>(
+        '/cover-art/generate',
+        {
+          songId: song.id,
+          ...songPromptInputs(song),
+          prompt: prompt.trim(),
+        },
+        { silent: true },
+      );
     },
-    onSuccess: d => setJobId(d.jobId),
-    onError: err => {
+    onSuccess: (d) => setJobId(d.jobId),
+    onError: (err) => {
       if (err instanceof ApiError && err.status === HttpStatus.serviceUnavailable) {
-        const missing: string[] = Array.isArray((err.body as any)?.missingFiles) ? (err.body as any).missingFiles : [];
+        const body = err.body as { missingFiles?: unknown } | null;
+        const missing: string[] = Array.isArray(body?.missingFiles)
+          ? (body.missingFiles as string[])
+          : [];
         setError(
-          'Cover art models are not downloaded yet. Open the Cover Art section '
-          + 'of the Post-Processing menu in the top bar and download a model there.'
-          + (missing.length ? ` Missing: ${missing.join(', ')}.` : ''),
+          'Cover art models are not downloaded yet. Open the Cover Art section ' +
+            'of the Post-Processing menu in the top bar and download a model there.' +
+            (missing.length ? ` Missing: ${missing.join(', ')}.` : ''),
         );
       } else {
-        setError(err instanceof Error ? err.message : 'Failed to start generation');
+        setError(err instanceof Error ? errorMessage(err) : 'Failed to start generation');
       }
     },
   });

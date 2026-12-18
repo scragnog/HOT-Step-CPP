@@ -11,27 +11,26 @@
 // those switches and shows the diff as usual — nothing is written until the
 // preview is accepted.
 //
-// The panel is portalled and fixed-positioned for the same reason ParamLabel's
-// card is: the row sits inside the modal's `overflow-hidden` box, so an
-// absolutely-positioned panel would be clipped exactly when it matters. It opens
-// upward from the trigger because the trigger is near the bottom of the window.
+// The panel is an `AnchoredPopover` for the same reason ParamLabel's card keeps
+// its own portal: the row sits inside the modal's `overflow-hidden` box, so an
+// inline panel would be clipped exactly when it matters. It opens upward from
+// the trigger because the trigger is near the bottom of the window, and it caps
+// its height to the room above and scrolls, since five switches and their
+// descriptions are taller than that room on a short window.
 
-import React, { useLayoutEffect, useRef, useState } from 'react';
-import ReactDOM from 'react-dom';
+import React, { useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Wand2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Toggle } from '@/components/shared/controls/Toggle';
+import { AnchoredPopover } from '@/components/shared/overlays/AnchoredPopover';
 import { BTN } from './editorStyles';
 import type { RealignSettings } from '@/storage/lyricEditorSettings';
-import { useClickOutside } from '@/hooks/useClickOutside';
-import { useEscapeKey } from '@/hooks/useEscapeKey';
-import { useGlobalEvent } from '@/hooks/useGlobalEvent';
 
-const PANEL_W = 340;
 const GAP = 6;
 
-const APPLY_BTN = 'rounded-md border border-pink-500 bg-pink-500 px-2 py-0.5 text-[11px] font-semibold '
-  + 'text-white hover:bg-pink-400 disabled:pointer-events-none disabled:opacity-40';
+const APPLY_BTN =
+  'rounded-md border border-pink-500 bg-pink-500 px-2 py-0.5 text-[11px] font-semibold ' +
+  'text-white hover:bg-pink-400 disabled:pointer-events-none disabled:opacity-40';
 
 export interface LyricEditorRepairPopoverProps {
   settings: RealignSettings;
@@ -42,32 +41,14 @@ export interface LyricEditorRepairPopoverProps {
 }
 
 export const LyricEditorRepairPopover: React.FC<LyricEditorRepairPopoverProps> = ({
-  settings, onChange, onApply, disabled,
+  settings,
+  onChange,
+  onApply,
+  disabled,
 }) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ left: number; bottom: number; maxHeight: number } | null>(null);
   const anchorRef = useRef<HTMLSpanElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  const measure = () => {
-    const rect = anchorRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    setPos({
-      left: Math.max(8, Math.min(rect.left, window.innerWidth - PANEL_W - 8)),
-      bottom: window.innerHeight - rect.top + GAP,
-      // Open upward; never taller than the room above the trigger.
-      maxHeight: Math.max(180, rect.top - GAP * 2),
-    });
-  };
-
-  useLayoutEffect(() => { if (open) measure(); }, [open]);
-  useGlobalEvent('scroll', measure, { enabled: open, capture: true });
-  useGlobalEvent('resize', measure, { enabled: open });
-
-  useClickOutside([panelRef, anchorRef], () => setOpen(false), open, 'pointerdown');
-  // Capture, and stop the event: Escape closes the panel, not the editor.
-  useEscapeKey((e) => { e.stopPropagation(); setOpen(false); }, open, true);
 
   const set = (key: keyof RealignSettings, value: boolean) => {
     onChange({ ...settings, [key]: value });
@@ -78,7 +59,7 @@ export const LyricEditorRepairPopover: React.FC<LyricEditorRepairPopoverProps> =
       <button
         type="button"
         className={BTN}
-        onClick={() => setOpen(value => !value)}
+        onClick={() => setOpen((value) => !value)}
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -87,20 +68,20 @@ export const LyricEditorRepairPopover: React.FC<LyricEditorRepairPopoverProps> =
         {open ? <ChevronUp size={10} /> : <ChevronDown size={10} />}
       </button>
 
-      {open && pos && ReactDOM.createPortal(
+      <AnchoredPopover
+        anchorRef={anchorRef}
+        open={open}
+        onClose={() => setOpen(false)}
+        side="top"
+        offset={GAP}
+        capHeight
+        // Capture, and stop the event: Escape closes the panel, not the editor.
+        escapeCapture
+        className="w-[340px] overflow-y-auto p-3"
+      >
         <div
-          ref={panelRef}
           role="dialog"
           aria-label={t('lyrics.editor.repairSettings', 'Repair timings settings')}
-          className="fixed z-[16000] rounded-xl border border-zinc-200 bg-white p-3
-                     shadow-2xl shadow-black/25 dark:border-white/10 dark:bg-zinc-900"
-          style={{
-            left: pos.left,
-            bottom: pos.bottom,
-            width: PANEL_W,
-            maxHeight: pos.maxHeight,
-            overflowY: 'auto',
-          }}
         >
           <div className="text-xs font-bold text-zinc-800 dark:text-zinc-100">
             {t('lyrics.editor.repairSettings', 'Repair timings settings')}
@@ -117,7 +98,7 @@ export const LyricEditorRepairPopover: React.FC<LyricEditorRepairPopoverProps> =
               size="sm"
               accent="pink"
               checked={settings.repeats}
-              onChange={value => set('repeats', value)}
+              onChange={(value) => set('repeats', value)}
               label={t('lyrics.editor.repairRepeats', 'Reuse repeated lines')}
               info={t(
                 'lyrics.editor.repairRepeatsInfo',
@@ -128,8 +109,20 @@ export const LyricEditorRepairPopover: React.FC<LyricEditorRepairPopoverProps> =
             <Toggle
               size="sm"
               accent="pink"
+              checked={settings.stats}
+              onChange={(value) => set('stats', value)}
+              label={t('lyrics.editor.repairStats', 'Use same-word statistics')}
+              info={t(
+                'lyrics.editor.repairStatsInfo',
+                'For a doubtful word, looks for the same word in other sections sung at a similar loudness, and re-places it from their median gap and duration onto a nearby voiced onset. Only a voiced rise can confirm the move, and hand-ticked words are never changed.',
+              )}
+              disabled={disabled}
+            />
+            <Toggle
+              size="sm"
+              accent="pink"
               checked={settings.cutBack}
-              onChange={value => set('cutBack', value)}
+              onChange={(value) => set('cutBack', value)}
               label={t('lyrics.editor.repairCutBack', 'Trim swallowed tails')}
               info={t(
                 'lyrics.editor.repairCutBackInfo',
@@ -141,7 +134,7 @@ export const LyricEditorRepairPopover: React.FC<LyricEditorRepairPopoverProps> =
               size="sm"
               accent="pink"
               checked={settings.monotonic}
-              onChange={value => set('monotonic', value)}
+              onChange={(value) => set('monotonic', value)}
               label={t('lyrics.editor.repairMonotonic', 'Fix out-of-order words')}
               info={t(
                 'lyrics.editor.repairMonotonicInfo',
@@ -153,11 +146,23 @@ export const LyricEditorRepairPopover: React.FC<LyricEditorRepairPopoverProps> =
               size="sm"
               accent="pink"
               checked={settings.snap}
-              onChange={value => set('snap', value)}
+              onChange={(value) => set('snap', value)}
               label={t('lyrics.editor.repairSnap', 'Snap onsets to the waveform')}
               info={t(
                 'lyrics.editor.repairSnapInfo',
                 'Moves a word with low confidence, or one left long after the tail test, onto a voiced rise within 120 ms that keeps a plausible duration. A correct onset stays where the aligner put it. Off: flagged onsets are not moved.',
+              )}
+              disabled={disabled}
+            />
+            <Toggle
+              size="sm"
+              accent="pink"
+              checked={settings.noteSnap}
+              onChange={(value) => set('noteSnap', value)}
+              label={t('lyrics.editor.repairNoteSnap', 'Snap onsets to score notes')}
+              info={t(
+                'lyrics.editor.repairNoteSnapInfo',
+                'Uses the vocal note starts from the track’s YuE2 ABC score, when it has one. It moves a flagged lead word onto the nearest score note onset within 120 ms, but never moves a word the waveform snap already moved. Off: the score is not used.',
               )}
               disabled={disabled}
             />
@@ -170,17 +175,17 @@ export const LyricEditorRepairPopover: React.FC<LyricEditorRepairPopoverProps> =
             <button
               type="button"
               className={APPLY_BTN}
-              onClick={() => { onApply(); setOpen(false); }}
+              onClick={() => {
+                onApply();
+                setOpen(false);
+              }}
               disabled={disabled}
             >
               {t('lyrics.editor.repairApply', 'Apply & run')}
             </button>
           </div>
-        </div>,
-        document.body,
-      )}
+        </div>
+      </AnchoredPopover>
     </span>
   );
 };
-
-export default LyricEditorRepairPopover;

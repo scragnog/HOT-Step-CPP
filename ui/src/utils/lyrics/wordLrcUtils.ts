@@ -56,10 +56,20 @@ export interface LyricsJson {
       p90Ms: number;
       outliers: number;
       worst?: Array<{
-        line: number; word: number; driftMs: number; anchorSec: number; ctcSec: number; section?: string;
+        line: number;
+        word: number;
+        driftMs: number;
+        anchorSec: number;
+        ctcSec: number;
+        section?: string;
       }>;
       sections?: Array<{
-        section: string; occurrence: number; words: number; medianMs: number; p90Ms: number; outliers: number;
+        section: string;
+        occurrence: number;
+        words: number;
+        medianMs: number;
+        p90Ms: number;
+        outliers: number;
       }>;
     };
     range?: {
@@ -92,14 +102,17 @@ export interface LyricsJson {
  * `?_t=`, which would otherwise defeat the extension match entirely.
  */
 export function sidecarUrl(audioUrl: string, suffix: string): string {
-  return audioUrl.split('?')[0].replace(/(?:_mastered|_noadapter)?\.\w+$/, suffix);
+  return (audioUrl.split('?')[0] ?? audioUrl).replace(/(?:_mastered|_noadapter)?\.\w+$/, suffix);
 }
 
 /** Fetch .lyrics.json for the given audio URL: the word timings, or null when
  *  the track has none. Other failures throw, so Query never caches them as
  *  "no lyrics". Read it through the shared `lyrics-json` key
  *  (queries/shell-queue/lyrics.ts), not directly. */
-export async function fetchLyricsJson(audioUrl: string, opts: { signal?: AbortSignal } = {}): Promise<LyricsJson | null> {
+export async function fetchLyricsJson(
+  audioUrl: string,
+  opts: { signal?: AbortSignal } = {},
+): Promise<LyricsJson | null> {
   if (!audioUrl) return null;
   const res = await readMedia(sidecarUrl(audioUrl, '.lyrics.json'), opts.signal);
   if (res.status === HttpStatus.notFound) return null;
@@ -115,10 +128,13 @@ export function findCurrentLineIndex(lines: LyricsLine[], time: number): number 
   if (lines.length === 0) return -1;
   let result = -1;
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].start <= time) result = i;
+    const line = lines[i];
+    if (!line) break;
+    if (line.start <= time) result = i;
     else break;
   }
-  if (result >= 0 && time <= lines[result].end + 2.0) return result;
+  const current = lines[result];
+  if (current && time <= current.end + 2.0) return result;
   return result;
 }
 
@@ -126,7 +142,8 @@ export function findCurrentLineIndex(lines: LyricsLine[], time: number): number 
 export function findActiveWordIndex(words: LyricsWord[], time: number): number {
   if (words.length === 0) return -1;
   for (let i = words.length - 1; i >= 0; i--) {
-    if (time >= words[i].start) return i;
+    const word = words[i];
+    if (word && time >= word.start) return i;
   }
   return -1;
 }

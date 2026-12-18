@@ -16,7 +16,8 @@ export const WordHighlighter: React.FC<WordHighlighterProps> = ({ words, activeW
         else cls += ' lyrics-word--future';
         return (
           <span key={`${i}-${w.start}`} className={cls}>
-            {w.word}{i < words.length - 1 ? ' ' : ''}
+            {w.word}
+            {i < words.length - 1 ? ' ' : ''}
           </span>
         );
       })}

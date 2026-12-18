@@ -40,7 +40,6 @@ change Cover Studio's requests. Library's Edit action restores the saved section
 continuation, and clears it for an ordinary YuE2 song. Style and lyrics may both be empty for YuE2.
 
 ![Custom-Gen](../../images/studio-create.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 
@@ -89,7 +88,7 @@ sidebar, see [Backends](../backends.md).
 
 The form's content, metadata and caption-source choices (MiniMax-Music3 track pick, YuE2
 dataset and track pick) also save to a server draft, together with the active backend. Saving
-and **Load saved draft** follow the same rules as Cover and Repaint: the draft belongs to this
+and **Load saved draft** follow the same rules as [Cover Studio](cover-studio.md#ace-workflow): the draft belongs to this
 browser, a conflicting edit elsewhere becomes a new draft, and a failed save keeps your edits
 here. A draft loads only on the backend it was saved with; on any other backend the picker
 says which backend to switch to. The draft controls sit in the **Drafts** fold under the
@@ -118,7 +117,7 @@ open.
 | Duration | Target length in seconds, from Auto (0 or below) up to the backend's ceiling, 600 s on ACE-Step 1.5 and Stable Audio 3. Hidden on MiniMax-Music3 and YuE2, which end the song themselves, so a length there could only cut the ending off early; their renders always run on Auto. |
 | Key | Musical key, or blank for Auto. |
 | Time Sig | 4/4, 3/4, 6/8 or 2/4, or blank for Auto. No wire field on MiniMax-Music3 or YuE2, hidden on both. |
-| Vocal Gender | Any / Female / Male / Duet. Hidden on YuE2. No backend has a wire field for it; it only reaches the model when Compose Caption writes it into the caption's Vocal Details line for MiniMax-Music3. On ACE-Step 1.5 and Stable Audio 3, or on MiniMax-Music3 without Compose Caption, this control has no effect. |
+| Vocal Gender | Any / Female / Male / Duet. Shown only on MiniMax-Music3 while Compose Caption is available; Compose Caption writes it into the caption's Vocal Details line. Hidden while a caption source is locked and on the other backends, which have no field for it. |
 | Vocal Language / Lyrics Language | Hidden on YuE2, which infers language from the lyrics' own characters. Relabelled Lyrics Language on MiniMax-Music3, since that backend has no language input either and follows the lyrics text the same way. |
 | Import Latent (.latent) | ACE-Step 1.5 only. Loads a previously exported `.latent` (or `.hslat`) file to continue from that saved latent instead of a fresh prompt, skipping the VAE encode step the backend would otherwise do on source audio. Populates BPM, key, lyrics and caption from the file's embedded metadata where present. |
 | Cover Art | Override the auto-generated cover art image subject while keeping the automatic art direction (genre visuals, quality modifiers). Only shown when cover art generation is enabled in post-processing settings. |
@@ -139,8 +138,8 @@ Adapters and Mastering are not on this page. Both moved to the global parameter 
 ACE-Step songs become playable when generation finishes. MiniMax-Music3 has a separate
 **Play While Rendering** option in its backend controls for listening during a render.
 
-Vocal Gender is a dead control everywhere except through Compose Caption on MiniMax-Music3, see
-the Controls table.
+Vocal Gender is shown only on MiniMax-Music3 while Compose Caption is available and only
+matters through Compose Caption, see the Controls table.
 
 Generate only checks that there is a caption, lyrics or Instrumental. MiniMax-Music3, YuE2 and
 Stable Audio 3 also need a Style Description, and a render without one fails with a message
@@ -148,8 +147,7 @@ saying so; on YuE2 an adapter's trigger word is enough. There is no minimum leng
 
 On Stable Audio 3 only the Style Description and Duration reach the model. It renders exactly
 the length asked for, 30 seconds when Duration is on Auto, and ignores the lyrics, BPM, key,
-time signature, vocal fields and negative prompt that this page still shows. Import latent is
-hidden there.
+time signature and negative prompt that this page still shows. Import latent is hidden there.
 
 ## Related
 

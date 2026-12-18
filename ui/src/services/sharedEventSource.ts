@@ -7,6 +7,14 @@
 //
 // The servers replay their buffer on connect, so a subscriber joining a stream
 // that is already open is handed the messages received since it (re)opened.
+// Frames are split by services/sseFrames.ts, the one reader every client uses.
+
+import { readSseFrames } from './sseFrames';
+import { logError } from '@/utils/log';
+
+/** A terminal history frame: the reader treats a throw as a handler that
+ *  gave up and cancels the body, which is what a finished replay wants. */
+const ended = Symbol('replay ended');
 
 interface Subscriber {
   message?: (data: string) => void;
@@ -15,7 +23,8 @@ interface Subscriber {
 }
 
 interface Entry {
-  es: EventSource;
+  /** Null only between the map insert and connect() opening the stream. */
+  es: EventSource | null;
   subs: Set<Subscriber>;
   seen: string[];
   reconnect: boolean;
@@ -30,14 +39,25 @@ interface Entry {
 const REPLAY_CAP = 20000;
 const entries = new Map<string, Entry>();
 
+/** Run one subscriber's handler. A handler that throws is that subscriber's
+ *  own bug: it must not starve the other subscribers on the same stream, and
+ *  it must not stop the reconnect the error handler schedules. */
+function notify(run: () => void): void {
+  try {
+    run();
+  } catch (err) {
+    logError('sharedEventSource', 'a subscriber handler threw', err);
+  }
+}
+
 function connect(url: string, entry: Entry) {
   const es = new EventSource(url);
   entry.es = es;
   es.onopen = () => {
-    entry.seen = [];  // the server replays from the start on every connect
-    entry.subs.forEach(s => s.open?.());
+    entry.seen = []; // the server replays from the start on every connect
+    entry.subs.forEach((s) => notify(() => s.open?.()));
   };
-  es.onmessage = e => {
+  es.onmessage = (e) => {
     if (entry.terminal) return;
     entry.seen.push(e.data);
     if (entry.seen.length > REPLAY_CAP) entry.seen.shift();
@@ -46,24 +66,31 @@ function connect(url: string, entry: Entry) {
       window.clearTimeout(entry.retry);
       es.close();
     }
-    entry.subs.forEach(s => s.message?.(e.data));
+    entry.subs.forEach((s) => notify(() => s.message?.(e.data)));
   };
   es.onerror = () => {
     if (entry.terminal) return;
-    entry.seen = [];  // whatever reconnects next replays from the start
-    entry.subs.forEach(s => s.error?.());
+    entry.seen = []; // whatever reconnects next replays from the start
+    entry.subs.forEach((s) => notify(() => s.error?.()));
     // EventSource retries drops and clean server closes alike. A terminal
     // frame must close it explicitly above to prevent a full replay.
     // CLOSED HTTP failures may also be retried for long-lived streams.
     if (es.readyState === EventSource.CLOSED && entry.reconnect && entries.get(url) === entry) {
-      entry.retry = window.setTimeout(() => { entry.retry = undefined; connect(url, entry); }, 3000);
+      entry.retry = window.setTimeout(() => {
+        entry.retry = undefined;
+        connect(url, entry);
+      }, 3000);
     }
   };
 }
 
 /** Subscribe to a server-sent event stream, sharing the tab's connection.
  *  `reconnect` reopens the stream after an HTTP error, not only after a drop. */
-export function subscribeEventSource(url: string, sub: Subscriber, opts: { reconnect?: boolean; isTerminal?: (data: string) => boolean; replayOnly?: boolean } = {}): () => void {
+export function subscribeEventSource(
+  url: string,
+  sub: Subscriber,
+  opts: { reconnect?: boolean; isTerminal?: (data: string) => boolean; replayOnly?: boolean } = {},
+): () => void {
   // Finished jobs need a single replay. Native EventSource hides HTTP status
   // and reports missing history as a console error; fetch lets us handle it.
   if (opts.replayOnly) {
@@ -73,32 +100,24 @@ export function subscribeEventSource(url: string, sub: Subscriber, opts: { recon
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok || !response.body) throw new Error('History unavailable');
         if (controller.signal.aborted) return;
-        sub.open?.();
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let pending = '';
+        notify(() => sub.open?.());
+        // The terminal frame ends the read by giving up, which cancels the
+        // body; a stream that ends without one is an incomplete history.
+        let terminal = false;
         try {
-          while (!controller.signal.aborted) {
-            const { value, done } = await reader.read();
-            pending += decoder.decode(value, { stream: !done });
-            pending = pending.replace(/\r\n/g, '\n');
-            let boundary: number;
-            while ((boundary = pending.indexOf('\n\n')) >= 0) {
-              const frame = pending.slice(0, boundary);
-              pending = pending.slice(boundary + 2);
-              const data = frame.split('\n').filter(line => line.startsWith('data:'))
-                .map(line => line.slice(5).replace(/^ /, '')).join('\n');
-              if (!data || controller.signal.aborted) continue;
-              const terminal = opts.isTerminal?.(data);
-              sub.message?.(data);
-              if (terminal) return;
+          await readSseFrames(response.body, ({ data }) => {
+            if (!data || controller.signal.aborted) return;
+            const last = opts.isTerminal?.(data);
+            notify(() => sub.message?.(data));
+            if (last) {
+              terminal = true;
+              throw ended;
             }
-            if (done) throw new Error('Incomplete history');
-          }
-        } finally {
-          await reader.cancel().catch(() => {});
-          reader.releaseLock();
+          });
+        } catch (err) {
+          if (err !== ended) throw err;
         }
+        if (!terminal) throw new Error('Incomplete history');
       } catch {
         if (!controller.signal.aborted) sub.error?.();
       }
@@ -107,7 +126,13 @@ export function subscribeEventSource(url: string, sub: Subscriber, opts: { recon
   }
   let entry = entries.get(url);
   if (!entry) {
-    entry = { es: null as unknown as EventSource, subs: new Set(), seen: [], reconnect: !!opts.reconnect, isTerminal: opts.isTerminal };
+    entry = {
+      es: null,
+      subs: new Set(),
+      seen: [],
+      reconnect: !!opts.reconnect,
+      isTerminal: opts.isTerminal,
+    };
     entries.set(url, entry);
     connect(url, entry);
   } else {
@@ -116,15 +141,20 @@ export function subscribeEventSource(url: string, sub: Subscriber, opts: { recon
     if (!entry.terminal && entry.isTerminal && entry.seen.some(entry.isTerminal)) {
       entry.terminal = true;
       window.clearTimeout(entry.retry);
-      entry.es.close();
+      entry.es?.close();
     }
     // A stream that gave up (an HTTP error, no retry pending) reopens for a newcomer.
-    if (!entry.terminal && entry.es.readyState === EventSource.CLOSED && entry.retry === undefined) connect(url, entry);
+    if (!entry.terminal && entry.es?.readyState === EventSource.CLOSED && entry.retry === undefined)
+      connect(url, entry);
     // After returning, so a handler can already call its own unsubscribe.
-    const joined = entry, backlog = [...entry.seen];
+    const joined = entry,
+      backlog = [...entry.seen];
     queueMicrotask(() => {
-      if (joined.es.readyState === EventSource.OPEN && joined.subs.has(sub)) sub.open?.();
-      for (const data of backlog) { if (!joined.subs.has(sub)) break; sub.message?.(data); }
+      if (joined.es?.readyState === EventSource.OPEN && joined.subs.has(sub)) sub.open?.();
+      for (const data of backlog) {
+        if (!joined.subs.has(sub)) break;
+        notify(() => sub.message?.(data));
+      }
     });
   }
   entry.subs.add(sub);
@@ -132,7 +162,7 @@ export function subscribeEventSource(url: string, sub: Subscriber, opts: { recon
   return () => {
     if (!mine.subs.delete(sub) || mine.subs.size) return;
     window.clearTimeout(mine.retry);
-    mine.es.close();
+    mine.es?.close();
     if (entries.get(url) === mine) entries.delete(url);
   };
 }

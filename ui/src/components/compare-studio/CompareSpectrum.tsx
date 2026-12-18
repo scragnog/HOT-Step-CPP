@@ -1,53 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Toggle } from '@/components/shared/controls/Toggle';
+import { LiveTrace, SpectrumGrid } from '@/components/shared/visual/SpectrumPlot';
+import {
+  HEIGHT,
+  LEFT,
+  hzToX,
+  octaveSmoother,
+  plot,
+  spectrumLabels,
+} from '@/components/shared/visual/spectrumPlot';
 import { usePersistedState } from '@/hooks/usePersistedState';
-import { averageSpectrum, FULL_SCALE_POWER, type AverageSpectrum } from './averageSpectrum';
+import { averageSpectrum, type AverageSpectrum } from './averageSpectrum';
 import type { AbEngine } from './useAbEngine';
-
-const MIN_HZ = 20;
-const MAX_HZ = 20_000;
-const MIN_DB = -100;
-const HALF_BAND = 2 ** (1 / 24); // Half-width of a 1/12-octave band
-export const HEIGHT = 236;
-export const LEFT = 47;
-const TOP = 25;
-const BOTTOM = HEIGHT - 27;
-export const FREQUENCIES = [20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000];
-const LEVELS = [0, -20, -40, -60, -80, -100];
-
-const yAt = (db: number) => TOP + (BOTTOM - TOP) * Math.min(1, Math.max(0, db / MIN_DB));
-
-function plot(values: Float32Array, binHz: number, xAt: (hz: number) => number): string {
-  const start = Math.ceil(MIN_HZ / binHz);
-  const end = Math.min(values.length - 1, Math.floor(MAX_HZ / binHz));
-  const points: string[] = [];
-  for (let bin = start; bin <= end; bin++) {
-    points.push(`${xAt(bin * binHz).toFixed(2)},${yAt(values[bin]).toFixed(2)}`);
-  }
-  return points.join(' ');
-}
-
-/** Average linear power in each fractional-octave band before plotting in dB. */
-function octaveSmoother(length: number) {
-  const cumulative = new Float64Array(length + 1);
-  const smoothed = new Float32Array(length);
-  const bands = Array.from({ length }, (_, bin) => ({
-    first: Math.ceil(bin / HALF_BAND),
-    last: Math.min(length - 1, Math.floor(bin * HALF_BAND)),
-  }));
-  return (db: Float32Array) => {
-    for (let bin = 0; bin < length; bin++) {
-      cumulative[bin + 1] = cumulative[bin] + 10 ** (db[bin] / 10);
-    }
-    for (let bin = 0; bin < length; bin++) {
-      const { first, last } = bands[bin];
-      const power = (cumulative[last + 1] - cumulative[first]) / (last - first + 1);
-      smoothed[bin] = 10 * Math.log10(power);
-    }
-    return smoothed;
-  };
-}
 
 type Result = {
   id: string;
@@ -79,8 +44,6 @@ function useSpectrum(id: string, loadBuffer: AbEngine['loadBuffer']) {
   return result?.id === id ? result : null;
 }
 
-const FULL_SCALE_DB = 10 * Math.log10(FULL_SCALE_POWER);
-
 interface Props {
   a: { id: string; label: string };
   b: { id: string; label: string };
@@ -88,72 +51,6 @@ interface Props {
   getAnalyser: AbEngine['getAnalyser'];
   isPlaying: boolean;
   modeStorageKey: string;
-}
-
-export function LiveTrace({ id, getAnalyser, xAt, color, peakHold }: {
-  id: string;
-  getAnalyser: (id: string) => AnalyserNode | null;
-  xAt: (hz: number) => number;
-  color: string;
-  peakHold: boolean;
-}) {
-  const line = useRef<SVGPolylineElement>(null);
-  const peakLine = useRef<SVGPolylineElement>(null);
-  const [bins, smooth, peaks] = useMemo(() => {
-    const size = 4096; // One-sided spectrum of the 8192-point FFT.
-    return [new Float32Array(size), octaveSmoother(size), new Float32Array(size).fill(-Infinity)] as const;
-  }, []);
-  useEffect(() => {
-    let frame = 0;
-    const draw = () => {
-      const analyser = getAnalyser(id);
-      if (analyser) {
-        const binHz = analyser.context.sampleRate / analyser.fftSize;
-        analyser.getFloatFrequencyData(bins);
-        for (let i = 0; i < bins.length; i++) bins[i] -= FULL_SCALE_DB;
-        const values = smooth(bins);
-        for (let i = 0; i < values.length; i++) peaks[i] = Math.max(peaks[i], values[i]);
-        line.current?.setAttribute('points', plot(values, binHz, xAt));
-        peakLine.current?.setAttribute('points', plot(peaks, binHz, xAt));
-      } else {
-        line.current?.removeAttribute('points');
-        peakLine.current?.removeAttribute('points');
-      }
-      frame = requestAnimationFrame(draw);
-    };
-    frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
-  }, [id, getAnalyser, xAt, bins, smooth, peaks]);
-
-  return (
-    <g className={color} fill="none" stroke="currentColor">
-      <polyline ref={line} strokeWidth={2} />
-      {peakHold && <polyline ref={peakLine} strokeWidth={1.5} strokeDasharray="4 3" opacity={0.7} />}
-    </g>
-  );
-}
-
-export const spectrumLabels = (width: number) => (width < 440 ? [20, 100, 1_000, 5_000, 20_000] : FREQUENCIES);
-
-export function SpectrumGrid({ xAt, right, labels }: { xAt: (hz: number) => number; right: number; labels: number[] }) {
-  return (
-    <>
-        <g className="stroke-zinc-200 dark:stroke-zinc-700">
-          {FREQUENCIES.map(hz => <line key={hz} x1={xAt(hz)} x2={xAt(hz)} y1={TOP} y2={BOTTOM} />)}
-          {LEVELS.map(db => <line key={db} x1={LEFT} x2={right} y1={yAt(db)} y2={yAt(db)} />)}
-        </g>
-        <g className="fill-zinc-500 font-mono text-xs dark:fill-zinc-400">
-          <text x={LEFT - 6} y={14} textAnchor="end">dBFS</text>
-          {LEVELS.map(db => <text key={db} x={LEFT - 6} y={yAt(db) + 5} textAnchor="end">{db}</text>)}
-          {labels.map(hz => (
-            <text key={hz} x={xAt(hz)} y={HEIGHT - 8} textAnchor="middle">
-              {hz < 1000 ? hz : `${hz / 1000}k`}
-            </text>
-          ))}
-          <text x={LEFT - 20} y={HEIGHT - 8} textAnchor="end">Hz</text>
-        </g>
-    </>
-  );
 }
 
 export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, modeStorageKey }: Props) {
@@ -173,10 +70,7 @@ export function CompareSpectrum({ a, b, loadBuffer, getAnalyser, isPlaying, mode
     return () => observer.disconnect();
   }, []);
   const right = width - 22;
-  const xAt = useCallback(
-    (hz: number) => LEFT + (right - LEFT) * Math.log(hz / MIN_HZ) / Math.log(MAX_HZ / MIN_HZ),
-    [right],
-  );
+  const xAt = useCallback((hz: number) => hzToX(hz, LEFT, right), [right]);
   const labels = spectrumLabels(width);
   const traces = [
     { slot: 'A', id: a.id, label: a.label, result: resultA, color: 'text-pink-600 dark:text-pink-400' },

@@ -35,7 +35,7 @@ export function MidiProgramSelect({ value, onChange, disabled, defaultRemap }: {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <ParamLabel label={label} info={info} />
-      <StyledSelect size="sm" accent="purple" className="w-44 max-w-full" aria-label={label}
+      <StyledSelect size="sm" accent="pink" className="w-44 max-w-full" aria-label={label}
         value={value} options={gmPrograms} onChange={onChange} disabled={disabled} />
     </div>
   );
@@ -47,7 +47,7 @@ export function MidiFullVelocity({ checked, disabled, onChange }: {
   onChange: (checked: boolean) => void;
 }) {
   const { t } = useTranslation();
-  return <Toggle size="sm" accent="purple" checked={checked} disabled={disabled} onChange={onChange}
+  return <Toggle size="sm" accent="pink" checked={checked} disabled={disabled} onChange={onChange}
     label={t('midiStudio.player.fullVelocity')} aria-label={t('midiStudio.player.fullVelocity')}
     info={t('midiStudio.player.fullVelocityInfo')} />;
 }

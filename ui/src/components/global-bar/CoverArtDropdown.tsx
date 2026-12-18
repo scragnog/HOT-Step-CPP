@@ -9,14 +9,13 @@ import { apiClient } from '@/services/httpClient';
 // Shows: toggle, installation status, download progress, model info.
 
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { Image, Download, X, Check, Loader2 } from 'lucide-react';
-import { useShallow } from 'zustand/react/shallow';
-import { useGlobalParamsStore } from '@/stores/globalParamsStore';
+import { useGlobalParamsSlice, paramReset } from '@/stores/globalParamsStore';
 import { ToggleSwitch } from './BarSection';
 import { QueryError } from '@/components/shared/feedback/QueryError';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { HintButton } from '@/components/shared/controls/HintButton';
-import { GLOBAL_PARAM_DEFAULTS } from '@/stores/globalParamsStore';
 import { formatBytes } from '@/utils/format/format';
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -28,25 +27,36 @@ const formatSpeed = (bytesPerSec: number): string => {
 
 // ── Component ───────────────────────────────────────────────────
 
+const COVER_ART_KEYS = ['coverArtEnabled', 'setCoverArtEnabled'] as const;
+
 export const CoverArtContent: React.FC = () => {
-  const gp = useGlobalParamsStore(useShallow(s => ({
-    coverArtEnabled: s.coverArtEnabled, setCoverArtEnabled: s.setCoverArtEnabled,
-  })));
+  const { t } = useTranslation();
+  const gp = useGlobalParamsSlice(COVER_ART_KEYS);
   const client = useQueryClient();
   const options = coverArtStatusOptions();
-  const { data: status, isError, error, refetch } = useQuery({ ...options,
-    refetchInterval: pollWhile<CoverArtStatus>(data => data?.download.phase === 'downloading'),
+  const {
+    data: status,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    ...options,
+    refetchInterval: pollWhile<CoverArtStatus>((data) => data?.download.phase === 'downloading'),
   });
   // Start download (the write dirties the status it polls)
   const downloadMut = useMutation({
     mutationFn: () => apiClient.post('/cover-art/download'),
-    onSuccess: () => { void queryManager.invalidate(client, options.queryKey); },
+    onSuccess: () => {
+      void queryManager.invalidate(client, options.queryKey);
+    },
   });
 
   // Cancel download
   const cancelMut = useMutation({
     mutationFn: () => apiClient.post('/cover-art/download/cancel'),
-    onSuccess: () => { void queryManager.invalidate(client, options.queryKey); },
+    onSuccess: () => {
+      void queryManager.invalidate(client, options.queryKey);
+    },
   });
 
   const isDownloading = status?.download?.phase === 'downloading';
@@ -57,10 +67,12 @@ export const CoverArtContent: React.FC = () => {
       {isError && <QueryError error={error} onRetry={() => void refetch()} compact />}
       {/* Auto-generate toggle */}
       <div className="flex items-center justify-between">
-        <ParamLabel label="Auto-generate after creation"
+        <ParamLabel
+          label="Auto-generate after creation"
           className="text-sm text-zinc-600 dark:text-zinc-400"
           info="Generates 1024x1024 album cover art with FLUX.2-klein-4B, using the song's subject or lyrics as the brief. Runs once audio generation finishes."
-          onReset={gp.coverArtEnabled !== GLOBAL_PARAM_DEFAULTS.coverArtEnabled ? () => gp.setCoverArtEnabled(GLOBAL_PARAM_DEFAULTS.coverArtEnabled) : undefined} />
+          onReset={paramReset('coverArtEnabled')}
+        />
         <ToggleSwitch
           checked={gp.coverArtEnabled}
           onChange={gp.setCoverArtEnabled}
@@ -70,9 +82,7 @@ export const CoverArtContent: React.FC = () => {
 
       {/* Status indicator */}
       {!status ? (
-        <div className="text-xs text-zinc-500 italic text-center py-2">
-          Checking status...
-        </div>
+        <div className="text-xs text-zinc-500 italic text-center py-2">{t('globalBar.checkingStatus', 'Checking status...')}</div>
       ) : isInstalled ? (
         <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-emerald-500/5 border border-emerald-500/10">
           <Check size={14} className="text-emerald-400 flex-shrink-0" />
@@ -89,7 +99,8 @@ export const CoverArtContent: React.FC = () => {
               </span>
             </div>
             <HintButton
-              onClick={() => cancelMut.mutate()} disabled={cancelMut.isPending}
+              onClick={() => cancelMut.mutate()}
+              disabled={cancelMut.isPending}
               label="Cancel download"
               info="Stops the cover-art model download. Files already fetched stay cached, so a later download resumes."
               ariaLabel="Cancel download"
@@ -102,21 +113,26 @@ export const CoverArtContent: React.FC = () => {
           {/* Overall progress bar */}
           <div className="w-full bg-zinc-200 dark:bg-zinc-800 rounded-full h-1.5">
             <div
-              className="bg-gradient-to-r from-pink-500 to-purple-500 h-1.5 rounded-full transition-all duration-300"
+              className="bg-gradient-to-r from-pink-500 to-rose-500 h-1.5 rounded-full transition-all duration-300"
               style={{ width: `${status.download.overallProgress}%` }}
             />
           </div>
 
           {/* Per-file progress */}
           <div className="space-y-1">
-            {status.download.files.map(f => (
+            {status.download.files.map((f) => (
               <div key={f.filename} className="flex items-center gap-2 text-[10px]">
-                <span className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                  f.status === 'completed' ? 'bg-emerald-400' :
-                  f.status === 'downloading' ? 'bg-pink-400 animate-pulse' :
-                  f.status === 'failed' ? 'bg-red-400' :
-                  'bg-zinc-600'
-                }`} />
+                <span
+                  className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                    f.status === 'completed'
+                      ? 'bg-emerald-400'
+                      : f.status === 'downloading'
+                        ? 'bg-pink-400 animate-pulse'
+                        : f.status === 'failed'
+                          ? 'bg-red-400'
+                          : 'bg-zinc-600'
+                  }`}
+                />
                 <span className="text-zinc-500 truncate flex-1">{f.description}</span>
                 {f.status === 'downloading' && f.speed > 0 && (
                   <span className="text-zinc-600 font-mono flex-shrink-0">
@@ -124,10 +140,13 @@ export const CoverArtContent: React.FC = () => {
                   </span>
                 )}
                 <span className="text-zinc-600 font-mono flex-shrink-0">
-                  {f.status === 'completed' ? '✓' :
-                   f.status === 'downloading' ? `${formatBytes(f.bytesDownloaded)} / ${formatBytes(f.totalBytes)}` :
-                   f.status === 'failed' ? '✗' :
-                   formatBytes(f.totalBytes)}
+                  {f.status === 'completed'
+                    ? '✓'
+                    : f.status === 'downloading'
+                      ? `${formatBytes(f.bytesDownloaded)} / ${formatBytes(f.totalBytes)}`
+                      : f.status === 'failed'
+                        ? '✗'
+                        : formatBytes(f.totalBytes)}
                 </span>
               </div>
             ))}
@@ -143,12 +162,13 @@ export const CoverArtContent: React.FC = () => {
             </span>
           </div>
 
-        <button
-            onClick={() => downloadMut.mutate()} disabled={downloadMut.isPending}
+          <button
+            onClick={() => downloadMut.mutate()}
+            disabled={downloadMut.isPending}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl
-                       bg-gradient-to-r from-pink-500/10 to-purple-500/10
+                       bg-gradient-to-r from-pink-500/10 to-rose-500/10
                        border border-pink-500/20 text-pink-400
-                       hover:from-pink-500/20 hover:to-purple-500/20 hover:border-pink-500/30
+                       hover:from-pink-500/20 hover:to-rose-500/20 hover:border-pink-500/30
                        transition-all"
           >
             <Download size={14} />
@@ -156,7 +176,6 @@ export const CoverArtContent: React.FC = () => {
           </button>
         </div>
       )}
-
     </div>
   );
 };
@@ -164,9 +183,8 @@ export const CoverArtContent: React.FC = () => {
 // ── Badge ────────────────────────────────────────────────────────
 
 export const CoverArtBadge: React.FC = () => {
-  const coverArtEnabled = useGlobalParamsStore(s => s.coverArtEnabled);
+  const { t } = useTranslation();
+  const { coverArtEnabled } = useGlobalParamsSlice(COVER_ART_KEYS);
   if (!coverArtEnabled) return null;
-  return (
-    <span className="text-[10px] text-pink-400/60 font-mono">Cover Art</span>
-  );
+  return <span className="text-[10px] text-pink-400/60 font-mono">{t('globalBar.coverArtBadge', 'Cover Art')}</span>;
 };

@@ -19,7 +19,10 @@ import type { Yue2AssignmentSuggestions } from '@/services/yue2CoverApi';
 import type { PrepareSuggestions } from '@/components/cover-studio/build/useYue2Prepare';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { Toggle } from '@/components/shared/controls/Toggle';
-import { clock, barTimes, sectionSpans, spanBars, spanName, spanSeconds, type Prepare, type ScoreRange, type SectionSpan } from '@/components/cover-studio/build/prepareView';
+import { useLatest } from '@/hooks/useLatest';
+import { errorMessage } from '@/utils/format/errorMessage';
+import { barTimes, sectionSpans, spanBars, spanName, spanSeconds, type Prepare, type ScoreRange, type SectionSpan } from '@/components/cover-studio/build/prepareView';
+import { formatClock } from '@/utils/format/format';
 
 const btn = 'rounded-md border border-zinc-300 dark:border-white/10 px-2 py-1 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/5 disabled:opacity-40';
 
@@ -48,6 +51,7 @@ const firstLine = (text: string) => text.split('\n').find(line => line.trim())?.
 export const PrepareLyrics: React.FC<Props> = ({ prep, lyrics, onLyricsText, suggest, scorePlaying, onPlayScore, activeSection, wide }) => {
   const { t } = useTranslation();
   const { doc } = prep;
+  const prepRef = useLatest(prep);
   const spans = useMemo(() => sectionSpans(doc.abc, doc.sectionIds), [doc.abc, doc.sectionIds]);
   const list: SectionSpan[] = typeof spans === 'string' ? [] : spans;
   const colours = sectionColours(list.map(s => s.label));
@@ -99,8 +103,8 @@ export const PrepareLyrics: React.FC<Props> = ({ prep, lyrics, onLyricsText, sug
   useEffect(() => {
     if (locked || seeded.current === doc.sourceKey || doc.blocks.length || !lyrics.trim()) return;
     seeded.current = doc.sourceKey;
-    prep.applyLyricOp({ kind: 'paste', paste: lyrics });
-  }, [locked, doc.sourceKey, doc.blocks.length, lyrics]); // eslint-disable-line react-hooks/exhaustive-deps
+    prepRef.current.applyLyricOp({ kind: 'paste', paste: lyrics });
+  }, [locked, doc.sourceKey, doc.blocks.length, lyrics, prepRef]);
 
   // ── Suggestions ──
   const [asking, setAsking] = useState(false);
@@ -114,9 +118,10 @@ export const PrepareLyrics: React.FC<Props> = ({ prep, lyrics, onLyricsText, sug
         setMessage(t('cover.prepare.lyrics.staleReply')); return;
       }
       setProposal({ guard, reply, off: reply.uncertain.map(id => `row:${id}`) });
-    } catch (e) { setMessage((e as Error).message); }
+    } catch (e) { setMessage(errorMessage(e)); }
     finally { setAsking(false); }
   };
+  const askRef = useLatest(ask);
   const stale = !!proposal && !prep.matchesGuard(proposal.guard);
   // On arrival, with blocks to place and a section still empty, ask once for this score.
   const arrivalKey = `${doc.sourceKey}|${prep.captureGuard().structureHash}`;
@@ -124,8 +129,10 @@ export const PrepareLyrics: React.FC<Props> = ({ prep, lyrics, onLyricsText, sug
   useEffect(() => {
     if (locked || ready || asking || proposal || !doc.blocks.length || !anyEmpty || suggestedOnArrival.has(arrivalKey)) return;
     suggestedOnArrival.add(arrivalKey);
-    void ask(false);
-  }, [locked, ready, doc.blocks.length, anyEmpty, arrivalKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    // The ask reports its own progress into state immediately; starting it in a
+    // microtask keeps that write out of this effect's commit.
+    queueMicrotask(() => void askRef.current(false));
+  }, [locked, ready, doc.blocks.length, anyEmpty, arrivalKey, asking, proposal, askRef]);
   const reuseGroups = useMemo(() => {
     const groups = new Map<string, string[]>();
     for (const r of proposal?.reply.reuse ?? []) groups.set(r.blockId, [...(groups.get(r.blockId) ?? []), r.sectionId]);
@@ -152,7 +159,7 @@ export const PrepareLyrics: React.FC<Props> = ({ prep, lyrics, onLyricsText, sug
 
   const word = (s: SectionSpan) => {
     const seconds = spanSeconds(clockMap, s.start, s.end);
-    return `${t('cover.prepare.structure.bars', { bars: spanBars(s) })}${seconds !== null ? ` · ${clock(seconds)}` : ''}`;
+    return `${t('cover.prepare.structure.bars', { bars: spanBars(s) })}${seconds !== null ? ` · ${formatClock(seconds)}` : ''}`;
   };
 
   // The score's sections in order with the words each will sing: what Generate and Build send.
@@ -244,9 +251,9 @@ export const PrepareLyrics: React.FC<Props> = ({ prep, lyrics, onLyricsText, sug
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className={btn} disabled={locked || asking || !doc.blocks.length}
-              onClick={() => void ask(false)} title={t('cover.prepare.lyrics.suggestAgainInfo')}>{t('cover.prepare.lyrics.suggestAgain')}</button>
+              onClick={() => void ask(false)} data-tooltip={t('cover.prepare.lyrics.suggestAgainInfo')}>{t('cover.prepare.lyrics.suggestAgain')}</button>
             <button type="button" className={btn} disabled={locked || asking || !doc.blocks.length || !prep.recordingAlignmentAvailable}
-              onClick={() => void ask(true)} title={t('cover.prepare.lyrics.useRecordingInfo')}>{t('cover.prepare.lyrics.useRecording')}</button>
+              onClick={() => void ask(true)} data-tooltip={t('cover.prepare.lyrics.useRecordingInfo')}>{t('cover.prepare.lyrics.useRecording')}</button>
             {asking && <span role="status" className="text-zinc-500">{t('cover.prepare.lyrics.suggesting')}</span>}
             <button type="button" className={btn} disabled={locked || doc.sectionIds.every(id => doc.assignments[id])} onClick={markEmpty}>
               {t('cover.prepare.lyrics.allInstrumental')}</button>
@@ -293,15 +300,15 @@ export const PrepareLyrics: React.FC<Props> = ({ prep, lyrics, onLyricsText, sug
                 <span className="font-semibold">{spanName(s)}</span>
                 <span className="text-zinc-500">{word(s)}</span>
                 <button type="button" className={btn} aria-label={t('cover.prepare.lyrics.hear', { name: spanName(s) })}
-                  title={t('cover.prepare.lyrics.hear', { name: spanName(s) })} onClick={() => onPlayScore(scorePlaying ? null : { from: s.start, to: s.end, loop: false })}>
+                  data-tooltip={t('cover.prepare.lyrics.hear', { name: spanName(s) })} onClick={() => onPlayScore(scorePlaying ? null : { from: s.start, to: s.end, loop: false })}>
                   <Play className="h-3 w-3" /></button>
                 {flagged && <span className="rounded bg-amber-500/20 px-1 text-amber-700 dark:text-amber-300">{t('cover.prepare.lyrics.review')}</span>}
                 {!a && <span className="rounded bg-red-500/10 px-1 text-red-500">{t('cover.prepare.lyrics.needsWords')}</span>}
               </div>
               {a?.kind === 'instrumental' && <p className="text-zinc-500">{t('cover.prepare.lyrics.instrumental')}</p>}
               {a?.kind === 'words' && a.blockIds.map(id => <div key={id} className="flex items-start gap-1 rounded bg-zinc-500/5 px-1">
-                <span className="min-w-0 flex-1 truncate" title={blockOf(id)?.text}>{firstLine(blockOf(id)?.text ?? '')}</span>
-                <button type="button" aria-label={t('cover.prepare.lyrics.remove')} title={t('cover.prepare.lyrics.remove')} disabled={locked}
+                <span className="min-w-0 flex-1 truncate" data-tooltip={blockOf(id)?.text}>{firstLine(blockOf(id)?.text ?? '')}</span>
+                <button type="button" aria-label={t('cover.prepare.lyrics.remove')} data-tooltip={t('cover.prepare.lyrics.remove')} disabled={locked}
                   onClick={() => run(prep.applyLyricOp({ kind: 'unassign', blockId: id }))} className="text-zinc-500 hover:text-red-500 disabled:opacity-40"><X className="h-3 w-3" /></button>
               </div>)}
               {asked && <div role="alert" className="flex flex-wrap items-center gap-2 rounded border border-amber-500/40 p-1">

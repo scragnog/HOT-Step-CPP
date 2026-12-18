@@ -1,20 +1,54 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  confirmLyrics, confirmStructure, createPrepare, editLyrics, editStructure, exportPrepare, migrateLegacyPrepare,
-  structureConfirmed, structureHash, type PrepareV2,
+  confirmLyrics,
+  confirmStructure,
+  createPrepare,
+  editLyrics,
+  editStructure,
+  exportPrepare,
+  migrateLegacyPrepare,
+  structureConfirmed,
+  structureHash,
+  type PrepareV2,
 } from './yue2Prepare';
 // The server's own readers: its section lint and section bars.
-import { lintScoreSections, scoreSections } from '../../../../server/src/services/backends/yue2/scoreSections';
+import {
+  lintScoreSections,
+  scoreSections,
+} from '../../../../server/src/services/backends/yue2/scoreSections';
 
 // A verse transcribed as three fragments with junk labels, as reported.
 const ABC = [
-  'X:1', 'M:4/4', 'L:1/8', 'K:C',
-  '% intro', 'V:Vocal', 'Z4|', 'V:Ins', '"C"C8|"F"F8|"G"G8|"C"C8|',
-  '% verse', 'V:Vocal', 'C2D2E2F2|G8|', 'V:Ins', '"C"C8|"G"G8|',
-  '% pre-chorus', 'V:Vocal', 'A8|', 'V:Ins', '"F"F8|',
-  '% chorus', 'V:Vocal', 'G8|', 'V:Ins', '"C"C8|',
-  '% chorus', 'V:Vocal', 'c8|B8|A8|G8|', 'V:Ins', '"F"F8|"G"G8|"A"A8|"C"C8|',
+  'X:1',
+  'M:4/4',
+  'L:1/8',
+  'K:C',
+  '% intro',
+  'V:Vocal',
+  'Z4|',
+  'V:Ins',
+  '"C"C8|"F"F8|"G"G8|"C"C8|',
+  '% verse',
+  'V:Vocal',
+  'C2D2E2F2|G8|',
+  'V:Ins',
+  '"C"C8|"G"G8|',
+  '% pre-chorus',
+  'V:Vocal',
+  'A8|',
+  'V:Ins',
+  '"F"F8|',
+  '% chorus',
+  'V:Vocal',
+  'G8|',
+  'V:Ins',
+  '"C"C8|',
+  '% chorus',
+  'V:Vocal',
+  'c8|B8|A8|G8|',
+  'V:Ins',
+  '"F"F8|"G"G8|"A"A8|"C"C8|',
 ].join('\n');
 const PASTE = '[Verse 1]\none two three\nfour five six\n\n[Chorus]\nseven eight\nnine ten\n';
 
@@ -22,7 +56,7 @@ const ok = (r: PrepareV2 | { error: string }): PrepareV2 => {
   if ('error' in r) assert.fail(r.error);
   return r;
 };
-const bars = (p: PrepareV2) => scoreSections(p.abc).map(s => `${s.label}@${s.startBar}`);
+const bars = (p: PrepareV2) => scoreSections(p.abc).map((s) => `${s.label}@${s.startBar}`);
 
 test('the reported loop: fix structure, confirm, paste fresh lyrics; the score never moves', () => {
   let p = createPrepare('src', ABC);
@@ -31,7 +65,8 @@ test('the reported loop: fix structure, confirm, paste fresh lyrics; the score n
   p = ok(editStructure(p, { kind: 'merge', index: 1, keep: 'first' }));
   assert.deepEqual(bars(p), ['intro@1', 'verse@5', 'chorus@9']);
   p = ok(confirmStructure(p));
-  const hash = structureHash(p.abc), shape = bars(p);
+  const hash = structureHash(p.abc),
+    shape = bars(p);
   // Paste, assign, then paste again: only the map changes.
   p = ok(editLyrics(p, { kind: 'paste', paste: PASTE }));
   const [verse, chorus] = p.blocks;
@@ -52,7 +87,10 @@ test('the reported loop: fix structure, confirm, paste fresh lyrics; the score n
   p = ok(confirmLyrics(p));
   const pair = exportPrepare(p);
   if ('error' in pair) assert.fail(pair.error);
-  assert.equal(pair.lyrics, '[intro]\n\n[verse]\none two three\nfour five six\n\n[chorus]\nseven eight\nnine ten eleven');
+  assert.equal(
+    pair.lyrics,
+    '[intro]\n\n[verse]\none two three\nfour five six\n\n[chorus]\nseven eight\nnine ten eleven',
+  );
   // The server's lint pairs the exported lyrics with the confirmed score.
   assert.equal(lintScoreSections(scoreSections(pair.abc), pair.lyrics).ok, true);
   // Any later word change makes the lyric confirmation stale.
@@ -93,7 +131,7 @@ test('a structure edit clears only the sections it changed', () => {
   // A raw rewrite with a different section count makes every section new.
   const raw = ok(editStructure(p, { kind: 'replace', abc: ABC.replace('% pre-chorus\n', '') }));
   assert.equal(raw.sectionIds.length, 4);
-  assert.ok(raw.sectionIds.every(id => !p.sectionIds.includes(id)));
+  assert.ok(raw.sectionIds.every((id) => !p.sectionIds.includes(id)));
   assert.deepEqual(raw.assignments, {});
   // Score edits never touch lyric text.
   assert.equal(merged.paste, PASTE);
@@ -102,12 +140,18 @@ test('a structure edit clears only the sections it changed', () => {
 
 test('assigning never silently replaces words', () => {
   let p = createPrepare('src', ABC, '[A]\nfirst\n\n[B]\nsecond\n\n[C]\nthird');
-  const [a, b, c] = p.blocks.map(x => x.id);
+  const [a, b, c] = p.blocks.map((x) => x.id);
   const [s1, s2] = p.sectionIds;
   p = ok(editLyrics(p, { kind: 'assign', blockId: a, sectionId: s1 }));
   p = ok(editLyrics(p, { kind: 'assign', blockId: b, sectionId: s2 }));
-  assert.match((editLyrics(p, { kind: 'assign', blockId: c, sectionId: s1 }) as { error: string }).error, /append or swap/);
-  assert.match((editLyrics(p, { kind: 'instrumental', sectionId: s1 }) as { error: string }).error, /Clear/);
+  assert.match(
+    (editLyrics(p, { kind: 'assign', blockId: c, sectionId: s1 }) as { error: string }).error,
+    /append or swap/,
+  );
+  assert.match(
+    (editLyrics(p, { kind: 'instrumental', sectionId: s1 }) as { error: string }).error,
+    /Clear/,
+  );
   const appended = ok(editLyrics(p, { kind: 'assign', blockId: c, sectionId: s1, mode: 'append' }));
   assert.deepEqual(appended.assignments[s1], { kind: 'words', blockIds: [a, c] });
   // Swap: the target's words take the moved block's old place.
@@ -121,8 +165,11 @@ test('assigning never silently replaces words', () => {
   const excluded = ok(editLyrics(p, { kind: 'exclude', blockId: a }));
   assert.equal(excluded.assignments[s1], undefined);
   assert.deepEqual(excluded.excluded, [a]);
-  assert.deepEqual(ok(editLyrics(excluded, { kind: 'assign', blockId: a, sectionId: s1 })).excluded, []);
-  assert.ok([appended, swapped, excluded].every(x => x.lyricRevision > p.lyricRevision));
+  assert.deepEqual(
+    ok(editLyrics(excluded, { kind: 'assign', blockId: a, sectionId: s1 })).excluded,
+    [],
+  );
+  assert.ok([appended, swapped, excluded].every((x) => x.lyricRevision > p.lyricRevision));
 });
 
 test('one pasted chorus reused for later choruses gives independent copies', () => {
@@ -136,7 +183,11 @@ test('one pasted chorus reused for later choruses gives independent copies', () 
   assert.deepEqual(p.assignments[s5], { kind: 'words', blockIds: [copy.id] });
   p = ok(editLyrics(p, { kind: 'text', blockId: copy.id, text: 'la la la' }));
   assert.equal(p.blocks[0].text, 'la la', 'editing a copy leaves the original');
-  assert.match((editLyrics(p, { kind: 'reuse', blockId: chorus, sectionIds: [s4] }) as { error: string }).error, /none/);
+  assert.match(
+    (editLyrics(p, { kind: 'reuse', blockId: chorus, sectionIds: [s4] }) as { error: string })
+      .error,
+    /none/,
+  );
 });
 
 test('split and join blocks keep their place in the map', () => {
@@ -144,35 +195,63 @@ test('split and join blocks keep their place in the map', () => {
   const [, s2, s3] = p.sectionIds;
   p = ok(editLyrics(p, { kind: 'assign', blockId: p.blocks[0].id, sectionId: s2 }));
   const split = ok(editLyrics(p, { kind: 'splitBlock', blockId: p.blocks[0].id, line: 2 }));
-  assert.deepEqual(split.blocks.map(b => b.text), ['one\ntwo', 'three']);
-  assert.deepEqual(split.assignments[s2], { kind: 'words', blockIds: split.blocks.map(b => b.id) });
+  assert.deepEqual(
+    split.blocks.map((b) => b.text),
+    ['one\ntwo', 'three'],
+  );
+  assert.deepEqual(split.assignments[s2], {
+    kind: 'words',
+    blockIds: split.blocks.map((b) => b.id),
+  });
   // The second half can go to the next section on its own.
-  const moved = ok(editLyrics(split, { kind: 'assign', blockId: split.blocks[1].id, sectionId: s3 }));
+  const moved = ok(
+    editLyrics(split, { kind: 'assign', blockId: split.blocks[1].id, sectionId: s3 }),
+  );
   assert.deepEqual(moved.assignments[s2], { kind: 'words', blockIds: [split.blocks[0].id] });
   const joined = ok(editLyrics(moved, { kind: 'joinNext', blockId: split.blocks[0].id }));
-  assert.deepEqual(joined.blocks.map(b => b.text), ['one\ntwo\nthree']);
+  assert.deepEqual(
+    joined.blocks.map((b) => b.text),
+    ['one\ntwo\nthree'],
+  );
   assert.equal(joined.assignments[s3], undefined);
-  assert.match((editLyrics(p, { kind: 'splitBlock', blockId: p.blocks[0].id, line: 3 }) as { error: string }).error, /between/);
+  assert.match(
+    (editLyrics(p, { kind: 'splitBlock', blockId: p.blocks[0].id, line: 3 }) as { error: string })
+      .error,
+    /between/,
+  );
 });
 
 test('re-paste re-suggests identical duplicates instead of guessing', () => {
   let p = createPrepare('src', ABC, '[Chorus]\nsame\n\n[Chorus]\nsame\n\n[Verse]\nonly');
   p = ok(editLyrics(p, { kind: 'assign', blockId: p.blocks[0].id, sectionId: p.sectionIds[3] }));
   p = ok(editLyrics(p, { kind: 'assign', blockId: p.blocks[2].id, sectionId: p.sectionIds[1] }));
-  const again = ok(editLyrics(p, { kind: 'paste', paste: '[Chorus]\nsame\n\n[Chorus]\nsame\n\n[Verse]\nonly' }));
-  assert.equal(again.assignments[p.sectionIds[3]], undefined, 'which "same" was assigned is ambiguous');
+  const again = ok(
+    editLyrics(p, { kind: 'paste', paste: '[Chorus]\nsame\n\n[Chorus]\nsame\n\n[Verse]\nonly' }),
+  );
+  assert.equal(
+    again.assignments[p.sectionIds[3]],
+    undefined,
+    'which "same" was assigned is ambiguous',
+  );
   assert.deepEqual(again.assignments[p.sectionIds[1]], p.assignments[p.sectionIds[1]]);
   assert.equal(again.blocks.length, 3);
 });
 
 test('legacy drafts migrate from the saved score, proposing a map only when tags match', () => {
-  const lyrics = '[intro]\n\n[verse]\none\n\n[pre-chorus]\ntwo\n\n[chorus]\nthree\n\n[Chorus]\nfour';
+  const lyrics =
+    '[intro]\n\n[verse]\none\n\n[pre-chorus]\ntwo\n\n[chorus]\nthree\n\n[Chorus]\nfour';
   const p = migrateLegacyPrepare('src', ABC, lyrics);
   assert.equal(p.abc, ABC);
   assert.deepEqual(p.assignments[p.sectionIds[0]], { kind: 'instrumental' });
-  assert.deepEqual(p.sectionIds.slice(1).map(id => p.assignments[id]),
-    p.blocks.map(b => ({ kind: 'words', blockIds: [b.id] })));
-  assert.deepEqual(p.confirmed, { structure: null, lyrics: null }, 'the first V2 confirmation is the user\'s');
+  assert.deepEqual(
+    p.sectionIds.slice(1).map((id) => p.assignments[id]),
+    p.blocks.map((b) => ({ kind: 'words', blockIds: [b.id] })),
+  );
+  assert.deepEqual(
+    p.confirmed,
+    { structure: null, lyrics: null },
+    "the first V2 confirmation is the user's",
+  );
   // Confirming both reproduces the legacy pair the server lint accepted.
   const done = ok(confirmLyrics(ok(confirmStructure(p))));
   const pair = exportPrepare(done);
@@ -181,7 +260,10 @@ test('legacy drafts migrate from the saved score, proposing a map only when tags
   // A mismatch keeps every word, all Unassigned.
   const off = migrateLegacyPrepare('src', ABC, '[Verse]\none\n\n[Chorus]\nthree');
   assert.deepEqual(off.assignments, {});
-  assert.deepEqual(off.blocks.map(b => b.text), ['one', 'three']);
+  assert.deepEqual(
+    off.blocks.map((b) => b.text),
+    ['one', 'three'],
+  );
   // Words above the first tag also count as a mismatch.
   assert.deepEqual(migrateLegacyPrepare('src', ABC, `stray\n${lyrics}`).assignments, {});
 });
@@ -189,6 +271,12 @@ test('legacy drafts migrate from the saved score, proposing a map only when tags
 test('structure confirmation refuses what the score check would miscount', () => {
   const directive = createPrepare('src', `${ABC}\n%%MIDI program 1`);
   assert.match((confirmStructure(directive) as { error: string }).error, /%%/);
-  assert.match((confirmStructure(createPrepare('src', 'X:1\nK:C\nC|')) as { error: string }).error, /no sections/);
-  assert.match((confirmLyrics(createPrepare('src', ABC)) as { error: string }).error, /structure first/);
+  assert.match(
+    (confirmStructure(createPrepare('src', 'X:1\nK:C\nC|')) as { error: string }).error,
+    /no sections/,
+  );
+  assert.match(
+    (confirmLyrics(createPrepare('src', ABC)) as { error: string }).error,
+    /structure first/,
+  );
 });

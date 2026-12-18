@@ -1,9 +1,19 @@
-import { transposeAbc } from '../../../../server/src/services/backends/yue2/abcTranspose';
-import { splitYue2Tail } from '../../../../server/src/services/backends/yue2/style';
+import { transposeAbc } from '../../../../server/src/contracts/abcTranspose';
+import { splitYue2Tail } from '../../../../server/src/contracts/yue2Tail';
 import abcjs from 'abcjs';
 import { abcSectionMarks, lyricAlignmentBlocks } from '../../utils/abc/abcSections';
 
 export { transposeAbc };
+
+interface AbcNoteEvent {
+  el_type?: string;
+  pitches?: Array<{ endTie?: boolean }>;
+  startChar?: number;
+}
+
+interface AbcTune {
+  lines?: Array<{ staff?: Array<{ voices?: Array<Array<AbcNoteEvent>> }> }>;
+}
 
 export function requestedScoreKey(key: string | undefined, caption: string | undefined): string {
   return key?.trim() || splitYue2Tail(caption ?? '').key;
@@ -59,13 +69,13 @@ export function alignLyrics(abc: string, lyrics: string) {
   const matched = marks.map(({ label }) => byLabel.get(alignmentLabel(label))?.shift()?.words);
   const unmatched = [...byLabel.values()].flat().filter(block => block.words.length)
     .sort((a, b) => a.index - b.index).map(({ label, index }) => `${index + 1}. ${label}`);
-  const tune = abcjs.parseOnly(normalized)[0] as any;
+  const tune = abcjs.parseOnly(normalized)[0] as unknown as AbcTune | undefined;
   if (!tune) throw new Error('Could not parse the score.');
   const notes = new Map<number, boolean>();
   for (const line of tune.lines ?? []) for (const staff of line.staff ?? [])
     for (const voice of staff.voices ?? []) for (const event of voice)
-      if (event.el_type === 'note' && event.pitches?.length && event.startChar >= 0)
-        notes.set(event.startChar, event.pitches.every((p: { endTie?: boolean }) => !!p.endTie));
+      if (event.el_type === 'note' && event.pitches?.length && event.startChar !== undefined && event.startChar >= 0)
+        notes.set(event.startChar, event.pitches.every((p) => !!p.endTie));
   let offset = 0, section = -1, active = '';
   const aligned = new Set<number>();
   const out: string[] = [];

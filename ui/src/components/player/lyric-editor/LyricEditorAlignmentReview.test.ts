@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { moveSummary } from './LyricEditorAlignmentReview';
+import { moveSummary } from './alignmentReviewModel';
 
 // Stand-in for i18next: default text with {{count}} filled in.
 const t = (_key: string, fallback: string, opts?: Record<string, unknown>) =>

@@ -1,3 +1,4 @@
+// @needs-memory — spawns a second real server process; it does not share the machine.
 // Two servers on one database and one training folder (dev and prod copies).
 // A second real process (instanceOwner.fixture.ts) owns one job of each kind;
 // this process must leave them alone while it lives and recover them once it

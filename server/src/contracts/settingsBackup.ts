@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from 'zod';
 
 const text = z.string();
 const id = z.number().int().positive();

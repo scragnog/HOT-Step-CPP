@@ -126,7 +126,7 @@ Two things to know before touching the LM cluster:
 | UI | `stores/backendStore.ts`, `hooks/useCapabilities.ts`, `global-bar/BackendToggle.tsx` (the engine picker, rendered at the top of the sidebar by `sidebar/Sidebar.tsx`; null until ≥2 backends), `shared/BackendCapabilityGate.tsx` (studio guards), gating in `GlobalParamBar.tsx`, `global-bar/Backend{Generation,Lm,Models}Dropdown.tsx` + `BackendExtensionControls.tsx`, `SamplerPluginControls.tsx`, `Mm3LmAdapterDropdown.tsx`, streaming in `stores/mm3StreamStore.ts` |
 | Models | **5-way split since 2026-08-14** (ported from ServeurpersoCom/minimaxmusic.cpp): `<data root>/models/mm3/mm3-{lm,depth,cond,dit,voc}-<quant>.gguf` (archs `qwen3` / `mm3-{depth,cond,dit,voc}`), legacy `mm3-synth-*` bundles still load (fill any role; split file wins per quant token). Per-role quant mixing (LM Q8_0 + DiT Q4_K_M is the headline combo); a DiT/adapter swap reloads only cond+dit+voc — LM stays warm. cond/voc are **never quantised** (f16 only). Hosted `scragnog/MiniMax-Music3-GGUF`; registry role `mm3`, packs rebuilt on split components in `server/src/data/model-registry.json` |
 | Converter | `engine/tools/convert-mm3.py` (safetensors→GGUF bundle; folds weight-norm; refuses pruned/int8_convrot) then `engine/tools/split-mm3.py` (byte-exact bundle→5-way split; idempotent; cond/voc only from native bundles) |
-| Fixtures / parity | `D:\Ace-Step-Latest\mm3-weights\fixtures\` (manifest.json + raw f32 dumps + reference WAVs), seed-spread study in `..\seed-spread-2026-08-13\`; venvs: `.venv-convert` (numpy/gguf), `.venv-ref` (patched diffusers @ dafe3733 — `patch_venv.py --restore`; `capture_fixtures.py --replay` rebuilds dumps without rerunning the model) <!-- TODO(verify): D:\Ace-Step-Latest\mm3-weights\ was absent on the dev machine on 2026-10-23; the engine headers still cite mm3-weights/fixtures/. Confirm where the fixtures live now. --> |
+| Fixtures / parity | `D:\Ace-Step-Latest\mm3-weights\fixtures\` (manifest.json + raw f32 dumps + reference WAVs), seed-spread study in `..\seed-spread-2026-08-13\`; venvs: `.venv-convert` (numpy/gguf), `.venv-ref` (patched diffusers @ dafe3733 — `patch_venv.py --restore`; `capture_fixtures.py --replay` rebuilds dumps without rerunning the model). The fixtures and venvs are not in this checkout (checked 2026-12-09); the paths are the maintainer's original Windows workspace, and the engine headers still cite them. |
 
 ## Engine endpoints (:8085 via app, standalone tests on :8086)
 
@@ -152,9 +152,7 @@ on httplib threads; never build production paths on them. Routes register in
 **Standalone launch gotcha:** ace-server exits `0xC0000135` with zero output unless
 `engine/trtllm-libs` + `engine/deps/tensorrt_libs` are prepended to PATH (aceEngineProcess.ts
 does this; `engine/server.cmd` does not).
-<!-- TODO(verify): since 70c0ce60 (2026-09-11) nvinfer_10.dll and nvonnxparser_10.dll are
-delay-loaded (engine/CMakeLists.txt:359-373) and TRT-LLM is off by default, so a current build
-may start without them on PATH. Re-test standalone launch before relying on this note. -->
+<!-- checked 2026-12-09: both DLLs are delay-loaded (engine/CMakeLists.txt:359-373), TRT-LLM is off by default, and a current build starts without them on PATH. The Model Manager supplies them for the TRT renderer. -->
 
 **Caption echo (added 2026-08-21).** `POST /mm3/synth` prints the caption to stderr at job
 creation, so it reaches the terminal, `ace_engine.log` and the in-app Terminal — the MM3

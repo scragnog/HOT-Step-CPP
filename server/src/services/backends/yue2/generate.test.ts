@@ -481,6 +481,35 @@ test('yue2CaptionBpmKey: on and absent keep the tail, off leaves it out', async 
 // keeps the lane even with keep-loaded on and no Lua plugin, lane hands it
 // over even when the server's stale keep-loaded says off. Absent = older
 // engine, judged by the server's own checks.
+test('YuE2 warns on a legacy adapter with no style template and on a full caption with caption dropout 1', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const nodePath = await import('node:path');
+  const dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'yue2-prompt-'));
+  const write = (name: string, metadata: Record<string, unknown>) => {
+    const header = Buffer.from(JSON.stringify({ __metadata__: metadata }));
+    const len = Buffer.alloc(8);
+    len.writeBigUInt64LE(BigInt(header.length));
+    const file = nodePath.join(dir, `${name}.safetensors`);
+    fs.writeFileSync(file, Buffer.concat([len, header]));
+    return file;
+  };
+  const selection = (file: string): Yue2PersistedSelection => ({
+    ...pick, adapters: { ar: { path: '', scales }, nar: { path: file, scales } },
+  });
+  try {
+    const legacy = mapYue2Params({ caption: 'sludgy riffs' }, selection(write('legacy', { trigger: 'tt' })));
+    assert.ok(legacy.notes.some(n => /records no style_template/.test(n)), legacy.notes.join('\n'));
+    assert.equal(legacy.req.style, 'tt, sludgy riffs');
+
+    const dropout = mapYue2Params({ caption: 'sludgy riffs' },
+      selection(write('dropout', { trigger: 'tt', style_template: 'upstream', caption_dropout: 1 })));
+    assert.ok(dropout.notes.some(n => /caption dropout 1\.0/.test(n)), dropout.notes.join('\n'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('inline YuE2 renders hold the lane until completion; eligible renders hand it over', async t => {
   const { config } = await import('../../../config.js');
   const lane = await import('../../generation/gpuLane.js');

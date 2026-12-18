@@ -1,7 +1,7 @@
 # Linux Release Support
 
-**Status:** Implemented (bc07059)  
-**Date:** 2026-05-11  
+**Status:** Implemented (bc07059)
+**Date:** 2026-05-11
 **Priority:** Medium — user demand confirmed (community forks already running Linux)
 
 ## Overview
@@ -132,13 +132,13 @@ export HOT_STEP_ROOT="$DIR"
 while true; do
     echo "Starting server..."
     "$DIR/runtime/bin/node" "$DIR/server/server.mjs"
-    
+
     if [ -f "$DIR/.restart-requested" ]; then
         rm "$DIR/.restart-requested"
         echo "[HOT-Step] Restarting..."
         continue
     fi
-    
+
     echo "[HOT-Step] Server stopped."
     break
 done

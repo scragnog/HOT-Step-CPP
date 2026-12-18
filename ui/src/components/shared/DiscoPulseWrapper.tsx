@@ -81,16 +81,14 @@ export const DiscoPulseWrapper: React.FC<DiscoPulseWrapperProps> = ({
       style={style}
     >
       {/* Spinning gradient border ring */}
-      <div
-        ref={glowRef}
-        className="disco-glow"
-        style={{ opacity: 0 }}
-      >
+      <div ref={glowRef} className="disco-glow" style={{ opacity: 0 }}>
         <div
           className="disco-glow-bg"
-          style={{
-            '--disco-hue': hue,
-          } as React.CSSProperties}
+          style={
+            {
+              '--disco-hue': hue,
+            } as React.CSSProperties
+          }
         />
       </div>
 

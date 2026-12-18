@@ -119,8 +119,16 @@ short version for buttons, so a toolbar explains itself the way a field does:
 `rootClassName` the wrapper, so margins and `block` go there. `underline` (on by default) draws
 the dotted hint under an explainable label; section headings turn it off.
 
+For a plain hint with no heading or field behind it (an icon button, a truncated name, a chart
+legend, a toolbar control), write `data-tooltip="..."` on the element. The single `TooltipHost`
+mounted in `main.tsx` draws it with the same `HoverCard` surface, timing and placement as
+`ParamLabel`. Never put a native `title` on an HTML element: the browser tooltip looks like
+nothing else and never appears on touch. `ParamLabel`, `HintButton` and `IconButton` remain the
+right choice for an explained control with a heading and a paragraph.
+
 Inside a panel that closes when the pointer leaves it (the global bar's dropdowns), mark the panel
-`data-hovercard-boundary` so the card lands beside the panel instead of covering the knobs.
+`data-hovercard-boundary` so the card lands beside the panel instead of covering the knobs. The
+same boundary applies to `data-tooltip` hints because they use the same position hook.
 
 The card opens after a 500 ms hover, or at once on keyboard focus or a click on the `?`. Only one
 card shows at a time, and while one is up the next hover opens without the delay. Do not add a
@@ -166,7 +174,7 @@ the same way, omit the reset icon (the control itself stays usable) when the sch
 (`setBackendParam`, `setPluginParam`), never a bespoke path.
 
 A form that overlays edits on the server's own recipe (`Mm3TrainCard.tsx`, `Yue2TrainCard.tsx`,
-`Yue2ArTrainCard.tsx` — `const base = {...}; const form = { ...base, ...edits }`, `edits` a
+`cards/yue2/CodesCard.tsx` — `const base = {...}; const form = { ...base, ...edits }`, `edits` a
 `useState<Partial<FormState>>({})`) has a moving target for "default": the server can ship a new
 recipe between sessions, so `base` is re-derived from `status.defaults` on every render rather than
 captured once. Reset here means deleting the key from `edits`, never writing `base[k]` back — a
@@ -218,17 +226,21 @@ fixture, including child-dialog keyboard and focus checks.
 A render-time throw no longer blanks the tab. `ErrorBoundary`
 (`ui/src/components/shared/feedback/ErrorBoundary.tsx`) wraps the whole app in `main.tsx`, and the studio
 area in `App.tsx` with `resetKey={activeView}`. A broken studio shows the error with Try again and
-Reload page, the sidebar and player keep working, and switching studio clears it. Wrap a new
-independent region in its own boundary only if one failing part should not take its neighbours
-with it.
+Reload page, the sidebar and player keep working, and switching studio clears it. The app-level
+boundary uses `fullPage` to fill the viewport; the studio boundary fills the content area. Loading
+and empty states use a full-height flex box to centre their content instead of fixed vertical
+padding. Wrap a new independent region in its own boundary only if one failing part should not
+take its neighbours with it.
 
-## The UI kit and the tint (new, not yet in the app)
+## The UI kit and the tint (new; classic does not use it yet)
 
 The kit is one tintable design system: tokens in `ui/src/index.css` and `ui/tailwind.config.js`,
-components in `ui/src/components/shared/kit/`. It sits beside the existing controls and changes
-nothing in the app yet: the rules above still govern every current page, and the kit's slider,
-toggle and select are separate components (`KitSlider`, `KitToggle`, `Select`), not edits of
-`Slider`, `Toggle` and `StyledSelect`. A later slice moves pages over. Change a kit element once
+components in `ui/src/components/shared/kit/`. It sits beside the existing controls: classic's pages still use those, and the rules above
+govern them, while the shell skins (`shells/starter`, `shells/studio`) and a few shared
+surfaces already build on the kit. The kit's slider, toggle and select are separate
+components (`KitSlider`, `KitToggle`, `Select`), not edits of `Slider`, `Toggle` and
+`StyledSelect`. A later slice moves classic's pages over; it is a row in
+[backlog.md](backlog.md) § Frontend. Change a kit element once
 and every kit use changes, so never copy its styling to a call site.
 
 To try every element, size, variant and state with a live tint switcher, open

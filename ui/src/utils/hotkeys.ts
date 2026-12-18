@@ -24,7 +24,7 @@ export interface KeyLike {
   repeat?: boolean;
 }
 
-export interface TargetLike {
+interface TargetLike {
   tagName?: string;
   isContentEditable?: boolean;
 }
@@ -39,7 +39,11 @@ export const SEEK_STEP_SEC = 10;
 
 /** Library-list actions are dispatched to the mounted SongList. */
 export const LIBRARY_ACTIONS: ReadonlySet<HotkeyAction> = new Set<HotkeyAction>([
-  'focusPrev', 'focusNext', 'playFocused', 'deleteSelection', 'clearSelection',
+  'focusPrev',
+  'focusNext',
+  'playFocused',
+  'deleteSelection',
+  'clearSelection',
 ]);
 
 /** Rows for the cheat-sheet modal: key label and i18n key of the action. */
@@ -113,10 +117,14 @@ export function seekTarget(current: number, delta: number, duration: number): nu
 }
 
 /** Move a focus index through a list of ids; -1 / missing starts at the edge. */
-export function moveFocus(order: readonly string[], focusedId: string | null, dir: 1 | -1): string | null {
+export function moveFocus(
+  order: readonly string[],
+  focusedId: string | null,
+  dir: 1 | -1,
+): string | null {
   if (order.length === 0) return null;
   const i = focusedId ? order.indexOf(focusedId) : -1;
-  if (i < 0) return dir === 1 ? order[0] : order[order.length - 1];
+  if (i < 0) return (dir === 1 ? order[0] : order[order.length - 1]) ?? null;
   const n = Math.min(order.length - 1, Math.max(0, i + dir));
-  return order[n];
+  return order[n] ?? null;
 }

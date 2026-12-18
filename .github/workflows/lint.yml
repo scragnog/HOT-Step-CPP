@@ -1,0 +1,62 @@
+name: Lint
+
+on:
+  pull_request:
+    paths:
+      - 'ui/**'
+      - '.github/workflows/lint.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'ui/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  budget:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install
+        run: npm ci --ignore-scripts
+        working-directory: ui
+      - name: Install server dependencies
+        # The UI imports shared contracts under server/src/, so the UI
+        # typecheck resolves packages (dotenv, @types/node) from server/.
+        run: npm ci --ignore-scripts
+        working-directory: server
+      - name: Typecheck
+        run: npx tsc -b
+        working-directory: ui
+      - name: Lint budget
+        # `eslint .` still reports the tracked backlog, so it cannot gate yet.
+        # This fails only when a rule's count rises above lint-baseline.json.
+        run: npm run lint:budget
+        working-directory: ui
+      - name: Dead code
+        # Files and dependencies no entry point reaches. The imported Tiers
+        # subtree and one orphan transport are excluded in knip.json.
+        run: npm run dead-code
+        working-directory: ui
+      - name: Studio boundaries
+        # A studio may not import another studio's internals; the known
+        # cross-studio imports are listed and only shrink.
+        run: npm run check:boundaries
+        working-directory: ui
+      - name: Strict-index budget
+        # Two compiler flags, one folder each: `noUncheckedIndexedAccess` over
+        # `src/utils` (159 errors, item 149) and `exactOptionalPropertyTypes`
+        # over `src/stores` (42, item 150). Fails when either grows, so each
+        # folder's wave only falls.
+        run: npm run check:index
+        working-directory: ui

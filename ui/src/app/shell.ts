@@ -6,9 +6,10 @@
 // tree. See docs/dev/ui-design.md#shells and docs/dev/skins.md.
 
 import { isRegisteredShell } from './shellRegistry';
+import { readJsonOrNull, writeJson } from '@/utils/storage/storageJson';
 
 export type Shell = string;
-export const SHELL_KEY = 'hs-shell';
+const SHELL_KEY = 'hs-shell';
 export const CLASSIC = 'classic';
 
 const isShell = (v: unknown): v is Shell => v === CLASSIC || isRegisteredShell(v);
@@ -16,16 +17,17 @@ const isShell = (v: unknown): v is Shell => v === CLASSIC || isRegisteredShell(v
 // Written like usePersistedState writes (JSON), so either reader can open it.
 // False when storage is blocked.
 function save(shell: Shell): boolean {
-  try { localStorage.setItem(SHELL_KEY, JSON.stringify(shell)); return true; } catch { return false; }
+  return writeJson(SHELL_KEY, shell);
 }
 
 export function resolveShell(): Shell {
   const fromUrl = new URLSearchParams(window.location.search).get('ui');
-  if (isShell(fromUrl)) { save(fromUrl); return fromUrl; }
-  try {
-    const stored = JSON.parse(localStorage.getItem(SHELL_KEY) ?? 'null');
-    if (isShell(stored)) return stored;
-  } catch { /* unreadable: fall through */ }
+  if (isShell(fromUrl)) {
+    save(fromUrl);
+    return fromUrl;
+  }
+  const stored = readJsonOrNull<unknown>(SHELL_KEY);
+  if (isShell(stored)) return stored;
   return CLASSIC;
 }
 

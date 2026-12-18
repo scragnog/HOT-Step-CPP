@@ -8,7 +8,7 @@ definition (a field) or in its bespoke part, never in this code. The behaviour i
 page does ([07](07-checking.md)).
 
 | File | What it derives |
-| --- | --- |
+|---|---|
 | `derive/core.ts` | A parameter on an engine, conditions, the value in force, the desk facts, the changed marker, how a number is written, which nodes show and what they edit, a tile's strip |
 | `derive/values.ts` | Cleaning a value, a record's values and its state; whole numbers; a range's two ends; setting a value from a control |
 | `derive/steps.ts` | Undo step names |
@@ -69,7 +69,7 @@ desk's memory: a reload, another tab's desk, an import, a restore, an engine's s
 runs it on them).
 
 | Type | Kept as | Not kept |
-| --- | --- | --- |
+|---|---|---|
 | number | A finite number, clamped to the union of its engines' ranges. A whole number (its step is whole on every engine) is rounded; any other number is never rounded | Anything else |
 | boolean | `true` or `false` | Anything else |
 | choice | One of the union of its engines' fixed options; for a server-listed choice, any value of its default's type, until a list has loaded that lacks it | Anything else |
@@ -124,7 +124,7 @@ Every change is one undo step, named by `stepWords(before, after)` from the desk
 `vsWords`, `14-value-steps.js`). Each name has the label the Undo button shows and what its toasts and preview say.
 
 | Change | Label | Undo says, Redo says, Undo will put back |
-| --- | --- | --- |
+|---|---|---|
 | A named step a part takes | The step's words, its slots filled | Puts back what it changed |
 | The seed, or only its lock | `Seed {from} → {to}`, the number while kept, else "random" | `Seed back to {from}`, `Seed {to}`, `Puts the seed back to {from}` |
 | One text | `Edit {the name}` | `Puts back {the name} as it was` (as they were, for a plural undo name) |
@@ -202,12 +202,12 @@ controls are used ([07](07-checking.md)); each difference it accepts is written 
 ## Saved data
 
 | Record | Holds | From the definition |
-| --- | --- | --- |
+|---|---|---|
 | Revision (`revisionOf`) | One engine's settings: every parameter on that engine with `stored: 'settings'`, its stored value as set, or its default when none is (whether or not its module is on the desk), and its auto switch, and the state with `stored: 'settings'` | `stored`, `engines` |
 | Revision "with content" | The above and every `stored: 'content'` parameter on that engine | `stored` |
 | Draft (`draftOf`) | The `stored: 'content'` values set | `stored` |
 | Workflow (`workflowOf`) | The desk: modules (never a source module), pedals and units, its tier. No values | `id`s |
-| Desk autosave (`savedDeskOf`) | Everything, the engines' stashes and the held values included | |
+| Desk autosave (`savedDeskOf`) | Everything, the engines' stashes and the held values included |  |
 
 Loading a revision (`loadRevision`) first resets every parameter a revision keeps for its engine, then applies its
 values cleaned as above, so what a revision holds is decided by `stored` alone. A factory revision lists only what it
@@ -249,7 +249,7 @@ to, never from its place in a list, so reordering lines, options, choices, nodes
 no two strings share a key (`tools/test-core.ts` checks both).
 
 | String | Key |
-| --- | --- |
+|---|---|
 | A definition's words | `create.<id>.name`, `.desc`, `.quickName`, `.short`, `.tier.quick` ...; an engine line's `@<engines>` |
 | A parameter's words | `create.<id>.p.<key>.label` ... (dots in the key as `-`), its held words, its named steps (`.step.<name>`) |
 | An option's words | `create.<id>.p.<key>.o.<value>.label`: letters and digits kept, any other character as its hex code between two `_` (`F_23__20_major` for F# major), "" as `_` |

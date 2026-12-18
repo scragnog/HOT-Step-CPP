@@ -20,7 +20,7 @@ import { config } from '../config.js';
 import { getDb } from '../db/database.js';
 import { buildLrc, sidecarPath } from './lrcExport.js';
 import { bumpRevision, revisionOf } from './lyricsRevision.js';
-import { polishLines, runSongAlignment, type AlignRangeRequest, type PolishPasses } from './lyricsAlignment.js';
+import { polishLines, runSongAlignment, scoreNoteOnsets, type AlignRangeRequest, type PolishPasses } from './lyricsAlignment.js';
 import { SerialQueue } from './serialQueue.js';
 import { HOP_SEC, fileEnvelope } from './audioActivity.js';
 import type { LyricsDiagnostics, LyricsJson, LyricsLine, PolishRepair } from './lyricsReconcile.js';
@@ -39,8 +39,15 @@ export interface AlignJobResult {
   pending?: boolean;
   cutBack?: number;
   snapped?: number;
+  noteSnapped?: number;
+  uniqueLinesRefined?: number;
+  uniqueLinesSkipped?: number;
+  uniqueWordsRefined?: number;
   untouched?: number;
   wordsFlagged?: number;
+  /** Doubtful words matched against same-word peers in other sections. */
+  statWordsMatched?: number;
+  statWordsMoved?: number;
   /** Where the run worked: "the whole track", "line 6", "lines 6-9". Sent so
    *  a re-attached editor can title the review it did not start. */
   where?: string;
@@ -232,12 +239,13 @@ export interface PolishPreview {
  * repairs, so the preview would promise work that Apply then does not write.
  */
 export function buildPolishPreview(
-  existing: any, envelope: number[], passes?: PolishPasses,
+  existing: any, envelope: number[], passes?: PolishPasses, noteOnsets?: number[],
 ): PolishPreview {
   const started = Date.now();
   const wasChecked = countCheckedLines(existing?.lines);
   const result = polishLines(
-    existing.lines as LyricsLine[], envelope, HOP_SEC, passes ? { passes } : undefined,
+    existing.lines as LyricsLine[], envelope, HOP_SEC,
+    { ...(passes ? { passes } : {}), ...(noteOnsets?.length ? { noteOnsets } : {}) },
   );
   const keptChecked = countCheckedLines(result.lines);
   const diagnostics: LyricsDiagnostics = {
@@ -257,9 +265,12 @@ export function buildPolishPreview(
     wordsFlagged: result.stats.wordsFlagged,
     cutBack: result.stats.cutBack,
     snapped: result.stats.snapped,
+    noteSnapped: result.stats.noteSnapped,
     anchored: result.stats.anchored,
     repeatedLines: result.stats.repeatedLines,
     repeatWordsMoved: result.stats.repeatWordsMoved,
+    statWordsMatched: result.stats.statWordsMatched,
+    statWordsMoved: result.stats.statWordsMoved,
     monotonicRepairs: result.stats.monotonicRepairs,
     baseline: {
       medianSec: result.stats.medianSec,
@@ -292,8 +303,11 @@ export function buildPolishPreview(
       pending: true,
       cutBack: result.stats.cutBack,
       snapped: result.stats.snapped,
+      noteSnapped: result.stats.noteSnapped,
       untouched: result.stats.untouched,
       wordsFlagged: result.stats.wordsFlagged,
+      statWordsMatched: result.stats.statWordsMatched,
+      statWordsMoved: result.stats.statWordsMoved,
       repairs: result.repairs,
       handPlacedKept: keptChecked,
       handPlacedLost: Math.max(0, wasChecked - keptChecked),
@@ -329,6 +343,8 @@ export interface StartAlignInput {
   isolateVocals?: boolean;
   useCtc?: boolean;
   dtw?: boolean;
+  /** Crop-align each unique line after the global pass (full runs only). */
+  refineUniqueLines?: boolean;
   /** Which repairs a `polish` run may make. Omitted fields default on. */
   polish?: PolishPasses;
 }
@@ -404,6 +420,7 @@ export function startLyricsAlign(input: StartAlignInput): AlignJobView {
       : `lines ${range.fromLine + 1}-${range.toLine + 1}`;
 
   const params = song.generation_params ? safeJson(song.generation_params) : {};
+  const noteOnsets = scoreNoteOnsets(params?.yue2Abc);
   const lyrics = String(params?.lyrics || song.lyrics || '');
   // A polish run repairs the timings already on disk, so it needs no lyrics.
   if (input.mode !== 'polish' && !lyrics.trim()) {
@@ -431,7 +448,7 @@ export function startLyricsAlign(input: StartAlignInput): AlignJobView {
     try {
       if (input.mode === 'polish') {
         view.stage = 'polish';
-        const preview = buildPolishPreview(existing, fileEnvelope(audioPath), input.polish);
+        const preview = buildPolishPreview(existing, fileEnvelope(audioPath), input.polish, noteOnsets);
         // Preview, not write. The diff is the point: the user accepts it in the
         // editor, and only then does anything reach the disk.
         const expectedRevision = Number(existing.revision) || 0;
@@ -467,6 +484,8 @@ export function startLyricsAlign(input: StartAlignInput): AlignJobView {
             isolateVocals: input.isolateVocals,
             useCtc: input.useCtc !== false,
             dtw: input.dtw !== false,
+            refineUniqueLines: input.refineUniqueLines === true,
+            ...(noteOnsets.length ? { noteOnsets } : {}),
             signal: controller.signal,
             onProgress: stage => { view.stage = stage; },
           });
@@ -514,8 +533,18 @@ export function startLyricsAlign(input: StartAlignInput): AlignJobView {
         pending: true,
         cutBack: outcome.diagnostics.cutBack,
         snapped: outcome.diagnostics.snapped,
+        noteSnapped: outcome.diagnostics.noteSnapped,
+        ...(outcome.diagnostics.uniqueLinesRefined !== undefined
+          ? {
+              uniqueLinesRefined: outcome.diagnostics.uniqueLinesRefined,
+              uniqueLinesSkipped: outcome.diagnostics.uniqueLinesSkipped ?? 0,
+              uniqueWordsRefined: outcome.diagnostics.uniqueWordsRefined ?? 0,
+            }
+          : {}),
         untouched: outcome.diagnostics.untouched,
         wordsFlagged: outcome.diagnostics.wordsFlagged,
+        statWordsMatched: outcome.diagnostics.statWordsMatched ?? 0,
+        statWordsMoved: outcome.diagnostics.statWordsMoved ?? 0,
         where,
         proposed: proposedLines(outcome.lines),
         repairs: outcome.diagnostics.repairs,

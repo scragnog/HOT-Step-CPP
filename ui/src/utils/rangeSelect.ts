@@ -6,7 +6,7 @@ export interface SelectState {
 }
 
 /** Ids between a and b inclusive, in `order`. Empty if either id is not in the list. */
-export function idsInRange(order: string[], a: string, b: string): string[] {
+function idsInRange(order: string[], a: string, b: string): string[] {
   const i = order.indexOf(a);
   const j = order.indexOf(b);
   if (i < 0 || j < 0) return [];
@@ -34,6 +34,7 @@ export function applySelectClick(
       return { selected: next, anchor: state.anchor };
     }
   }
-  if (next.has(target)) next.delete(target); else next.add(target);
+  if (next.has(target)) next.delete(target);
+  else next.add(target);
   return { selected: next, anchor: target };
 }

@@ -13,6 +13,7 @@
 // than every word in the song.
 
 import React, { useMemo } from 'react';
+import { clamp } from '@/utils/format/clamp';
 import { useQuery } from '@tanstack/react-query';
 import { lrcOptions, lyricsJsonOptions } from '@/queries/shell-queue/lyrics';
 import { parseLrc } from '@/utils/lyrics/lrcUtils';
@@ -26,30 +27,40 @@ interface LyricTimelineMarksProps {
 
 /** Fraction of the track, clamped. */
 function pct(t: number, duration: number): number {
-  return Math.max(0, Math.min(100, (t / duration) * 100));
+  return clamp((t / duration) * 100, 0, 100);
 }
 
 /** One tick per time, positioned by fraction of the track. */
 const Ticks = React.memo(function Ticks({
-  times, duration, className,
-}: { times: number[]; duration: number; className: string }) {
+  times,
+  duration,
+  className,
+}: {
+  times: number[];
+  duration: number;
+  className: string;
+}) {
   return (
     <>
       {times.map((t, i) => (
-        <div key={i} className={className} style={{ left: `${pct(t, duration)}%` }} />
+        <div key={`${i}-${t}`} className={className} style={{ left: `${pct(t, duration)}%` }} />
       ))}
     </>
   );
 });
 
-export const LyricTimelineMarks: React.FC<LyricTimelineMarksProps> = ({ audioUrl, duration, currentTime }) => {
+export const LyricTimelineMarks: React.FC<LyricTimelineMarksProps> = ({
+  audioUrl,
+  duration,
+  currentTime,
+}) => {
   // Shared sidecar queries, joined with LyricsBar's and SectionMarkers' reads.
   const wordData = useQuery(lyricsJsonOptions(audioUrl ?? '')).data ?? null;
   const lrc = useQuery(lrcOptions(audioUrl ?? '')).data ?? null;
 
   const lineStarts = useMemo(() => {
-    if (wordData) return wordData.lines.map(l => l.start).filter(Number.isFinite);
-    return lrc ? parseLrc(lrc).map(l => l.time) : [];
+    if (wordData) return wordData.lines.map((l) => l.start).filter(Number.isFinite);
+    return lrc ? parseLrc(lrc).map((l) => l.time) : [];
   }, [wordData, lrc]);
 
   const wordStarts = useMemo(() => {
@@ -74,9 +85,17 @@ export const LyricTimelineMarks: React.FC<LyricTimelineMarksProps> = ({ audioUrl
 
   return (
     <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
-      <Ticks times={lineStarts} duration={duration} className="absolute top-0 bottom-0 w-px bg-white/10" />
+      <Ticks
+        times={lineStarts}
+        duration={duration}
+        className="absolute top-0 bottom-0 w-px bg-white/10"
+      />
       {wordStarts.length > 0 && (
-        <Ticks times={wordStarts} duration={duration} className="absolute bottom-0 w-px h-[7px] bg-pink-400/35" />
+        <Ticks
+          times={wordStarts}
+          duration={duration}
+          className="absolute bottom-0 w-px h-[7px] bg-pink-400/35"
+        />
       )}
       {activeStart != null && (
         <div

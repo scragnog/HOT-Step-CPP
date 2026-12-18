@@ -75,7 +75,7 @@ export interface PolishRepair {
   word: number;
   from: { start: number; end: number };
   to: { start: number; end: number };
-  reason: 'monotonic' | 'cut-back' | 'snap' | 'repeat';
+  reason: 'monotonic' | 'cut-back' | 'snap' | 'note' | 'repeat' | 'stats';
 }
 
 /** The baseline one section's words were judged against. */
@@ -150,11 +150,21 @@ export interface LyricsDiagnostics {
   wordsFlagged: number;
   cutBack: number;
   snapped: number;
+  /** Flagged lead words moved onto a note onset from the track's ABC score. */
+  noteSnapped?: number;
+  /** Unique lines re-aligned on their own crop, skipped lines, and words that moved. */
+  uniqueLinesRefined?: number;
+  uniqueLinesSkipped?: number;
+  uniqueWordsRefined?: number;
   /** Words on a hand-checked line: treated as anchors and never moved. */
   anchored?: number;
   /** Lines that had an earlier occurrence to reuse, and words it re-placed. */
   repeatedLines?: number;
   repeatWordsMoved?: number;
+  /** Doubtful words that found same-word peers in other sections, and words
+   *  re-placed from their matching sound profile. */
+  statWordsMatched?: number;
+  statWordsMoved?: number;
   /** Hand-placed lines carried from the sidecar into this run. */
   checkedKept?: number;
   monotonicRepairs: number;

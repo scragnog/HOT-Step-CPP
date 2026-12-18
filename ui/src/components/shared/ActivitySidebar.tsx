@@ -8,10 +8,7 @@
  */
 
 import React, { useCallback, useRef, useState } from 'react';
-import {
-  ListOrdered, TerminalSquare,
-  ChevronDown, ChevronRight,
-} from 'lucide-react';
+import { ListOrdered, TerminalSquare, ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { UnifiedRecentSongs } from '@/components/shared/songs/UnifiedRecentSongs';
 import { InlineAudioQueue } from '@/components/lyric-studio/queue/InlineAudioQueue';
@@ -19,7 +16,8 @@ import { useAudioGenQueueSelector } from '../../stores/audioGenQueueStore';
 import { PlaylistSidebar } from '../playlist/PlaylistSidebar';
 import { TerminalPanel } from '../terminal/TerminalPanel';
 import { usePlaylist, type PlaylistItem } from '../../stores/playlistStore';
-import { usePersistedState } from '../../hooks/usePersistedState';
+import { usePersistedState } from '@/hooks/usePersistedState';
+import { startDragResize } from '@/utils/dragResize';
 
 /** Smallest a section may be dragged to, and the room left for the one below. */
 const MIN_SECTION = 90;
@@ -51,39 +49,65 @@ interface SectionProps {
 }
 
 export const Section: React.FC<SectionProps> = ({
-  title, icon, count, countColor = 'bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300', defaultOpen = true,
-  tabs, activeTab, onTabChange, open: openProp, onToggle, boxed = false, children,
+  title,
+  icon,
+  count,
+  countColor = 'bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300',
+  defaultOpen = true,
+  tabs,
+  activeTab,
+  onTabChange,
+  open: openProp,
+  onToggle,
+  boxed = false,
+  children,
 }) => {
   const [openState, setOpenState] = useState(defaultOpen);
   const open = openProp ?? openState;
-  const toggle = onToggle ?? (() => setOpenState(v => !v));
+  const toggle = onToggle ?? (() => setOpenState((v) => !v));
 
   return (
     <div
-      className={`flex flex-col overflow-hidden ${boxed
-        ? 'h-full rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900/60 shadow-sm'
-        : ''}`}
-      style={boxed ? undefined : { flex: open ? '1 1 0%' : '0 0 auto', minHeight: open ? 0 : 'auto' }}>
+      className={`flex flex-col overflow-hidden ${
+        boxed
+          ? 'h-full rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900/60 shadow-sm'
+          : ''
+      }`}
+      style={
+        boxed ? undefined : { flex: open ? '1 1 0%' : '0 0 auto', minHeight: open ? 0 : 'auto' }
+      }
+    >
       <div
         onClick={toggle}
-        className="flex items-center gap-2 px-4 py-3 min-h-[44px] min-w-0 border-b border-zinc-200 dark:border-white/5 bg-zinc-50 dark:bg-zinc-950/50 hover:bg-zinc-50/80 dark:hover:bg-zinc-950/80 transition-colors flex-shrink-0 cursor-pointer select-none">
-        {open ? <ChevronDown className="w-3 h-3 text-zinc-500 flex-shrink-0" /> : <ChevronRight className="w-3 h-3 text-zinc-500 flex-shrink-0" />}
+        className="flex items-center gap-2 px-4 py-3 min-h-[44px] min-w-0 border-b border-zinc-200 dark:border-white/5 bg-zinc-50 dark:bg-zinc-950/50 hover:bg-zinc-50/80 dark:hover:bg-zinc-950/80 transition-colors flex-shrink-0 cursor-pointer select-none"
+      >
+        {open ? (
+          <ChevronDown className="w-3 h-3 text-zinc-500 flex-shrink-0" />
+        ) : (
+          <ChevronRight className="w-3 h-3 text-zinc-500 flex-shrink-0" />
+        )}
 
         {tabs ? (
           <div className="flex flex-1 flex-wrap items-center gap-1 min-w-0">
-            {tabs.map(tab => {
+            {tabs.map((tab) => {
               const active = tab.id === activeTab;
               return (
-                <button key={tab.id}
-                  onClick={(e) => { e.stopPropagation(); if (!open) toggle(); onTabChange?.(tab.id); }}
+                <button
+                  key={tab.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!open) toggle();
+                    onTabChange?.(tab.id);
+                  }}
                   className={`flex min-w-0 max-w-full items-center gap-1.5 px-2 py-1 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors ${
                     active
-                      ? 'text-pink-500 dark:text-pink-400 bg-pink-500/10'
+                      ? 'text-pink-700 dark:text-pink-400 bg-pink-500/10'
                       : 'text-zinc-500 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 hover:bg-white/5'
-                  }`}>
+                  }`}
+                >
                   <span className="truncate">{tab.label}</span>
                   {tab.count !== undefined && tab.count > 0 && (
-                    <span className="min-w-[16px] h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center bg-pink-500/20 text-pink-400 flex-shrink-0">
+                    <span className="min-w-[16px] h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center bg-pink-500/20 text-pink-700 dark:text-pink-400 flex-shrink-0">
                       {tab.count}
                     </span>
                   )}
@@ -98,18 +122,16 @@ export const Section: React.FC<SectionProps> = ({
               <span className="truncate">{title}</span>
             </span>
             {count !== undefined && count > 0 && (
-              <span className={`min-w-[18px] h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center flex-shrink-0 ${countColor}`}>
+              <span
+                className={`min-w-[18px] h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center flex-shrink-0 ${countColor}`}
+              >
                 {count}
               </span>
             )}
           </>
         )}
       </div>
-      {open && (
-        <div className="flex-1 min-h-0 overflow-y-auto scrollbar-hide">
-          {children}
-        </div>
-      )}
+      {open && <div className="flex-1 min-h-0 overflow-y-auto scrollbar-hide">{children}</div>}
     </div>
   );
 };
@@ -142,8 +164,12 @@ export const ActivitySidebar: React.FC<ActivitySidebarProps> = ({
   onPlaylistSwipeRight,
 }) => {
   const { t } = useTranslation();
-  const queueCount = useAudioGenQueueSelector(s =>
-    s.items.filter(i => i.status === 'pending' || i.status === 'loading-adapter' || i.status === 'generating').length
+  const queueCount = useAudioGenQueueSelector(
+    (s) =>
+      s.items.filter(
+        (i) =>
+          i.status === 'pending' || i.status === 'loading-adapter' || i.status === 'generating',
+      ).length,
   );
   const playlistCount = usePlaylist().items.length;
   const [topTab, setTopTab] = useState<'playlist' | 'recent'>('playlist');
@@ -152,46 +178,48 @@ export const ActivitySidebar: React.FC<ActivitySidebarProps> = ({
   // Heights are keyed by section name, not by index, so hiding one section does
   // not shuffle the others into each other's saved size.
   const [heights, setHeights] = usePersistedState<Record<string, number>>(
-    'hs-activitySectionHeights', { top: 340, queue: 220 },
+    'hs-activitySectionHeights',
+    { top: 340, queue: 220 },
   );
   const [openMap, setOpenMap] = usePersistedState<Record<string, boolean>>(
-    'hs-activitySectionOpen', { top: true, queue: true, terminal: true },
+    'hs-activitySectionOpen',
+    { top: true, queue: true, terminal: true },
   );
   const columnRef = useRef<HTMLDivElement>(null);
 
   const isOpen = (key: string) => openMap[key] !== false;
-  const toggle = (key: string) => setOpenMap(m => ({ ...m, [key]: m[key] === false }));
+  const toggle = (key: string) => setOpenMap((m) => ({ ...m, [key]: m[key] === false }));
 
   /** Drag the boundary below `key`, growing or shrinking that section. */
-  const startResize = useCallback((key: string) => (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startY = e.clientY;
-    const startH = columnRef.current
-      ?.querySelector<HTMLElement>(`[data-section="${key}"]`)?.offsetHeight ?? MIN_SECTION;
-    const columnH = columnRef.current?.offsetHeight ?? 0;
-
-    const onMove = (ev: MouseEvent) => {
-      const next = Math.max(MIN_SECTION, Math.min(columnH - MIN_SECTION, startH + (ev.clientY - startY)));
-      setHeights(h => ({ ...h, [key]: next }));
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    document.body.style.cursor = 'row-resize';
-    document.body.style.userSelect = 'none';
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-  }, [setHeights]);
+  const startResize = useCallback(
+    (key: string) => (e: React.MouseEvent) => {
+      const startH =
+        columnRef.current?.querySelector<HTMLElement>(`[data-section="${key}"]`)?.offsetHeight ??
+        MIN_SECTION;
+      const maxH = Math.max(
+        MIN_SECTION,
+        (columnRef.current?.offsetHeight ?? 0) - MIN_SECTION,
+      );
+      startDragResize(
+        e,
+        'y',
+        startH,
+        (next) => setHeights((h) => ({ ...h, [key]: next })),
+        MIN_SECTION,
+        maxH,
+      );
+    },
+    [setHeights],
+  );
 
   const sections: { key: string; node: React.ReactNode }[] = [
     {
       key: 'top',
       node: (
-        <Section boxed
-          open={isOpen('top')} onToggle={() => toggle('top')}
+        <Section
+          boxed
+          open={isOpen('top')}
+          onToggle={() => toggle('top')}
           tabs={[
             { id: 'playlist', label: t('playlist.title'), count: playlistCount },
             { id: 'recent', label: t('activity.recentSongs') },
@@ -207,11 +235,7 @@ export const ActivitySidebar: React.FC<ActivitySidebarProps> = ({
               onSwipeRight={onPlaylistSwipeRight}
             />
           ) : (
-            <UnifiedRecentSongs
-              showToast={showToast}
-              compact={compact}
-              source={source}
-            />
+            <UnifiedRecentSongs showToast={showToast} compact={compact} source={source} />
           )}
         </Section>
       ),
@@ -219,11 +243,15 @@ export const ActivitySidebar: React.FC<ActivitySidebarProps> = ({
     {
       key: 'queue',
       node: (
-        <Section boxed title={t('activity.queue')}
+        <Section
+          boxed
+          title={t('activity.queue')}
           icon={<ListOrdered className="w-3 h-3" />}
           count={queueCount}
           countColor={queueCountColor}
-          open={isOpen('queue')} onToggle={() => toggle('queue')}>
+          open={isOpen('queue')}
+          onToggle={() => toggle('queue')}
+        >
           <InlineAudioQueue />
         </Section>
       ),
@@ -234,9 +262,13 @@ export const ActivitySidebar: React.FC<ActivitySidebarProps> = ({
     sections.push({
       key: 'terminal',
       node: (
-        <Section boxed title="Terminal"
+        <Section
+          boxed
+          title="Terminal"
           icon={<TerminalSquare className="w-3 h-3" />}
-          open={isOpen('terminal')} onToggle={() => toggle('terminal')}>
+          open={isOpen('terminal')}
+          onToggle={() => toggle('terminal')}
+        >
           <TerminalPanel embedded />
         </Section>
       ),
@@ -244,7 +276,10 @@ export const ActivitySidebar: React.FC<ActivitySidebarProps> = ({
   }
 
   return (
-    <div ref={columnRef} className="h-full flex flex-col gap-1 p-1.5 bg-zinc-100 dark:bg-zinc-950 overflow-hidden">
+    <div
+      ref={columnRef}
+      className="h-full flex flex-col gap-1 p-1.5 bg-zinc-100 dark:bg-zinc-950 overflow-hidden"
+    >
       {sections.map((section, i) => {
         const last = i === sections.length - 1;
         const open = isOpen(section.key);
@@ -253,11 +288,14 @@ export const ActivitySidebar: React.FC<ActivitySidebarProps> = ({
         const draggable = !last && open;
         return (
           <React.Fragment key={section.key}>
-            <div data-section={section.key} className="flex flex-col overflow-hidden"
+            <div
+              data-section={section.key}
+              className="flex flex-col overflow-hidden"
               style={{
                 flex: !open ? '0 0 auto' : last ? '1 1 0%' : `0 0 ${heights[section.key] ?? 240}px`,
                 minHeight: 0,
-              }}>
+              }}
+            >
               {section.node}
             </div>
             {draggable && (

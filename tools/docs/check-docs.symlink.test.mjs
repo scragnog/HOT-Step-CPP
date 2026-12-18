@@ -3,30 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-
-const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'check-docs.mjs');
-
-// Throwaway git repo with the script copied in (ROOT is script-relative); returns the run helper.
-function sandbox() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-docs-'));
-  const git = (...a) => assert.equal(spawnSync('git', a, { cwd: dir }).status, 0, `git ${a.join(' ')}`);
-  fs.mkdirSync(path.join(dir, 'tools/docs'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'ui/src/components'), { recursive: true });
-  fs.mkdirSync(path.join(dir, '.claude/skills'), { recursive: true });
-  fs.copyFileSync(SCRIPT, path.join(dir, 'tools/docs/check-docs.mjs'));
-  fs.writeFileSync(path.join(dir, 'tools/docs/build-docs.mjs'), ''); // stub: generated-table check is out of scope here
-  fs.writeFileSync(path.join(dir, '.claude/skills/README.md'), '');
-  fs.writeFileSync(path.join(dir, 'keep.md'), 'hi\n');
-  git('init', '-q');
-  git('add', '-A');
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init');
-  const run = () => spawnSync('node', ['tools/docs/check-docs.mjs'], { cwd: dir, encoding: 'utf8' });
-  return { dir, run, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
-}
+import { sandbox } from './test-sandbox.mjs';
 
 test('untracked dangling symlink is skipped with a warning', (t) => {
   const s = sandbox();
@@ -39,11 +17,14 @@ test('untracked dangling symlink is skipped with a warning', (t) => {
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
-test('missing tracked doc still fails', (t) => {
+test('missing tracked doc fails with a named problem, not a stack trace', (t) => {
   const s = sandbox();
   t.after(s.cleanup);
   fs.rmSync(path.join(s.dir, 'keep.md'));
   const r = s.run();
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /ENOENT/);
+  // The failure is reported as a problem in the check's own list: a raw ENOENT
+  // stack trace used to abort the run before the other sections had run.
+  assert.match(r.stderr, /keep\.md: tracked in the index but missing from the worktree/);
+  assert.doesNotMatch(r.stderr, /at Object\.readFileSync/);
 });

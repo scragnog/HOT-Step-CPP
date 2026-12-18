@@ -25,21 +25,27 @@ export const GenreSelector: React.FC<GenreSelectorProps> = ({ selected, onChange
   useClickOutside([containerRef], () => setIsOpen(false));
 
   // Focus search on open
+  // Focus is a DOM side effect, so it stays in the effect; the search reset is
+  // state following open/closed, so it happens during render.
+  const [openOf, setOpenOf] = useState(isOpen);
+  if (openOf !== isOpen) {
+    setOpenOf(isOpen);
+    if (!isOpen) setSearch('');
+  }
   useEffect(() => {
-    if (isOpen) {
-      setTimeout(() => searchRef.current?.focus(), 50);
-    } else {
-      setSearch('');
-    }
+    if (isOpen) setTimeout(() => searchRef.current?.focus(), 50);
   }, [isOpen]);
 
-  const toggle = useCallback((genre: string) => {
-    if (selected.includes(genre)) {
-      onChange(selected.filter(g => g !== genre));
-    } else {
-      onChange([...selected, genre]);
-    }
-  }, [selected, onChange]);
+  const toggle = useCallback(
+    (genre: string) => {
+      if (selected.includes(genre)) {
+        onChange(selected.filter((g) => g !== genre));
+      } else {
+        onChange([...selected, genre]);
+      }
+    },
+    [selected, onChange],
+  );
 
   const clearAll = useCallback(() => {
     onChange([]);
@@ -56,12 +62,10 @@ export const GenreSelector: React.FC<GenreSelectorProps> = ({ selected, onChange
   const filteredTaxonomy = useMemo(() => {
     if (!search.trim()) return GENRE_TAXONOMY;
     const q = search.toLowerCase();
-    return GENRE_TAXONOMY
-      .map(cat => ({
-        ...cat,
-        genres: cat.genres.filter(g => g.toLowerCase().includes(q)),
-      }))
-      .filter(cat => cat.genres.length > 0);
+    return GENRE_TAXONOMY.map((cat) => ({
+      ...cat,
+      genres: cat.genres.filter((g) => g.toLowerCase().includes(q)),
+    })).filter((cat) => cat.genres.length > 0);
   }, [search]);
 
   return (
@@ -82,14 +86,17 @@ export const GenreSelector: React.FC<GenreSelectorProps> = ({ selected, onChange
               {t('instaGen.genrePlaceholder')}
             </span>
           )}
-          {selected.map(genre => (
+          {selected.map((genre) => (
             <span
               key={genre}
               className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-pink-500/15 text-pink-400 border border-pink-500/20 hover:bg-pink-500/25 transition-colors"
             >
               {genre}
               <button
-                onClick={(e) => { e.stopPropagation(); toggle(genre); }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggle(genre);
+                }}
                 className="hover:text-pink-200 transition-colors"
               >
                 <X size={12} />
@@ -99,9 +106,11 @@ export const GenreSelector: React.FC<GenreSelectorProps> = ({ selected, onChange
           <div className="ml-auto flex items-center gap-1.5 flex-shrink-0">
             {selected.length > 0 && (
               <button
-                onClick={(e) => { e.stopPropagation(); clearAll(); }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearAll();
+                }}
                 className="text-xs text-zinc-400 hover:text-red-400 transition-colors"
-                title={t('instaGen.clearAll')}
               >
                 {t('instaGen.clearAll')}
               </button>
@@ -114,7 +123,7 @@ export const GenreSelector: React.FC<GenreSelectorProps> = ({ selected, onChange
         </div>
         <button
           onClick={randomize}
-          className="px-3 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 shadow-md shadow-violet-500/20 hover:shadow-violet-500/30 transition-all duration-200 flex-shrink-0"
+          className="px-3 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-400 hover:to-rose-400 shadow-md shadow-pink-500/20 hover:shadow-pink-500/30 transition-all duration-200 flex-shrink-0"
         >
           Random
         </button>
@@ -146,7 +155,7 @@ export const GenreSelector: React.FC<GenreSelectorProps> = ({ selected, onChange
                 No genres match &ldquo;{search}&rdquo;
               </div>
             )}
-            {filteredTaxonomy.map(category => (
+            {filteredTaxonomy.map((category) => (
               <div key={category.name}>
                 {/* Category header */}
                 <div className="px-3 py-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider sticky top-0 bg-white dark:bg-zinc-900">
@@ -154,7 +163,7 @@ export const GenreSelector: React.FC<GenreSelectorProps> = ({ selected, onChange
                 </div>
                 {/* Genre items */}
                 <div className="px-2 pb-1 flex flex-wrap gap-1">
-                  {category.genres.map(genre => {
+                  {category.genres.map((genre) => {
                     const isSelected = selected.includes(genre);
                     return (
                       <button
@@ -162,9 +171,10 @@ export const GenreSelector: React.FC<GenreSelectorProps> = ({ selected, onChange
                         onClick={() => toggle(genre)}
                         className={`
                           px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-150
-                          ${isSelected
-                            ? 'bg-pink-500/20 text-pink-400 border border-pink-500/30 shadow-sm shadow-pink-500/10'
-                            : 'bg-zinc-100 dark:bg-white/5 text-zinc-600 dark:text-zinc-300 border border-transparent hover:bg-zinc-200 dark:hover:bg-white/10 hover:text-zinc-900 dark:hover:text-white'
+                          ${
+                            isSelected
+                              ? 'bg-pink-500/20 text-pink-400 border border-pink-500/30 shadow-sm shadow-pink-500/10'
+                              : 'bg-zinc-100 dark:bg-white/5 text-zinc-600 dark:text-zinc-300 border border-transparent hover:bg-zinc-200 dark:hover:bg-white/10 hover:text-zinc-900 dark:hover:text-white'
                           }
                         `}
                       >

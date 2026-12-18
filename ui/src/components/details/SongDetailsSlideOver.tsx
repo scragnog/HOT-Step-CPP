@@ -8,6 +8,7 @@
 // keep fetching details for every track that plays.
 
 import React, { useState } from 'react';
+import { startDragResize } from '@/utils/dragResize';
 
 const HANDLE_W = 6;
 const EASE = '300ms cubic-bezier(0.4, 0, 0.2, 1)';
@@ -22,7 +23,11 @@ interface SongDetailsSlideOverProps {
 }
 
 export const SongDetailsSlideOver: React.FC<SongDetailsSlideOverProps> = ({
-  open, width, onResize, hideNarrow, children,
+  open,
+  width,
+  onResize,
+  hideNarrow,
+  children,
 }) => {
   const [mounted, setMounted] = useState(open);
   const [dragging, setDragging] = useState(false);
@@ -34,35 +39,27 @@ export const SongDetailsSlideOver: React.FC<SongDetailsSlideOverProps> = ({
   const full = width + HANDLE_W;
 
   const startResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = width;
     setDragging(true);
-    const onMove = (ev: MouseEvent) => onResize(Math.min(600, Math.max(280, startW + startX - ev.clientX)));
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      setDragging(false);
-    };
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    startDragResize(e, 'x', width, onResize, 280, 600, -1, () => setDragging(false));
   };
 
   return (
     <div
       className={`relative flex-shrink-0 h-full overflow-hidden max-xl:max-w-[calc(26vw+6px)] ${hideNarrow ? 'max-[1023px]:hidden portrait-wide:hidden' : ''}`}
       style={{ width: open ? full : 0, transition }}
-      onTransitionEnd={(e) => { if (e.target === e.currentTarget && !open) setMounted(false); }}
+      onTransitionEnd={(e) => {
+        if (e.target === e.currentTarget && !open) setMounted(false);
+      }}
       aria-hidden={!open}
     >
       {mounted && (
         <div
           className="absolute top-0 right-0 h-full flex max-xl:max-w-[calc(26vw+6px)]"
-          style={{ width: full, transform: open ? 'translateX(0)' : 'translateX(100%)', transition }}
+          style={{
+            width: full,
+            transform: open ? 'translateX(0)' : 'translateX(100%)',
+            transition,
+          }}
         >
           <div
             className="flex-shrink-0 h-full cursor-col-resize group z-20 flex items-center hover:bg-pink-500/20 active:bg-pink-500/30 transition-colors"

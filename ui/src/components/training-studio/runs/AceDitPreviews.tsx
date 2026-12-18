@@ -19,10 +19,7 @@ import {
   type AceDitPreviewList, type AceDitPreviewOptions, type AceDitPreviewRecord,
 } from '@/services/trainingApi';
 import { errorMessage } from '@/utils/format/errorMessage';
-
-export const ACE_DIT_PREVIEW_DEFAULTS: AceDitPreviewOptions = {
-  enabled: true, everySteps: 200, takes: 1, seconds: 120, seed: 424242, parallel: true, baseline: true,
-};
+import { ACE_DIT_PREVIEW_DEFAULTS } from './aceDitPreviewDefaults';
 
 const num = (v: string, lo: number, hi: number, def: number) => {
   const n = Math.round(Number(v));

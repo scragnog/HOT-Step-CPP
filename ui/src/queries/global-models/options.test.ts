@@ -4,26 +4,47 @@ import { QueryObserver } from '@tanstack/react-query';
 import { createQueryClient } from '@/queries/client';
 import { sharedKeys } from '@/queries/keys';
 import { ApiError } from '@/services/httpClient';
-import { pluginsOptions, capabilitiesOptions, backendModelsOptions, registryOptions,
-  vramOptions, invalidateModels, usableCapabilities } from './options';
+import {
+  pluginsOptions,
+  capabilitiesOptions,
+  backendModelsOptions,
+  registryOptions,
+  vramOptions,
+  invalidateModels,
+  usableCapabilities,
+} from './options';
 import { bridgeDownloads, downloadsKey, downloadFrame } from './downloads';
 import { adapterScanOptions } from './options';
 import { adapterScanOptions as shellScanOptions } from '@/queries/shell-queue/settings';
 import { projectQuery } from './projection';
-import type { BackendCapabilities } from '@/stores/backendStore';
 
 const clients: ReturnType<typeof createQueryClient>[] = [];
-const client = () => { const c = createQueryClient(); clients.push(c); return c; };
+const client = () => {
+  const c = createQueryClient();
+  clients.push(c);
+  return c;
+};
 const originalFetch = globalThis.fetch;
-afterEach(() => { clients.splice(0).forEach(c => c.clear()); globalThis.fetch = originalFetch; });
-const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+afterEach(() => {
+  clients.splice(0).forEach((c) => c.clear());
+  globalThis.fetch = originalFetch;
+});
+const json = (data: unknown) =>
+  new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test('global and shell adapter scans share a request and retain folder isolation', async () => {
   const cache = client();
   let calls = 0;
-  globalThis.fetch = async () => { calls++; await tick(); return json({ files: [] }); };
-  await Promise.all([cache.query(adapterScanOptions('folder-A')), cache.query(shellScanOptions('folder-A'))]);
+  globalThis.fetch = async () => {
+    calls++;
+    await tick();
+    return json({ files: [] });
+  };
+  await Promise.all([
+    cache.query(adapterScanOptions('folder-A')),
+    cache.query(shellScanOptions('folder-A')),
+  ]);
   assert.equal(calls, 1);
   await cache.query(adapterScanOptions('folder-B'));
   assert.equal(calls, 2);
@@ -32,7 +53,11 @@ test('global and shell adapter scans share a request and retain folder isolation
 test('simultaneous plugin, capability and VRAM consumers share one request per key', async () => {
   const c = client();
   const requests: string[] = [];
-  globalThis.fetch = async input => { requests.push(String(input)); await tick(); return json({ up: true }); };
+  globalThis.fetch = async (input) => {
+    requests.push(String(input));
+    await tick();
+    return json({ up: true });
+  };
   for (const options of [pluginsOptions(), capabilitiesOptions('a'), vramOptions()]) {
     await Promise.all([c.query(options), c.query(options), c.query(options)]);
   }
@@ -42,24 +67,38 @@ test('simultaneous plugin, capability and VRAM consumers share one request per k
 test('plugin reload refetches once and notifies every subscribed consumer', async () => {
   const c = client();
   let calls = 0;
-  globalThis.fetch = async () => { calls++; await tick(); return json({ solvers: [{ name: `solver-${calls}` }], schedulers: [], guidance: [] }); };
-  const a = new QueryObserver(c, pluginsOptions()), b = new QueryObserver(c, pluginsOptions());
-  const stopA = a.subscribe(() => {}), stopB = b.subscribe(() => {});
+  globalThis.fetch = async () => {
+    calls++;
+    await tick();
+    return json({ solvers: [{ name: `solver-${calls}` }], schedulers: [], guidance: [] });
+  };
+  const a = new QueryObserver(c, pluginsOptions()),
+    b = new QueryObserver(c, pluginsOptions());
+  const stopA = a.subscribe(() => {}),
+    stopB = b.subscribe(() => {});
   try {
     await c.query(pluginsOptions());
     await c.invalidateQueries({ queryKey: sharedKeys.plugins() });
     assert.equal(calls, 2);
     assert.equal(a.getCurrentResult().data?.solvers[0].name, 'solver-2');
     assert.equal(b.getCurrentResult().data?.solvers[0].name, 'solver-2');
-  } finally { stopA(); stopB(); }
+  } finally {
+    stopA();
+    stopB();
+  }
 });
 
 test('a late backend A response cannot overwrite B, and recovery preserves the usable manifest', async () => {
   const c = client();
   let release!: () => void;
-  const pendingA = new Promise<void>(resolve => { release = resolve; });
-  globalThis.fetch = async input => {
-    if (String(input).endsWith('backend=A')) { await pendingA; return json({ up: false, core: { modelsMissing: true } }); }
+  const pendingA = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  globalThis.fetch = async (input) => {
+    if (String(input).endsWith('backend=A')) {
+      await pendingA;
+      return json({ up: false, core: { modelsMissing: true } });
+    }
     return json({ up: true, core: { modelsMissing: false } });
   };
   const a = c.query(capabilitiesOptions('A'));
@@ -81,18 +120,24 @@ test('a late backend A response cannot overwrite B, and recovery preserves the u
 test('unmount/remount reuses model registry and consumed signals abort cancelled reads', async () => {
   const c = client();
   let calls = 0;
-  globalThis.fetch = async () => { calls++; return json({ files: [], packs: [] }); };
+  globalThis.fetch = async () => {
+    calls++;
+    return json({ files: [], packs: [] });
+  };
   const observer = new QueryObserver(c, registryOptions());
   const stop = observer.subscribe(() => {});
-  await c.query(registryOptions()); stop();
+  await c.query(registryOptions());
+  stop();
   await c.query(registryOptions());
   assert.equal(calls, 1);
   let signal!: AbortSignal;
   globalThis.fetch = async (_input, opts) => {
     signal = opts!.signal!;
-    return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))));
+    return new Promise((_resolve, reject) =>
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))),
+    );
   };
-  const read = c.query(backendModelsOptions('A')).catch(error => error);
+  const read = c.query(backendModelsOptions('A')).catch((error) => error);
   // The axios chain reaches the transport a microtask or two after the query
   // starts; let it dispatch before cancelling so the abort lands mid-flight.
   await tick();
@@ -106,7 +151,10 @@ test('unmount/remount reuses model registry and consumed signals abort cancelled
 test('failed reads throw their HTTP status and do not cache an empty snapshot', async () => {
   const c = client();
   globalThis.fetch = async () => new Response('{"error":"missing"}', { status: 404 });
-  await assert.rejects(c.query(registryOptions()), (error: unknown) => error instanceof ApiError && error.status === 404);
+  await assert.rejects(
+    c.query(registryOptions()),
+    (error: unknown) => error instanceof ApiError && error.status === 404,
+  );
   assert.equal(c.getQueryData(registryOptions().queryKey), undefined);
 });
 
@@ -121,26 +169,43 @@ test('download completion, replay, reconnect and teardown refresh only the requi
   c.setQueryData(pluginsOptions().queryKey, {});
   const subscribers = new Set<Sub>();
   let sideEffects = 0;
-  const subscribe = (_url: string, sub: Sub) => { subscribers.add(sub); return () => { subscribers.delete(sub); }; };
+  const subscribe = (_url: string, sub: Sub) => {
+    subscribers.add(sub);
+    return () => {
+      subscribers.delete(sub);
+    };
+  };
   const attach = () => bridgeDownloads(c, '/downloads', () => sideEffects++, subscribe);
   let stop = attach();
-  const job = { jobId: '1', fileId: 'f1', filename: 'model.gguf', status: 'completed', bytesDownloaded: 10, totalBytes: 10, speed: 0 };
+  const job = {
+    jobId: '1',
+    fileId: 'f1',
+    filename: 'model.gguf',
+    status: 'completed',
+    bytesDownloaded: 10,
+    totalBytes: 10,
+    speed: 0,
+  };
   const frame = { jobs: [job] };
-  const send = (data = frame) => subscribers.forEach(s => s.message?.(JSON.stringify(data)));
-  send(); send();
+  const send = (data = frame) => subscribers.forEach((s) => s.message?.(JSON.stringify(data)));
+  send();
+  send();
   await tick();
   assert.equal(sideEffects, 1);
   assert.equal(c.getQueryState(registryOptions().queryKey)?.isInvalidated, true);
   assert.equal(c.getQueryState(backendModelsOptions('B').queryKey)?.isInvalidated, true);
   assert.equal(c.getQueryState(capabilitiesOptions('B').queryKey)?.isInvalidated, true);
   assert.equal(c.getQueryState(pluginsOptions().queryKey)?.isInvalidated, false);
-  stop(); stop = attach(); send();
+  stop();
+  stop = attach();
+  send();
   assert.equal(sideEffects, 1);
   send({ jobs: [...frame.jobs, { ...job, jobId: '2', fileId: 'f2' }] });
   assert.equal(sideEffects, 2);
   c.setQueryData(registryOptions().queryKey, { files: ['fresh'], packs: [] });
-  subscribers.forEach(s => s.error?.()); subscribers.forEach(s => s.open?.());
-  await new Promise(resolve => setTimeout(resolve, 70));
+  subscribers.forEach((s) => s.error?.());
+  subscribers.forEach((s) => s.open?.());
+  await new Promise((resolve) => setTimeout(resolve, 70));
   assert.equal(c.getQueryState(registryOptions().queryKey)?.isInvalidated, true);
   assert.equal(downloadFrame('{"jobs":[null]}'), undefined);
   const late = [...subscribers][0];
@@ -165,7 +230,7 @@ test('compatibility projection hydrates only its captured key and unsubscribes o
   const b = backendModelsOptions('B').queryKey;
   c.setQueryData(a, { selectable: true });
   const received: unknown[] = [];
-  const stop = projectQuery(c, a, data => received.push(data));
+  const stop = projectQuery(c, a, (data) => received.push(data));
   c.setQueryData(b, { selectable: false });
   c.setQueryData(a, { selectable: false });
   stop();

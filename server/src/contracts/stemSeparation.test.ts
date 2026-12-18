@@ -194,6 +194,22 @@ test('DELETE /:jobId removes the fixture directory; a second delete 404s', async
   assert.equal(again.status, 404);
 });
 
+test('a job id and stem name from the path can never leave the stems folder', async () => {
+  const victim = path.join(DATA_DIR, 'victim.wav');
+  fs.writeFileSync(victim, 'not a stem');
+  // `..%2F..` decodes to `../..` after Express matches the single segment.
+  const del = await fetch(`${base}/api/stem-studio/..%2F..`, { method: 'DELETE' });
+  assert.equal(del.status, 404, 'a traversal id is not a job');
+  assert.equal(fs.existsSync(DATA_DIR), true, 'the data folder is still there');
+  assert.equal(fs.existsSync(victim), true, 'a file beside the stems folder is untouched');
+
+  const read = await get('/api/stem-studio/..%2F..%2Fstems/stem/victim');
+  assert.equal(read.status, 400, 'a traversal job id is refused before any read');
+  const stem = await get('/api/stem-studio/fixture-extract-1/stem/..%2Fvictim');
+  assert.equal(stem.status, 400, 'a traversal stem name is refused before any read');
+  fs.rmSync(victim, { force: true });
+});
+
 test('DELETE /all clears every job directory', async () => {
   writeFixtureJob('fixture-clear-all', { id: 'fixture-clear-all', type: 'extract', completedStems: [], tracks: [], createdAt: new Date().toISOString() });
   const res = await fetch(`${base}/api/stem-studio/all`, { method: 'DELETE' });
@@ -283,6 +299,28 @@ test('POST /recombine forwards the real { id, stems } payload and relays success
   const failed = await fetch(`${base}/api/supersep/recombine`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
   assert.equal(failed.status, 409);
   assert.deepEqual(await failed.json(), { error: 'Job not complete' });
+});
+
+test('job ids and stem indexes are validated before ace-server is called', async () => {
+  // No fake fetch on purpose: a rejected request must not reach upstream at
+  // all, so a real fetch would surface as 500 rather than the expected 400.
+  assert.equal((await get('/api/supersep/job%261=1/progress')).status, 400, 'an id that would add a query param');
+  assert.equal((await get('/api/supersep/job-1/stem/abc')).status, 400, 'a non-numeric stem index');
+});
+
+test('an out-of-range separation level is refused before the audio is read', async () => {
+  for (const level of ['-1', '6', '4.5', 'x']) {
+    const res = await post(`/api/supersep/separate?level=${level}`, { audioUrl: '/audio/none.wav' });
+    assert.equal(res.status, 400, level);
+  }
+  const missingAudio = await post('/api/supersep/separate?level=2', {});
+  assert.equal(missingAudio.status, 400);
+});
+
+test('POST /recombine refuses a body without an id or with malformed stems', async () => {
+  assert.equal((await post('/api/supersep/recombine', { stems: [{ index: 0 }] })).status, 400);
+  assert.equal((await post('/api/supersep/recombine', { id: 'job-1', stems: [{ index: -1 }] })).status, 400);
+  assert.equal((await post('/api/supersep/recombine', { id: 'job-1', stems: [{ index: 0, volume: 'loud' }] })).status, 400);
 });
 
 test('STEM_TRACK_NAMES matches the twelve tracks the UI and layer-render both rely on', () => {

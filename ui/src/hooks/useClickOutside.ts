@@ -1,4 +1,6 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import type { RefObject } from 'react';
+import { useLatest } from './useLatest';
+import { useGlobalEvent } from './useGlobalEvent';
 
 export type OutsidePress = 'mousedown' | 'pointerdown';
 
@@ -17,22 +19,19 @@ export function useClickOutside(
   enabled = true,
   event: OutsidePress = 'mousedown',
 ): void {
-  const handler = useRef(onOutside);
-  handler.current = onOutside;
-  const refList = useRef(refs);
-  refList.current = refs;
+  const handler = useLatest(onOutside);
+  const refList = useLatest(refs);
 
-  useEffect(() => {
-    if (!enabled) return;
-    const onDown = (e: Event) => {
+  useGlobalEvent(
+    event,
+    (e) => {
       const target = e.target as Node | null;
       if (!target) return;
       for (const ref of refList.current) {
         if (ref.current?.contains(target)) return;
       }
       handler.current();
-    };
-    document.addEventListener(event, onDown);
-    return () => document.removeEventListener(event, onDown);
-  }, [enabled, event]);
+    },
+    { enabled, target: 'document' },
+  );
 }

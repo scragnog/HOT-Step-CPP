@@ -10,7 +10,7 @@ import { byNumber } from '@/utils/sort';
 
 /** A single timestamped lyric line from an LRC file. */
 export interface LrcLine {
-  time: number;   // seconds
+  time: number; // seconds
   text: string;
 }
 
@@ -21,7 +21,7 @@ export interface SectionMarker {
 }
 
 /** One timestamped entry from an LRC file. */
-export interface RawLrcEntry {
+interface RawLrcEntry {
   time: number;
   text: string;
   isSection: boolean;
@@ -38,7 +38,7 @@ export interface RawLrcEntry {
  * the displayed text. Enhanced LRC word stamps (`<mm:ss.xx>`) are timing too,
  * so they are dropped from the text here.
  */
-export function splitLrcLine(line: string): { times: number[]; text: string } | null {
+function splitLrcLine(line: string): { times: number[]; text: string } | null {
   const stamp = /\[(\d+):(\d+)(?:\.(\d+))?\]/g;
   const times: number[] = [];
   let cursor = 0;
@@ -46,16 +46,19 @@ export function splitLrcLine(line: string): { times: number[]; text: string } | 
   while ((match = stamp.exec(line)) !== null) {
     if (match.index !== cursor) break; // stamps must be one contiguous prefix
     const cs = match[3] ? parseInt(match[3].padEnd(2, '0').slice(0, 2), 10) : 0;
-    times.push(parseInt(match[1], 10) * 60 + parseInt(match[2], 10) + cs / 100);
+    times.push(parseInt(match[1] ?? '0', 10) * 60 + parseInt(match[2] ?? '0', 10) + cs / 100);
     cursor = match.index + match[0].length;
   }
   if (times.length === 0) return null;
-  const text = line.slice(cursor).replace(/<(\d+):(\d+)(?:\.(\d+))?>/g, '').trim();
+  const text = line
+    .slice(cursor)
+    .replace(/<(\d+):(\d+)(?:\.(\d+))?>/g, '')
+    .trim();
   return { times, text };
 }
 
 /** Every timestamped entry in an LRC file, one per timestamp, sorted by time. */
-export function parseLrcEntries(raw: string): RawLrcEntry[] {
+function parseLrcEntries(raw: string): RawLrcEntry[] {
   const entries: RawLrcEntry[] = [];
   for (const line of raw.replace(/\r/g, '').split('\n')) {
     const parsed = splitLrcLine(line);
@@ -63,7 +66,7 @@ export function parseLrcEntries(raw: string): RawLrcEntry[] {
     const isSection = /^\[.*\]$/.test(parsed.text);
     for (const time of parsed.times) entries.push({ time, text: parsed.text, isSection });
   }
-  return entries.sort(byNumber(x => x.time));
+  return entries.sort(byNumber((x) => x.time));
 }
 
 /**
@@ -72,8 +75,8 @@ export function parseLrcEntries(raw: string): RawLrcEntry[] {
  */
 export function parseLrc(raw: string): LrcLine[] {
   return parseLrcEntries(raw)
-    .filter(entry => !entry.isSection)
-    .map(entry => ({ time: entry.time, text: entry.text }));
+    .filter((entry) => !entry.isSection)
+    .map((entry) => ({ time: entry.time, text: entry.text }));
 }
 
 /** `[Verse 1 - whispered]` -> `Verse 1`: brackets off, style hint dropped. */
@@ -87,7 +90,8 @@ function cleanSectionLabel(text: string): string {
 /** Time of the first lyric line in `[from, to)`, or null when there is none. */
 function firstLyricTimeBetween(entries: RawLrcEntry[], from: number, to: number): number | null {
   for (let i = from; i < to; i++) {
-    if (!entries[i].isSection && entries[i].text.length > 0) return entries[i].time;
+    const entry = entries[i];
+    if (entry && !entry.isSection && entry.text.length > 0) return entry.time;
   }
   return null;
 }
@@ -104,36 +108,37 @@ export function parseSectionMarkers(raw: string): SectionMarker[] {
   // Step 2: Extract section markers with adjusted times
   const sectionIndices: number[] = [];
   for (let i = 0; i < allEntries.length; i++) {
-    if (allEntries[i].isSection) sectionIndices.push(i);
+    const entry = allEntries[i];
+    if (entry?.isSection) sectionIndices.push(i);
   }
 
   const markers: SectionMarker[] = [];
   for (let si = 0; si < sectionIndices.length; si++) {
     const idx = sectionIndices[si];
+    if (idx === undefined) continue;
     const entry = allEntries[idx];
-    const nextSectionIdx = si + 1 < sectionIndices.length
-      ? sectionIndices[si + 1]
-      : allEntries.length;
+    if (!entry) continue;
+    const nextSectionIdx = sectionIndices[si + 1] ?? allEntries.length;
     const firstLyricTime = firstLyricTimeBetween(allEntries, idx + 1, nextSectionIdx);
 
     // A marker well before its first line is an instrumental lead-in: start the
     // section where the singing does (>1 s gap).
-    const realTime = firstLyricTime !== null && firstLyricTime - entry.time > 1
-      ? firstLyricTime
-      : entry.time;
+    const realTime =
+      firstLyricTime !== null && firstLyricTime - entry.time > 1 ? firstLyricTime : entry.time;
 
     markers.push({ time: realTime, label: cleanSectionLabel(entry.text) });
   }
 
   // Step 3: Insert synthetic Intro if the first marker is well after 0:00
-  if (markers.length > 0 && markers[0].time > 2) {
-    const firstLabel = markers[0].label.toLowerCase();
+  const first = markers[0];
+  if (first && first.time > 2) {
+    const firstLabel = first.label.toLowerCase();
     if (firstLabel !== 'intro' && firstLabel !== 'introduction') {
       markers.unshift({ time: 0, label: 'Intro' });
     }
   }
 
-  return markers.sort(byNumber(x => x.time));
+  return markers.sort(byNumber((x) => x.time));
 }
 
 // ── LRC Region Extraction ────────────────────────────────────────────────────
@@ -152,7 +157,7 @@ export interface RegionLrcLine extends LrcLine {
  * Used by the RegionLyricsEditor to show context + editable lines.
  */
 export function parseAllLrcLines(raw: string): RegionLrcLine[] {
-  return parseLrcEntries(raw).map(entry => ({
+  return parseLrcEntries(raw).map((entry) => ({
     time: entry.time,
     text: entry.text,
     sectionLabel: entry.isSection ? entry.text.slice(1, -1) : null,
@@ -169,21 +174,10 @@ export function markRegion(
   startSec: number,
   endSec: number,
 ): RegionLrcLine[] {
-  return allLines.map(line => ({
+  return allLines.map((line) => ({
     ...line,
     inRegion: line.time >= startSec && line.time < endSec,
   }));
-}
-
-/**
- * Get just the lyric lines (no section markers) within the region.
- */
-export function getLyricsInRange(
-  lines: LrcLine[],
-  startSec: number,
-  endSec: number,
-): LrcLine[] {
-  return lines.filter(l => l.time >= startSec && l.time < endSec);
 }
 
 /**
@@ -205,7 +199,7 @@ export function reconstructLyrics(
       result.push(`[${line.sectionLabel}]`);
     } else if (line.time >= startSec && line.time < endSec && editIdx < editedTexts.length) {
       // In-region lyric: use edited text
-      result.push(editedTexts[editIdx]);
+      result.push(editedTexts[editIdx] ?? '');
       editIdx++;
     } else {
       // Out-of-region lyric: keep original
@@ -213,13 +207,6 @@ export function reconstructLyrics(
     }
   }
   return result.join('\n');
-}
-
-/**
- * Build a plain lyrics string from LRC lines (no timestamps, with section markers).
- */
-export function lrcToPlainLyrics(allLines: RegionLrcLine[]): string {
-  return allLines.map(l => l.sectionLabel ? `[${l.sectionLabel}]` : l.text).join('\n');
 }
 
 // ── LRC Fetch ────────────────────────────────────────────────────────────────
@@ -230,7 +217,10 @@ export function lrcToPlainLyrics(allLines: RegionLrcLine[]): string {
  * them as "no lyrics". Read it through the shared `lrc` key
  * (queries/shell-queue/lyrics.ts), not directly.
  */
-export async function fetchLrc(audioUrl: string, opts: { signal?: AbortSignal } = {}): Promise<string | null> {
+export async function fetchLrc(
+  audioUrl: string,
+  opts: { signal?: AbortSignal } = {},
+): Promise<string | null> {
   if (!audioUrl) return null;
   const res = await readMedia(sidecarUrl(audioUrl, '.lrc'), opts.signal);
   if (res.status === HttpStatus.notFound) return null;

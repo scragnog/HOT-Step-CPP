@@ -20,7 +20,8 @@ import {
   flashRecipeOf, flashTrainRequest, type FlashEdits, type FlashNumericKey,
 } from '@/components/training-studio/lib/flashRecipe';
 import { trainingRunEta } from '@/components/training-studio/lib/trainingRunEta';
-import { ChangedSettingsRow, useNamedPresets, UserPresetRow } from '@/components/training-studio/lib/trainingUserPresets';
+import { ChangedSettingsRow, UserPresetRow } from '@/components/training-studio/lib/trainingUserPresets';
+import { useNamedPresets } from '@/components/training-studio/lib/trainingPresetStore';
 import { PreviewField, TrainingPresetChoice, TrainingPreviewSettings, TrainingRunPicker } from '@/components/training-studio/panels/TrainingPreviewPanel';
 import { FlashCheckpointLadder } from '@/components/training-studio/runs/FlashCheckpointLadder';
 import type { FlashTrainingView } from '@/components/training-studio/hooks/useFlashController';

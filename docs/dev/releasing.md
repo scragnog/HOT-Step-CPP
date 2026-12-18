@@ -82,13 +82,13 @@ Exit 0 or do not tag. The gate boots the extracted zip against this checkout's
 your data folder has moved), then walks the app through its API: every ACE
 generation mode, a check that solvers, schedulers, guidance modes and adapters
 actually change the output, MM3 and YuE2 renders, the audio tools, a few steps
-of every trainer, and fixed-seed fingerprints. Budget about an hour on the 5090
-with training included, or `--tiers 0-3` for the half-hour subset. The run ends
+of every trainer, and fixed-seed fingerprints. Allow about an hour on the 5090
+with training included (an estimate; no full gate run is recorded in this
+checkout), or `--tiers 0-3` for the half-hour subset. The run ends
 by staging every render in `_experiments/_LISTENING/<stamp>-release-gate/` with
 a score sheet: listen before you tag, because nothing mechanical judges quality.
 Details and flags: [tools/release-gate/README.md](../../tools/release-gate/README.md).
 
-<!-- TODO(verify): the timings above are estimates; no full gate run is recorded under logs/release-gate/ in this checkout. -->
 
 The example zip name is what `release/build-release.ps1 -Variant cuda` writes. A
 CI archive, such as a preflight artifact, is named by its exact variant

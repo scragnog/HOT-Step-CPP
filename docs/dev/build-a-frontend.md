@@ -116,7 +116,7 @@ Every audited workflow group, its contract page and its reference-client coverag
 | Create | [Create's control dictionary](frontend-create-controls.md), [Generate request](api-contracts.md#generate-request) | `client.test.ts` |
 | Auto-Gen | [Studio workflows](frontend-studios.md#auto-gen-insta-preview-insta-direct-insta-approve) | `client.test.ts` |
 | Lyric Studio | [Studio workflows](frontend-studios.md#lyric-studio-batch-lyric-batch) | `client.lyric.test.ts`, `client.lyric.chain.test.ts` (full chain, fixture orchestration — live LLM/Genius unverified, see "What this page cannot prove") |
-| Cover | [Studio workflows](frontend-studios.md#cover-cover-open-cover-caption-cover-transcribe-cover-render) | `client.test.ts` (open only), `client.cover.test.ts` (full chain) |
+| Cover | [Studio workflows](frontend-studios.md#cover-cover-open-cover-caption-cover-transcribe-cover-render-cover-stems-cover-build-save) | `client.test.ts` (open only), `client.cover.test.ts` (full chain) |
 | Repaint | [Studio workflows](frontend-studios.md#repaint-and-lego-layer-repaint-render-layer-render) | `client.test.ts` |
 | Stem separation | [Studio workflows](frontend-studios.md#stem-separation) | `client.test.ts` |
 | Stem Builder | [Studio workflows](frontend-studios.md#repaint-and-lego-layer-repaint-render-layer-render) | `client.test.ts` |

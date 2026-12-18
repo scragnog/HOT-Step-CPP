@@ -330,8 +330,8 @@ a first change measures the desk once and never sets a class on it. `switches/ti
 The review's earlier measurement of a pedal knob's drag (`perf.js`: every ACE-Step module, all pedals and units at Lab,
 StableStep's Refine dragged through 60 pointer moves; CDP metrics, two runs each), for the record:
 
-| | Script | Style | Layout | Layouts | DOM mutations outside the pedal |
-| --- | --- | --- | --- | --- | --- |
+|  | Script | Style | Layout | Layouts | DOM mutations outside the pedal |
+|---|---|---|---|---|---|
 | Concept | 89 to 117 ms | 56 to 60 ms | 23 to 28 ms | 68 to 69 | about 1,780 |
 | Before (the slice as reviewed) | 273 to 295 ms | 755 to 846 ms | 81 to 89 ms | 290 to 291 | 4,343 |
 | Now | 97 to 144 ms | 41 to 70 ms | 12 to 21 ms | 33 to 35 | 91 |
@@ -404,7 +404,7 @@ main thread on a full desk is `tools/motion/cost.mjs` (package 9's notes give th
 A work package adds files and registers them; it edits none of the shared ones. The registration points:
 
 | What a package adds | Where | How it is found |
-| --- | --- | --- |
+|---|---|---|
 | A part | `src/app/parts/<Part>.tsx` | `definePart(name, Component, how?)`; loaded by `load.ts`. `how` (package 2): `surface`, the surface a container gives its children (a value, or a function of its options); `dims`, it draws its own standing back (the renderer does not wrap it); `kidsDim`, it draws its children's |
 | A part's look, a package's stylesheet | `src/app/styles/rebuild/<NN>-<name>.css` | loaded after the concept's, in name order |
 | A keyboard shortcut | a file in `src/app/features/` | `onKey({ id, when, run, order, create })` (register/keys.ts); `create: true`, a key of the Create page, is not asked while another page shows (F9, Alt+1/2/3, F6, Space for the player, the drawers' keys) |
@@ -444,10 +444,11 @@ capitals in the page's language (an LCD).
 
 Each is in `src/derive/` with a test in tools/test-view.ts, and none has a branch for a module:
 
-- `derive/models.ts`: what each view draws (`partModel`, `paramModel`, `tileModel`, `pedalModel`, `boardModel`,
-  `deskModel`, `cardModel`), `pedalState`, `chainOf`, `meterScale`, `keyStep` (the value contract's one statement),
-  `fractionValue`, `parseTyped` (the inverse of how the page writes a number), the make-up rules `addTo`, `removeFrom`,
-  `boardOrder`, `emptyDesk`, `startersOn`.
+- `derive/models.ts`: what each view draws (`partModel`, `paramModel`, `tileModel`, `deskModel`, `cardModel`),
+  `meterScale`, `keyStep` (the value contract's one statement), `fractionValue`, `parseTyped` (the inverse of how the
+  page writes a number), the make-up rules `addTo`, `removeFrom`, `boardOrder`, `emptyDesk`, `startersOn`.
+- `derive/models/pedals.ts`: the board and its pedals and units — `boardModel`, `pedalModel`, `pedalState`,
+  `chainOf`.
 - `derive/parts.ts bindPart`: setters on the desk in force (a getter), dropping a change to what no longer binds;
   `press`, `typed`, `toFraction`; a typed value's clamp said even when it changes nothing (`tell`).
 - `derive/desk.ts`: `nodeShown`, `usedHere`, `tileAtTier`, `tileName`, `deskStep` (with what Undo puts back),
@@ -960,7 +961,7 @@ feature on; the verdict for each switch is the one the whole acceptance would gi
 "Switches"). A package's own switches alone: `npm run switches -- --package "^<package>$"`.
 
 | Package | Adds (files of its own) | Registers | Slice files it owns and edits |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | 1. Shared controls | `parts/` fader, ruler, numberBox, lcdNumber, chips, termChips, lcdChips, pill, flag, lcdButton, recButton, lockButton, powerChip, token, lookback; `styles/rebuild/15-controls-1.css`; `acceptance/1-controls.json`, `switches/1-controls.json`, `slice-states/10-controls.mjs`, `compat/controls.ts` | `definePart` | `parts/Pick.tsx` and `parts/Dropdown.tsx` (the plugin, chip, model and stamp variants), `parts/ChoiceRow.tsx` (its marker), `parts/TextField.tsx`, `parts/TextArea.tsx` (their looks) |
 | 2. Containers and read-outs | `parts/` lcdRow, terminal, termBar, termLine, group, deck, pair, bank, link, dice, beatPulse, flowWindows, speedGauge, adhereCurve, planText, lrcPreview, coverSwatch, unitStatus, unitBadge, dropZone; `styles/rebuild/15-containers.css`; its acceptance, switches, states | `definePart` | `parts/containers.tsx` (if a container's housing changes) |
 | 3. Bespoke instruments, one each | `parts/<Part>.tsx`, `styles/rebuild/25-<module>.css`, `services/<module>.ts` (Build's session, the planner's runs), `store/<module>.ts` for server-owned state, `compat/<module>.ts`, its acceptance, switches, states | `definePart`, `defineService`, `defineUndoable` where Undo covers it | none |
@@ -968,8 +969,8 @@ feature on; the verdict for each switch is the one the whole acceptance would gi
 | 5. Engine panel and models | `parts/ModelPicker.tsx`, `features/engine-panel.tsx`, `services/models.ts`, its words, acceptance, states | `fill('engine.panel')`, `defineService` | `shell/TopBar.tsx` (the VRAM meter's figures) |
 | 6. Generation, go bar, Latest, player, song menu | `features/generate.tsx`, `generate/`, `player/`, `store/generate.ts` (the queue: server-owned, not undoable), `services/generate.ts` | `fill('centre.gobar' / 'centre.latest' / 'overlays')`, `onKey({ id: 'generate' })` (Ctrl+Enter) | `shell/Toast.tsx` (the stack of three, Tab into it) |
 | 7. Workflows, revisions, drafts, storage | `features/workflows.tsx`, `workflows/`, `store/workflows.ts` | `fill('panel.workflows')`, `defineUndoable('workflow')`, `deskStep` for opening one | `src/derive/records.ts` (unreadable records kept aside) |
-| 8. Picker, overlays, tooltips, touch, drag and drop | `features/picker.tsx`, `features/popover.tsx`, `features/tooltips.ts`, `features/touch.ts`, `features/focus-ring.ts`, `features/dnd.ts` (delegated listeners on the desk and the board, `add(id, before)` and `move`) | `fill('overlays')`, `onKey` (F9, Escape, F6) | `shell/Panels.tsx` (the Lab offer becomes the popover) |
-| 9. Motion | `features/motion.ts`, `styles/rebuild/35-motion.css` | `onKey` none | `shell/tier.ts`, `shell/morph.ts` (the tier change, drawn by hand), `desk/layout.ts` (FLIP around a pack), `board/cables.ts` (cables drawing out) |
+| 8. Picker, overlays, tooltips, touch, drag and drop | `features/picker.tsx`, `features/popover.tsx`, `features/tooltips.ts`, `features/touch.ts`, `features/focus-ring.ts`, `features/dnd.tsx` (delegated listeners on the desk and the board, `add(id, before)` and `move`) | `fill('overlays')`, `onKey` (F9, Escape, F6) | `shell/Panels.tsx` (the Lab offer becomes the popover) |
+| 9. Motion | `features/motion.ts`, `styles/concept/35-motion.css` | `onKey` none | `shell/tier.ts`, `shell/morph.ts` (the tier change, drawn by hand), `desk/layout.ts` (FLIP around a pack), `board/cables.ts` (cables drawing out) |
 | 10. The real application | `services/real/*.ts`, the Tailwind scoping | `defineService` real adapters | `main.tsx`, `index.html`, `App.tsx` (its root inside the real app) |
 | Quick's fold (after the consolidation round) | `derive/fold.ts`, `desk/Fold.tsx`, `store/fold.ts`, `features/fold.ts`, `kit/session.ts` (the kept-state registration point), `testing/standins.ts`, `testing/compat/fold.ts`, `tools/test-fold.ts`, its acceptance, switches, states | `keptFlag('desk.fold')`, `keptFlag('prompt.songInfo')` | `derive/models.ts deskModel` (`open`, `fold`), `desk/Desk.tsx` (draws the button, passes `open`), `features/dnd.tsx` and `model/index.ts` (one line each), `parts/PromptBox.tsx` (Song info kept), `switches/4-fields.json` (its Song info switch's text) |
 | The performance pass (after package 9 and the fold) | `render/reads.ts`, `tally.ts`, `features/fonts.ts`, `testing/compat/perf.ts`, `tools/perf/`, `scenarios/39-perf.mjs`, `acceptance/perf.json`, `switches/perf.json` | none new | `render/useModel.ts`, `desk/layout.ts`, `desk/pack.ts`, `store/desk.ts`; and, each the smallest change: `App.tsx`, `desk/Desk.tsx` (the focus request and the ring as leaves), `workflows/useWfModel.ts`, `workflows/List.tsx`, `store/generate.ts`, `features/dnd.tsx`, `features/motion.ts`, `features/motion-blocks.ts`, `kit/motion.ts`, `i18n/index.ts`, `testing/compat/fields.ts` (the gesture through `gestureNow()`), `switches/7-workflows.json` (one find) |

@@ -2,19 +2,21 @@
 // Supports two modes: Extract (pick individual tracks) and SuperSep (pick separation level)
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { EXTRACT_TRACKS, TRACK_LABELS, TRACK_CATEGORIES } from '@/services/stemStudioApi';
+import { EXTRACT_TRACKS, TRACK_CATEGORIES } from '@/services/stemStudioApi';
 import { SEPARATION_LEVELS, type SeparationLevel } from '@/services/supersepApi';
-import { Toggle } from '@/components/shared/controls/Toggle';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { plural } from '@/utils/format/plural';
+import { TrackCategoryGroup } from './lists/TrackCategoryGroup';
 
 /** What each Extract track does — all of them run the same DiT re-synthesis
  *  pass, so the wording only varies where the track has its own quirk
  *  (vocals ties into the Lyrics field below). */
 const TRACK_INFO: Record<string, string> = {
-  vocals: 'Generates the lead vocal with DiT, re-synthesised from the full mix rather than isolated from it. If Lyrics below is filled in, it steers this track; pasting lyrics while Vocals is off pulls the lead vocal into whichever other track is selected instead.',
-  backing_vocals: 'Generates a backing/harmony vocal part with DiT, separate from the lead vocal track.',
+  vocals:
+    'Generates the lead vocal with DiT, re-synthesised from the full mix rather than isolated from it. If Lyrics below is filled in, it steers this track; pasting lyrics while Vocals is off pulls the lead vocal into whichever other track is selected instead.',
+  backing_vocals:
+    'Generates a backing/harmony vocal part with DiT, separate from the lead vocal track.',
   drums: 'Generates the combined drum kit with DiT, as one part rather than split into hits.',
   bass: 'Generates the bass part with DiT.',
   guitar: 'Generates the guitar part with DiT.',
@@ -43,29 +45,21 @@ interface TrackSelectorProps {
 /** StemStudio.tsx's own initial selectedTracks — the set a reset restores. */
 const DEFAULT_TRACKS: readonly string[] = ['vocals', 'drums', 'bass', 'guitar'];
 
-const CATEGORY_COLORS: Record<string, string> = {
-  vocals: '#e879f9',
-  instruments: '#60a5fa',
-  drums: '#f97316',
-  other: '#a3a3a3',
-};
-
-const CATEGORY_ACCENTS: Record<string, 'pink' | 'emerald' | 'sky' | 'purple' | 'amber'> = {
-  vocals: 'pink',
-  instruments: 'sky',
-  drums: 'amber',
-  other: 'purple',
-};
-
 export const TrackSelector: React.FC<TrackSelectorProps> = ({
-  selectedTracks, onTracksChange, mode, onModeChange,
-  onExtract, isExtracting, canExtract,
-  sepLevel, onSepLevelChange,
+  selectedTracks,
+  onTracksChange,
+  mode,
+  onModeChange,
+  onExtract,
+  isExtracting,
+  canExtract,
+  sepLevel,
+  onSepLevelChange,
 }) => {
   const { t } = useTranslation();
   const toggleTrack = (track: string) => {
     if (selectedTracks.includes(track)) {
-      onTracksChange(selectedTracks.filter(t => t !== track));
+      onTracksChange(selectedTracks.filter((t) => t !== track));
     } else {
       onTracksChange([...selectedTracks, track]);
     }
@@ -93,8 +87,8 @@ export const TrackSelector: React.FC<TrackSelectorProps> = ({
 
   // Can proceed?
   const canProceed = isSupersep
-    ? canExtract  // only needs source audio
-    : canExtract && selectedTracks.length > 0;  // needs source + tracks
+    ? canExtract // only needs source audio
+    : canExtract && selectedTracks.length > 0; // needs source + tracks
 
   return (
     <div style={styles.container}>
@@ -133,13 +127,21 @@ export const TrackSelector: React.FC<TrackSelectorProps> = ({
             meta={t('stem.separationLevelMeta')}
             className="text-sm font-semibold text-[#d4d4d4]"
             underline
-            onReset={sepLevel !== 1 && !isExtracting ? () => onSepLevelChange(1 as SeparationLevel) : undefined}
+            onReset={
+              sepLevel !== 1 && !isExtracting
+                ? () => onSepLevelChange(1 as SeparationLevel)
+                : undefined
+            }
           />
           <StyledSelect
             accent="purple"
             value={sepLevel}
             onChange={(v) => onSepLevelChange(v as SeparationLevel)}
-            options={SEPARATION_LEVELS.map(l => ({ value: l.value, label: l.label, hint: l.description }))}
+            options={SEPARATION_LEVELS.map((l) => ({
+              value: l.value,
+              label: l.label,
+              hint: l.description,
+            }))}
             disabled={isExtracting}
           />
         </div>
@@ -157,70 +159,46 @@ export const TrackSelector: React.FC<TrackSelectorProps> = ({
 
           {/* Quick actions */}
           <div style={styles.quickActions}>
-            <button onClick={selectAll} style={styles.quickBtn}>{t('stem.selectAllTracks')}</button>
-            <button onClick={clearAll} style={styles.quickBtn}>{t('stem.clearTracks')}</button>
-            <span style={styles.selectedCount}>{selectedTracks.length} {t('stem.selected')}</span>
+            <button onClick={selectAll} style={styles.quickBtn}>
+              {t('stem.selectAllTracks')}
+            </button>
+            <button onClick={clearAll} style={styles.quickBtn}>
+              {t('stem.clearTracks')}
+            </button>
+            <span style={styles.selectedCount}>
+              {selectedTracks.length} {t('stem.selected')}
+            </span>
           </div>
 
-          {/* Track grid — Row 1: Vocals, Drums, Other | Row 2: Instruments */}
+          {/* Track grid — Row 1: Vocals, Drums, Other | Row 2: Instruments.
+              One group component for both rows. */}
           <div style={styles.trackGrid}>
-            {/* Row 1 */}
             <div style={styles.trackRow}>
-              {(['vocals', 'drums', 'other'] as const).map(cat => {
+              {(['vocals', 'drums', 'other'] as const).map((cat) => {
                 const tracks = grouped[cat];
                 if (!tracks) return null;
                 return (
-                  <div key={cat} style={styles.categoryGroup}>
-                    <div style={{ ...styles.categoryLabel, color: CATEGORY_COLORS[cat] }}>
-                      <span>●</span> {cat.charAt(0).toUpperCase() + cat.slice(1)}
-                    </div>
-                    <div style={styles.categoryTracks}>
-                      {tracks.map(track => (
-                        <div key={track} style={styles.trackItem}>
-                          <Toggle
-                            size="sm"
-                            checked={selectedTracks.includes(track)}
-                            onChange={() => toggleTrack(track)}
-                            accent={CATEGORY_ACCENTS[cat] || 'purple'}
-                          />
-                          <ParamLabel
-                            label={TRACK_LABELS[track] || track}
-                            info={TRACK_INFO[track]}
-                            className={`text-[13px] font-medium ${selectedTracks.includes(track) ? 'text-[#d4d4d4]' : 'text-[#888]'}`}
-                            onReset={selectedTracks.includes(track) !== DEFAULT_TRACKS.includes(track) ? () => toggleTrack(track) : undefined}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                  <TrackCategoryGroup
+                    key={cat}
+                    category={cat}
+                    tracks={tracks}
+                    selectedTracks={selectedTracks}
+                    onToggle={toggleTrack}
+                    defaultTracks={DEFAULT_TRACKS}
+                    trackInfo={TRACK_INFO}
+                  />
                 );
               })}
             </div>
-            {/* Row 2 — Instruments */}
             {grouped['instruments'] && (
-              <div style={styles.categoryGroup}>
-                <div style={{ ...styles.categoryLabel, color: CATEGORY_COLORS['instruments'] }}>
-                  <span>●</span> Instruments
-                </div>
-                <div style={styles.categoryTracks}>
-                  {grouped['instruments'].map(track => (
-                    <div key={track} style={styles.trackItem}>
-                      <Toggle
-                        size="sm"
-                        checked={selectedTracks.includes(track)}
-                        onChange={() => toggleTrack(track)}
-                        accent={CATEGORY_ACCENTS['instruments'] || 'sky'}
-                      />
-                      <ParamLabel
-                        label={TRACK_LABELS[track] || track}
-                        info={TRACK_INFO[track]}
-                        className={`text-[13px] font-medium ${selectedTracks.includes(track) ? 'text-[#d4d4d4]' : 'text-[#888]'}`}
-                        onReset={selectedTracks.includes(track) !== DEFAULT_TRACKS.includes(track) ? () => toggleTrack(track) : undefined}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <TrackCategoryGroup
+                category="instruments"
+                tracks={grouped['instruments']}
+                selectedTracks={selectedTracks}
+                onToggle={toggleTrack}
+                defaultTracks={DEFAULT_TRACKS}
+                trackInfo={TRACK_INFO}
+              />
             )}
           </div>
         </>
@@ -235,8 +213,8 @@ export const TrackSelector: React.FC<TrackSelectorProps> = ({
           background: isSupersep
             ? 'linear-gradient(135deg, #22c55e, #16a34a)'
             : 'linear-gradient(135deg, #8b5cf6, #6366f1)',
-          opacity: (!canProceed || isExtracting) ? 0.5 : 1,
-          cursor: (!canProceed || isExtracting) ? 'not-allowed' : 'pointer',
+          opacity: !canProceed || isExtracting ? 0.5 : 1,
+          cursor: !canProceed || isExtracting ? 'not-allowed' : 'pointer',
         }}
       >
         {buttonLabel}
@@ -307,35 +285,6 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 16,
     flexWrap: 'wrap' as const,
   },
-  categoryGroup: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 4,
-  },
-  categoryTracks: {
-    display: 'flex',
-    flexWrap: 'wrap' as const,
-    gap: 4,
-  },
-  categoryLabel: {
-    fontSize: 10,
-    fontWeight: 700,
-    textTransform: 'uppercase',
-    letterSpacing: '0.08em',
-    padding: '2px 0',
-    display: 'flex',
-    alignItems: 'center',
-    gap: 4,
-  },
-  trackItem: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    padding: '4px 8px',
-    borderRadius: 6,
-    cursor: 'pointer',
-    transition: 'background 0.1s ease',
-  },
   extractBtn: {
     padding: '10px 16px',
     borderRadius: 10,
@@ -347,4 +296,3 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: 4,
   },
 };
-

@@ -11,7 +11,8 @@
 // reason — a state warning about why the control is dead right now is not
 // documentation.
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
+import { clamp } from '@/utils/format/clamp';
 import { ParamLabel } from './ParamLabel';
 
 interface EditableSliderProps {
@@ -39,9 +40,22 @@ interface EditableSliderProps {
 }
 
 export const EditableSlider: React.FC<EditableSliderProps> = ({
-  label, value, min, max, step, onChange, onChangeCommitted,
-  formatDisplay, helpText, tooltip, title = '', autoLabel = 'Auto',
-  disabled = false, disabledReason, defaultValue, onReset,
+  label,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+  onChangeCommitted,
+  formatDisplay,
+  helpText,
+  tooltip,
+  title = '',
+  autoLabel = 'Auto',
+  disabled = false,
+  disabledReason,
+  defaultValue,
+  onReset,
 }) => {
   const [inputValue, setInputValue] = useState(value.toString());
   const [isEditing, setIsEditing] = useState(false);
@@ -49,9 +63,12 @@ export const EditableSlider: React.FC<EditableSliderProps> = ({
   const isDragging = useRef(false);
   const effectiveValue = dragValue ?? value;
 
-  useEffect(() => {
+  const editableKey = `${value}:${isEditing}`;
+  const [editableOf, setEditableOf] = useState(editableKey);
+  if (editableOf !== editableKey) {
+    setEditableOf(editableKey);
     if (!isEditing) setInputValue(value.toString());
-  }, [value, isEditing]);
+  }
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setInputValue(e.target.value);
@@ -61,7 +78,7 @@ export const EditableSlider: React.FC<EditableSliderProps> = ({
     setIsEditing(false);
     const numValue = parseFloat(inputValue);
     if (!isNaN(numValue)) {
-      const clampedValue = Math.max(min, Math.min(max, numValue));
+      const clampedValue = clamp(numValue, min, max);
       (onChangeCommitted || onChange)(clampedValue);
       setInputValue(clampedValue.toString());
     } else {
@@ -71,14 +88,21 @@ export const EditableSlider: React.FC<EditableSliderProps> = ({
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') handleInputBlur();
-    else if (e.key === 'Escape') { setInputValue(value.toString()); setIsEditing(false); }
+    else if (e.key === 'Escape') {
+      setInputValue(value.toString());
+      setIsEditing(false);
+    }
   };
 
   const handleRangeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (disabled) return;
     const v = Number(e.target.value);
-    if (onChangeCommitted) { setDragValue(v); isDragging.current = true; }
-    else { onChange(v); }
+    if (onChangeCommitted) {
+      setDragValue(v);
+      isDragging.current = true;
+    } else {
+      onChange(v);
+    }
   };
 
   const handleRangeCommit = () => {
@@ -98,47 +122,91 @@ export const EditableSlider: React.FC<EditableSliderProps> = ({
     setInputValue((defaultValue as number).toString());
   };
 
-  const displayValue = formatDisplay ? formatDisplay(effectiveValue) : (effectiveValue === min && autoLabel ? autoLabel : effectiveValue.toString());
+  const displayValue = formatDisplay
+    ? formatDisplay(effectiveValue)
+    : effectiveValue === min && autoLabel
+      ? autoLabel
+      : effectiveValue.toString();
 
   return (
     <div className={`space-y-2 ${disabled ? 'opacity-50' : ''}`}>
       <div className="flex items-center justify-between">
-        <div className="relative flex items-center" title={title}>
+        <div className="relative flex items-center" data-tooltip={title}>
           <ParamLabel
             label={label}
             info={tooltip}
             className="text-xs font-medium text-zinc-700 dark:text-zinc-300"
-            onReset={defaultValue !== undefined && value !== defaultValue && !disabled ? handleReset : undefined}
+            onReset={
+              defaultValue !== undefined && value !== defaultValue && !disabled
+                ? handleReset
+                : undefined
+            }
           />
         </div>
         {isEditing && !disabled ? (
-          <input type="number" value={inputValue} onChange={handleInputChange}
-            onBlur={handleInputBlur} onKeyDown={handleInputKeyDown}
-            onFocus={() => setIsEditing(true)} min={min} max={max} step={step} autoFocus
+          <input
+            type="number"
+            value={inputValue}
+            onChange={handleInputChange}
+            onBlur={handleInputBlur}
+            onKeyDown={handleInputKeyDown}
+            onFocus={() => setIsEditing(true)}
+            min={min}
+            max={max}
+            step={step}
+            autoFocus
             className="text-xs font-mono text-white bg-zinc-100 dark:bg-zinc-800 border border-pink-500 px-2 py-0.5 rounded-lg w-20 text-right shadow-sm focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
           />
         ) : (
-          <span onClick={() => !disabled && setIsEditing(true)}
+          <span
+            onClick={() => !disabled && setIsEditing(true)}
             className={`text-xs font-mono text-zinc-800 dark:text-zinc-200 bg-zinc-100 dark:bg-zinc-800 border border-zinc-700 px-2.5 py-1 rounded-lg transition-all shadow-sm ${disabled ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-zinc-200 dark:bg-zinc-700'}`}
-          >{displayValue}</span>
+          >
+            {displayValue}
+          </span>
         )}
       </div>
       <div className="sk-fader relative h-2 bg-zinc-100 dark:bg-zinc-800 rounded-full shadow-inner">
-        <input type="range" min={min} max={max} step={step} value={effectiveValue}
-          onChange={handleRangeChange} onPointerUp={handleRangeCommit} onTouchEnd={handleRangeCommit}
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={effectiveValue}
+          onChange={handleRangeChange}
+          onPointerUp={handleRangeCommit}
+          onTouchEnd={handleRangeCommit}
           className={`absolute inset-0 w-full h-full opacity-0 ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
           disabled={disabled}
         />
-        <div className="sk-fader-fill absolute top-0 left-0 h-full bg-gradient-to-r from-pink-500 to-rose-600 rounded-full pointer-events-none transition-all duration-150"
-          style={{ width: `${Math.max(0, Math.min(100, ((effectiveValue - min) / (max - min)) * 100))}%` }}
+        <div
+          className="sk-fader-fill absolute top-0 left-0 h-full bg-gradient-to-r from-pink-500 to-rose-600 rounded-full pointer-events-none transition-all duration-150"
+          style={{
+            width: `${clamp(((effectiveValue - min) / (max - min)) * 100, 0, 100)}%`,
+          }}
         />
-        <div className="sk-fader-thumb absolute top-1/2 -translate-y-1/2 w-4 h-4 bg-zinc-200 rounded-full shadow-md border-2 border-pink-500 pointer-events-none transition-all duration-150"
-          style={{ left: `clamp(0px, calc(${((effectiveValue - min) / (max - min)) * 100}% - 8px), calc(100% - 16px))` }}
+        <div
+          className="sk-fader-thumb absolute top-1/2 -translate-y-1/2 w-4 h-4 bg-zinc-200 rounded-full shadow-md border-2 border-pink-500 pointer-events-none transition-all duration-150"
+          style={{
+            left: `clamp(0px, calc(${((effectiveValue - min) / (max - min)) * 100}% - 8px), calc(100% - 16px))`,
+          }}
         />
       </div>
-      {(disabled && disabledReason) ? (
+      {disabled && disabledReason ? (
         <p className="text-[10px] text-amber-400 flex items-center gap-1">
-          <svg className="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v.01M12 9v3m0 8a9 9 0 110-18 9 9 0 010 18z" /></svg>
+          <svg
+            className="w-3 h-3 flex-shrink-0"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M12 15v.01M12 9v3m0 8a9 9 0 110-18 9 9 0 010 18z"
+            />
+          </svg>
           {disabledReason}
         </p>
       ) : helpText ? (

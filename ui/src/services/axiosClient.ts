@@ -1,3 +1,4 @@
+import { logError } from '@/utils/log';
 // axiosClient.ts — one shared axios instance for all JSON /api/* traffic.
 //
 // The transport layer between TanStack Query (caching, dedup, retry) and REST:
@@ -18,15 +19,20 @@
 // their failures call handleFailure() below, so there is still exactly one
 // place that decides what is logged and toasted.
 
-import axios, { AxiosError, CanceledError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
-import { toast } from 'react-toastify';
+import axios, {
+  AxiosError,
+  CanceledError,
+  type AxiosResponse,
+  type InternalAxiosRequestConfig,
+} from 'axios';
 import i18n from '@/i18n';
 import { ApiError, HttpStatus } from './apiError';
 import { errorMessage } from '@/utils/format/errorMessage';
+import { toastError, toastWarn } from '@/utils/toast';
 
 /** Default per-request timeout. Known-slow routes pass SLOW_ROUTE_TIMEOUT_MS
  *  instead — a blanket short timeout would break them. */
-export const DEFAULT_TIMEOUT_MS = 60_000;
+const DEFAULT_TIMEOUT_MS = 60_000;
 
 /** For routes that block server-side for minutes (adapter scans, folder
  *  browse, Whisper retranscribe, mastering runs, external LLM calls): without
@@ -60,9 +66,7 @@ export function setOnUnauthorized(cb: (() => void) | null): void {
 // ---------------------------------------------------------------------------
 
 /** Endpoints that are never user-facing even as commands — silent always. */
-export const IGNORED_URL_PATTERNS: RegExp[] = [
-  /\/api\/health/,
-];
+const IGNORED_URL_PATTERNS: RegExp[] = [/\/api\/health/];
 
 const UNAUTHORIZED_COOLDOWN_MS = 30_000;
 let lastUnauthorizedAt = 0;
@@ -78,10 +82,11 @@ const STATUS_MESSAGE_KEYS: Partial<Record<number, string>> = {
   [HttpStatus.notFound]: 'api.error.notFound',
 };
 
-function messageFor(status: number, body: any): string {
+function messageFor(status: number, body: unknown): string {
   if (!status) return i18n.t('api.error.unreachable');
-  const server = typeof body?.error === 'string' ? body.error : undefined;
-  if (server) return server;
+  // The server's own message wins when it sent one; everything else is mapped.
+  const server = (body as { error?: unknown } | null | undefined)?.error;
+  if (typeof server === 'string' && server) return server;
   const key = STATUS_MESSAGE_KEYS[status];
   return key ? i18n.t(key) : i18n.t('api.error.serverError');
 }
@@ -108,7 +113,7 @@ export interface FailureInfo {
  *  the per-request skip flag and IGNORED_URL_PATTERNS. 401s get one deduped
  *  warning plus the re-auth callback regardless of method. */
 export function handleFailure(info: FailureInfo): never {
-  const body = info.body as any;
+  const body = info.body as { currentRevision?: number; reason?: string } | null;
   const apiErr = new ApiError(
     info.status,
     messageFor(info.status, body),
@@ -121,33 +126,43 @@ export function handleFailure(info: FailureInfo): never {
     const now = Date.now();
     if (now - lastUnauthorizedAt >= UNAUTHORIZED_COOLDOWN_MS) {
       lastUnauthorizedAt = now;
-      console.error('[api] 401 — session expired', info.url ?? '');
+      logError('axiosClient', '[api] 401 — session expired', info.url ?? '');
       onUnauthorized?.();
-      toastIfWindow(() => toast.warn(apiErr.message));
+      toastIfWindow(() => toastWarn(apiErr.message));
     }
     throw apiErr;
   }
 
   const method = (info.method ?? 'get').toLowerCase();
-  const silent = method === 'get' || info.skip === true
-    || IGNORED_URL_PATTERNS.some(re => re.test(info.url ?? ''));
+  const silent =
+    method === 'get' ||
+    info.skip === true ||
+    IGNORED_URL_PATTERNS.some((re) => re.test(info.url ?? ''));
   if (!silent) {
-    console.error('[api]', method.toUpperCase(), info.url ?? '', info.status || 'network', apiErr.message);
-    toastIfWindow(() => toast.error(apiErr.message));
+    logError(
+      'axiosClient',
+      '[api]',
+      method.toUpperCase(),
+      info.url ?? '',
+      info.status || 'network',
+      apiErr.message,
+    );
+    toastIfWindow(() => toastError(apiErr.message));
   }
   throw apiErr;
 }
 
 function toAxiosError(err: unknown, config?: InternalAxiosRequestConfig): AxiosError {
   if (err instanceof AxiosError) return err;
-  const name = (err as any)?.name;
-  if (name === 'TimeoutError') return new AxiosError(`timeout of ${config?.timeout}ms exceeded`, 'ECONNABORTED', config);
+  const name = (err as { name?: unknown }).name;
+  if (name === 'TimeoutError')
+    return new AxiosError(`timeout of ${config?.timeout}ms exceeded`, 'ECONNABORTED', config);
   if (name === 'AbortError' || config?.signal?.aborted) return new CanceledError(undefined, config);
   return new AxiosError(errorMessage(err), 'ERR_NETWORK', config);
 }
 
 /** The axios response interceptor: normalize, log/toast per the filters, rethrow. */
-export function reportApiError(err: unknown): never {
+function reportApiError(err: unknown): never {
   if (axios.isCancel(err)) throw err; // aborts are not errors: no log, no toast
   const ax = toAxiosError(err, err instanceof AxiosError ? err.config : undefined);
   return handleFailure({
@@ -169,7 +184,9 @@ function isAbsoluteUrl(url: string): boolean {
 
 function headersRecord(h: Headers): Record<string, string> {
   const out: Record<string, string> = {};
-  h.forEach((v, k) => { out[k] = v; });
+  h.forEach((v, k) => {
+    out[k] = v;
+  });
   return out;
 }
 
@@ -194,7 +211,11 @@ async function fetchAdapter(config: InternalAxiosRequestConfig): Promise<AxiosRe
   }
   let body: BodyInit | undefined;
   if (config.data !== undefined) {
-    if (typeof config.data === 'string' || config.data instanceof FormData || config.data instanceof Blob) {
+    if (
+      typeof config.data === 'string' ||
+      config.data instanceof FormData ||
+      config.data instanceof Blob
+    ) {
       body = config.data as BodyInit;
     } else {
       body = JSON.stringify(config.data);
@@ -207,11 +228,17 @@ async function fetchAdapter(config: InternalAxiosRequestConfig): Promise<AxiosRe
   const signals: AbortSignal[] = [];
   if (config.signal) signals.push(config.signal as AbortSignal);
   if (config.timeout) signals.push(AbortSignal.timeout(config.timeout));
-  const signal = signals.length === 1 ? signals[0] : signals.length > 1 ? AbortSignal.any(signals) : undefined;
+  const signal =
+    signals.length === 1 ? signals[0] : signals.length > 1 ? AbortSignal.any(signals) : undefined;
 
   let res: Response;
   try {
-    res = await globalThis.fetch(url, { method: (config.method ?? 'get').toUpperCase(), headers, body, signal });
+    res = await globalThis.fetch(url, {
+      method: (config.method ?? 'get').toUpperCase(),
+      headers,
+      body,
+      signal,
+    });
   } catch (err) {
     throw toAxiosError(err, config);
   }
@@ -219,17 +246,46 @@ async function fetchAdapter(config: InternalAxiosRequestConfig): Promise<AxiosRe
   const responseHeaders = headersRecord(res.headers);
   if (!res.ok) {
     let data: unknown;
-    try { data = await res.json(); } catch { data = undefined; } // non-JSON error page
-    const response: AxiosResponse = { data, status: res.status, statusText: res.statusText, headers: responseHeaders, config };
-    throw new AxiosError(`Request failed with status code ${res.status}`, String(res.status), config, {}, response);
+    try {
+      data = await res.json();
+    } catch {
+      data = undefined;
+    } // non-JSON error page
+    const response: AxiosResponse = {
+      data,
+      status: res.status,
+      statusText: res.statusText,
+      headers: responseHeaders,
+      config,
+    };
+    throw new AxiosError(
+      `Request failed with status code ${res.status}`,
+      String(res.status),
+      config,
+      {},
+      response,
+    );
   }
 
   // Binary routes (e.g. supersep recombine returns a WAV) opt in with
   // responseType 'blob'; everything else is JSON or null on a non-JSON body.
   let data: unknown;
   if (config.responseType === 'blob') data = await res.blob();
-  else { try { data = await res.json(); } catch { data = null; } }
-  return { data, status: res.status, statusText: res.statusText, headers: responseHeaders, config, request: {} };
+  else {
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+  }
+  return {
+    data,
+    status: res.status,
+    statusText: res.statusText,
+    headers: responseHeaders,
+    config,
+    request: {},
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +307,4 @@ http.interceptors.request.use((config) => {
   return config;
 });
 
-http.interceptors.response.use(
-  (res) => res,
-  reportApiError,
-);
+http.interceptors.response.use((res) => res, reportApiError);

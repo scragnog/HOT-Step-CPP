@@ -26,7 +26,7 @@ rendering, training and other server writes are unavailable. Use
 `Ctrl+C` to stop the preview.
 
 | To preview | Open |
-| --- | --- |
+|---|---|
 | A theme | Go to `http://127.0.0.1:4174/kit?ui=classic` and select your theme in the Skin row. |
 | A Classic overlay | Go to `http://127.0.0.1:4174/settings?ui=classic` and choose the overlay under General > Skin. |
 | A shell | Go to `http://127.0.0.1:4174/?ui=starter`. Use your own ID in place of `starter` after you copy it. |
@@ -37,7 +37,7 @@ Choose a unique ID made of lowercase letters, digits and dashes. Copy one of
 these folders beside the original. Use your ID as the new folder name.
 
 | Kind | Copy | Edit |
-| --- | --- | --- |
+|---|---|---|
 | Theme | `ui/src/themes/ice/` | Change the ID in `manifest.json` and both skin selectors in `theme.css`. |
 | Classic overlay | `ui/src/themes/phosphor/` | Change the ID and the palette variables ([colour variables](docs/dev/skins.md#classic-overlay-skins)), then add scoped rules for anything a palette cannot do. `ui/src/themes/skeuo/` restyles class by class. Write an `IMPORT.md` if you are adapting an outside design. |
 | Shell | `ui/src/shells/starter/` | Change the ID in the manifest and `data-shell` selectors in the CSS. Edit `index.tsx`, which default-exports the React component. |

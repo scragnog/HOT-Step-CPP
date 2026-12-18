@@ -98,7 +98,8 @@
       "artistToken": "fixture",
       "artistTokenK": 32,
       "artistTokenLr": 0.005,
-      "prefixN": 8
+      "prefixN": 8,
+      "attnBackend": "flash"
     }
   },
   {

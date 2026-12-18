@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scoreBarClock, scoreSecondsAtWhole, scoreVocalNoteOnsets } from './scoreClock.js';
+import { scoreBarClock, scoreSecondsAtWhole, scoreVocalNoteOnsets, scoreVocalNoteTimes } from './scoreClock.js';
 
 const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 0.005, `${actual} != ${expected}`);
 const head = (q = 'Q:1/4=96') => ['X:1', 'M:4/4', 'L:1/4', q, 'K:C', 'V:Vocal'];
@@ -35,6 +35,13 @@ test('pickups keep their meter-sized grid bar and ties count toward the change p
   const abc = [...head('Q:1/4=60'), 'G | C2- C [Q:1/4=120] C | D4 |'].join('\n');
   const bars = scoreBarClock(abc, true);
   assert.deepEqual(bars.map(bar => [bar.start, bar.end]), [[0, 4], [4, 7.5], [7.5, 9.5]]);
+});
+
+test('every sounding Vocal note is an onset, with rests and chords counted once', () => {
+  const abc = [...head('Q:1/4=60'), 'C2 D2 | z2 E2 | G2 [CE]2 | z4 |'].join('\n');
+  const times = scoreVocalNoteTimes(abc);
+  assert.equal(times.length, 5);
+  [0, 2, 6, 8, 10].forEach((expected, i) => close(times[i], expected));
 });
 
 test('scores without inline tempo keep the single-tempo clock, Q: lines apply per bar', () => {

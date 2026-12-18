@@ -9,7 +9,8 @@
 // Shape mirrors backends/minimax/index.ts: same EngineBackend contract, same
 // lifecycle story (no process of its own — a model family inside ace-server),
 // same capabilities → generic-dropdown rendering. Deliberately smaller: SA3
-// has no planner LM, no LRC, no streaming, no multi-take.
+// has no planner LM, no LRC, no per-render preview and no multi-take; STORM
+// streams whole synchronous slots.
 //
 // Engine side: hot-step-server.cpp /sa3/props + /sa3-synth, which is
 // /sa3-refine minus the input (sa3-refine.h sa3_refine_run_backend with
@@ -210,7 +211,9 @@ async function capabilities(): Promise<BackendCapabilities> {
       repaint: false,
       lego: false,
       extract: false,
-      streaming: false,
+      // STORM renders one complete /sa3-synth call per slot; the route and
+      // slot resolver support sa3, so the capability is on.
+      streaming: true,
       training: false,
       midi: false,
       stems: false,

@@ -11,6 +11,14 @@
 // moved here rather than being copied, because a boundary parser that exists
 // twice is a parser that will disagree with itself eventually.
 
+/** A little-endian u32 from a header, 0 for a byte the length guard has not
+ *  covered. */
+const u32 = (b: Uint8Array, at: number): number =>
+  (b[at] ?? 0) | ((b[at + 1] ?? 0) << 8) | ((b[at + 2] ?? 0) << 16) | ((b[at + 3] ?? 0) << 24);
+
+/** A little-endian u16 from a header, 0 for a missing byte. */
+const u16 = (b: Uint8Array, at: number): number => (b[at] ?? 0) | ((b[at + 1] ?? 0) << 8);
+
 /** Split the leading complete WAV off `buf`, or null if one is not there yet.
  *
  *  Tolerates leading garbage by resynchronising on the next "RIFF" — a stream
@@ -23,7 +31,7 @@ export function extractWav(buf: Uint8Array): { data: Uint8Array; remaining: Uint
         return extractWav(buf.slice(i));
     return null;
   }
-  const sz = buf[4] | (buf[5] << 8) | (buf[6] << 16) | (buf[7] << 24);
+  const sz = u32(buf, 4);
   const total = sz + 8;
   if (total < 44 || total > 500000000 || buf.length < total) return null;
   return { data: buf.slice(0, total), remaining: buf.slice(total) };
@@ -38,7 +46,7 @@ export function extractWav(buf: Uint8Array): { data: Uint8Array; remaining: Uint
  *  sample offsets a gapless splice depends on stop being exact. */
 export function wavSampleRate(wav: Uint8Array): number {
   if (wav.length < 28) return 0;
-  return wav[24] | (wav[25] << 8) | (wav[26] << 16) | (wav[27] << 24);
+  return u32(wav, 24);
 }
 
 /** Frame count (samples per channel) from a classic 44-byte RIFF header.
@@ -48,9 +56,9 @@ export function wavSampleRate(wav: Uint8Array): number {
  *  any resampling the browser might do. */
 export function wavFrameCount(wav: Uint8Array): number {
   if (wav.length < 44) return 0;
-  const channels = wav[22] | (wav[23] << 8);
-  const bits = wav[34] | (wav[35] << 8);
-  const dataSize = wav[40] | (wav[41] << 8) | (wav[42] << 16) | (wav[43] << 24);
+  const channels = u16(wav, 22);
+  const bits = u16(wav, 34);
+  const dataSize = u32(wav, 40);
   const bytesPerFrame = channels * (bits / 8);
   return bytesPerFrame > 0 ? Math.floor(dataSize / bytesPerFrame) : 0;
 }

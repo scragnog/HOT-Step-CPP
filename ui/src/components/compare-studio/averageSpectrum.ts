@@ -1,12 +1,11 @@
 // The player spectra use audioMotion's Web Audio analyser with an 8192-sample
 // FFT. Sample the same native FFT offline so both sources can be compared
 // before playback and independent of the audition gains.
+import { FULL_SCALE_POWER } from '@/components/shared/visual/spectrumPlot';
+
 const FFT_SIZE = 8192;
 const MAX_FRAMES = 96;
 const RENDER_QUANTUM = 128;
-// Web Audio's Blackman window has a gain of 0.42. A full-scale sinusoid
-// contributes half its amplitude to each side of the FFT.
-export const FULL_SCALE_POWER = (0.42 / 2) ** 2;
 
 export interface AverageSpectrum {
   binHz: number;
@@ -16,7 +15,10 @@ export interface AverageSpectrum {
 
 const cache = new WeakMap<AudioBuffer, AverageSpectrum>();
 
-export async function averageSpectrum(audio: AudioBuffer, signal: AbortSignal): Promise<AverageSpectrum> {
+export async function averageSpectrum(
+  audio: AudioBuffer,
+  signal: AbortSignal,
+): Promise<AverageSpectrum> {
   signal.throwIfAborted();
   const cached = cache.get(audio);
   if (cached) return cached;
@@ -32,7 +34,7 @@ export async function averageSpectrum(audio: AudioBuffer, signal: AbortSignal): 
     const samples = audio.getChannelData(channel);
     const output = excerpts.getChannelData(channel);
     for (let frame = 0; frame < frames; frame++) {
-      const offset = Math.round(lastStart * frame / Math.max(1, frames - 1));
+      const offset = Math.round((lastStart * frame) / Math.max(1, frames - 1));
       output.set(samples.subarray(offset, offset + FFT_SIZE), frame * FFT_SIZE);
     }
   }
@@ -86,7 +88,7 @@ export async function averageSpectrum(audio: AudioBuffer, signal: AbortSignal): 
   const toDb = (power: number) => 10 * Math.log10(power / FULL_SCALE_POWER);
   const result = {
     binHz: sampleRate / FFT_SIZE,
-    averageDb: Float32Array.from(totalPower, power => toDb(power / frames)),
+    averageDb: Float32Array.from(totalPower, (power) => toDb(power / frames)),
     peakDb: Float32Array.from(peakPower, toDb),
   };
   cache.set(audio, result);

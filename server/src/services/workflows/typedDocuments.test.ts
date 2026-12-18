@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { WorkflowError } from './workflowJobs.js';
 import { TypedDocuments, WorkflowDocuments, isTypedDocumentKind, registerDocumentKind, type TypedDocumentKind } from './revisions.js';
 import { startWorkflowTestServer } from './testServer.js';

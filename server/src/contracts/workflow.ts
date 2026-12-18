@@ -6,7 +6,7 @@
 // submit and never re-read from the client. Each kind's own module defines
 // what the input means; this contract only fixes the envelope.
 
-import { z } from 'zod/v4';
+import { z } from 'zod';
 
 /** POST /api/workflows/jobs */
 export const submitWorkflowJobSchema = z.object({

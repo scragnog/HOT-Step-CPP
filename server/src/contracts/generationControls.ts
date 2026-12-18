@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from 'zod';
 
 /** Shared Create control defaults; explicit intent parameters take precedence. */
 export const GENERATION_DEFAULTS = {

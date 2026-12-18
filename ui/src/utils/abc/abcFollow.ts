@@ -9,6 +9,6 @@ export function followNoteInBox(note: Element | undefined, box: HTMLElement | nu
   const n = note.getBoundingClientRect();
   const b = box.getBoundingClientRect();
   const margin = 24;
-  if (n.top < b.top + margin) box.scrollTop -= (b.top + margin) - n.top;
+  if (n.top < b.top + margin) box.scrollTop -= b.top + margin - n.top;
   else if (n.bottom > b.bottom - margin) box.scrollTop += n.bottom - (b.bottom - margin);
 }

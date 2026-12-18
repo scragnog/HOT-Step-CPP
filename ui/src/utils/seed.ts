@@ -13,7 +13,8 @@ export function toSeed(n: bigint): Seed {
 /** Store form of a seed. A number already past 2^53 has lost its low digits;
  *  this at least spells the value it holds exactly, not as "...570000". */
 export function normalizeSeed(v: Seed): Seed {
-  if (typeof v === 'number') return Number.isSafeInteger(v) || !Number.isInteger(v) ? v : toSeed(BigInt(v));
+  if (typeof v === 'number')
+    return Number.isSafeInteger(v) || !Number.isInteger(v) ? v : toSeed(BigInt(v));
   return /^-?\d+$/.test(v.trim()) ? toSeed(BigInt(v.trim())) : v;
 }
 

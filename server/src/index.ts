@@ -16,6 +16,7 @@ import { fileURLToPath } from 'url';
 
 import { config, PROJECT_ROOT, PORTABLE_MODE, APP_VERSION, DATA_ROOT, BUILD_INFO, LAUNCHER_PROTOCOL } from './config.js';
 import { initLogger, closeLogger } from './services/logger.js';
+import { logInfo, logWarn } from './utils/log.js';
 import os from 'node:os';
 import { initDb, closeDb, getDb, dbInitState } from './db/database.js';
 import { UPDATER_DIR_ENV, leaseForStartup, maintenance, maintenanceRouter } from './services/updates/maintenance.js';
@@ -264,10 +265,10 @@ app.use('/references', express.static(refsDir, {
 const uiDistPath = path.join(PROJECT_ROOT, 'ui', 'dist');
 if (fs.existsSync(uiDistPath)) {
   serveUiDist(app, uiDistPath);
-  console.log(`[Server] Serving UI from ${uiDistPath}`);
+  logInfo('server', `serving UI from ${uiDistPath}`);
 } else {
-  console.log('[Server] No UI build found — run "npm run build" in ui/ for production');
-  console.log('[Server] For development, run Vite dev server separately');
+  logInfo('server', 'no UI build found — run "npm run build" in ui/ for production');
+  logInfo('server', 'for development, run Vite dev server separately');
 }
 
 // The ace-server child lifecycle (spawn, log fan-out, crash-respawn limiter,
@@ -290,14 +291,21 @@ import { killActiveChildren, recoverStaleJobs } from './services/training/labeli
 import { modelDownloadService } from './services/modelDownloadService.js';
 import { hasRuntimeFile } from './services/runtimeFiles.js';
 
-/** Detect CUDA major version from engine build marker */
+/** Detect CUDA major version from engine build marker.
+ *  A torn marker used to return NaN, which every `<= 12` check reads as "13"
+ *  without saying so; the fallback is now the only silent path, and a marker
+ *  that exists but is unusable is reported. */
 function detectCudaMajorVersion(): number {
+  const versionFile = path.join(path.dirname(config.aceServer.exe), '.cuda-version');
   try {
-    const versionFile = path.join(path.dirname(config.aceServer.exe), '.cuda-version');
-    if (fs.existsSync(versionFile)) {
-      return parseInt(fs.readFileSync(versionFile, 'utf-8').trim(), 10);
-    }
-  } catch {}
+    const raw = fs.readFileSync(versionFile, 'utf-8').trim();
+    const major = parseInt(raw, 10);
+    if (Number.isFinite(major)) return major;
+    logWarn('startup', `.cuda-version is not a number ("${raw}"); assuming CUDA 13`);
+  } catch (err) {
+    // No marker is normal for a CUDA 13 build; anything else is a real read failure.
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') logWarn('startup', 'could not read .cuda-version', err);
+  }
   return 13; // Default: assume CUDA 13 (latest release)
 }
 

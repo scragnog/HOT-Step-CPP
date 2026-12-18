@@ -4,7 +4,7 @@
 // no cover" is decided once. If the image itself fails to load the note icon
 // comes back, which is what dev checkouts without the covers folder will see.
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Music } from 'lucide-react';
 import { artworkSrc } from '@/utils/artworkSrc';
 import { coverSrc, useCoverSet } from '@/utils/storage/defaultCover';
@@ -21,7 +21,11 @@ interface CoverImageProps {
 }
 
 export const CoverImage: React.FC<CoverImageProps> = ({
-  url, seed, className = 'w-full h-full object-cover', alt = '', iconSize = 18,
+  url,
+  seed,
+  className = 'w-full h-full object-cover',
+  alt = '',
+  iconSize = 18,
 }) => {
   const [broken, setBroken] = useState(false);
   const set = useCoverSet();
@@ -29,17 +33,15 @@ export const CoverImage: React.FC<CoverImageProps> = ({
 
   // A new src deserves a fresh attempt — switching sets should not inherit the
   // previous one's failure.
-  useEffect(() => { setBroken(false); }, [src]);
+  const [brokenFor, setBrokenFor] = useState(src);
+  if (brokenFor !== src) {
+    setBrokenFor(src);
+    setBroken(false);
+  }
 
   if (broken) return <Music size={iconSize} className="text-zinc-600" />;
 
   return (
-    <img
-      src={src}
-      alt={alt}
-      className={className}
-      loading="lazy"
-      onError={() => setBroken(true)}
-    />
+    <img src={src} alt={alt} className={className} loading="lazy" onError={() => setBroken(true)} />
   );
 };

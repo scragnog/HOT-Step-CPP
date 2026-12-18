@@ -23,7 +23,11 @@ function withSelectedJob(id: string | null, run: () => void) {
   const initial = useTrainingStore.getInitialState();
   const saved = { activeJobId: initial.activeJobId, trainingWorker: initial.trainingWorker };
   Object.assign(initial, { trainingWorker: null, activeJobId: id });
-  try { run(); } finally { Object.assign(initial, saved); }
+  try {
+    run();
+  } finally {
+    Object.assign(initial, saved);
+  }
 }
 
 afterEach(() => {
@@ -32,7 +36,10 @@ afterEach(() => {
 
 test('the hook reads the selected id from the cache entry', () => {
   const client = createQueryClient();
-  client.setQueryData(trainingQueries.job(null, 'j1').queryKey, { id: 'j1', status: 'running' } as never);
+  client.setQueryData(trainingQueries.job(null, 'j1').queryKey, {
+    id: 'j1',
+    status: 'running',
+  } as never);
   let html = '';
   withSelectedJob('j1', () => {
     html = renderToStaticMarkup(

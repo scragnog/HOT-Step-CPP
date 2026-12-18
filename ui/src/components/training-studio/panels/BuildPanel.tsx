@@ -23,17 +23,17 @@ const PATCH_DEBOUNCE_MS = 400;
 
 const TAG_POSITIONS: Array<{ id: TagPosition; labelKey: string }> = [
   { id: 'prepend', labelKey: 'trainingStudio.build.tagPrepend' },
-  { id: 'append',  labelKey: 'trainingStudio.build.tagAppend' },
+  { id: 'append', labelKey: 'trainingStudio.build.tagAppend' },
   { id: 'replace', labelKey: 'trainingStudio.build.tagReplace' },
 ];
 
 export const BuildPanel: React.FC = () => {
   const { t } = useTranslation();
-  const detail = useTrainingStore(s => s.detail);
-  const samplesById = useTrainingStore(s => s.samplesById);
-  const sampleOrder = useTrainingStore(s => s.sampleOrder);
-  const patchDataset = useTrainingStore(s => s.patchDataset);
-  const startBuild = useTrainingStore(s => s.startBuild);
+  const detail = useTrainingStore((s) => s.detail);
+  const samplesById = useTrainingStore((s) => s.samplesById);
+  const sampleOrder = useTrainingStore((s) => s.sampleOrder);
+  const patchDataset = useTrainingStore((s) => s.patchDataset);
+  const startBuild = useTrainingStore((s) => s.startBuild);
   const activeJob = useActiveTrainingJob();
 
   const [building, setBuilding] = useState(false);
@@ -42,16 +42,24 @@ export const BuildPanel: React.FC = () => {
   const [ratioDraft, setRatioDraft] = useState<number | null>(null);
   const patchTimers = useRef<Record<string, number>>({});
 
+  // A dataset switch drops the drafts that were typed against the old one.
+  // Render-time, keyed on the id, so the new dataset never paints them.
   const datasetId = detail?.id;
-  useEffect(() => {
+  const [draftDatasetId, setDraftDatasetId] = useState(datasetId);
+  if (draftDatasetId !== datasetId) {
+    setDraftDatasetId(datasetId);
     setTagDraft(null);
     setRatioDraft(null);
-  }, [datasetId]);
+  }
 
   // Clear pending timers on unmount so a queued PATCH cannot fire after the
-  // user has navigated away.
-  const timers = patchTimers.current;
-  useEffect(() => () => { for (const h of Object.values(timers)) window.clearTimeout(h); }, [timers]);
+  // user has navigated away. The ref is read in cleanup, never during render.
+  useEffect(
+    () => () => {
+      for (const h of Object.values(patchTimers.current)) window.clearTimeout(h);
+    },
+    [],
+  );
 
   const schedulePatch = (key: string, patch: PatchDatasetInput) => {
     window.clearTimeout(patchTimers.current[key]);
@@ -60,19 +68,24 @@ export const BuildPanel: React.FC = () => {
 
   if (!detail) return null;
 
-  const included = sampleOrder.map(id => samplesById[id]).filter(s => s && !s.excluded);
+  const included = sampleOrder.map((id) => samplesById[id]).filter((s) => s && !s.excluded);
   const totalSeconds = included.reduce((sum, s) => sum + (s.duration || 0), 0);
-  const instrumental = included.filter(s => s.isInstrumental).length;
-  const unlabeled = included.filter(s => !s.caption.trim()).length;
-  const missing = included.filter(s => s.fileMissing).length;
+  const instrumental = included.filter((s) => s.isInstrumental).length;
+  const unlabeled = included.filter((s) => !s.caption.trim()).length;
+  const missing = included.filter((s) => s.fileMissing).length;
 
-  const jobRunning = !!activeJob && (activeJob.status === 'queued' || activeJob.status === 'running');
+  const jobRunning =
+    !!activeJob && (activeJob.status === 'queued' || activeJob.status === 'running');
   const built = !!detail.datasetJsonPath && !!detail.builtAt;
   const canBuild = included.length > 0 && missing === 0 && !jobRunning && !building;
 
   const handleBuild = async () => {
     setBuilding(true);
-    try { await startBuild(); } finally { setBuilding(false); }
+    try {
+      await startBuild();
+    } finally {
+      setBuilding(false);
+    }
   };
 
   const copyPath = () => copyTextThen(detail.datasetJsonPath, markCopied);
@@ -81,52 +94,72 @@ export const BuildPanel: React.FC = () => {
     <div className="flex flex-col gap-4">
       <div className={`${CARD} flex flex-col gap-4`}>
         <div>
-          <h2 className="text-sm font-bold text-zinc-900 dark:text-white">{t('trainingStudio.build.title')}</h2>
-          <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">{t('trainingStudio.build.subtitle')}</p>
+          <h2 className="text-sm font-bold text-zinc-900 dark:text-white">
+            {t('trainingStudio.build.title')}
+          </h2>
+          <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
+            {t('trainingStudio.build.subtitle')}
+          </p>
         </div>
 
         {/* Summary */}
         <div className="flex items-center gap-4 flex-wrap text-xs text-zinc-600 dark:text-zinc-400">
           <span>{t('trainingStudio.build.summaryFiles', { count: included.length })}</span>
-          <span>{t('trainingStudio.build.summaryDuration', { minutes: Math.round(totalSeconds / 60) })}</span>
+          <span>
+            {t('trainingStudio.build.summaryDuration', { minutes: Math.round(totalSeconds / 60) })}
+          </span>
           <span>{t('trainingStudio.build.summaryInstrumental', { count: instrumental })}</span>
         </div>
 
         {/* Trigger word + position */}
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">{t('trainingStudio.build.trigger')}</span>
+            <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">
+              {t('trainingStudio.build.trigger')}
+            </span>
             <input
               type="text"
               value={tagDraft ?? detail.customTag}
-              onChange={(e) => { setTagDraft(e.target.value); schedulePatch('customTag', { customTag: e.target.value }); }}
+              onChange={(e) => {
+                setTagDraft(e.target.value);
+                schedulePatch('customTag', { customTag: e.target.value });
+              }}
               className="rounded-lg px-3 py-2 text-sm bg-zinc-100 dark:bg-black/20 border border-zinc-300 dark:border-white/10 text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-amber-500"
             />
           </label>
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">{t('trainingStudio.build.tagPosition')}</span>
+            <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">
+              {t('trainingStudio.build.tagPosition')}
+            </span>
             <StyledSelect
               accent="amber"
               value={detail.tagPosition}
               onChange={(v) => void patchDataset({ tagPosition: v as TagPosition })}
-              options={TAG_POSITIONS.map(p => ({ value: p.id, label: t(p.labelKey) }))}
+              options={TAG_POSITIONS.map((p) => ({ value: p.id, label: t(p.labelKey) }))}
             />
           </div>
         </div>
 
         {/* Genre ratio */}
         <label className="flex flex-col gap-1.5">
-          <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">{t('trainingStudio.build.genreRatio')}</span>
+          <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">
+            {t('trainingStudio.build.genreRatio')}
+          </span>
           <input
             type="range"
             min={0}
             max={100}
             step={1}
             value={ratioDraft ?? detail.genreRatio}
-            onChange={(e) => { setRatioDraft(Number(e.target.value)); schedulePatch('genreRatio', { genreRatio: Number(e.target.value) }); }}
+            onChange={(e) => {
+              setRatioDraft(Number(e.target.value));
+              schedulePatch('genreRatio', { genreRatio: Number(e.target.value) });
+            }}
             className="w-full accent-amber-500"
           />
-          <span className="text-[11px] text-zinc-500">{t('trainingStudio.build.genreRatioHint', { value: ratioDraft ?? detail.genreRatio })}</span>
+          <span className="text-[11px] text-zinc-500">
+            {t('trainingStudio.build.genreRatioHint', { value: ratioDraft ?? detail.genreRatio })}
+          </span>
         </label>
 
         {/* Warnings */}
@@ -157,7 +190,9 @@ export const BuildPanel: React.FC = () => {
           {building ? <Loader2 size={15} className="animate-spin" /> : <Hammer size={15} />}
           {building
             ? t('trainingStudio.build.building')
-            : built ? t('trainingStudio.build.rebuild') : t('trainingStudio.build.go')}
+            : built
+              ? t('trainingStudio.build.rebuild')
+              : t('trainingStudio.build.go')}
         </button>
       </div>
 
@@ -167,8 +202,13 @@ export const BuildPanel: React.FC = () => {
         <div className={`${CARD} flex items-start gap-3 border-emerald-500/30`}>
           <CheckCircle2 size={16} className="text-emerald-500 mt-0.5 flex-shrink-0" />
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-semibold text-zinc-900 dark:text-white">{t('trainingStudio.build.doneTitle')}</div>
-            <div className="text-[11px] font-mono text-zinc-500 truncate" title={detail.datasetJsonPath}>
+            <div className="text-sm font-semibold text-zinc-900 dark:text-white">
+              {t('trainingStudio.build.doneTitle')}
+            </div>
+            <div
+              className="text-[11px] font-mono text-zinc-500 truncate"
+              data-tooltip={detail.datasetJsonPath}
+            >
               {t('trainingStudio.build.donePath', { path: detail.datasetJsonPath })}
             </div>
           </div>
@@ -186,4 +226,3 @@ export const BuildPanel: React.FC = () => {
   );
 };
 
-export default BuildPanel;

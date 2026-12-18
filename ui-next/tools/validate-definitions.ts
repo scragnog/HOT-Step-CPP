@@ -983,7 +983,7 @@ for (const [r, spec] of Object.entries(ROLES) as [Role, RoleSpec][]) {
 for (const d of DEFINITIONS) { const walk = (n: Node) => { const o = (n.opts ?? {}) as { min?: unknown; max?: unknown }, r = n.reads?.[0];
   if (n.part === 'meter' && r && ix.params.get(r)?.p.type === 'number' && (o.min !== undefined || o.max !== undefined)) err(`${fileOf(d)} › meter`, `reads "${r}" and gives its own min or max: the meter is on ${r}'s range already, so leave them out`);
   (n.children ?? []).forEach(walk); }; ('face' in d ? d.face ?? [] : []).forEach(walk); }
-const rolesTable = ['| Role | Played by | What the page does with it |', '| --- | --- | --- |',
+const rolesTable = ['| Role | Played by | What the page does with it |', '|---|---|---|',
   ...(Object.entries(ROLES) as [Role, RoleSpec][]).map(([r, s]) => `| \`${r}\`${s.needed ? ' (needed)' : ''}${s.many ? ' (several)' : ''} | ${(ix.roles.get(r) ?? []).map(k => `\`${k}\` (${(ix.params.get(k)?.d ?? ix.states.get(k)?.d)!.id})`).join(', ') || 'nothing'} | ${s.doc.replace(/\|/g, '\\|')} |`)].join('\n');
 
 /* ================================================================ 9. what is in the inventory and the format but unused: notes */
@@ -1014,8 +1014,8 @@ const counts = [
   `- ${ix.states.size} state entries; ${Object.keys(PARTS).length} parts in the inventory, ${partUse.size} used; ${Object.keys(TRANSFORMS).length} transforms; ${FACTORY_WORKFLOWS.length} factory workflows and ${FACTORY_REVISIONS.length} factory revisions.`,
 ].join('\n');
 
-const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
-const inventory = ['| Part | Kind | Edits | State | Reads | What it is for | Options | States | Styles (concept src/css) | Used by |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+const cell = (s: string) => s.replace(/\\?\|/g, '\\|').replace(/\n/g, ' ');
+const inventory = ['| Part | Kind | Edits | State | Reads | What it is for | Options | States | Styles (concept src/css) | Used by |', '|---|---|---|---|---|---|---|---|---|---|',
   ...(Object.entries(PARTS) as [string, PartSpec][]).map(([name, p]) => `| \`${name}\` | ${p.kind} | ${(p.edits || []).join(', ')} | ${(p.state || []).join(', ')} | ${Array.isArray(p.reads) ? p.reads.join(', ') : p.reads ? 'any' : ''} | ${cell(p.doc + (p.responsible ? ` **Responsible for:** ${p.responsible}` : ''))} | ${cell(Object.entries(p.opts || {}).map(([k, o]) => `\`${k}\` (${Array.isArray(o.type) ? o.type.join(' \\| ') : o.type}): ${o.doc}`).join('<br>'))} | ${cell((p.states || []).join('; '))} | ${p.css.join(', ')} | ${[...(partUse.get(name) || [])].join(', ')} |`)].join('\n');
 const SHORT: Record<string, string> = { ace: 'ace', 'minimax-m3': 'mm3', yue2: 'yue2', sa3: 'sa3', heartmula: 'hm' };
 const say = (w: Wire): string => {
@@ -1025,11 +1025,11 @@ const say = (w: Wire): string => {
   const bits = [w.invert && 'inverted', w.scale && `× ${w.scale}`, w.divide && `÷ ${w.divide}`, w.map && `map ${Object.entries(w.map).map(([k, v]) => `${k} → ${J(v)}`).join(', ')}`, w.via && `via ${w.via}`, 'auto' in w && `auto: ${J(w.auto)}`, w.when && `while ${J(w.when)}${'else' in w ? `, else ${J(w.else)}` : ''}`].filter(Boolean);
   return '`' + w.to + '`' + (bits.length ? ` (${bits.join('; ')})` : '') + (w.note ? `. ${w.note}` : '');
 };
-const namesTable = DEFINITIONS.filter(d => d.params.length).map(d => [`### ${d.name} (\`${d.id}\`, ${d.kind})`, '', '| Concept key | Type | Engines | Real name |', '| --- | --- | --- | --- |',
+const namesTable = DEFINITIONS.filter(d => d.params.length).map(d => [`### ${d.name} (\`${d.id}\`, ${d.kind})`, '', '| Concept key | Type | Engines | Real name |', '|---|---|---|---|',
   ...d.params.map(p => { const engs = enginesOf(p, d), per = engs.map(e => [e, resolve(p, e).wire] as const), one = new Set(per.map(([, w]) => J(w))).size === 1;
     const real = one ? say(per[0]![1]) : per.map(([e, w]) => `${SHORT[e]}: ${say(w)}`).join('<br>');
     return `| \`${p.key}\` | ${p.type} | ${engs.length === ENGINES.length ? 'all' : engs.map(e => SHORT[e]).join(', ')} | ${cell(real)} |`; })].join('\n')).join('\n\n');
-const noneTable = ['| Key | Engines | What the real app does instead |', '| --- | --- | --- |', ...noneKeys.map(k => { const ps = pairs.filter(x => x.p.key === k && isNone(x.w)); return `| \`${k}\` | ${ps.map(x => SHORT[x.e]).join(', ')} | ${cell((ps[0]!.w as { none: string }).none)} |`; })].join('\n');
+const noneTable = ['| Key | Engines | What the real app does instead |', '|---|---|---|', ...noneKeys.map(k => { const ps = pairs.filter(x => x.p.key === k && isNone(x.w)); return `| \`${k}\` | ${ps.map(x => SHORT[x.e]).join(', ')} | ${cell((ps[0]!.w as { none: string }).none)} |`; })].join('\n');
 const GENERATED: Record<string, string> = { counts, inventory, names: namesTable, none: noneTable, roles: rolesTable };
 
 /* ================================================================ 11. what saved data may hold: every key, state and id shipped */

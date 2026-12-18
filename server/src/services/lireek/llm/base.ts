@@ -168,7 +168,10 @@ export async function readSSE(
                 return fullText;
               }
             }
-          } catch (e) {}
+          } catch {
+            // A frame can be half a JSON line between chunks; the next one
+            // completes it, so a parse miss here is expected, not an error.
+          }
         }
       }
     }

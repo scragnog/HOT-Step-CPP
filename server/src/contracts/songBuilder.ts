@@ -7,7 +7,7 @@
 // based on (`expectedRevision`): a stale one is 409 with `currentRevision`,
 // and every accepted command moves the revision on.
 
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import type { Song } from './songs.js';
 
 /** POST /api/builder/projects/:id/sections/generate. */

@@ -8,14 +8,16 @@ import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { MM3_COVER_MODES, mm3MatchBias, mm3ModeNeeds, withMm3CoverMode, type Mm3CoverMode, type Mm3CoverSettings, type Mm3StateFix } from './mm3CoverState';
 import { snapshotOptions } from '@/queries/cover-lyrics/reads';
+import { mm3CaptionCatalogOptions } from '@/queries/cover-lyrics/mm3';
 import { waitForQuery } from '@/queries/wait';
-import { serverKey } from '@/queries/keys';
 import { CoverArtistGrid } from '@/components/cover-studio/source/CoverArtistGrid';
 import { EditableSlider } from '@/components/shared/controls/EditableSlider';
 import { useGlobalParamsStore } from '@/stores/globalParamsStore';
-import { ensureMm3SourceTracks, pickNearestBpmTrack, withSourceAttributes } from '@/utils/lyrics/mm3CaptionSource';
+import { useLatest } from '@/hooks/useLatest';
+import { pickNearestBpmTrack, withSourceAttributes } from '@/utils/lyrics/mm3CaptionSource';
 import type { Artist, LyricsSet, AlbumPreset } from '@/services/lireekApi';
 import { errorMessage } from '@/utils/format/errorMessage';
+import { queryManager } from '@/queries/invalidation';
 
 export interface Mm3SourceFacts { bpm: number; key: string; scale?: string; lyrics: string; mm3Caption: string; instrumental: boolean; origin: 'dataset' | 'analysis' }
 
@@ -33,7 +35,7 @@ export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const set = (patch: Partial<Mm3CoverSettings>) => onSettings(s => ({ ...s, ...patch }));
+  const set = useCallback((patch: Partial<Mm3CoverSettings>) => onSettings(s => ({ ...s, ...patch })), [onSettings]);
   const plankOptions = snapshotOptions<{ planks: PlankRow[] }>('cover', '/mm3/planks');
   const planks = useQuery(plankOptions);
   const models = useQuery(snapshotOptions<{ missing: string[]; flamingo: boolean }>('cover', '/mm3/cover/launder-models'));
@@ -49,21 +51,20 @@ export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName
   const [trackTitle, setTrackTitle] = useState('custom');
   const [adapterNote, setAdapterNote] = useState('');
   const controller = useRef<AbortController | null>(null);
-  const prepareRef = useRef(prepareSource);
-  const settingsRef = useRef(settings);
-  const onLyricsRef = useRef(onLyrics);
-  useEffect(() => { prepareRef.current = prepareSource; settingsRef.current = settings; onLyricsRef.current = onLyrics; });
+  const prepareRef = useLatest(prepareSource);
+  const settingsRef = useLatest(settings);
+  const onLyricsRef = useLatest(onLyrics);
   const loadedSource = useRef('');
   const availableAlbums = useMemo(() => {
     const eligibleIds = new Set(presets.filter(p => p.mm3_adapter_path).map(p => p.lyrics_set_id));
     return albums.filter(a => eligibleIds.has(a.id));
   }, [albums, presets]);
-  const catalog = useQuery({ queryKey: serverKey('cover-lyrics/cover', { auth: true, id: 'mm3-caption-catalog', filters: { albums: availableAlbums.map(a => a.id).join(',') } }),
-    queryFn: async () => Promise.all(availableAlbums.map(async album => ({ id: album.id, tracks: await ensureMm3SourceTracks(album.id) }))),
+  const catalog = useQuery({
+    ...mm3CaptionCatalogOptions(availableAlbums.map(album => album.id)),
     enabled: availableAlbums.length > 0,
   });
   const targetArtists = artists.filter(a => availableAlbums.some(album => album.artist_id === a.id));
-  const tracks = catalog.data?.find(a => a.id === albumId)?.tracks || [];
+  const tracks = useMemo(() => catalog.data?.find(a => a.id === albumId)?.tracks || [], [catalog.data, albumId]);
   const chosen = tracks.find(track => track.title === trackTitle);
   useEffect(() => {
     if (chosen && facts) onCaption(withSourceAttributes(chosen.caption, facts.bpm, facts.key, facts.scale));
@@ -90,7 +91,7 @@ export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName
     signal.throwIfAborted();
     if (res.jobId) await pollJob(res.jobId, signal);
     signal.throwIfAborted();
-    await queryClient.invalidateQueries({ queryKey: plankOptions.queryKey });
+    await queryManager.invalidate(queryClient, plankOptions.queryKey);
     signal.throwIfAborted();
     set({ plank: res.plank, preparedSourceUrl: sourceAudioUrl });
     setPhase('done');
@@ -122,6 +123,7 @@ export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName
       if (!signal.aborted) setError(errorMessage(err));
     } finally { if (!signal.aborted) setBusy(false); }
   };
+  const runPrepRef = useLatest(runPrep);
   useEffect(() => {
     if (loadedSource.current !== sourceAudioUrl) {
       controller.current?.abort(); loadedSource.current = ''; setBusy(false); setFacts(null); setError(''); setPhase('metadata');
@@ -130,10 +132,9 @@ export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName
     if (!sourceAudioUrl || !sourceReady || !models.data || loadedSource.current === sourceAudioUrl) return;
     loadedSource.current = sourceAudioUrl;
     const next = new AbortController(); controller.current = next;
-    void runPrep(next.signal);
+    void runPrepRef.current(next.signal);
     // Source identity owns this run. Form edits cannot restart a GPU job.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceAudioUrl, sourceReady, !!models.data, retry]);
+  }, [sourceAudioUrl, sourceReady, models.data, retry, set, runPrepRef]);
   useEffect(() => () => { controller.current?.abort(); loadedSource.current = ''; }, []);
   const manualRun = async (captionOnly: boolean) => {
     const next = new AbortController(); controller.current?.abort(); controller.current = next;
@@ -165,18 +166,23 @@ export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName
       setAdapterNote(t('cover.mm3.adapterSelected', 'Album LM adapter selected in the top bar.'));
     }
   }, [catalog.data, facts?.bpm, presets, t]);
-  useEffect(() => {
-    if (artistId == null) return;
+  // The chosen artist/album must exist in the loaded list. Render-time and
+  // self-converging: clearing the artist or choosing a listed album makes the
+  // branch false on the next pass.
+  if (artistId != null) {
     const available = availableAlbums.filter(a => a.artist_id === artistId);
     if (!available.length) {
       setArtistId(null); setAlbumId(null); setTrackTitle('custom'); setAdapterNote('');
     } else if (!available.some(a => a.id === albumId)) {
       selectAlbum(available[0].id);
     }
-  }, [artistId, albumId, availableAlbums, selectAlbum]);
-  useEffect(() => {
+  }
+  const titleCheck = `${trackTitle}|${tracks.map(t => t.title).join('\u0000')}`;
+  const [titleChecked, setTitleChecked] = useState(titleCheck);
+  if (titleChecked !== titleCheck) {
+    setTitleChecked(titleCheck);
     if (trackTitle !== 'custom' && !tracks.some(track => track.title === trackTitle)) setTrackTitle('custom');
-  }, [tracks, trackTitle]);
+  }
   const modeLabels: Record<Mm3CoverMode, string> = {
     pin: t('cover.mm3.mode.pin', 'Pin'),
     follow: t('cover.mm3.mode.follow', 'Follow source'),

@@ -428,7 +428,7 @@ static bool lm_ckpt_check_base(Qwen3LM * lm, std::string * err, bool allow_quant
         const ggml_type_traits * tr = ggml_get_type_traits(s->type);
         const bool castable = allow_quantized && tr && tr->to_float != nullptr;
         if (!plain && !castable) {
-            char b[256];
+            char b[512];
             snprintf(b, sizeof(b),
                      "base weight '%s' is %s — LM training needs a BF16/F16/F32 base, or a quantized one "
                      "with the dequantizing cast enabled (ggml_out_prod is F32-only)",

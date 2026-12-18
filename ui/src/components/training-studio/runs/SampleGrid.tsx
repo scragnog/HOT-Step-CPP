@@ -1,7 +1,7 @@
 // SampleGrid.tsx — the review table
 //
 // Derived from the SongTable pattern in components/library/SongList.tsx:
-// ColDef list, <colgroup> + tableLayout:'fixed', drag-resize handles, a
+// SampleColDef list, <colgroup> + tableLayout:'fixed', drag-resize handles, a
 // right-pinned sticky actions column, a columns-visibility dropdown and
 // localStorage persistence (keys are training-specific).
 //
@@ -12,68 +12,25 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, Columns3, RefreshCw, Square, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { sampleAudioUrl, type TrainingSample } from '@/services/trainingApi';
+import { startDragResize } from '@/utils/dragResize';
 import { mergedSample, useTrainingStore } from '@/stores/trainingStore';
+import { useTrainingCapabilities } from '@/queries/training-data/hooks';
 import { toast } from 'react-toastify';
 import { SampleRow } from './SampleRow';
 import { SampleDrawer } from './SampleDrawer';
 import { CaptionReplace } from '@/components/training-studio/CaptionReplace';
-import { writeJson } from '@/utils/storage/storageJson';
-
-export type ColAlign = 'left' | 'center' | 'right';
-export interface ColDef {
-  id: string;
-  labelKey: string;
-  defaultW: number;
-  minW: number;
-  align: ColAlign;
-  resizable: boolean;
-  defaultHidden?: boolean;
-}
-
-/** §5.4 grid spec. `spacer` absorbs leftover width so `actions` hugs the right. */
-const BASE_COLS: ColDef[] = [
-  { id: 'select',       labelKey: '',                                 defaultW: 32,  minW: 32,  align: 'left',   resizable: false },
-  { id: 'status',       labelKey: 'trainingStudio.grid.status',       defaultW: 90,  minW: 60,  align: 'left',   resizable: true },
-  { id: 'filename',     labelKey: 'trainingStudio.grid.file',         defaultW: 240, minW: 90,  align: 'left',   resizable: true },
-  { id: 'duration',     labelKey: 'trainingStudio.grid.duration',     defaultW: 64,  minW: 44,  align: 'left',   resizable: true },
-  { id: 'caption',      labelKey: 'trainingStudio.grid.caption',      defaultW: 360, minW: 120, align: 'left',   resizable: true },
-  { id: 'genre',        labelKey: 'trainingStudio.grid.genre',        defaultW: 140, minW: 60,  align: 'left',   resizable: true },
-  { id: 'bpm',          labelKey: 'trainingStudio.grid.bpm',          defaultW: 150, minW: 125, align: 'left',   resizable: true },
-  { id: 'key',          labelKey: 'trainingStudio.grid.key',          defaultW: 110, minW: 50,  align: 'left',   resizable: true },
-  { id: 'signature',    labelKey: 'trainingStudio.grid.signature',    defaultW: 60,  minW: 44,  align: 'left',   resizable: true },
-  { id: 'language',     labelKey: 'trainingStudio.grid.language',     defaultW: 60,  minW: 44,  align: 'left',   resizable: true },
-  { id: 'instrumental', labelKey: 'trainingStudio.grid.instrumental', defaultW: 56,  minW: 44,  align: 'center', resizable: true },
-  { id: 'lyrics',       labelKey: 'trainingStudio.grid.lyrics',       defaultW: 200, minW: 80,  align: 'left',   resizable: true },
-  { id: 'tag',          labelKey: 'trainingStudio.grid.tag',          defaultW: 120, minW: 60,  align: 'left',   resizable: true },
-  { id: 'repeat',       labelKey: 'trainingStudio.grid.repeat',       defaultW: 48,  minW: 40,  align: 'left',   resizable: true, defaultHidden: true },
-  { id: 'exclude',      labelKey: 'trainingStudio.grid.exclude',      defaultW: 40,  minW: 40,  align: 'center', resizable: false },
-  { id: 'spacer',       labelKey: '',                                 defaultW: 0,   minW: 0,   align: 'left',   resizable: false },
-  { id: 'actions',      labelKey: '',                                 defaultW: 88,  minW: 88,  align: 'right',  resizable: false },
-];
-
-const MANDATORY_COLS = new Set(['select', 'status', 'filename', 'spacer', 'actions']);
-
-const WIDTHS_KEY = 'hs-training-colWidths';
-const VIS_KEY = 'hs-training-colVisibility';
-/** Above this many rows the grid opens on the unlabeled-first filtered view. */
-const BIG_GRID_ROWS = 800;
-
-function loadColWidths(): Record<string, number> {
-  try { const v = localStorage.getItem(WIDTHS_KEY); return v ? JSON.parse(v) : {}; } catch { return {}; }
-}
-function saveColWidths(w: Record<string, number>) {
-  try { writeJson(WIDTHS_KEY, w); } catch { /* ignore */ }
-}
-function loadColVisibility(): Record<string, boolean> {
-  try { const v = localStorage.getItem(VIS_KEY); return v ? JSON.parse(v) : {}; } catch { return {}; }
-}
-function saveColVisibility(v: Record<string, boolean>) {
-  try { writeJson(VIS_KEY, v); } catch { /* ignore */ }
-}
-function colDefaultVisible(id: string): boolean {
-  if (MANDATORY_COLS.has(id)) return true;
-  return !BASE_COLS.find(c => c.id === id)?.defaultHidden;
-}
+import {
+  BASE_COLS,
+  BIG_GRID_ROWS,
+  MANDATORY_COLS,
+  colDefaultVisible,
+  loadColVisibility,
+  loadColWidths,
+  saveColVisibility,
+  saveColWidths,
+} from './sampleGridColumns';
+export type { SampleColDef } from './sampleGridColumns';
+import { toastError } from '@/utils/toast';
 
 type RowFilter = 'all' | 'unlabeled';
 
@@ -81,8 +38,15 @@ export const SampleGrid: React.FC = () => {
   const { t } = useTranslation();
   const datasetId = useTrainingStore(s => s.selectedDatasetId);
   const worker = useTrainingStore(s => s.trainingWorker);
-  const [replaceOpen, setReplaceOpen] = useState(false);
-  useEffect(() => setReplaceOpen(false), [datasetId, worker]);
+  // The replace dialog and the scope it was opened in are one state: switching
+  // dataset or worker closes it during render, so a dialog opened in the new
+  // scope is unaffected.
+  const [replace, setReplace] = useState({ open: false, datasetId, worker });
+  if (replace.datasetId !== datasetId || replace.worker !== worker) {
+    setReplace({ open: false, datasetId, worker });
+  }
+  const replaceOpen = replace.open;
+  const setReplaceOpen = (open: boolean) => setReplace((r) => ({ ...r, open }));
   const samplesById = useTrainingStore(s => s.samplesById);
   const sampleOrder = useTrainingStore(s => s.sampleOrder);
   const pendingEdits = useTrainingStore(s => s.pendingEdits);
@@ -92,7 +56,7 @@ export const SampleGrid: React.FC = () => {
   // A failed save shows on the app's toast stack; the row stays marked until it closes.
   useEffect(() => {
     if (!saveError) return;
-    const id = toast.error(t('trainingStudio.grid.saveFailed', { message: saveError.message }), {
+    const id = toastError(t('trainingStudio.grid.saveFailed', { message: saveError.message }), {
       // Only clear the error this toast was for; a newer one keeps its own toast.
       onClose: () => { if (useTrainingStore.getState().saveError === saveError) clearSaveError(); },
     });
@@ -109,7 +73,7 @@ export const SampleGrid: React.FC = () => {
   const startLabel = useTrainingStore(s => s.startLabel);
   const startGenius = useTrainingStore(s => s.startGenius);
   const startCaption = useTrainingStore(s => s.startCaption);
-  const caps = useTrainingStore(s => s.capabilities);
+  const { data: caps } = useTrainingCapabilities();
 
   const [colVisible, setColVisible] = useState<Record<string, boolean>>(() => loadColVisibility());
   const [colMenuOpen, setColMenuOpen] = useState(false);
@@ -124,12 +88,13 @@ export const SampleGrid: React.FC = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // Big folders open filtered so the un-virtualised table stays responsive.
-  const bigGridApplied = useRef('');
-  useEffect(() => {
-    if (!datasetId || bigGridApplied.current === datasetId) return;
-    if (sampleOrder.length > BIG_GRID_ROWS) { setFilter('unlabeled'); bigGridApplied.current = datasetId; }
-    else if (sampleOrder.length > 0) { bigGridApplied.current = datasetId; }
-  }, [datasetId, sampleOrder.length]);
+  // Once per dataset, on the first render that has rows; the marker is state so
+  // the decision is visible to the render that acts on it.
+  const [bigGridApplied, setBigGridApplied] = useState<string | null>(null);
+  if (datasetId && bigGridApplied !== datasetId && sampleOrder.length > 0) {
+    setBigGridApplied(datasetId);
+    if (sampleOrder.length > BIG_GRID_ROWS) setFilter('unlabeled');
+  }
 
   const isColVisible = useCallback(
     (id: string) => MANDATORY_COLS.has(id) || (colVisible[id] ?? colDefaultVisible(id)),
@@ -149,22 +114,13 @@ export const SampleGrid: React.FC = () => {
   const getW = (id: string) => colWidths[id] ?? BASE_COLS.find(c => c.id === id)?.defaultW ?? 80;
   const totalW = columns.reduce((s, c) => s + (c.id === 'spacer' ? 0 : getW(c.id)), 0);
 
-  const handleResizeStart = useCallback((colId: string, minW: number, startX: number) => {
+  const handleResizeStart = useCallback((e: React.MouseEvent, colId: string, minW: number) => {
     const startW = colWidths[colId] ?? BASE_COLS.find(c => c.id === colId)?.defaultW ?? 80;
-    const onMove = (e: MouseEvent) => {
-      const newW = Math.max(minW, startW + (e.clientX - startX));
-      setColWidths(prev => { const next = { ...prev, [colId]: newW }; saveColWidths(next); return next; });
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    startDragResize(e, 'x', startW, width => setColWidths(prev => {
+      const next = { ...prev, [colId]: width };
+      saveColWidths(next);
+      return next;
+    }), minW, Number.POSITIVE_INFINITY);
   }, [colWidths]);
 
   // Rows: server truth + optimistic edits, in display order.
@@ -354,7 +310,7 @@ export const SampleGrid: React.FC = () => {
                   {c.resizable && (
                     <div
                       className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize z-10 group/resize hover:bg-amber-500/30"
-                      onMouseDown={(e) => { e.preventDefault(); handleResizeStart(c.id, c.minW, e.clientX); }}
+                      onMouseDown={(e) => handleResizeStart(e, c.id, c.minW)}
                     >
                       <div className="w-px h-full mx-auto bg-zinc-300 dark:bg-zinc-600 group-hover/resize:bg-amber-400 transition-colors" />
                     </div>
@@ -402,4 +358,3 @@ export const SampleGrid: React.FC = () => {
   );
 };
 
-export default SampleGrid;

@@ -16,8 +16,9 @@ import { hashImportValue, preferencesApi } from './preferencesApi';
 import { queriedSettingsApi } from '@/queries/shell-queue/preferences';
 import { ApiError, HttpStatus } from './apiError';
 import { errorMessage } from '@/utils/format/errorMessage';
+import { readString, readStringOrNull, writeString } from '@/utils/storage/storageJson';
 
-export type SettingStatus = 'loading' | 'idle' | 'saving' | 'conflict' | 'failed';
+type SettingStatus = 'loading' | 'idle' | 'saving' | 'conflict' | 'failed';
 
 export interface SettingSnapshot {
   value: string;
@@ -62,13 +63,15 @@ export class SettingDocument {
     this.opts = opts;
     // Query owns the reads unless a caller supplies its own adapter.
     this.api = opts.api ?? queriedSettingsApi;
-    this.base = readLocal(opts.localKey) ?? opts.fallback;
+    this.base = readStringOrNull(opts.localKey) ?? opts.fallback;
     this.snap = { value: this.base, status: 'loading', serverValue: null, error: null };
   }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => { this.listeners.delete(listener); };
+    return () => {
+      this.listeners.delete(listener);
+    };
   };
 
   getSnapshot = (): SettingSnapshot => this.snap;
@@ -79,42 +82,58 @@ export class SettingDocument {
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {
-    return this.queue = this.queue.then(task, task);
+    return (this.queue = this.queue.then(task, task));
   }
 
   /** Read the server's value once, in order with any saves. */
   hydrate(): Promise<void> {
-    return this.hydrated ??= this.enqueue(async () => {
+    return (this.hydrated ??= this.enqueue(async () => {
       try {
         const { document } = await this.api.get<Record<string, unknown>>(this.opts.family);
         if (document) {
           this.revision = document.revision;
           const server = this.opts.read(document.body);
           if (!this.dirty) {
-            writeLocal(this.opts.localKey, server);
+            writeString(this.opts.localKey, server);
             this.set({ value: server, status: 'idle' });
           } else if (server !== this.base) {
             // The user edited a stale copy: theirs is not sent over the newer one.
-            this.set({ status: 'conflict', serverValue: server,
-              error: 'This setting was changed elsewhere while you edited. Use theirs, or reapply yours over it.' });
+            this.set({
+              status: 'conflict',
+              serverValue: server,
+              error:
+                'This setting was changed elsewhere while you edited. Use theirs, or reapply yours over it.',
+            });
           } else {
             this.set({ status: this.pending === undefined ? 'idle' : 'saving' });
           }
           return;
         }
-        if (!this.dirty && !readFlag(this.opts.migratedFlag) && this.base !== this.opts.fallback) await this.importLocal();
+        if (
+          !this.dirty &&
+          readString(this.opts.migratedFlag) === '' &&
+          this.base !== this.opts.fallback
+        )
+          await this.importLocal();
         else this.set({ status: this.pending === undefined ? 'idle' : 'saving' });
       } catch (err) {
         this.set({ status: 'failed', error: `Could not load the saved setting: ${message(err)}` });
       }
-    });
+    }));
   }
 
   private async importLocal(): Promise<void> {
-    const item: ImportPreferenceItem = { storageKey: this.opts.localKey, sourceHash: await hashImportValue(this.base), body: this.opts.write(this.base) };
+    const item: ImportPreferenceItem = {
+      storageKey: this.opts.localKey,
+      sourceHash: await hashImportValue(this.base),
+      body: this.opts.write(this.base),
+    };
     const result = await this.api.import(this.opts.family, item);
-    writeFlag(this.opts.migratedFlag);
-    if (result.outcome === 'name-conflict') { await this.refreshConflict(); return; }
+    writeString(this.opts.migratedFlag, '1');
+    if (result.outcome === 'name-conflict') {
+      await this.refreshConflict();
+      return;
+    }
     const { document } = await this.api.get<Record<string, unknown>>(this.opts.family);
     this.revision = document?.revision;
     this.set({ status: 'idle' });
@@ -123,7 +142,7 @@ export class SettingDocument {
   /** The user's edit: shown and kept locally at once, sent in order. */
   edit(value: string): void {
     this.dirty = true;
-    writeLocal(this.opts.localKey, value);
+    writeString(this.opts.localKey, value);
     this.set({ value });
     if (this.snap.status === 'conflict') return; // paused until reapply
     this.pending = value;
@@ -133,11 +152,20 @@ export class SettingDocument {
 
   private async flush(): Promise<void> {
     // After a failure, saves wait for retry (reapply) or a new edit.
-    if (this.pending === undefined || this.snap.status === 'conflict' || this.snap.status === 'failed') return;
+    if (
+      this.pending === undefined ||
+      this.snap.status === 'conflict' ||
+      this.snap.status === 'failed'
+    )
+      return;
     const value = this.pending;
     this.pending = undefined;
     try {
-      const { document } = await this.api.upsert(this.opts.family, this.revision, this.opts.write(value));
+      const { document } = await this.api.upsert(
+        this.opts.family,
+        this.revision,
+        this.opts.write(value),
+      );
       this.revision = document.revision;
       if (this.pending === undefined) this.set({ status: 'idle', serverValue: null, error: null });
     } catch (err) {
@@ -147,12 +175,20 @@ export class SettingDocument {
       // Moved on elsewhere (or created by another client first): a conflict.
       let current: { revision: number; body: Record<string, unknown> } | null = null;
       let readBack = true;
-      try { current = (await this.api.get<Record<string, unknown>>(this.opts.family)).document; } catch { readBack = false; }
+      try {
+        current = (await this.api.get<Record<string, unknown>>(this.opts.family)).document;
+      } catch {
+        readBack = false;
+      }
       if (isConflict || (current && current.revision !== this.revision)) {
         if (current) this.revision = current.revision;
-        this.set({ status: 'conflict', serverValue: current ? this.opts.read(current.body) : null,
-          error: readBack ? 'This setting was changed elsewhere. Use theirs, or reapply yours over it.'
-            : 'This setting was changed elsewhere, and its current value could not be read. Reapply to try again.' });
+        this.set({
+          status: 'conflict',
+          serverValue: current ? this.opts.read(current.body) : null,
+          error: readBack
+            ? 'This setting was changed elsewhere. Use theirs, or reapply yours over it.'
+            : 'This setting was changed elsewhere, and its current value could not be read. Reapply to try again.',
+        });
       } else {
         this.set({ status: 'failed', error: `Save failed: ${message(err)}` });
       }
@@ -162,8 +198,11 @@ export class SettingDocument {
   private async refreshConflict(): Promise<void> {
     const { document } = await this.api.get<Record<string, unknown>>(this.opts.family);
     this.revision = document?.revision;
-    this.set({ status: 'conflict', serverValue: document ? this.opts.read(document.body) : null,
-      error: 'This setting was changed elsewhere. Use theirs, or reapply yours over it.' });
+    this.set({
+      status: 'conflict',
+      serverValue: document ? this.opts.read(document.body) : null,
+      error: 'This setting was changed elsewhere. Use theirs, or reapply yours over it.',
+    });
   }
 
   /** Send our value again, over the server's current revision. */
@@ -178,7 +217,7 @@ export class SettingDocument {
     if (this.snap.serverValue === null) return;
     this.dirty = false;
     this.pending = undefined;
-    writeLocal(this.opts.localKey, this.snap.serverValue);
+    writeString(this.opts.localKey, this.snap.serverValue);
     this.set({ value: this.snap.serverValue, status: 'idle', serverValue: null, error: null });
   }
 
@@ -186,17 +225,4 @@ export class SettingDocument {
   settled(): Promise<void> {
     return this.enqueue(async () => {});
   }
-}
-
-function readLocal(key: string): string | null {
-  try { return localStorage.getItem(key); } catch { return null; }
-}
-function writeLocal(key: string, value: string): void {
-  try { localStorage.setItem(key, value); } catch { /* storage unavailable */ }
-}
-function readFlag(key: string): boolean {
-  try { return !!localStorage.getItem(key); } catch { return false; }
-}
-function writeFlag(key: string): void {
-  try { localStorage.setItem(key, '1'); } catch { /* storage unavailable */ }
 }

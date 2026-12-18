@@ -9,7 +9,7 @@
  * Rewards: exact match, prefix, contiguous substring, matches at word starts,
  * consecutive runs; penalises gaps and long texts slightly.
  */
-export function fuzzyScore(query: string, text: string): number | null {
+function fuzzyScore(query: string, text: string): number | null {
   const q = query.trim().toLowerCase();
   const s = text.toLowerCase();
   if (!q) return 0;
@@ -53,5 +53,5 @@ export function fuzzyRank<T>(items: readonly T[], query: string, getText: (t: T)
     if (sc !== null) scored.push({ item, score: sc, idx });
   });
   scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
-  return scored.map(x => x.item);
+  return scored.map((x) => x.item);
 }

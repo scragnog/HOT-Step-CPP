@@ -20,7 +20,13 @@ export interface ArchiveJob {
   state: 'holding' | 'running' | 'done' | 'failed' | 'cancelled';
   outFile: string;
   categories: ArchiveChoice;
-  progress: { phase: 'database' | 'files' | 'finishing'; filesDone: number; filesTotal: number; bytesDone: number; bytesTotal: number } | null;
+  progress: {
+    phase: 'database' | 'files' | 'finishing';
+    filesDone: number;
+    filesTotal: number;
+    bytesDone: number;
+    bytesTotal: number;
+  } | null;
   bytes: number | null;
   skipped: number;
   externals: number;
@@ -30,17 +36,30 @@ export interface ArchiveJob {
   finishedAt: string | null;
 }
 
-export interface ArchiveImportProgress {
+interface ArchiveImportProgress {
   phase: 'checking' | 'extracting' | 'rewriting' | 'waiting' | 'finishing';
-  filesDone: number; filesTotal: number; bytesDone: number; bytesTotal: number;
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
   /** Set while waiting for running work to stop before the switch. */
   blockers?: string[];
 }
-export interface ArchiveExternal { path: string; refs: number; existsHere: boolean }
-export interface ArchiveImportReport {
-  importedAt: string; zipFile: string; target: string;
-  files: number; bytes: number; integrity: 'ok' | 'no database';
-  externals: ArchiveExternal[]; skipped: number; scheduled: boolean;
+interface ArchiveExternal {
+  path: string;
+  refs: number;
+  existsHere: boolean;
+}
+interface ArchiveImportReport {
+  importedAt: string;
+  zipFile: string;
+  target: string;
+  files: number;
+  bytes: number;
+  integrity: 'ok' | 'no database';
+  externals: ArchiveExternal[];
+  skipped: number;
+  scheduled: boolean;
 }
 export interface ArchiveImportJob {
   id: string;
@@ -55,7 +74,13 @@ export interface ArchiveImportJob {
   finishedAt: string | null;
 }
 export interface ArchiveImportPreview {
-  archive: { createdAt: string; appVersion: string; platform: string; dataRoot: string | null; categories: unknown };
+  archive: {
+    createdAt: string;
+    appVersion: string;
+    platform: string;
+    dataRoot: string | null;
+    categories: unknown;
+  };
   sources: Array<{ category: ArchiveCategoryId; prefix: string; files: number; bytes: number }>;
   files: number;
   bytes: number;
@@ -70,14 +95,28 @@ const BASE = '/settings/workspace-archive';
 // Writes are silent at the transport: WorkspaceArchivePanel shows each failure inline.
 export const workspaceArchiveApi = {
   preview: (destination: string, opts?: ReadOptions) =>
-    apiClient.get<ArchivePreview>(`${BASE}/preview${destination ? `?destination=${encodeURIComponent(destination)}` : ''}`, opts),
+    apiClient.get<ArchivePreview>(
+      `${BASE}/preview${destination ? `?destination=${encodeURIComponent(destination)}` : ''}`,
+      opts,
+    ),
   job: (opts?: ReadOptions) => apiClient.get<{ job: ArchiveJob | null }>(`${BASE}/export`, opts),
   start: (destination: string, categories: ArchiveChoice) =>
-    apiClient.post<{ job: ArchiveJob }>(`${BASE}/export`, { destination, categories }, { silent: true }),
+    apiClient.post<{ job: ArchiveJob }>(
+      `${BASE}/export`,
+      { destination, categories },
+      { silent: true },
+    ),
   cancel: () => apiClient.post<{ job: ArchiveJob }>(`${BASE}/export/cancel`, {}, { silent: true }),
   importPreview: (zip: string, target: string) =>
-    apiClient.post<ArchiveImportPreview>(`${BASE}/import/preview`, { zip, target: target || undefined }, { silent: true }),
-  importJob: (opts?: ReadOptions) => apiClient.get<{ job: ArchiveImportJob | null }>(`${BASE}/import`, opts),
-  importStart: (zip: string, target: string) => apiClient.post<{ job: ArchiveImportJob }>(`${BASE}/import`, { zip, target }, { silent: true }),
-  importCancel: () => apiClient.post<{ job: ArchiveImportJob }>(`${BASE}/import/cancel`, {}, { silent: true }),
+    apiClient.post<ArchiveImportPreview>(
+      `${BASE}/import/preview`,
+      { zip, target: target || undefined },
+      { silent: true },
+    ),
+  importJob: (opts?: ReadOptions) =>
+    apiClient.get<{ job: ArchiveImportJob | null }>(`${BASE}/import`, opts),
+  importStart: (zip: string, target: string) =>
+    apiClient.post<{ job: ArchiveImportJob }>(`${BASE}/import`, { zip, target }, { silent: true }),
+  importCancel: () =>
+    apiClient.post<{ job: ArchiveImportJob }>(`${BASE}/import/cancel`, {}, { silent: true }),
 };

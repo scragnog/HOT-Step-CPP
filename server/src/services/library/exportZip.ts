@@ -6,7 +6,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import archiver from 'archiver';
+import { Archiver, ZipArchive } from 'archiver';
 import type { Readable, Writable } from 'stream';
 
 export const MAX_ZIP_IDS = 500;
@@ -91,8 +91,8 @@ export function streamZip(
   entries: ZipEntry[],
   onError: (err: Error) => void,
   open: (file: string) => Readable = f => fs.createReadStream(f),
-): archiver.Archiver {
-  const archive = archiver('zip', { zlib: { level: 1 } });
+): Archiver {
+  const archive = new ZipArchive({ zlib: { level: 1 } });
   let current: Readable | null = null;
   let i = 0;
   const fail = (err: Error) => { onError(err); res.destroy(err); };

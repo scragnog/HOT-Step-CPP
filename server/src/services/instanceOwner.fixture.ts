@@ -4,7 +4,7 @@
 // prints what it made, then stays alive until the test kills it.
 
 import Database from 'better-sqlite3';
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { applyConnectionPragmas } from '../db/database.js';
 import { owner, startInstance } from './instance.js';
 import { AudioIntentQueue } from './audioQueue/intentQueue.js';

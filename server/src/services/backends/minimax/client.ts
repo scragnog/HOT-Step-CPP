@@ -312,8 +312,10 @@ export interface Mm3SynthRequest {
    *  rename), so an interrupted save leaves any previous file intact. */
   frame_hiddens_save_path?: string;
 
+    /** Absolute path to a runtime LM adapter. */
+  lm_adapter?: string;
   /** Merge-mode LM adapter writeback. Defaults to GPU with CPU fallback;
-   * false selects CPU-assisted reference quantization. */
+   *  false selects CPU-assisted reference quantization. */
   lm_adapter_merge_gpu?: boolean;
 
   // ── Sampler plugins (engine: minimax/mm3-plugins.h) ───────────────────────

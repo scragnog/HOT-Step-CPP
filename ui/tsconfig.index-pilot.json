@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": true,
+    "composite": false,
+    "incremental": false
+  },
+  "include": ["src/utils"]
+}

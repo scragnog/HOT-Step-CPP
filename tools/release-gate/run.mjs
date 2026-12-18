@@ -149,7 +149,7 @@ function bootApp(opts, runDir) {
   child.stdout.pipe(out, { end: false });
   child.stderr.pipe(out, { end: false });
   log(`spawned ${cmd} ${args.join(' ')} (pid ${child.pid}) with HOT_STEP_ROOT=${env.HOT_STEP_ROOT ?? '(dev)'}`);
-  return { child, root, url: `http://localhost:${opts.port}` };
+  return { child, root, dataRoot: env.HOT_STEP_DATA_ROOT ?? null, url: `http://localhost:${opts.port}` };
 }
 
 async function waitReady(url, child, runDir, timeoutMs = 20 * MIN) {
@@ -290,6 +290,9 @@ async function main() {
       GATE_URL: url,
       GATE_RUN_DIR: runDir,
       GATE_APP_ROOT: appRoot,
+      // A packaged app keeps its session logs in the data root it was booted with,
+      // not next to server.mjs; tier 2's log check reads them through this.
+      ...(app?.dataRoot ? { GATE_DATA_ROOT: app.dataRoot } : {}),
       GATE_OFFLINE: opts.offline ? '1' : '',
       GATE_UPDATE_GOLDENS: opts.updateGoldens ? '1' : '',
     };

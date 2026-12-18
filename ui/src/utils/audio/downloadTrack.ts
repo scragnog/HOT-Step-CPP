@@ -1,3 +1,4 @@
+import { readAppSettings } from '@/app/appSettings';
 import { saveDownload } from '@/services/shellTransport';
 // downloadTrack.ts — Instant download utility using settings-page preferences
 //
@@ -5,9 +6,12 @@ import { saveDownload } from '@/services/shellTransport';
 // Saves into the DOWNLOAD_DIR folder when one is set, else triggers browser downloads via hidden <a> clicks.
 
 import type { Song } from '@/types';
+import { songParams } from '@/utils/songs/params';
 import { resolveExports } from '@/services/exportImportApi';
 import { HttpStatus } from '@/services/httpClient';
+import { emit } from '@/utils/appEvents';
 import { saveUrl } from '@/utils/storage/saveFile';
+import { readJson } from '@/utils/storage/storageJson';
 
 type AudioFormat = 'wav' | 'flac' | 'opus' | 'mp3';
 type DownloadVersion = 'original' | 'mastered' | 'both';
@@ -21,33 +25,14 @@ interface DownloadSettings {
   downloadEnhancedLrc: boolean;
 }
 
-const DEFAULTS: DownloadSettings = {
-  downloadFormat: 'flac',
-  downloadMp3Bitrate: 192,
-  downloadOpusBitrate: 192,
-  downloadVersion: 'mastered',
-  downloadIncludeLatent: false,
-  downloadEnhancedLrc: false,
-};
-
 /** Read current download settings from localStorage (same key as AppSettings). */
 function readSettings(): DownloadSettings {
-  try {
-    const raw = localStorage.getItem('ace-settings');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return { ...DEFAULTS, ...parsed };
-    }
-  } catch { /* fallback to defaults */ }
-  return { ...DEFAULTS };
+  return readAppSettings();
 }
 
 /** Read the optional filename prepend from Lyric Studio's localStorage key. */
 function readFilenamePrepend(): string {
-  try {
-    const raw = localStorage.getItem('lireek-downloadFilenamePrepend');
-    return raw ? JSON.parse(raw) : '';
-  } catch { return ''; }
+  return readJson('lireek-downloadFilenamePrepend', '');
 }
 
 /** Trigger a single file download via hidden <a> click. */
@@ -68,24 +53,27 @@ async function triggerDownload(url: string): Promise<void> {
     triggerBrowserDownload(url);
     return;
   }
-  if (res.status === HttpStatus.conflict) { triggerBrowserDownload(url); return; }
+  if (res.status === HttpStatus.conflict) {
+    triggerBrowserDownload(url);
+    return;
+  }
   const body = await res.json().catch(() => null);
-  window.dispatchEvent(new CustomEvent('hotstep:download-saved', {
-    detail: res.ok ? { path: body?.path } : { error: body?.error || `HTTP ${res.status}` },
-  }));
+  emit(
+    'hotstep:download-saved',
+    res.ok ? { path: body?.path } : { error: body?.error || `HTTP ${res.status}` },
+  );
 }
 
 /** Small delay helper — used between multiple downloads so the browser doesn't block them. */
-const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** A specific rendered variant of a track, matching the playbar's variant switch. */
 export type TrackVersion = 'original' | 'mastered' | 'noadapter';
 
 function artistFor(song: Song, options?: { artistName?: string }): string {
-  return options?.artistName || song.artistName
-    || (song.generationParams as any)?.artist || (song.generation_params as any)?.artist
-    // Cover Studio records the covering band as artistName.
-    || (song.generationParams as any)?.artistName || (song.generation_params as any)?.artistName || '';
+  const gp = songParams(song);
+  // Cover Studio records the covering band as artistName.
+  return options?.artistName || song.artistName || gp.artist || gp.artistName || '';
 }
 
 /**
@@ -108,9 +96,8 @@ function buildDownloadParams(
 
   // The no-adapter render may live only on a queue item, not in the songs row —
   // pass it explicitly so the server can serve it either way.
-  const noAdapterUrl = version === 'noadapter'
-    ? ((song as any).noAdapterAudioUrl || (song as any).noadapter_audio_url || '')
-    : '';
+  const noAdapterUrl =
+    version === 'noadapter' ? song.noAdapterAudioUrl || song.noadapter_audio_url || '' : '';
 
   return new URLSearchParams({
     format,
@@ -153,7 +140,8 @@ export async function downloadTrack(
   const settings = readSettings();
   const hasMastered = !!(song.masteredAudioUrl || song.mastered_audio_url);
 
-  const buildParams = (version: TrackVersion) => buildDownloadParams(song, version, settings, options);
+  const buildParams = (version: TrackVersion) =>
+    buildDownloadParams(song, version, settings, options);
 
   // Determine which audio version(s) to download
   const versionPref = settings.downloadVersion;
@@ -235,8 +223,12 @@ export async function downloadAll(
 ): Promise<string[]> {
   const settings = readSettings();
   const format = settings.downloadFormat;
-  const bitrate = format === 'opus' ? settings.downloadOpusBitrate
-    : format === 'mp3' ? settings.downloadMp3Bitrate : undefined;
+  const bitrate =
+    format === 'opus'
+      ? settings.downloadOpusBitrate
+      : format === 'mp3'
+        ? settings.downloadMp3Bitrate
+        : undefined;
   const prepend = options?.prepend || readFilenamePrepend();
 
   // ponytail: one request per artist because the contract takes a single artist
@@ -253,15 +245,24 @@ export async function downloadAll(
     for (let offset = 0; offset < group.length; offset += 100) {
       const batch = group.slice(offset, offset + 100);
       const results = await resolveExports(
-        batch.map(song => ({ songId: song.id, ...(song.audioUrl ? { audioUrl: song.audioUrl } : {}) })),
+        batch.map((song) => ({
+          songId: song.id,
+          ...(song.audioUrl ? { audioUrl: song.audioUrl } : {}),
+        })),
         {
-          format, bitrate, downloadVersion: settings.downloadVersion, includeLatent: settings.downloadIncludeLatent,
-          ...(artist ? { artist } : {}), ...(prepend ? { prepend } : {}),
+          format,
+          bitrate,
+          downloadVersion: settings.downloadVersion,
+          includeLatent: settings.downloadIncludeLatent,
+          ...(artist ? { artist } : {}),
+          ...(prepend ? { prepend } : {}),
         },
       );
       for (const result of results) {
         if (!result.url) {
-          failures.push(`${batch[result.index]?.title || result.songId}: ${result.error || 'not available'}`);
+          failures.push(
+            `${batch[result.index]?.title || result.songId}: ${result.error || 'not available'}`,
+          );
           continue;
         }
         if (triggered++ > 0) await delay(800);

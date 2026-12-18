@@ -110,7 +110,9 @@ export class OllamaProvider extends LLMProvider {
                     return fullText;
                   }
                 }
-              } catch (e) {}
+              } catch {
+                // A partial JSON line between chunks; the next frame completes it.
+              }
             }
           }
         } finally { reader.releaseLock(); }

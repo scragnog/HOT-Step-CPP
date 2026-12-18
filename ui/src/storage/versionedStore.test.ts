@@ -3,17 +3,32 @@ import { beforeEach, describe, it } from 'node:test';
 import { createVersionedStore, storageKey } from './versionedStore';
 import { scopeFromAudioUrl } from './trackScope';
 import {
-  DEFAULT_REALIGN_SETTINGS, editorPrefs, loadRealignSettings, saveRealignSettings,
+  DEFAULT_REALIGN_SETTINGS,
+  editorPrefs,
+  loadRealignSettings,
+  saveRealignSettings,
 } from './lyricEditorSettings';
 
 class MemoryStorage {
   private values = new Map<string, string>();
-  getItem(key: string): string | null { return this.values.get(key) ?? null; }
-  setItem(key: string, value: string): void { this.values.set(key, String(value)); }
-  removeItem(key: string): void { this.values.delete(key); }
-  clear(): void { this.values.clear(); }
-  key(index: number): string | null { return [...this.values.keys()][index] ?? null; }
-  get length(): number { return this.values.size; }
+  getItem(key: string): string | null {
+    return this.values.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.values.set(key, String(value));
+  }
+  removeItem(key: string): void {
+    this.values.delete(key);
+  }
+  clear(): void {
+    this.values.clear();
+  }
+  key(index: number): string | null {
+    return [...this.values.keys()][index] ?? null;
+  }
+  get length(): number {
+    return this.values.size;
+  }
 }
 
 beforeEach(() => {
@@ -34,7 +49,7 @@ describe('versioned storage', () => {
       namespace: 'probe',
       version: 2,
       scope: 's',
-      migrate: value => {
+      migrate: (value) => {
         if (!value || typeof value !== 'object') return null;
         const n = Number((value as { n?: unknown }).n);
         return Number.isFinite(n) ? { n } : null;
@@ -58,7 +73,7 @@ describe('versioned storage', () => {
   it('keeps repair settings per track and round-trips them', () => {
     saveRealignSettings('song-1', { ...DEFAULT_REALIGN_SETTINGS, snap: false });
     saveRealignSettings('song-2', { ...DEFAULT_REALIGN_SETTINGS, repeats: false });
-    assert.ok((localStorage.getItem('realign-song-1:1')).includes('"snap":false'));
+    assert.ok(localStorage.getItem('realign-song-1:1').includes('"snap":false'));
     assert.equal(loadRealignSettings('song-1').snap, false);
     assert.equal(loadRealignSettings('song-1').repeats, true);
     assert.equal(loadRealignSettings('song-2').repeats, false);
@@ -67,7 +82,8 @@ describe('versioned storage', () => {
   it('fills a partly-written value from the defaults', () => {
     localStorage.setItem('realign-song-1:1', JSON.stringify({ cutBack: false }));
     assert.deepEqual(loadRealignSettings('song-1'), {
-      ...DEFAULT_REALIGN_SETTINGS, cutBack: false,
+      ...DEFAULT_REALIGN_SETTINGS,
+      cutBack: false,
     });
   });
 });

@@ -33,7 +33,8 @@ export const AddArtistModal: React.FC<AddArtistModalProps> = ({ isOpen, onClose,
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
+    <div
+      className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
       <div
         className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
         onClick={(e) => e.stopPropagation()}
@@ -45,7 +46,10 @@ export const AddArtistModal: React.FC<AddArtistModalProps> = ({ isOpen, onClose,
             </div>
             <h2 className="text-lg font-bold text-white">{t('lyric.addArtist')}</h2>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/5 text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors">
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-white/5 text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -59,7 +63,9 @@ export const AddArtistModal: React.FC<AddArtistModalProps> = ({ isOpen, onClose,
               </span>
             </label>
             <input
-              type="text" value={name} onChange={(e) => setName(e.target.value)}
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               placeholder="e.g. My Custom Artist"
               className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-zinc-300 dark:border-white/10 text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all"
               autoFocus
@@ -69,16 +75,21 @@ export const AddArtistModal: React.FC<AddArtistModalProps> = ({ isOpen, onClose,
             <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
               <span className="flex items-center gap-1.5">
                 <Link2 className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400" />
-                {t('lyric.imageUrl')} <span className="text-zinc-500 font-normal">{t('lyric.optional')}</span>
+                {t('lyric.imageUrl')}{' '}
+                <span className="text-zinc-500 font-normal">{t('lyric.optional')}</span>
               </span>
             </label>
             <input
-              type="text" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)}
+              type="text"
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
               placeholder="https://example.com/artist.jpg"
               className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-zinc-300 dark:border-white/10 text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 transition-all"
             />
           </div>
-          <button type="submit" disabled={!name.trim() || submitting}
+          <button
+            type="submit"
+            disabled={!name.trim() || submitting}
             className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-zinc-200 dark:disabled:bg-zinc-200 dark:bg-zinc-700 disabled:text-zinc-500 text-white font-semibold transition-all"
           >
             {submitting ? t('lyric.adding') : t('lyric.addArtist')}

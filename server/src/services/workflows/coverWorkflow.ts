@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseFile } from 'music-metadata';

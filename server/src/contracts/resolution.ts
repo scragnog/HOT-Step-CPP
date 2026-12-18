@@ -10,7 +10,7 @@
 // settings, the "Use LM adapter" toggle) arrives as an explicit field; Node
 // never reads or writes a stored selection on the client's behalf.
 
-import { z } from 'zod/v4';
+import { z } from 'zod';
 
 const captionSourceMode = z.enum(['auto', 'track', 'custom']);
 export type CaptionSourceMode = z.infer<typeof captionSourceMode>;

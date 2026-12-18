@@ -28,7 +28,7 @@ Playwright is found as the other tools find it (`npm install`, or `PLAYWRIGHT_MO
 ## The scripts
 
 | Script | What it measures |
-| --- | --- |
+|---|---|
 | `perf.cjs` | every action of `actions.cjs`, each in a fresh page on a saved desk: the interaction's duration (Event Timing), input to next frame, main-thread time, layouts, long tasks, frames during a drag. `--throttle 4`, `--runs`, `--desks`, `--only` |
 | `load.cjs` | from navigation to usable (the end of the last long task before a second without one), first paint, main-thread time |
 | `idle.cjs` | main-thread time and renderer CPU at rest, after a click, and during a run of the simulated engine |

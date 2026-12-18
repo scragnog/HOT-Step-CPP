@@ -12,28 +12,23 @@
 
 import React, { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { useShallow } from 'zustand/react/shallow';
-import { useGlobalParamsStore } from '@/stores/globalParamsStore';
-import { useCapabilities } from '@/hooks/useCapabilities';
+import { useGlobalParamsSlice } from '@/stores/globalParamsStore';
 import { Slider } from '@/components/shared/controls/Slider';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { ToggleSwitch } from './BarSection';
+import { useCapabilities } from '@/hooks/useCapabilities';
 import type { BackendExtensionGroup, BackendExtensionParam } from '@/stores/backendStore';
 import { readJson, writeJson } from '@/utils/storage/storageJson';
+import { useBackendExtensions } from './backendExtensions';
 
 export const backendInputClasses =
   'w-full px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-white/10 ' +
   'text-sm text-zinc-800 dark:text-zinc-200 outline-none focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20';
 
-/** The declared knobs belonging to one cluster. An untagged param is a
- *  'generation' param — that is where every knob lived before groups. */
-export function useBackendExtensions(group: BackendExtensionGroup): BackendExtensionParam[] {
-  const { capabilities } = useCapabilities();
-  return (capabilities?.extensions ?? []).filter(p => (p.group ?? 'generation') === group);
-}
-
 type Accent = 'pink' | 'amber' | 'sky' | 'emerald' | 'purple' | 'teal' | 'cyan' | 'violet';
+
+const EXTENSION_KEYS = ['backendParams', 'setBackendParam'] as const;
 
 export const BackendExtensionControls: React.FC<{
   group: BackendExtensionGroup;
@@ -43,9 +38,7 @@ export const BackendExtensionControls: React.FC<{
   /** Keys to leave out, for a knob that does nothing in the current state. */
   hide?: string[];
 }> = ({ group, accentColor = 'sky', hide }) => {
-  const gp = useGlobalParamsStore(useShallow(s => ({
-    backendParams: s.backendParams, setBackendParam: s.setBackendParam,
-  })));
+  const gp = useGlobalParamsSlice(EXTENSION_KEYS);
   const declared = useBackendExtensions(group);
 
   // `visible_when`, same schema field the Lua plugin renderer honours: a param
@@ -69,107 +62,125 @@ export const BackendExtensionControls: React.FC<{
     if (vw.greater_than !== undefined) return Number(valueOf(vw.key)) > vw.greater_than;
     if (vw.less_than !== undefined) return Number(valueOf(vw.key)) < vw.less_than;
     const cur = String(valueOf(vw.key) ?? '');
-    if (vw.not_equals !== undefined) return Number(cur) !== Number(vw.not_equals) && cur !== vw.not_equals;
+    if (vw.not_equals !== undefined)
+      return Number(cur) !== Number(vw.not_equals) && cur !== vw.not_equals;
     return cur === vw.equals;
   });
 
   const renderParam = (p: BackendExtensionParam): React.ReactNode => {
-        const value = gp.backendParams?.[p.key] ?? p.default;
-        // Icon only while the value has moved from the schema default, and
-        // only for params that declare one — an undeclared default has
-        // nothing to reset to.
-        const showReset = p.default !== undefined && value !== p.default;
-        const resetParam = () => gp.setBackendParam?.(p.key, p.default);
-        if (p.type === 'slider') {
-          return (
-            <div key={p.key}>
-              <Slider
-                label={p.label}
-                info={p.hint}
-                value={typeof value === 'number' ? value : Number(p.default ?? 0)}
-                onChange={(v: number) => gp.setBackendParam?.(p.key, v)}
-                min={p.min ?? 0}
-                max={p.max ?? 1}
-                step={p.step ?? 0.1}
-                defaultValue={typeof p.default === 'number' ? p.default : undefined}
-              />
-            </div>
-          );
-        }
-        if (p.type === 'toggle') {
-          // The app's toggle, not a raw checkbox — and the hint is reachable
-          // the way every other param type's is. A declared toggle used to
-          // render neither, so knobs like Low-Step Compensation and Play While
-          // Rendering shipped their whole explanation to nobody.
-          return (
-            <div key={p.key} className="flex items-start justify-between gap-3">
-              <div className="flex-1 min-w-0">
-                <ParamLabel label={p.label} info={p.hint}
-                  className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
-                  onReset={showReset ? resetParam : undefined} />
-              </div>
-              <div className="pt-0.5">
-                <ToggleSwitch
-                  checked={!!value}
-                  onChange={(on) => gp.setBackendParam?.(p.key, on)}
-                  accentColor={accentColor}
-                />
-              </div>
-            </div>
-          );
-        }
-        if (p.type === 'select') {
-          return (
-            <div key={p.key}>
-              <ParamLabel label={p.label} info={p.hint} rootClassName="flex mb-1.5"
-                className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
-                onReset={showReset ? resetParam : undefined} />
-              <StyledSelect
-                accent={accentColor}
-                className="w-full"
-                value={String(value ?? '')}
-                onChange={(v) => gp.setBackendParam?.(p.key, v)}
-                options={(p.options ?? []).map((o) => ({ value: o.value, label: o.label }))}
-              />
-            </div>
-          );
-        }
-        if (p.multiline) {
-          // A dropped text file (an .abc lead sheet exported from MuseScore,
-          // say) replaces the contents, so nobody has to open it and paste.
-          return (
-            <div key={p.key}>
-              <ParamLabel label={p.label} info={p.hint} rootClassName="flex mb-1.5"
-                className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
-                onReset={showReset ? resetParam : undefined} />
-              <textarea
-                className={`${backendInputClasses} font-mono text-xs min-h-[6rem] resize-y`}
-                spellCheck={false}
-                value={String(value ?? '')}
-                onChange={(e) => gp.setBackendParam?.(p.key, e.target.value)}
-                onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
-                onDrop={(e) => {
-                  const file = e.dataTransfer.files[0];
-                  if (!file) return;
-                  e.preventDefault();
-                  void file.text().then((text) => gp.setBackendParam?.(p.key, text));
-                }}
-              />
-            </div>
-          );
-        }
-        return (
-          <div key={p.key}>
-            <ParamLabel label={p.label} info={p.hint} rootClassName="flex mb-1.5"
+    const value = gp.backendParams?.[p.key] ?? p.default;
+    // Icon only while the value has moved from the schema default, and
+    // only for params that declare one — an undeclared default has
+    // nothing to reset to.
+    const showReset = p.default !== undefined && value !== p.default;
+    const resetParam = () => gp.setBackendParam?.(p.key, p.default);
+    if (p.type === 'slider') {
+      return (
+        <div key={p.key}>
+          <Slider
+            label={p.label}
+            info={p.hint}
+            value={typeof value === 'number' ? value : Number(p.default ?? 0)}
+            onChange={(v: number) => gp.setBackendParam?.(p.key, v)}
+            min={p.min ?? 0}
+            max={p.max ?? 1}
+            step={p.step ?? 0.1}
+            defaultValue={typeof p.default === 'number' ? p.default : undefined}
+          />
+        </div>
+      );
+    }
+    if (p.type === 'toggle') {
+      // The app's toggle, not a raw checkbox — and the hint is reachable
+      // the way every other param type's is. A declared toggle used to
+      // render neither, so knobs like Low-Step Compensation and Play While
+      // Rendering shipped their whole explanation to nobody.
+      return (
+        <div key={p.key} className="flex items-start justify-between gap-3">
+          <div className="flex-1 min-w-0">
+            <ParamLabel
+              label={p.label}
+              info={p.hint}
               className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
-              onReset={showReset ? resetParam : undefined} />
-            <input
-              className={backendInputClasses}
-              value={String(value ?? '')}
-              onChange={(e) => gp.setBackendParam?.(p.key, e.target.value)}
+              onReset={showReset ? resetParam : undefined}
             />
           </div>
-        );
+          <div className="pt-0.5">
+            <ToggleSwitch
+              checked={!!value}
+              onChange={(on) => gp.setBackendParam?.(p.key, on)}
+              accentColor={accentColor}
+            />
+          </div>
+        </div>
+      );
+    }
+    if (p.type === 'select') {
+      return (
+        <div key={p.key}>
+          <ParamLabel
+            label={p.label}
+            info={p.hint}
+            rootClassName="flex mb-1.5"
+            className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
+            onReset={showReset ? resetParam : undefined}
+          />
+          <StyledSelect
+            accent={accentColor}
+            className="w-full"
+            value={String(value ?? '')}
+            onChange={(v) => gp.setBackendParam?.(p.key, v)}
+            options={(p.options ?? []).map((o) => ({ value: o.value, label: o.label }))}
+          />
+        </div>
+      );
+    }
+    if (p.multiline) {
+      // A dropped text file (an .abc lead sheet exported from MuseScore,
+      // say) replaces the contents, so nobody has to open it and paste.
+      return (
+        <div key={p.key}>
+          <ParamLabel
+            label={p.label}
+            info={p.hint}
+            rootClassName="flex mb-1.5"
+            className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
+            onReset={showReset ? resetParam : undefined}
+          />
+          <textarea
+            className={`${backendInputClasses} font-mono text-xs min-h-[6rem] resize-y`}
+            spellCheck={false}
+            value={String(value ?? '')}
+            onChange={(e) => gp.setBackendParam?.(p.key, e.target.value)}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              const file = e.dataTransfer.files[0];
+              if (!file) return;
+              e.preventDefault();
+              void file.text().then((text) => gp.setBackendParam?.(p.key, text));
+            }}
+          />
+        </div>
+      );
+    }
+    return (
+      <div key={p.key}>
+        <ParamLabel
+          label={p.label}
+          info={p.hint}
+          rootClassName="flex mb-1.5"
+          className="text-xs font-medium text-zinc-500 uppercase tracking-wider"
+          onReset={showReset ? resetParam : undefined}
+        />
+        <input
+          className={backendInputClasses}
+          value={String(value ?? '')}
+          onChange={(e) => gp.setBackendParam?.(p.key, e.target.value)}
+        />
+      </div>
+    );
   };
 
   // Sections (`section` on the schema): knobs without one render flat; the
@@ -194,11 +205,17 @@ export const BackendExtensionControls: React.FC<{
     setOpenState(next);
     writeJson(storageKey, next);
   };
-  const hintOf = (name: string) => params.find((p) => p.section === name && p.section_hint)?.section_hint;
-  const changedIn = (name: string) => params.filter((p) => p.section === name && (() => {
-    const v = gp.backendParams?.[p.key];
-    return !(v === undefined || v === null || v === '' || v === p.default);
-  })()).length;
+  const hintOf = (name: string) =>
+    params.find((p) => p.section === name && p.section_hint)?.section_hint;
+  const changedIn = (name: string) =>
+    params.filter(
+      (p) =>
+        p.section === name &&
+        (() => {
+          const v = gp.backendParams?.[p.key];
+          return !(v === undefined || v === null || v === '' || v === p.default);
+        })(),
+    ).length;
 
   return (
     <>
@@ -207,20 +224,32 @@ export const BackendExtensionControls: React.FC<{
         const isOpen = !!open[name];
         const changed = changedIn(name);
         return (
-          <div key={name} className="rounded-xl border border-white/10 bg-white/[0.03] overflow-hidden">
+          <div
+            key={name}
+            className="rounded-xl border border-white/10 bg-white/[0.03] overflow-hidden"
+          >
             <button
               type="button"
               onClick={() => setOpen({ ...open, [name]: !isOpen })}
               className="w-full flex items-center justify-between px-3 py-2 hover:bg-white/5 transition-colors"
             >
               <div className="flex items-center gap-2">
-                <ChevronDown size={12} className={`text-zinc-400 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown
+                  size={12}
+                  className={`text-zinc-400 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+                />
                 <div onClick={(e) => e.stopPropagation()}>
-                  <ParamLabel label={name} underline={false} info={hintOf(name)}
-                    className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider" />
+                  <ParamLabel
+                    label={name}
+                    underline={false}
+                    info={hintOf(name)}
+                    className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider"
+                  />
                 </div>
               </div>
-              <span className="text-[10px] text-zinc-500 font-mono">{changed ? `${changed} changed` : 'default'}</span>
+              <span className="text-[10px] text-zinc-500 font-mono">
+                {changed ? `${changed} changed` : 'default'}
+              </span>
             </button>
             {isOpen && (
               <div className="px-3 pb-3 space-y-3">
@@ -232,21 +261,4 @@ export const BackendExtensionControls: React.FC<{
       })}
     </>
   );
-};
-
-/** Compact "Label: value" list for a cluster's badge. Only knobs that are
- *  actually set are worth the width, so a param sitting on its declared
- *  default is skipped — a badge that always reads the same tells you nothing. */
-export const useBackendExtensionSummary = (group: BackendExtensionGroup): string[] => {
-  const gp = useGlobalParamsStore(useShallow(s => ({
-    backendParams: s.backendParams, setBackendParam: s.setBackendParam,
-  })));
-  const params = useBackendExtensions(group);
-  const parts: string[] = [];
-  for (const p of params) {
-    const v = gp.backendParams?.[p.key];
-    if (v === undefined || v === null || v === '' || v === p.default) continue;
-    parts.push(`${p.label}: ${typeof v === 'boolean' ? (v ? 'on' : 'off') : v}`);
-  }
-  return parts;
 };

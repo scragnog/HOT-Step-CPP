@@ -8,7 +8,6 @@ alternative take of one that is already there, or build an arrangement up one
 generated layer at a time.
 
 ![Stem Builder](../../images/studio-stem-builder.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 
@@ -89,7 +88,7 @@ There is no download or mixdown control inside Stem Builder itself. Every
 generated layer is saved as its own song, filed under "Stem Build" in the
 Library, where it can be played or downloaded like any other track.
 
-<!-- TODO(verify): confirm whether the active DiT model's max duration/VRAM limits cap how long a source track can be, and whether an over-length source is rejected or truncated. -->
+The source track sets the render length: the workflow sends `duration: 0`, not a fixed length. The engine rejects source audio at 600 s or longer with a 413 instead of truncating it. Below that ceiling, the active Base DiT's VRAM is the practical limit; a long source can fail to fit.
 
 ## Related
 

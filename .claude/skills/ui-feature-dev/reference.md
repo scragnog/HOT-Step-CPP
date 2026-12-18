@@ -6,14 +6,13 @@ Deep-dive companion to [SKILL.md](SKILL.md). All paths/line refs verified agains
 
 Files: `ui/src/components/stem-studio/{StemStudio,SourceSelector,TrackSelector,RecentExtractions}.tsx`, `ui/src/services/stemStudioApi.ts`, `server/src/routes/stemStudio.ts` (mounted `app.use('/api/stem-studio', stemStudioRoutes)` at `server/src/index.ts:123`).
 
-### 1.1 Registration (the six edits)
+### 1.1 Registration (the five edits)
 
-- Import: `App.tsx:54`, `import { StemStudio } from './components/stem-studio/StemStudio';`
-- URL → view: `App.tsx:107`, `if (path.startsWith('/stem-studio')) return 'stem-studio';`
-- View → URL: `App.tsx:132`, `if (view === 'stem-studio') return '/stem-studio';`
-- Render: `App.tsx:946-952`, `<DiscoPulseWrapper hue={DISCO.assistant} className="flex-1 overflow-hidden"><StemStudio /></DiscoPulseWrapper>`
-- Nav: `Sidebar.tsx:144-150`, a `NavItem` inside `SidebarNav` with `icon={<Scissors size={20} />}`, `label={t('sidebar.stemStudio')}`, `active={activeView === 'stem-studio'}`, `onClick={() => onNav('stem-studio')}`, `isExpanded={isExpanded}`. Stem Studio works on every engine, so it has no `STUDIO_NEEDS` entry and no `available(...)` guard.
-- Palette: `CommandPalette.tsx:22`, `{ view: 'stem-studio', labelKey: 'sidebar.stemStudio' }` in `PALETTE_VIEWS`.
+- Lazy view: `ui/src/app/views.tsx:34`, `export const StemStudio = React.lazy(() => import('../components/stem-studio/StemStudio')...);`
+- URL → view / view → URL: one row in `VIEW_ROUTES`, `ui/src/app/viewRoutes.ts:30`: `{ view: 'stem-studio', url: '/stem-studio' }`.
+- Render: `ui/src/app/studios.tsx:46`, `'stem-studio': { hue: DISCO.assistant, className: STUDIO_CONTENT, frame: () => <StemStudio /> }`.
+- Nav: `SidebarNav.tsx:124-130`, a `NavItem` inside `SidebarNav` with `icon={<Scissors size={20} />}`, `label={t('sidebar.stemStudio')}`, `active={activeView === 'stem-studio'}`, `onClick={() => onNav('stem-studio')}`, `isExpanded={isExpanded}`. Stem Studio works on every engine, so it has no `STUDIO_NEEDS` entry (`sidebarNavModel.ts:6-14`) and no `available(...)` guard.
+- Palette: `paletteViews.ts:15`, `{ view: 'stem-studio', labelKey: 'sidebar.stemStudio' }` in `PALETTE_VIEWS`.
 
 ### 1.2 Orchestrator state (StemStudio.tsx:44-122)
 
@@ -115,15 +114,15 @@ export function useMyStoreSelector<T>(selector: (s: MyState) => T): T {
 
 This is exactly `abCompareStore.ts:23-101`. The selector hook's `Object.is` guard prevents render loops from fresh-object selectors. Keep server snapshots out of a store like this; they belong in TanStack Query (SKILL.md, "Server state and client state").
 
-### 2.2 Adding a field to globalParamsStore (zustand, per-key localStorage)
+### 2.2 Adding a field to the global params store (zustand, per-key localStorage)
 
-Touch points in `ui/src/stores/globalParamsStore.ts`:
+Touch points:
 
-1. Default: add the value to `GLOBAL_PARAM_DEFAULTS` (line 44), so reset-to-default controls can read it.
-2. State init: `myKnob: readKey("hs-myKnob", GLOBAL_PARAM_DEFAULTS.myKnob),` inside `create<any>()(...)` (line 313 onward).
-3. Setter: `setMyKnob: (v: number) => { set({ myKnob: v }); writeKey('hs-myKnob', v); },`
-4. **`getGlobalParams()`** (starts line 741): add the field to the returned `Partial<GenerationParams>`, gated `undefined` unless its feature toggle is on (match the existing conditional-gating style). Also add the field to `GenerationParams` in `ui/src/types.ts`.
-5. If the value must differ per backend (sampler picks and their params do), add it to `BACKEND_SCOPED_FIELDS` (line 219) instead of step 2; the hydrate, the backend switch and the preset writer read that table.
+1. Default: add the value to `GENERATION_DEFAULTS` in `server/src/contracts/generationControls.ts`; `ui/src/stores/params/model.ts` re-exports it as `GLOBAL_PARAM_DEFAULTS` (:134), so reset-to-default controls can read it.
+2. State init: `myKnob: readKey("hs-myKnob", GLOBAL_PARAM_DEFAULTS.myKnob),` in `ui/src/stores/params/initialState.ts`.
+3. Setter: add `setMyKnob: fieldSetter('myKnob', 'hs-myKnob')` in `createSetters()` (`ui/src/stores/params/actions.ts:18`); `fieldSetter` does `set({...}); writeKey('hs-myKnob', v)`.
+4. **`buildGlobalParams()`** (`ui/src/stores/params/derived.ts:10`, exposed as `getGlobalParams()` by `ui/src/stores/globalParamsStore.ts:40`): add the field to the returned `Partial<GenerationParams>`, gated `undefined` unless its feature toggle is on (match the existing conditional-gating style). Also add the field to `GenerationParams` in `ui/src/types.ts`.
+5. If the value must differ per backend (sampler picks and their params do), add it to `BACKEND_SCOPED_FIELDS` (`ui/src/stores/params/persist.ts:38`) instead of step 2; the hydrate/scope helpers (`params/scopes.ts`), the backend switch and the preset writer read that table.
 6. **Server side**: map the field in `server/src/services/generation/translateParams.ts` (entry point `translateParams()` at :47, called from `server/src/services/backends/ace/generate.ts:51`) so it lands in `aceReq`. Mirror the emission in `resolveGenerationParams()` (`server/src/services/generation/defaults.ts`, with its default in `GENERATION_DEFAULTS`) and list the key in `server/src/contracts/generationControls.ts`, or intent-based submissions drop it. **Sideband rule**: ServerFields-only params are not part of the C++ `AceRequest` struct and never survive the `/lm` round trip; the ACE backend rebuilds each LM result from the current `aceReq`, taking only LM-generated fields from the echo (comment at ace/generate.ts:192-198). Add your param to `aceReq` before the LM phase; never extend the LM-echo pick-list into a copy-across whitelist.
 
 Consume with a selector: `const myKnob = useGlobalParamsStore(s => s.myKnob);`. Show it with the shared primitives: `<Slider ... defaultValue={GLOBAL_PARAM_DEFAULTS.myKnob} />` or a `Toggle`/`StyledSelect` with a `ParamLabel` (docs/dev/ui-design.md).
@@ -173,9 +172,9 @@ export async function waitForJob(jobId: string, onProgress?: (p: MyJobProgress) 
 
 Conventions: one shared transport (`apiClient`; no raw `fetch` for JSON), the bearer is added by the axios interceptor (no token argument), errors are `ApiError` carrying the server's status and `error` field, the area key prefix belongs to the owning `queries/<area>/` README, and a finished job invalidates the list it appears in (`stemStudioApi.ts` calls `queryManager.keys(queryClient, resourceKey('studios/extractions'))`). Long multi-step work on the server is better modelled as a workflow job (`ui/src/services/workflowApi.ts`, `ui/src/queries/studios/workflows.ts`).
 
-For the main generation pipeline instead, use `generateApi` (`api.ts:181-222`): `submit(params)` → `{ jobId, status }`; `status(jobId, opts?)` → `GenerationJob` (`types.ts:380`, statuses `pending|lm_running|synth_running|saving|succeeded|failed|cancelled`); also `cancel`, `cancelAll`, `queueStatus`, `resetQueue`. Enqueue via `audioGenQueueStore` (`enqueueSimpleGen`, `enqueueAudioGen`) rather than reimplementing the loop.
+For the main generation pipeline instead, use `generateApi` (`api.ts:181-222`): `submit(params)` → `{ jobId, status }`; `status(jobId, opts?)` → `GenerationJob` (`types.ts:380`, statuses `pending|lm_running|synth_running|saving|succeeded|failed|cancelled`); also `cancel`, `cancelAll`, `queueStatus`, `resetQueue`. Enqueue via `audioGenQueueStore` (`enqueueSimpleGen`, `enqueueAudioGen`) rather than reimplementing the queue flow.
 
-## 4. DISCO hue table (App.tsx:351-363)
+## 4. DISCO hue table (`ui/src/app/appChrome.ts:18-30`)
 
 | Key | Hue | Colour | Typical use |
 |---|---|---|---|
@@ -191,19 +190,19 @@ For the main generation pipeline instead, use `generateApi` (`api.ts:181-222`): 
 | `storm` | 210 | electric blue | STORM |
 | `trainingStudio` | 60 | amber | Training Studio |
 
-`DISCO` is a local const inside the `App` component; new render branches reference it directly. Pick the hue matching your studio's family.
+`DISCO` is exported from `ui/src/app/appChrome.ts`; reference it from the studio row in `app/studios.tsx` or a custom render branch. Pick the hue matching your studio's family.
 
 ## 5. localStorage / persistence namespaces
 
 | Prefix / key | Owner |
 |---|---|
-| `hs-*` | global params (per-field, globalParamsStore), UI layout (`hs-activitySidebarWidth`, shared across studios; `hs-sidebar-open`; `hs-showAssistant`), studio-local (`hs-stem-*`), deep links `hs-lastLyricStudioUrl` / `hs-lastTrainingStudioUrl` |
+| `hs-*` | global params (per-field, `stores/params/` via `globalParamsStore`), UI layout (`hs-activitySidebarWidth`, shared across studios; `hs-sidebar-open`; `hs-showAssistant`), studio-local (`hs-stem-*`), deep links `hs-lastLyricStudioUrl` / `hs-lastTrainingStudioUrl` |
 | `hs-<name>@<backendId>` | per-backend copies of the fields in `BACKEND_SCOPED_FIELDS` (ACE keeps the bare key) |
 | `hs-studioDraft:<studio>` | per-browser pointer to the studio draft an editor opens with (`services/studioDraftMirror.ts`) |
-| `ace-settings` | AppSettings blob (SettingsPanel; read back inside `getGlobalParams()` at globalParamsStore.ts:743) |
-| `lireek-audio-gen-queue` | LEGACY queue localStorage key; migration shim only (audioGenQueueStore.ts:251) |
-| `lireek-audio-queue-owner-v1`, `server-migration-backup-v1*` | queue ownership and server-migration state (audioGenQueueStore.ts:252-256) |
-| IndexedDB `lireek-queue-store` | current queue persistence (store `queue`, key `state`; audioGenQueueStore.ts:248-250) |
+| `ace-settings` | AppSettings blob (SettingsPanel; read back inside `buildGlobalParams()` at `stores/params/derived.ts:16`) |
+| `lireek-audio-gen-queue` | LEGACY queue localStorage key; migration shim only (`stores/audioQueue/db.ts:17`) |
+| `lireek-audio-queue-owner-v1`, `server-migration-backup-v1*` | queue ownership and server-migration state (`stores/audioQueue/migrationRun.ts:39-41`) |
+| IndexedDB `lireek-queue-store` | LEGACY v1.3.x browser queue database; read-only restore/migration source (store `queue`, key `state`; `stores/audioQueue/db.ts:10-14`) |
 | `i18nextLng` | language detector cache (i18n/index.ts:51) |
 
 ## 6. Shared components inventory (`ui/src/components/shared/`)
@@ -215,6 +214,6 @@ Hooks (`ui/src/hooks/`): `usePersistedState`, `useEventSource` (SSE), `useCapabi
 ## 7. Status ledger (what's current vs legacy)
 
 - **Current**: TanStack Query for server snapshots, axios transport with one global error interceptor, hand-rolled external stores (majority) and zustand stores for params/backend/training/VST/cover stems, `hs-*` per-key persistence with per-backend scoping, IndexedDB queue persistence, pushState URL routing, per-studio API client files over `apiClient`, `getGlobalParams()` as sole UI request assembler.
-- **Legacy, do not extend**: `GlobalParamsContext.tsx` (compat wrapper, header says so), `lireek-audio-gen-queue` localStorage persistence (migration shim), `Toggle` in `settings/SettingsPrimitives.tsx` and `ToggleSwitch` in `global-bar/BarSection.tsx` (thin wrappers over `shared/Toggle`).
+- **Legacy, do not extend**: `lireek-audio-gen-queue` localStorage persistence (migration shim), `Toggle` in `settings/SettingsPrimitives.tsx` and `ToggleSwitch` in `global-bar/BarSection.tsx` (thin wrappers over `shared/Toggle`).
 - **Known discrepancies**: docs say "Zustand" but 9 of 14 stores (counting `lyric-studio/playlistStore`) are hand-rolled; the i18n rule coexists with hard-coded English strings (StemStudio.tsx:300,330,341); `ui/README.md` is the untouched Vite template.
-- **Unverified**: full `NavItem` prop surface beyond `icon/label/active/onClick/isExpanded/badge` is all there is today (Sidebar.tsx:417-425); re-check if the component grows.
+- **Unverified**: full `NavItem` prop surface beyond `icon/label/active/onClick/isExpanded/badge` is all there is today (SidebarNav.tsx:306-333); re-check if the component grows.

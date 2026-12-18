@@ -10,32 +10,40 @@
 
 import { queryOptions } from '@tanstack/react-query';
 import {
-  preferencesApi, type ImportPreferenceItem, type PresetFamily, type SettingsFamily,
+  preferencesApi,
+  type ImportPreferenceItem,
+  type PresetFamily,
+  type SettingsFamily,
 } from '@/services/preferencesApi';
 import type { TypedDocument } from '@/services/workflowApi';
 import { queryClient } from '@/queries/client';
 import { serverKey } from '@/queries/keys';
 import { queryManager } from '@/queries/invalidation';
 
-const presetsOptions = <T>(family: PresetFamily) => queryOptions({
-  queryKey: serverKey('shell-queue/presets', { filters: { family } }),
-  queryFn: ({ signal }) => preferencesApi.presets.list<T>(family, { signal }),
-  staleTime: 0,
-  gcTime: 0,
-});
+const presetsOptions = <T>(family: PresetFamily) =>
+  queryOptions({
+    queryKey: serverKey('shell-queue/presets', { filters: { family } }),
+    queryFn: ({ signal }) => preferencesApi.presets.list<T>(family, { signal }),
+    staleTime: 0,
+    gcTime: 0,
+  });
 
-export const settingOptions = <T>(family: SettingsFamily) => queryOptions({
-  queryKey: serverKey('shell-queue/setting', { filters: { family } }),
-  queryFn: ({ signal }) => preferencesApi.settings.get<T>(family, { signal }),
-  staleTime: 0,
-  gcTime: 0,
-});
+export const settingOptions = <T>(family: SettingsFamily) =>
+  queryOptions({
+    queryKey: serverKey('shell-queue/setting', { filters: { family } }),
+    queryFn: ({ signal }) => preferencesApi.settings.get<T>(family, { signal }),
+    staleTime: 0,
+    gcTime: 0,
+  });
 
 /** Run a write with no read of `key` in flight across it, then refetch. */
 async function write<R>(key: readonly unknown[], command: () => Promise<R>): Promise<R> {
   await queryClient.cancelQueries({ queryKey: key });
-  try { return await command(); }
-  finally { await queryManager.invalidate(queryClient, key); }
+  try {
+    return await command();
+  } finally {
+    await queryManager.invalidate(queryClient, key);
+  }
 }
 
 export const queriedPresetsApi: typeof preferencesApi.presets = {
@@ -45,9 +53,13 @@ export const queriedPresetsApi: typeof preferencesApi.presets = {
   create: <T>(family: PresetFamily, body: T) =>
     write(presetsOptions(family).queryKey, () => preferencesApi.presets.create(family, body)),
   update: <T>(family: PresetFamily, id: string, revision: number, body: T) =>
-    write(presetsOptions(family).queryKey, () => preferencesApi.presets.update(family, id, revision, body)),
+    write(presetsOptions(family).queryKey, () =>
+      preferencesApi.presets.update(family, id, revision, body),
+    ),
   remove: (family: PresetFamily, id: string, revision: number) =>
-    write(presetsOptions(family).queryKey, () => preferencesApi.presets.remove(family, id, revision)),
+    write(presetsOptions(family).queryKey, () =>
+      preferencesApi.presets.remove(family, id, revision),
+    ),
   import: (family: PresetFamily, items: ImportPreferenceItem[]) =>
     write(presetsOptions(family).queryKey, () => preferencesApi.presets.import(family, items)),
 };
@@ -57,7 +69,9 @@ export const queriedSettingsApi: typeof preferencesApi.settings = {
   get: <T>(family: SettingsFamily) =>
     queryClient.query(settingOptions<T>(family)) as Promise<{ document: TypedDocument<T> | null }>,
   upsert: <T>(family: SettingsFamily, expectedRevision: number | undefined, body: T) =>
-    write(settingOptions(family).queryKey, () => preferencesApi.settings.upsert(family, expectedRevision, body)),
+    write(settingOptions(family).queryKey, () =>
+      preferencesApi.settings.upsert(family, expectedRevision, body),
+    ),
   import: (family: SettingsFamily, item: ImportPreferenceItem) =>
     write(settingOptions(family).queryKey, () => preferencesApi.settings.import(family, item)),
 };

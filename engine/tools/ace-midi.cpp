@@ -2661,7 +2661,7 @@ static int run_validate_yourmt3(const std::string & model, std::string dir, cons
         std::string dc;
         const int   bc = notes_mismatch(mc[p], np[p].ref, &tc, &dc);
         const int   bf = notes_mismatch(mf[p], np[p].ref, &tf, nullptr);
-        char        note[96];
+        char        note[160];
         snprintf(note, sizeof note, "(%zu/%zu notes chained/fed, ref %zu; max time err %.2g/%.2g s)", mc[p].size(), mf[p].size(),
                  np[p].ref.size(), tc, tf);
         exact_row(cap, np[p].row, bc, (int) np[p].ref.size(), bf, (int) np[p].ref.size(), note);

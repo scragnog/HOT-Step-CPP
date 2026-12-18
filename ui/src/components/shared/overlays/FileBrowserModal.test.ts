@@ -12,12 +12,16 @@ const { window, document } = parseHTML('<html><body><div id="root"></div></body>
 Object.assign(window, { location: { href: 'http://localhost/', origin: 'http://localhost' } });
 const browsed: string[] = [];
 Object.assign(globalThis, {
-  window, document, IS_REACT_ACT_ENVIRONMENT: true,
+  window,
+  document,
+  IS_REACT_ACT_ENVIRONMENT: true,
   localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   fetch: async (url: string) => {
     browsed.push(new URL(url, 'http://x').searchParams.get('path') ?? 'missing');
-    return new Response(JSON.stringify({ current: 'C:\\server', parent: null, entries: [] }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify({ current: 'C:\\server', parent: null, entries: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
   },
 });
 const { FileBrowserModal } = await import('./FileBrowserModal');
@@ -27,11 +31,17 @@ async function firstOpen(element: ReturnType<typeof createElement>) {
   browsed.length = 0;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const root = createRoot(document.getElementById('root')!);
-  await act(async () => { root.render(createElement(QueryClientProvider, { client }, element)); });
+  await act(async () => {
+    root.render(createElement(QueryClientProvider, { client }, element));
+  });
   for (let i = 0; i < 20 && browsed.length === 0; i++) {
-    await act(async () => { await new Promise(r => setTimeout(r, 10)); });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
   }
-  await act(async () => { root.unmount(); });
+  await act(async () => {
+    root.unmount();
+  });
   client.clear();
   return [...browsed];
 }
@@ -39,9 +49,22 @@ async function firstOpen(element: ReturnType<typeof createElement>) {
 const noop = () => {};
 
 test('FileBrowserModal lists the server default folder on a fresh first open', async () => {
-  assert.deepEqual(await firstOpen(createElement(FileBrowserModal, { open: true, onClose: noop, onSelect: noop, mode: 'folder' })), ['']);
+  assert.deepEqual(
+    await firstOpen(
+      createElement(FileBrowserModal, {
+        open: true,
+        onClose: noop,
+        onSelect: noop,
+        mode: 'folder',
+      }),
+    ),
+    [''],
+  );
 });
 
 test('FolderPicker lists the server default folder on a fresh first open', async () => {
-  assert.deepEqual(await firstOpen(createElement(FolderPicker, { open: true, onClose: noop, onSelect: noop })), ['']);
+  assert.deepEqual(
+    await firstOpen(createElement(FolderPicker, { open: true, onClose: noop, onSelect: noop })),
+    [''],
+  );
 });

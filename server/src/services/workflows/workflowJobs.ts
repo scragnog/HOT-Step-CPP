@@ -39,7 +39,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { z } from 'zod/v4';
+import type { z } from 'zod';
 import {
   MAX_EVENTS_PER_JOB,
   type SubmitWorkflowJob, type WorkflowEvent, type WorkflowJob, type WorkflowJobStatus, type WorkflowReplay,

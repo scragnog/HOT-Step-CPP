@@ -1,3 +1,4 @@
+import { logError } from '@/utils/log';
 /**
  * yue2CaptionSource.ts — where a YuE2 render's caption comes from.
  *
@@ -40,12 +41,16 @@ import { pendingSelection, useBackendStore } from '@/stores/backendStore';
 import { queryClient } from '@/queries/client';
 import { trainingQueries, type Yue2CaptionSourceTrack } from '@/queries/training-data/queries';
 import { errorMessage } from '@/utils/format/errorMessage';
-import { writeJson } from '@/utils/storage/storageJson';
+import { readJsonOrNull, removeKey, storageKeys, writeJson } from '@/utils/storage/storageJson';
+import { pickNearestTempo } from '@/utils/lyrics/nearestBpm';
 
 /** The registered id of the YuE2 backend (server/src/services/backends/yue2/index.ts). */
 export const YUE2_BACKEND_ID = 'yue2';
 
-export type Yue2CaptionMode = 'auto' | 'track' | 'custom';
+/** What the caption box follows: the dataset by itself, one dataset track,
+ *  or what the user wrote. Not the training caption column, which the
+ *  training API calls by the same name. */
+type CaptionSourceMode = 'auto' | 'track' | 'custom';
 
 /** One song from the dataset, as `GET /api/training/yue2-dataset-captions`
  *  answers it. `bpm` is a string there, not a number — it is a sidecar field,
@@ -56,7 +61,7 @@ export type Yue2SourceTrack = Yue2CaptionSourceTrack;
 
 /** The per-dataset choice. Absent from storage means `{ mode: 'auto' }`. */
 export interface Yue2CaptionSelection {
-  mode: Yue2CaptionMode;
+  mode: CaptionSourceMode;
   /** Only meaningful for mode 'track'. */
   selectedName?: string;
   /** What the caption box held before a dataset caption took it over, so
@@ -75,7 +80,7 @@ export interface Yue2CaptionSourcesHandoff extends Yue2CaptionSelection {
 }
 
 /** `hs-yue2CaptionSource:ds:<dataset id>` → Yue2CaptionSelection */
-export const YUE2_CAPTION_SOURCE_PREFIX = 'hs-yue2CaptionSource:ds:';
+const YUE2_CAPTION_SOURCE_PREFIX = 'hs-yue2CaptionSource:ds:';
 /** `hs-yue2DatasetForLyricsSet:<lyrics set id>` → dataset id.
  *
  *  A written song only carries a lyrics-set id, not a dataset id — the link
@@ -83,7 +88,7 @@ export const YUE2_CAPTION_SOURCE_PREFIX = 'hs-yue2CaptionSource:ds:';
  *  cache of that lookup, filled whenever `fetchYue2CaptionSource` resolves by
  *  lyrics-set, so the two non-React render paths can resolve a dataset id
  *  synchronously without re-asking the server on every song. */
-export const YUE2_DATASET_FOR_LYRICS_SET_PREFIX = 'hs-yue2DatasetForLyricsSet:';
+const YUE2_DATASET_FOR_LYRICS_SET_PREFIX = 'hs-yue2DatasetForLyricsSet:';
 /** `hs-yue2CaptionDataset` → dataset id (or '' for none). The Create panel's
  *  current dataset — set by the Send-to-Create handoff or picked directly in
  *  the panel's own Dataset dropdown. */
@@ -93,48 +98,38 @@ export const YUE2_CAPTION_SOURCES_KEY = 'hs-yue2CaptionSources';
 
 // ── Storage ──────────────────────────────────────────────────────────────────
 
-function _read<T>(key: string): T | null {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw === null ? null : (JSON.parse(raw) as T);
-  } catch {
-    return null;
-  }
-}
-
-function _write(key: string, value: unknown): void {
-  try {
-    writeJson(key, value);
-  } catch {
-    /* storage full or unavailable — the choice simply won't persist */
-  }
-}
-
+// The policy for a missing key, an older shape and a full quota lives in
+// storageJson (`readJsonOrNull` names "absent" for the callers below).
 // The dataset's captioned tracks are a copy of server data, so they live in
 // memory: every render path calls ensureYue2CaptionSource first, which
 // refetches on a miss. They used to sit in localStorage, one entry per dataset
 // ever opened, and filled the quota. Clear what earlier builds left there,
 // including the adapter-keyed hs-yue2SourceTracks: and hs-yue2SourceTracks2:.
 const sourceTracks = new Map<string, Yue2SourceTrack[]>();
-try {
-  for (const key of Object.keys(localStorage)) {
-    if (key.startsWith('hs-yue2SourceTracks')) localStorage.removeItem(key);
-  }
-} catch { /* storage unavailable */ }
+for (const key of storageKeys()) {
+  if (key.startsWith('hs-yue2SourceTracks')) removeKey(key);
+}
 
 /** The choice when nothing has been stored for this dataset. Automatic, so a
  *  freshly selected dataset renders under its own captions without the user
  *  having to find the picker. With no dataset there is nothing to be
  *  automatic about, and the caption box is the only source there is. */
-export function defaultYue2CaptionSelection(datasetId: string, adapterInForce?: boolean): Yue2CaptionSelection {
+function defaultYue2CaptionSelection(
+  datasetId: string,
+  adapterInForce?: boolean,
+): Yue2CaptionSelection {
   // Automatic only when an adapter is in force: its training captions are the
   // in-distribution prompts this feature exists to offer. A base-model render
   // keeps the caption the user wrote, even with a dataset linked. A queued song
   // says whether its own pick has one (audioGenQueueStore, #204); otherwise the
   // picker's default decides, which Lyric Studio's send-to-Create sets to the
   // album's halves before resolving (useAudioGeneration).
-  const adapter = adapterInForce ?? !!yue2CaptionAdapterPath(
-    useBackendStore.getState().models[YUE2_BACKEND_ID]?.defaults as Record<string, unknown> | undefined);
+  const adapter =
+    adapterInForce ??
+    !!yue2CaptionAdapterPath(
+      useBackendStore.getState().models[YUE2_BACKEND_ID]?.defaults as
+        Record<string, unknown> | undefined,
+    );
   return { mode: datasetId && adapter ? 'auto' : 'custom' };
 }
 
@@ -143,13 +138,18 @@ export function defaultYue2CaptionSelection(datasetId: string, adapterInForce?: 
  *  `readYue2CaptionSelection` collapses into the same answer. */
 export function hasStoredYue2CaptionSelection(datasetId: string): boolean {
   if (!datasetId) return false;
-  const stored = _read<Yue2CaptionSelection>(YUE2_CAPTION_SOURCE_PREFIX + datasetId);
-  return !!stored && (stored.mode === 'auto' || stored.mode === 'track' || stored.mode === 'custom');
+  const stored = readJsonOrNull<Yue2CaptionSelection>(YUE2_CAPTION_SOURCE_PREFIX + datasetId);
+  return (
+    !!stored && (stored.mode === 'auto' || stored.mode === 'track' || stored.mode === 'custom')
+  );
 }
 
-export function readYue2CaptionSelection(datasetId: string, adapterInForce?: boolean): Yue2CaptionSelection {
+export function readYue2CaptionSelection(
+  datasetId: string,
+  adapterInForce?: boolean,
+): Yue2CaptionSelection {
   if (!datasetId) return { mode: 'custom' };
-  const stored = _read<Yue2CaptionSelection>(YUE2_CAPTION_SOURCE_PREFIX + datasetId);
+  const stored = readJsonOrNull<Yue2CaptionSelection>(YUE2_CAPTION_SOURCE_PREFIX + datasetId);
   if (!stored || (stored.mode !== 'auto' && stored.mode !== 'track' && stored.mode !== 'custom')) {
     return defaultYue2CaptionSelection(datasetId, adapterInForce);
   }
@@ -158,39 +158,39 @@ export function readYue2CaptionSelection(datasetId: string, adapterInForce?: boo
 
 export function writeYue2CaptionSelection(datasetId: string, sel: Yue2CaptionSelection): void {
   if (!datasetId) return;
-  _write(YUE2_CAPTION_SOURCE_PREFIX + datasetId, sel);
+  writeJson(YUE2_CAPTION_SOURCE_PREFIX + datasetId, sel);
 }
 
-export function readYue2SourceTracks(datasetId: string): Yue2SourceTrack[] {
+function readYue2SourceTracks(datasetId: string): Yue2SourceTrack[] {
   if (!datasetId) return [];
   return sourceTracks.get(datasetId) ?? [];
 }
 
-export function cacheYue2SourceTracks(datasetId: string, tracks: Yue2SourceTrack[]): void {
+function cacheYue2SourceTracks(datasetId: string, tracks: Yue2SourceTrack[]): void {
   if (!datasetId) return;
   sourceTracks.set(datasetId, tracks);
 }
 
 export function readYue2DatasetForLyricsSet(lyricsSetId: number): string {
-  return _read<string>(YUE2_DATASET_FOR_LYRICS_SET_PREFIX + lyricsSetId) ?? '';
+  return readJsonOrNull<string>(YUE2_DATASET_FOR_LYRICS_SET_PREFIX + lyricsSetId) ?? '';
 }
 
 function writeYue2DatasetForLyricsSet(lyricsSetId: number, datasetId: string): void {
-  _write(YUE2_DATASET_FOR_LYRICS_SET_PREFIX + lyricsSetId, datasetId);
+  writeJson(YUE2_DATASET_FOR_LYRICS_SET_PREFIX + lyricsSetId, datasetId);
 }
 
 export function readYue2CaptionDataset(): string {
-  return _read<string>(YUE2_CAPTION_DATASET_KEY) ?? '';
+  return readJsonOrNull<string>(YUE2_CAPTION_DATASET_KEY) ?? '';
 }
 
 export function readYue2CaptionSources(): Yue2CaptionSourcesHandoff | null {
-  const stored = _read<Yue2CaptionSourcesHandoff>(YUE2_CAPTION_SOURCES_KEY);
+  const stored = readJsonOrNull<Yue2CaptionSourcesHandoff>(YUE2_CAPTION_SOURCES_KEY);
   if (!stored || !Array.isArray(stored.tracks)) return null;
   return stored;
 }
 
 export function clearYue2CaptionSources(): void {
-  try { localStorage.removeItem(YUE2_CAPTION_SOURCES_KEY); } catch { /* ignore */ }
+  removeKey(YUE2_CAPTION_SOURCES_KEY);
 }
 
 /**
@@ -205,10 +205,13 @@ export function clearYue2CaptionSources(): void {
  * unknown answers all-empty with `tracks: []`, which reads here as "no
  * picker".
  */
-export async function fetchYue2CaptionSource(
-  by: { dataset?: string; lyricsSet?: number; adapter?: string },
-): Promise<{ datasetId: string; datasetName: string; tracks: Yue2SourceTrack[]; error?: string }> {
-  if (!by.dataset && !by.lyricsSet && !by.adapter) return { datasetId: '', datasetName: '', tracks: [] };
+export async function fetchYue2CaptionSource(by: {
+  dataset?: string;
+  lyricsSet?: number;
+  adapter?: string;
+}): Promise<{ datasetId: string; datasetName: string; tracks: Yue2SourceTrack[]; error?: string }> {
+  if (!by.dataset && !by.lyricsSet && !by.adapter)
+    return { datasetId: '', datasetName: '', tracks: [] };
 
   try {
     // Query owns the read (fresh each time, concurrent asks share one
@@ -216,13 +219,13 @@ export async function fetchYue2CaptionSource(
     const data = await queryClient.query(trainingQueries.yue2CaptionSource(by));
     const datasetId = data.datasetId || '';
     const datasetName = data.datasetName || '';
-    const tracks = (data.tracks ?? []).filter(t => t && t.name && (t.styled || t.caption));
+    const tracks = (data.tracks ?? []).filter((t) => t && t.name && (t.styled || t.caption));
     if (datasetId) cacheYue2SourceTracks(datasetId, tracks);
     if (by.lyricsSet) writeYue2DatasetForLyricsSet(by.lyricsSet, datasetId);
     return { datasetId, datasetName, tracks };
   } catch (error) {
     const message = errorMessage(error);
-    console.error('Failed to load YuE2 caption source', error);
+    logError('yue2CaptionSource', 'Failed to load YuE2 caption source', error);
     return { datasetId: '', datasetName: '', tracks: [], error: message };
   }
 }
@@ -235,9 +238,11 @@ export async function fetchYue2CaptionSource(
  *  synchronously — and since Automatic is the default, every render path on
  *  this backend has to fill it before resolving, whether or not the user ever
  *  opened the picker. Both do (audioGenQueueStore, useAudioGeneration). */
-export async function ensureYue2CaptionSource(
-  by: { dataset?: string; lyricsSet?: number; adapter?: string },
-): Promise<{ datasetId: string; datasetName: string; tracks: Yue2SourceTrack[]; error?: string }> {
+export async function ensureYue2CaptionSource(by: {
+  dataset?: string;
+  lyricsSet?: number;
+  adapter?: string;
+}): Promise<{ datasetId: string; datasetName: string; tracks: Yue2SourceTrack[]; error?: string }> {
   if (by.adapter && !by.dataset && !by.lyricsSet) return fetchYue2CaptionSource(by);
 
   const datasetId = by.dataset || (by.lyricsSet ? readYue2DatasetForLyricsSet(by.lyricsSet) : '');
@@ -272,7 +277,10 @@ export function yue2CaptionAdapterPath(defaults: Record<string, unknown> | undef
  *  captions to offer; the caption side is resolved separately, by
  *  lyrics-set id, once the merge is in force. */
 export function yue2PresetAdapterPath(
-  preset: { yue2_ar_adapter_path?: string | null; yue2_nar_adapter_path?: string | null } | null | undefined,
+  preset:
+    | { yue2_ar_adapter_path?: string | null; yue2_nar_adapter_path?: string | null }
+    | null
+    | undefined,
 ): string {
   const ar = String(preset?.yue2_ar_adapter_path ?? '').trim();
   const nar = String(preset?.yue2_nar_adapter_path ?? '').trim();
@@ -282,7 +290,7 @@ export function yue2PresetAdapterPath(
 // ── Resolution ───────────────────────────────────────────────────────────────
 
 /** The caption text a track contributes to the box. */
-export function yue2TrackCaption(track: Yue2SourceTrack): string {
+function yue2TrackCaption(track: Yue2SourceTrack): string {
   return (track.styled || track.caption || '').trim();
 }
 
@@ -293,26 +301,12 @@ export function yue2TrackBpm(track: Yue2SourceTrack): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-/** The dataset track whose tempo is nearest `bpm`. Ties go to the earlier
- *  track, hence the strictly-smaller test; a song with no tempo, or a dataset
- *  whose tracks carry none, falls back to the first — there is nothing to be
- *  nearest to. */
+/** The dataset track whose tempo is nearest `bpm` (see `pickNearestTempo`). */
 export function pickNearestBpmTrack(
   tracks: Yue2SourceTrack[],
   bpm: number | undefined,
 ): Yue2SourceTrack | null {
-  if (tracks.length === 0) return null;
-  if (!bpm || bpm <= 0) return tracks[0];
-
-  let best: Yue2SourceTrack | null = null;
-  let bestDist = Infinity;
-  for (const track of tracks) {
-    const tempo = yue2TrackBpm(track);
-    if (tempo === undefined) continue;
-    const dist = Math.abs(tempo - bpm);
-    if (dist < bestDist) { bestDist = dist; best = track; }
-  }
-  return best ?? tracks[0];
+  return pickNearestTempo(tracks, bpm, yue2TrackBpm);
 }
 
 export interface Yue2ResolvedCaption {
@@ -320,7 +314,7 @@ export interface Yue2ResolvedCaption {
   caption: string;
   /** The mode that actually applied — a pick whose track is no longer in the
    *  dataset degrades to one that works, so this is not always the stored mode. */
-  mode: Yue2CaptionMode;
+  mode: CaptionSourceMode;
   /** Dataset track the caption came from, for the "From dataset track:" line. */
   fromName?: string;
 }
@@ -342,7 +336,7 @@ export function resolveYue2Caption(
   if (sel.mode === 'custom') return { caption: mine, mode: 'custom' };
 
   if (sel.mode === 'track' && sel.selectedName) {
-    const hit = tracks.find(track => track.name === sel.selectedName);
+    const hit = tracks.find((track) => track.name === sel.selectedName);
     const caption = hit ? yue2TrackCaption(hit) : '';
     if (caption) return { caption, mode: 'track', fromName: hit!.name };
     // The dataset changed under the choice — fall through to auto.
@@ -368,11 +362,17 @@ export function resolveYue2CaptionForGeneration(
   lyricsSetId?: number,
   adapterInForce?: boolean,
 ): Yue2ResolvedCaption {
-  const datasetId = lyricsSetId ? readYue2DatasetForLyricsSet(lyricsSetId) : readYue2CaptionDataset();
+  const datasetId = lyricsSetId
+    ? readYue2DatasetForLyricsSet(lyricsSetId)
+    : readYue2CaptionDataset();
   const own = gen.caption || '';
   if (!datasetId) return { caption: own.trim(), mode: 'custom' };
   return resolveYue2Caption(
-    own, gen.bpm, readYue2SourceTracks(datasetId), readYue2SongSelection(datasetId, gen.id, adapterInForce));
+    own,
+    gen.bpm,
+    readYue2SourceTracks(datasetId),
+    readYue2SongSelection(datasetId, gen.id, adapterInForce),
+  );
 }
 
 // ── Per-song choice (Lyric Studio) ───────────────────────────────────────────
@@ -398,14 +398,20 @@ function yue2SongKey(datasetId: string, genId: number): string {
  *  mistaken for a real stored 'custom' pick on the next render. */
 export function hasStoredYue2SongSelection(datasetId: string, genId?: number): boolean {
   if (!datasetId || typeof genId !== 'number') return false;
-  const stored = _read<Yue2CaptionSelection>(yue2SongKey(datasetId, genId));
-  return !!stored && (stored.mode === 'auto' || stored.mode === 'track' || stored.mode === 'custom');
+  const stored = readJsonOrNull<Yue2CaptionSelection>(yue2SongKey(datasetId, genId));
+  return (
+    !!stored && (stored.mode === 'auto' || stored.mode === 'track' || stored.mode === 'custom')
+  );
 }
 
-export function readYue2SongSelection(datasetId: string, genId?: number, adapterInForce?: boolean): Yue2CaptionSelection {
+export function readYue2SongSelection(
+  datasetId: string,
+  genId?: number,
+  adapterInForce?: boolean,
+): Yue2CaptionSelection {
   if (!datasetId) return { mode: 'custom' };
   if (typeof genId === 'number') {
-    const stored = _read<Yue2CaptionSelection>(yue2SongKey(datasetId, genId));
+    const stored = readJsonOrNull<Yue2CaptionSelection>(yue2SongKey(datasetId, genId));
     if (stored && (stored.mode === 'auto' || stored.mode === 'track' || stored.mode === 'custom')) {
       return stored;
     }
@@ -414,10 +420,12 @@ export function readYue2SongSelection(datasetId: string, genId?: number, adapter
 }
 
 export function writeYue2SongSelection(
-  datasetId: string, genId: number, sel: Yue2CaptionSelection,
+  datasetId: string,
+  genId: number,
+  sel: Yue2CaptionSelection,
 ): void {
   if (!datasetId || typeof genId !== 'number') return;
-  _write(yue2SongKey(datasetId, genId), sel);
+  writeJson(yue2SongKey(datasetId, genId), sel);
 }
 
 // ── Album presets ────────────────────────────────────────────────────────────
@@ -449,7 +457,10 @@ const YUE2_PICK_KEY = /^(lm|vae|lmAdapter(Ar|Nar)(Scale(Attn|Mlp|Early|Mid|Late|
  *  says by the time the song runs. Keys are the picker's own (POST
  *  /api/backends/models), which the server resolves with the picker's rules. */
 export function yue2PickAtEnqueue(
-  preset: { yue2_ar_adapter_path?: string | null; yue2_nar_adapter_path?: string | null } | null | undefined,
+  preset:
+    | { yue2_ar_adapter_path?: string | null; yue2_nar_adapter_path?: string | null }
+    | null
+    | undefined,
   overrides: Record<string, string | number> = {},
 ): Record<string, string | number> {
   // A picker save still in flight wins over the defaults it is replacing.
@@ -461,7 +472,13 @@ export function yue2PickAtEnqueue(
   for (const [k, v] of Object.entries(defaults)) {
     if (YUE2_PICK_KEY.test(k) && (typeof v === 'string' || typeof v === 'number')) {
       // A pending picker POST holds its dials as strings; send them as the numbers they are.
-      pick[k] = typeof v === 'string' && /Scale|Rebase/.test(k) && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v;
+      pick[k] =
+        typeof v === 'string' &&
+        /Scale|Rebase/.test(k) &&
+        v.trim() !== '' &&
+        Number.isFinite(Number(v))
+          ? Number(v)
+          : v;
     }
   }
   if (preset) {
@@ -472,7 +489,10 @@ export function yue2PickAtEnqueue(
 }
 
 export async function applyYue2PresetAdapters(
-  preset: { yue2_ar_adapter_path?: string | null; yue2_nar_adapter_path?: string | null } | null | undefined,
+  preset:
+    | { yue2_ar_adapter_path?: string | null; yue2_nar_adapter_path?: string | null }
+    | null
+    | undefined,
 ): Promise<boolean> {
   const ar = String(preset?.yue2_ar_adapter_path ?? '').trim();
   const nar = String(preset?.yue2_nar_adapter_path ?? '').trim();
@@ -483,8 +503,9 @@ export async function applyYue2PresetAdapters(
   if (inFlight) return inFlight;
   const p = (async () => {
     try {
-      return await useBackendStore.getState().selectModels(
-        { lmAdapterAr: ar, lmAdapterNar: nar }, YUE2_BACKEND_ID);
+      return await useBackendStore
+        .getState()
+        .selectModels({ lmAdapterAr: ar, lmAdapterNar: nar }, YUE2_BACKEND_ID);
     } catch {
       return false;
     } finally {

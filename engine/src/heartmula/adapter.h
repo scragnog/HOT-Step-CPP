@@ -294,7 +294,7 @@ static bool heartmula_adapter_load(HeartMuLaAdapter * a, const HeartMuLaModel & 
     a->id               = next_id.fetch_add(1);
     if (rebase) {
         fprintf(stderr, "[HeartMuLa] adapter %s: trained on %s, re-based onto %s from %s (%zu targets)\n",
-                file.c_str(), variant.c_str(), m.variant.c_str(), home, targets.size());
+                file.c_str(), variant.c_str(), m.variant.c_str(), home ? home : "", targets.size());
     }
     return close_home(true);
 }

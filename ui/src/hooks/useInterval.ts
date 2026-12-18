@@ -11,7 +11,9 @@ import { useEffect, useRef } from 'react';
  */
 export function useInterval(callback: () => void, ms: number, enabled = true): void {
   const callbackRef = useRef(callback);
-  useEffect(() => { callbackRef.current = callback; });
+  useEffect(() => {
+    callbackRef.current = callback;
+  });
   useEffect(() => {
     if (!enabled) return;
     const id = setInterval(() => callbackRef.current(), ms);

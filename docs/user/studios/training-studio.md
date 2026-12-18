@@ -3,7 +3,6 @@
 Builds a labeled dataset from your own audio and trains a style adapter on it, entirely on your own GPU. Reach for it when you want HOT-Step to sound like a specific artist, album, or sound rather than the base model: point it at a folder of songs, label them, and train a planner (LM) adapter, a sound (DiT) adapter, or both, depending on the training target.
 
 ![Training](../../images/studio-training-studio.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 
@@ -144,8 +143,16 @@ What settings to actually use for a given backend (rank, steps, optimizer, crop 
 
 Side-Step is a separate, more comprehensive Python training suite. This system reaches parity with it, and its LoRA/LoKr adapters are interchangeable with this studio's own. A link to it appears under the page title.
 
-<!-- TODO(verify): confirm whether a dataset's audio files are required to stay in their original source folder after Build/Preprocess/Train, or whether the folder can be moved once dataset.json and any tensor caches exist. -->
-<!-- TODO(verify): confirm whether the generation-side adapter picker reads the adapter folder live or needs a refresh/restart after a training run finishes. -->
+After **Build**, `dataset.json` records each sample's absolute `audio_path`
+inside the source folder. Keep that folder where it is: moving or renaming it
+breaks the manifest, and the dataset has to be re-imported or rebuilt. Prepared
+caches live under the training data folder, not beside the audio.
+
+The generation-side adapter picker is a query over the adapter folder. A
+finished ACE `train-lm` job invalidates it, so a new LM checkpoint appears
+without a restart; MM3 and YuE2 joint runs do not invalidate their pickers yet,
+so a checkpoint saved while one is open may need the picker reopened or the
+page reloaded. That gap is tracked in the [backlog](../../dev/backlog.md).
 
 Dataset and training-status views keep results separate for each **Train on**
 target. Switching workers does not cancel the job on the previous worker.

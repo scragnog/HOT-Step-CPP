@@ -34,19 +34,25 @@ function parseInline(text: string): React.ReactNode[] {
       // Inline code
       const code = match[1].slice(1, -1);
       nodes.push(
-        <code key={match.index} className="smd-inline-code">{code}</code>
+        <code key={match.index} className="smd-inline-code">
+          {code}
+        </code>,
       );
     } else if (match[2]) {
       // Bold
       const bold = match[2].slice(2, -2);
       nodes.push(
-        <strong key={match.index} className="smd-bold">{bold}</strong>
+        <strong key={match.index} className="smd-bold">
+          {bold}
+        </strong>,
       );
     } else if (match[3]) {
       // Italic
       const italic = match[3].slice(1, -1);
       nodes.push(
-        <em key={match.index} className="smd-italic">{italic}</em>
+        <em key={match.index} className="smd-italic">
+          {italic}
+        </em>,
       );
     }
 
@@ -76,7 +82,7 @@ export const SimpleMarkdown: React.FC<SimpleMarkdownProps> = ({ content }) => {
 
     // Empty line → spacer
     if (!trimmed) {
-      elements.push(<div key={i} className="smd-spacer" />);
+      elements.push(<div key={`sp-${i}-${trimmed.length}`} className="smd-spacer" />);
       i++;
       continue;
     }
@@ -95,14 +101,14 @@ export const SimpleMarkdown: React.FC<SimpleMarkdownProps> = ({ content }) => {
         <pre key={`code-${i}`} className="smd-code-block">
           {lang && <span className="smd-code-lang">{lang}</span>}
           <code>{codeLines.join('\n')}</code>
-        </pre>
+        </pre>,
       );
       continue;
     }
 
     // Horizontal rule
     if (/^[-*_]{3,}$/.test(trimmed)) {
-      elements.push(<hr key={i} className="smd-hr" />);
+      elements.push(<hr key={`hr-${i}-${trimmed}`} className="smd-hr" />);
       i++;
       continue;
     }
@@ -110,21 +116,27 @@ export const SimpleMarkdown: React.FC<SimpleMarkdownProps> = ({ content }) => {
     // Headings
     if (trimmed.startsWith('### ')) {
       elements.push(
-        <h4 key={i} className="smd-h3">{parseInline(trimmed.slice(4))}</h4>
+        <h4 key={`h3-${i}-${trimmed.slice(4, 24)}`} className="smd-h3">
+          {parseInline(trimmed.slice(4))}
+        </h4>,
       );
       i++;
       continue;
     }
     if (trimmed.startsWith('## ')) {
       elements.push(
-        <h3 key={i} className="smd-h2">{parseInline(trimmed.slice(3))}</h3>
+        <h3 key={`h2-${i}-${trimmed.slice(3, 24)}`} className="smd-h2">
+          {parseInline(trimmed.slice(3))}
+        </h3>,
       );
       i++;
       continue;
     }
     if (trimmed.startsWith('# ')) {
       elements.push(
-        <h2 key={i} className="smd-h1">{parseInline(trimmed.slice(2))}</h2>
+        <h2 key={`h1-${i}-${trimmed.slice(2, 24)}`} className="smd-h1">
+          {parseInline(trimmed.slice(2))}
+        </h2>,
       );
       i++;
       continue;
@@ -139,8 +151,12 @@ export const SimpleMarkdown: React.FC<SimpleMarkdownProps> = ({ content }) => {
       }
       elements.push(
         <ul key={`ul-${items[0].key}`} className="smd-ul">
-          {items.map(it => <li key={it.key} className="smd-li">{it.content}</li>)}
-        </ul>
+          {items.map((it) => (
+            <li key={it.key} className="smd-li">
+              {it.content}
+            </li>
+          ))}
+        </ul>,
       );
       continue;
     }
@@ -155,15 +171,21 @@ export const SimpleMarkdown: React.FC<SimpleMarkdownProps> = ({ content }) => {
       }
       elements.push(
         <ol key={`ol-${items[0].key}`} className="smd-ol">
-          {items.map(it => <li key={it.key} className="smd-li">{it.content}</li>)}
-        </ol>
+          {items.map((it) => (
+            <li key={it.key} className="smd-li">
+              {it.content}
+            </li>
+          ))}
+        </ol>,
       );
       continue;
     }
 
     // Regular paragraph
     elements.push(
-      <p key={i} className="smd-p">{parseInline(trimmed)}</p>
+      <p key={`p-${i}-${trimmed.slice(0, 24)}`} className="smd-p">
+        {parseInline(trimmed)}
+      </p>,
     );
     i++;
   }

@@ -11,7 +11,11 @@ interface StreamingPanelProps {
 }
 
 export const StreamingPanel: React.FC<StreamingPanelProps> = ({
-  visible, streamText, phase, done, onSkipThinking,
+  visible,
+  streamText,
+  phase,
+  done,
+  onSkipThinking,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const { t } = useTranslation();
@@ -38,12 +42,9 @@ export const StreamingPanel: React.FC<StreamingPanelProps> = ({
     }, 100);
   }, [displayText, collapsed]);
 
-  // Reset skip state when a new stream starts
-  useEffect(() => {
-    if (!done && streamText === '') {
-      setSkipRequested(false);
-    }
-  }, [done, streamText]);
+  // A fresh, empty, unfinished stream un-skips. Render-time and guarded on the
+  // flag itself, so it converges in one pass instead of via an effect.
+  if (!done && streamText === '' && skipRequested) setSkipRequested(false);
 
   // Detect if model is currently inside a thinking block.
   // Only scan the tail of the text — we just need the last open/close tag.
@@ -55,7 +56,7 @@ export const StreamingPanel: React.FC<StreamingPanelProps> = ({
     const lastThinkClose = tail.lastIndexOf('</think>');
     const lastChannelOpen = tail.lastIndexOf('<|channel>thought');
     const lastChannelClose = tail.lastIndexOf('<channel|>');
-    return (lastThinkOpen > lastThinkClose) || (lastChannelOpen > lastChannelClose);
+    return lastThinkOpen > lastThinkClose || lastChannelOpen > lastChannelClose;
   }, [streamText, done, skipRequested]);
 
   if (!visible) return null;
@@ -80,9 +81,7 @@ export const StreamingPanel: React.FC<StreamingPanelProps> = ({
               {phase}
             </span>
           )}
-          {!done && (
-            <Loader2 className="w-3 h-3 animate-spin text-pink-400" />
-          )}
+          {!done && <Loader2 className="w-3 h-3 animate-spin text-pink-400" />}
           {collapsed ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
         </button>
 
@@ -91,7 +90,7 @@ export const StreamingPanel: React.FC<StreamingPanelProps> = ({
           <button
             onClick={handleSkip}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-pink-500 text-white hover:bg-pink-600 transition-colors"
-            title="Stop the model's chain-of-thought and produce output immediately"
+            data-tooltip="Stop the model's chain-of-thought and produce output immediately"
           >
             <SkipForward className="w-3 h-3" />
             {t('lyric.skipThinking')}

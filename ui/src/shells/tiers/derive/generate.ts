@@ -13,7 +13,7 @@ import { type Desk, type Index, applies, changed, countOf, has, isAuto, mmss, on
 import { list, msg, type Msg, type Slot } from './messages.ts';
 import { defName, stepName } from './steps.ts';
 import { tileAtTier, usedHere, parkedOn } from './desk.ts';
-import { chainOf } from './models.ts';
+import { chainOf } from './models/pedals.ts';
 import { vramNeed, type VramNeed } from './vram.ts';
 import type { SourceSong } from './instruments.ts';
 import { cleanBuild } from './build.ts';

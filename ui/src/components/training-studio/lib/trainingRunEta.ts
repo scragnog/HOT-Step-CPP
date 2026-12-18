@@ -15,7 +15,13 @@ export interface TrainingRunEtaInput {
   everySteps: number;
   /** The rungs that render, when not all of them (checkpointRungs). */
   rungs?: number[];
-  previews: Array<{ kind: string; step: number; status: string; renderMs: number | null; pauseMs: number | null }>;
+  previews: Array<{
+    kind: string;
+    step: number;
+    status: string;
+    renderMs: number | null;
+    pauseMs: number | null;
+  }>;
 }
 
 export interface TrainingRunEta {
@@ -28,15 +34,27 @@ export interface TrainingRunEta {
 
 export function trainingRunEta(i: TrainingRunEtaInput): TrainingRunEta | null {
   if (!i.msPerStep || i.totalSteps <= 0 || i.step >= i.totalSteps) return null;
-  const done = i.previews.filter(p => p.status === 'done');
-  const paused = done.filter(p => p.kind === 'step' && p.pauseMs).sort(byNumber(x => x.step, 'desc'))[0];
-  const base = done.find(p => p.kind === 'base' && p.renderMs);
+  const done = i.previews.filter((p) => p.status === 'done');
+  const paused = done
+    .filter((p) => p.kind === 'step' && p.pauseMs)
+    .sort(byNumber((x) => x.step, 'desc'))[0];
+  const base = done.find((p) => p.kind === 'base' && p.renderMs);
   const previewMs = paused?.pauseMs ?? base?.renderMs ?? null;
   // Checkpoint takes at every multiple of everySteps after now and before the end, then the final take.
-  const previewsLeft = i.everySteps <= 0 ? 0
-    : i.rungs ? i.rungs.filter(r => r > i.step).length
-    : Math.max(0, Math.floor((i.totalSteps - 1) / i.everySteps) - Math.floor(i.step / i.everySteps)) + 1;
-  return { ms: (i.totalSteps - i.step) * i.msPerStep + previewsLeft * (previewMs ?? 0), previewsLeft, previewMs };
+  const previewsLeft =
+    i.everySteps <= 0
+      ? 0
+      : i.rungs
+        ? i.rungs.filter((r) => r > i.step).length
+        : Math.max(
+            0,
+            Math.floor((i.totalSteps - 1) / i.everySteps) - Math.floor(i.step / i.everySteps),
+          ) + 1;
+  return {
+    ms: (i.totalSteps - i.step) * i.msPerStep + previewsLeft * (previewMs ?? 0),
+    previewsLeft,
+    previewMs,
+  };
 }
 
 /** The checkpoints a run with a step preview cadence renders at: every multiple
@@ -48,20 +66,32 @@ export function checkpointRungs(steps: number, everySteps: number): number[] {
   return [...out, steps];
 }
 
-export function formatDuration(ms: number): string {
+export function formatRunDuration(ms: number): string {
   const min = Math.round(ms / 60_000);
   if (min < 1) return '<1 min';
-  const h = Math.floor(min / 60), m = min % 60;
+  const h = Math.floor(min / 60),
+    m = min % 60;
   return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`;
 }
 
 /** MM3 preview rows (one per spec, so a checkpoint has an artist and a control
  *  take) folded to one entry per checkpoint: the renders add up, the pause is
  *  carried once on the last take of the set. */
-export function previewsFromRows(rows: Array<{ step: number; base: boolean; ms: number; pauseMs?: number }>): TrainingRunEtaInput['previews'] {
-  const byStep = new Map<number, { kind: string; step: number; status: string; renderMs: number; pauseMs: number | null }>();
+export function previewsFromRows(
+  rows: Array<{ step: number; base: boolean; ms: number; pauseMs?: number }>,
+): TrainingRunEtaInput['previews'] {
+  const byStep = new Map<
+    number,
+    { kind: string; step: number; status: string; renderMs: number; pauseMs: number | null }
+  >();
   for (const r of rows) {
-    const e = byStep.get(r.step) ?? { kind: r.base ? 'base' : 'step', step: r.step, status: 'done', renderMs: 0, pauseMs: null };
+    const e = byStep.get(r.step) ?? {
+      kind: r.base ? 'base' : 'step',
+      step: r.step,
+      status: 'done',
+      renderMs: 0,
+      pauseMs: null,
+    };
     e.renderMs += r.ms;
     e.pauseMs = r.pauseMs ?? e.pauseMs;
     byStep.set(r.step, e);

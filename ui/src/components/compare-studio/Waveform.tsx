@@ -3,6 +3,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import type { AbEngine, LoopRegion } from './useAbEngine';
+import { useAbTime } from './abEngine/useAbTime';
 
 interface Props {
   peaks: { min: number[]; max: number[] } | null;
@@ -15,21 +16,45 @@ interface Props {
 }
 
 /** Playhead line, isolated so only this re-renders every frame. */
-export const Playhead: React.FC<{ engine: AbEngine; duration: number; className?: string }> = ({ engine, duration, className }) => {
-  const t = engine.useCurrentTime();
+export const Playhead: React.FC<{ engine: AbEngine; duration: number; className?: string }> = ({
+  engine,
+  duration,
+  className,
+}) => {
+  const t = useAbTime(engine);
   if (!duration) return null;
   const pct = Math.min(Math.max(t / duration, 0), 1) * 100;
-  return <div className={`absolute top-0 bottom-0 w-0.5 pointer-events-none ${className ?? 'bg-pink-400'}`} style={{ left: `${pct}%` }} />;
+  return (
+    <div
+      className={`absolute top-0 bottom-0 w-0.5 pointer-events-none ${className ?? 'bg-pink-400'}`}
+      style={{ left: `${pct}%` }}
+    />
+  );
 };
 
-export const LoopOverlay: React.FC<{ loop: LoopRegion | null; duration: number }> = ({ loop, duration }) => {
+export const LoopOverlay: React.FC<{ loop: LoopRegion | null; duration: number }> = ({
+  loop,
+  duration,
+}) => {
   if (!loop || !duration) return null;
   const l = (loop.start / duration) * 100;
   const w = ((loop.end - loop.start) / duration) * 100;
-  return <div className="absolute top-0 bottom-0 bg-sky-400/20 border-x border-sky-400/60 pointer-events-none" style={{ left: `${l}%`, width: `${w}%` }} />;
+  return (
+    <div
+      className="absolute top-0 bottom-0 bg-sky-400/20 border-x border-sky-400/60 pointer-events-none"
+      style={{ left: `${l}%`, width: `${w}%` }}
+    />
+  );
 };
 
-export const Waveform: React.FC<Props> = ({ peaks, duration, engine, active, height = 56, onTap }) => {
+export const Waveform: React.FC<Props> = ({
+  peaks,
+  duration,
+  engine,
+  active,
+  height = 56,
+  onTap,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
@@ -62,7 +87,8 @@ export const Waveform: React.FC<Props> = ({ peaks, duration, engine, active, hei
     for (let x = 0; x < width; x++) {
       const i0 = Math.floor((x / width) * n);
       const i1 = Math.max(i0 + 1, Math.floor(((x + 1) / width) * n));
-      let lo = 0, hi = 0;
+      let lo = 0,
+        hi = 0;
       for (let i = i0; i < i1 && i < n; i++) {
         if (peaks.min[i] < lo) lo = peaks.min[i];
         if (peaks.max[i] > hi) hi = peaks.max[i];
@@ -116,11 +142,18 @@ export const Waveform: React.FC<Props> = ({ peaks, duration, engine, active, hei
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
-      onPointerCancel={() => { drag.current = null; setPreview(null); }}
+      onPointerCancel={() => {
+        drag.current = null;
+        setPreview(null);
+      }}
     >
       <canvas ref={canvasRef} style={{ width: '100%', height }} />
       <LoopOverlay loop={preview ?? engine.loop} duration={duration} />
-      <Playhead engine={engine} duration={duration} className={active ? 'bg-pink-400' : 'bg-zinc-400/70'} />
+      <Playhead
+        engine={engine}
+        duration={duration}
+        className={active ? 'bg-pink-400' : 'bg-zinc-400/70'}
+      />
     </div>
   );
 };

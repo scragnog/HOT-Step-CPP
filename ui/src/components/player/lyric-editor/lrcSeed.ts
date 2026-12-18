@@ -56,23 +56,25 @@ export function seedLinesFromLrc(raw: string, total = 0): EditLine[] {
     // The line ends where the next timed entry starts. Past the last one it
     // ends at the end of the track, or a few seconds after it when that is not
     // known, so the last line still has room to be placed.
-    const nextEntry = entries.slice(i + 1).find(e => e.time > entry.time);
+    const nextEntry = entries.slice(i + 1).find((e) => e.time > entry.time);
     const next = nextEntry?.time ?? (total > entry.time ? total : entry.time + TAIL_SEC);
     const gap = Math.max(MIN_WORD_SEC, next - entry.time);
     const span = Math.max(MIN_LINE_SEC, Math.min(gap, WORD_SEC * words.length));
     const step = span / words.length;
 
-    out.push(withBounds({
-      start: round3(entry.time),
-      end: round3(entry.time + span),
-      text: entry.text,
-      ...(section ? { section } : {}),
-      words: words.map((word, w) => ({
-        word,
-        start: round3(entry.time + step * w),
-        end: round3(entry.time + step * (w + 1)),
-      })),
-    }));
+    out.push(
+      withBounds({
+        start: round3(entry.time),
+        end: round3(entry.time + span),
+        text: entry.text,
+        ...(section ? { section } : {}),
+        words: words.map((word, w) => ({
+          word,
+          start: round3(entry.time + step * w),
+          end: round3(entry.time + step * (w + 1)),
+        })),
+      }),
+    );
     // A label belongs to the line it starts, not to every line after it.
     section = '';
   });

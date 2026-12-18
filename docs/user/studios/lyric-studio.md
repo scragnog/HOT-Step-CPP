@@ -150,7 +150,7 @@ the whole song; it does not regenerate individual sections.
 | Copy lyrics (on an expanded song) | Copies the whole song, every section with its tag, to the clipboard as one block of text. Hidden on instrumental songs. |
 | Render from… (Generated Lyrics toolbar) | The same thing from the other side: in the album you want to render as, pick another album and one of its written songs. |
 | Album Preset | Per-album settings for the active backend: on ACE-Step, a DiT adapter folder with per-group scale sliders (self-attn, cross-attn, MLP, cond-embed), a planner-LM adapter folder, and a reference audio track for timbre conditioning; on MiniMax-Music3, one LM adapter, picked from the runs trained on this album's own dataset or any other installed adapter; on YuE2, the AR (song planner) and NAR (audio renderer) adapter halves, picked from the installed adapters or filled in from an Adapter folder you point at (for example `yue2-joint-adapters\refined`), which is scanned for both halves. See [Adapters](../adapters.md) and [Backends](../backends.md). |
-| Edit System Prompts | Views and overrides the four Lyric Studio system prompts (Generation, Metadata Planning, Artist Profiler, Refinement), with a reset to the built-in prompt. The code icon beside Bulk Operations opens it. |
+| Edit System Prompts | Views and overrides the four Lyric Studio system prompts (Generation, Metadata Planning, Artist Profiler, Refinement), with a reset to the built-in prompt. The code icon beside Bulk Operations opens it. A saved prompt is used by the next generation, profile build or refinement — Generation is also recorded on each saved song — and Reset puts the built-in prompt back. |
 | LLM providers (Profile / Generate / Refine rows) | Independent provider+model choice for each of the three LLM roles, under the LLM Models fold in the sidebar. See [LLM providers](#llm-providers) below. |
 | Filename Prepend | Text added to the front of downloaded audio filenames. One value for this browser, used by every track download in the app, not only this artist's songs. |
 | LLM Duration | On by default: renders use the duration saved with the song, the one in its Duration field. Off: the duration is recalculated from the lyrics and BPM at render time instead. |
@@ -238,9 +238,13 @@ changed the song enough to need it.
 New and refined titles end with the name of the model that wrote them, for
 example "Title - Model Name".
 
-"Curated Profile" (building a profile from hand-picked songs across several
-albums, offered on an artist with two or more albums) is present in the UI but
-its backend endpoint is not implemented yet. Expect it to fail.
+"Curated Profile" (offered on an artist with two or more albums) builds a
+profile from songs you pick by hand across those albums: open it from the album
+grid, tick songs, then **Build**. It runs the same three analysis passes and
+style caption as Build Profile, and saves the result on an album called
+"Curated Profile", which the studio then selects. Building again replaces that
+album's songs rather than adding a second copy, and an album you named "Curated
+Profile" yourself is never overwritten.
 
 MM3 and YuE2 caption source pickers (nearest tempo / named track / custom)
 follow the active engine's capability manifest and appear when the album's own

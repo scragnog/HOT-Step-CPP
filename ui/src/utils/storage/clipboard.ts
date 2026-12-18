@@ -25,5 +25,7 @@ export async function copyText(text: string): Promise<boolean> {
  * surfaces wrote this same `.then(ok => { if (ok) markCopied(); })` chain.
  */
 export function copyTextThen(text: string, onCopied: () => void): void {
-  void copyText(text).then((ok) => { if (ok) onCopied(); });
+  void copyText(text).then((ok) => {
+    if (ok) onCopied();
+  });
 }

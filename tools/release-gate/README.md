@@ -55,8 +55,6 @@ run. Everything else runs to completion so one report shows every failure.
 | 6 | A dataset from this run's renders; build, preprocess, one epoch of DiT LoRA then a render with it, one epoch of 0.6B LM LoRA then a render with it; MM3 codes plus five planner steps; YuE2 joint train five steps. Trainers whose models are absent skip. | yes |
 | 7 | Fixed-seed renders per backend compared to stored spectral fingerprints in `goldens/` | warn only (`--strict-golden` to block) |
 
-<!-- TODO(verify): tier 2's log check (generationLog in lib.mjs) looks under <app root>/logs, but an app with a data folder writes <data root>/logs, so the check skips with "generation log not on this disk" there. Fix the lookup, then drop this note. -->
-
 Tier 3 is the one the others cannot replace. The hook in
 `pipeline-synth-ops.cpp` that routes through `hot-step-sampler.h` fails silently:
 every solver still "works" and every render is the upstream default. Rendering

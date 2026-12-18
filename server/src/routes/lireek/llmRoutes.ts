@@ -12,24 +12,48 @@ import { computeAlbumEnrichment } from '../../services/lireek/prompts.js';
 import type { LLMProvider } from '../../services/lireek/llm/base.js';
 
 export function hasExcessiveLineReuse(original: string, reply: string): boolean {
-  const lines = (s: string) => s.split('\n').map(line => line.trim()).filter(Boolean);
+  const lines = (s: string) =>
+    s
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
   const originalLines = lines(original);
   const remaining = lines(reply);
   let reused = 0;
   for (const line of originalLines) {
     const index = remaining.indexOf(line);
-    if (index !== -1) { reused++; remaining.splice(index, 1); }
+    if (index !== -1) {
+      reused++;
+      remaining.splice(index, 1);
+    }
   }
   return originalLines.length > 0 && reused > originalLines.length / 2;
 }
 
-export async function regenerateSection(provider: Pick<LLMProvider, 'call'>, prompt: string, original: string, model?: string): Promise<string> {
-  const system = 'Rewrite one section of a song with entirely new lines. Keep its role, line count and the song theme. Do not reuse the original lines. Reply with the new lines only: no section tag, commentary or code fences.';
-  const clean = (raw: string) => llmService.stripThinkingBlocks(raw).replace(/^```\w*\s*/, '').replace(/\s*```$/, '')
-    .split('\n').filter(l => !/^\[[^\]]+\]\s*$/.test(l.trim())).join('\n').trim();
-  let text = clean(await provider.call(system, prompt, model, undefined, { noThink: true, temperature: 0.7 }));
+export async function regenerateSection(
+  provider: Pick<LLMProvider, 'call'>,
+  prompt: string,
+  original: string,
+  model?: string,
+): Promise<string> {
+  const system =
+    'Rewrite one section of a song with entirely new lines. Keep its role, line count and the song theme. Do not reuse the original lines. Reply with the new lines only: no section tag, commentary or code fences.';
+  const clean = (raw: string) =>
+    llmService
+      .stripThinkingBlocks(raw)
+      .replace(/^```\w*\s*/, '')
+      .replace(/\s*```$/, '')
+      .split('\n')
+      .filter((l) => !/^\[[^\]]+\]\s*$/.test(l.trim()))
+      .join('\n')
+      .trim();
+  let text = clean(
+    await provider.call(system, prompt, model, undefined, { noThink: true, temperature: 0.7 }),
+  );
   if (text && hasExcessiveLineReuse(original, text)) {
-    text = clean(await provider.call(system, prompt, model, undefined, { noThink: true, temperature: 1 }));
+    text = clean(
+      await provider.call(system, prompt, model, undefined, { noThink: true, temperature: 1 }),
+    );
   }
   return text;
 }
@@ -80,16 +104,21 @@ function resolveHistory(artistId: number | undefined) {
     ? db.getAllGenerationsWithContext().filter((g: any) => g.artist_id === artistId)
     : [];
   return {
-    usedSubjects: pastGenerations.map((g: any) => g.subject || g.song_subject).filter(Boolean) as string[],
-    usedBpms: pastGenerations.map((g: any) => g.bpm).filter((b: any): b is number => b !== null && b > 0) as number[],
+    usedSubjects: pastGenerations
+      .map((g: any) => g.subject || g.song_subject)
+      .filter(Boolean) as string[],
+    usedBpms: pastGenerations
+      .map((g: any) => g.bpm)
+      .filter((b: any): b is number => b !== null && b > 0) as number[],
     usedKeys: pastGenerations.map((g: any) => g.key || g.song_key).filter(Boolean) as string[],
     usedTitles: pastGenerations.map((g: any) => g.title).filter(Boolean) as string[],
-    usedDurations: pastGenerations.map((g: any) => g.duration).filter((d: any): d is number => d !== null && d > 0) as number[],
+    usedDurations: pastGenerations
+      .map((g: any) => g.duration)
+      .filter((d: any): d is number => d !== null && d > 0) as number[],
   };
 }
 
 export function registerLlmRoutes(router: Router): void {
-
   // ── LLM Providers ───────────────────────────────────────────────────────────
 
   router.get('/providers', async (_req: Request, res: Response) => {
@@ -109,18 +138,21 @@ export function registerLlmRoutes(router: Router): void {
       const { provider_name, model } = req.body;
       const lyricsSet = db.getLyricsSet(id);
       if (!lyricsSet) return res.status(404).json({ error: 'Lyrics set not found' });
-      if (!profilerService.lyricSongs(lyricsSet.songs).length && !lyricsSet.songs.some((song: any) => song.instrumental)) {
+      if (
+        !profilerService.lyricSongs(lyricsSet.songs).length &&
+        !lyricsSet.songs.some((song: any) => song.instrumental)
+      ) {
         return res.status(400).json({ error: profilerService.NO_LYRICS_TO_PROFILE });
       }
       const artist = db.getArtist(lyricsSet.artist_id);
       if (!artist) return res.status(404).json({ error: 'Artist not found' });
-      
+
       const profileData = await profilerService.buildProfile(
-        artist?.name || 'Unknown', 
-        null, 
-        lyricsSet.songs, 
-        provider_name, 
-        model
+        artist?.name || 'Unknown',
+        null,
+        lyricsSet.songs,
+        provider_name,
+        model,
       );
       const profile = db.saveProfile(lyricsSet.id, provider_name, model || '', profileData);
       res.json(profile);
@@ -135,7 +167,10 @@ export function registerLlmRoutes(router: Router): void {
       const { provider_name, model } = req.body;
       const lyricsSet = db.getLyricsSet(id);
       if (!lyricsSet) throw new Error('Lyrics set not found');
-      if (!profilerService.lyricSongs(lyricsSet.songs).length && !lyricsSet.songs.some((song: any) => song.instrumental)) {
+      if (
+        !profilerService.lyricSongs(lyricsSet.songs).length &&
+        !lyricsSet.songs.some((song: any) => song.instrumental)
+      ) {
         return res.status(400).json({ error: profilerService.NO_LYRICS_TO_PROFILE });
       }
       const artist = db.getArtist(lyricsSet.artist_id);
@@ -144,13 +179,13 @@ export function registerLlmRoutes(router: Router): void {
       const sendSse = initSse(res);
 
       const profileData = await profilerService.buildProfile(
-        artist?.name || 'Unknown', 
-        null, 
-        lyricsSet.songs, 
-        provider_name, 
+        artist?.name || 'Unknown',
+        null,
+        lyricsSet.songs,
+        provider_name,
         model,
         (phase) => sendSse('phase', { phase }),
-        (chunk) => sendSse('chunk', { text: chunk })
+        (chunk) => sendSse('chunk', { text: chunk }),
       );
       const profile = db.saveProfile(lyricsSet.id, provider_name, model || '', profileData);
       sendSse('complete', profile);
@@ -184,9 +219,14 @@ export function registerLlmRoutes(router: Router): void {
           skipped.push({ id: profile.id, reason: 'lyrics set not found' });
           continue;
         }
-        const songs = profilerService.lyricSongs((lyricsSet.songs || []) as profilerService.SongLyrics[]);
+        const songs = profilerService.lyricSongs(
+          (lyricsSet.songs || []) as profilerService.SongLyrics[],
+        );
         if (profile.profile_data.instrumental) {
-          db.updateProfileData(profile.id, { ...profile.profile_data, audio_enrichment: computeAlbumEnrichment(lyricsSet.songs) });
+          db.updateProfileData(profile.id, {
+            ...profile.profile_data,
+            audio_enrichment: computeAlbumEnrichment(lyricsSet.songs),
+          });
           updated.push(profile.id);
           continue;
         }
@@ -222,12 +262,21 @@ export function registerLlmRoutes(router: Router): void {
       const id = intParam(req, 'id');
       const profile = db.getProfile(id);
       if (!profile) return res.status(404).json({ error: 'Profile not found' });
-      
-      const { provider_name, model, extra_instructions, auto_save = true, user_subject, no_think, reasoning_effort } = req.body;
+
+      const {
+        provider_name,
+        model,
+        extra_instructions,
+        auto_save = true,
+        user_subject,
+        no_think,
+        reasoning_effort,
+      } = req.body;
 
       const lyricsSet = db.getLyricsSet(profile.lyrics_set_id);
       const artistId = lyricsSet?.artist_id;
-      const { usedSubjects, usedBpms, usedKeys, usedTitles, usedDurations } = resolveHistory(artistId);
+      const { usedSubjects, usedBpms, usedKeys, usedTitles, usedDurations } =
+        resolveHistory(artistId);
 
       // Enrichment is PURE derived data — recompute it from the lyrics set on
       // every request rather than trusting the copy frozen into profile_data at
@@ -241,12 +290,21 @@ export function registerLlmRoutes(router: Router): void {
       }
 
       const generated = await llmService.generateLyricsStreaming(
-        profile.profile_data, provider_name, model, extra_instructions,
-        usedSubjects, usedBpms, usedKeys, usedTitles, usedDurations,
-        undefined, undefined, user_subject || undefined,
-        buildCallOptions(no_think, reasoning_effort)
+        profile.profile_data,
+        provider_name,
+        model,
+        extra_instructions,
+        usedSubjects,
+        usedBpms,
+        usedKeys,
+        usedTitles,
+        usedDurations,
+        undefined,
+        undefined,
+        user_subject || undefined,
+        buildCallOptions(no_think, reasoning_effort),
       );
-      
+
       if (auto_save) {
         const saved = db.saveGeneration({
           profileId: id,
@@ -262,7 +320,7 @@ export function registerLlmRoutes(router: Router): void {
           captionYue2: generated.caption_yue2,
           duration: generated.duration || undefined,
           systemPrompt: generated.system_prompt,
-          userPrompt: generated.user_prompt
+          userPrompt: generated.user_prompt,
         });
         res.json(saved);
       } else {
@@ -278,15 +336,24 @@ export function registerLlmRoutes(router: Router): void {
       const id = intParam(req, 'id');
       const profile = db.getProfile(id);
       if (!profile) throw new Error('Profile not found');
-      
-      const { provider_name, model, extra_instructions, auto_save = true, user_subject, no_think, reasoning_effort } = req.body;
+
+      const {
+        provider_name,
+        model,
+        extra_instructions,
+        auto_save = true,
+        user_subject,
+        no_think,
+        reasoning_effort,
+      } = req.body;
 
       const sendSse = initSse(res);
       llmService.resetSkipThinking();
 
       const lyricsSet = db.getLyricsSet(profile.lyrics_set_id);
       const artistId = lyricsSet?.artist_id;
-      const { usedSubjects, usedBpms, usedKeys, usedTitles, usedDurations } = resolveHistory(artistId);
+      const { usedSubjects, usedBpms, usedKeys, usedTitles, usedDurations } =
+        resolveHistory(artistId);
 
       // Enrichment is PURE derived data — recompute it from the lyrics set on
       // every request rather than trusting the copy frozen into profile_data at
@@ -300,12 +367,19 @@ export function registerLlmRoutes(router: Router): void {
       }
 
       const generated = await llmService.generateLyricsStreaming(
-        profile.profile_data, provider_name, model, extra_instructions,
-        usedSubjects, usedBpms, usedKeys, usedTitles, usedDurations,
+        profile.profile_data,
+        provider_name,
+        model,
+        extra_instructions,
+        usedSubjects,
+        usedBpms,
+        usedKeys,
+        usedTitles,
+        usedDurations,
         (chunk) => sendSse('chunk', { text: chunk }),
         (phase) => sendSse('phase', { phase }),
         user_subject || undefined,
-        buildCallOptions(no_think, reasoning_effort)
+        buildCallOptions(no_think, reasoning_effort),
       );
 
       if (auto_save) {
@@ -323,7 +397,7 @@ export function registerLlmRoutes(router: Router): void {
           captionYue2: generated.caption_yue2,
           duration: generated.duration || undefined,
           systemPrompt: generated.system_prompt,
-          userPrompt: generated.user_prompt
+          userPrompt: generated.user_prompt,
         });
         sendSse('complete', saved);
       } else {
@@ -342,16 +416,22 @@ export function registerLlmRoutes(router: Router): void {
     try {
       const id = intParam(req, 'id');
       const existing = db.getGeneration(id);
-      if (existing?.lyrics?.trim() === '[Instrumental]') return res.status(400).json({ error: 'Instrumental tracks have no lyrics to refine' });
+      if (existing?.lyrics?.trim() === '[Instrumental]')
+        return res.status(400).json({ error: 'Instrumental tracks have no lyrics to refine' });
       if (!existing) return res.status(404).json({ error: 'Generation not found' });
-      
+
       const { provider_name, model, auto_save = true } = req.body;
       const profile = db.getProfile(existing.profile_id);
       const lyricsSet = profile ? db.getLyricsSet(profile.lyrics_set_id) : null;
       const artist = lyricsSet ? db.getArtist(lyricsSet.artist_id) : undefined;
 
       const refined = await llmService.refineLyricsStreaming(
-        existing.lyrics, artist?.name || 'Unknown', existing.title, provider_name, model, profile?.profile_data || undefined
+        existing.lyrics,
+        artist?.name || 'Unknown',
+        existing.title,
+        provider_name,
+        model,
+        profile?.profile_data || undefined,
       );
 
       if (auto_save) {
@@ -370,7 +450,7 @@ export function registerLlmRoutes(router: Router): void {
           duration: existing.duration || undefined,
           systemPrompt: refined.system_prompt,
           userPrompt: refined.user_prompt,
-          parentGenerationId: existing.id
+          parentGenerationId: existing.id,
         });
         res.json(saved);
       } else {
@@ -387,13 +467,20 @@ export function registerLlmRoutes(router: Router): void {
     try {
       const existing = db.getGeneration(intParam(req, 'id'));
       if (!existing) return res.status(404).json({ error: 'Generation not found' });
-      const { provider_name, model, tag = '', body = '', lyrics = existing.lyrics } = req.body ?? {};
+      const {
+        provider_name,
+        model,
+        tag = '',
+        body = '',
+        lyrics = existing.lyrics,
+      } = req.body ?? {};
       if (!provider_name) return res.status(400).json({ error: 'Select a model first' });
       const profile = db.getProfile(existing.profile_id);
       const lyricsSet = profile ? db.getLyricsSet(profile.lyrics_set_id) : null;
       const artist = lyricsSet ? db.getArtist(lyricsSet.artist_id) : undefined;
       const provider = llmService.getProvider(provider_name);
-      const text = await regenerateSection(provider,
+      const text = await regenerateSection(
+        provider,
         `Song: "${existing.title}" in the style of ${artist?.name || 'the artist'}.
 
 Full lyrics for context:
@@ -402,9 +489,11 @@ ${lyrics}
 Rewrite only this section: ${tag || '(untagged opening)'}
 Current lines:
 ${body}`,
-        body, model,
+        body,
+        model,
       );
-      if (!text) return res.status(502).json({ error: 'The lyric model returned no lines. Try again.' });
+      if (!text)
+        return res.status(502).json({ error: 'The lyric model returned no lines. Try again.' });
       res.json({ body: text });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -415,20 +504,26 @@ ${body}`,
     try {
       const id = intParam(req, 'id');
       const existing = db.getGeneration(id);
-      if (existing?.lyrics?.trim() === '[Instrumental]') return res.status(400).json({ error: 'Instrumental tracks have no lyrics to refine' });
+      if (existing?.lyrics?.trim() === '[Instrumental]')
+        return res.status(400).json({ error: 'Instrumental tracks have no lyrics to refine' });
       if (!existing) throw new Error('Generation not found');
-      
+
       const { provider_name, model, auto_save = true } = req.body;
       const profile = db.getProfile(existing.profile_id);
       const lyricsSet = profile ? db.getLyricsSet(profile.lyrics_set_id) : null;
       const artist = lyricsSet ? db.getArtist(lyricsSet.artist_id) : undefined;
-      
+
       const sendSse = initSse(res);
       llmService.resetSkipThinking();
 
       const refined = await llmService.refineLyricsStreaming(
-        existing.lyrics, artist?.name || 'Unknown', existing.title, provider_name, model, profile?.profile_data || undefined,
-        (chunk) => sendSse('chunk', { text: chunk })
+        existing.lyrics,
+        artist?.name || 'Unknown',
+        existing.title,
+        provider_name,
+        model,
+        profile?.profile_data || undefined,
+        (chunk) => sendSse('chunk', { text: chunk }),
       );
 
       if (auto_save) {
@@ -447,7 +542,7 @@ ${body}`,
           duration: existing.duration || undefined,
           systemPrompt: refined.system_prompt,
           userPrompt: refined.user_prompt,
-          parentGenerationId: existing.id
+          parentGenerationId: existing.id,
         });
         sendSse('complete', saved);
       } else {
@@ -486,7 +581,10 @@ ${body}`,
       let profileRow: any = null;
       for (const ls of lyricsSets) {
         const profiles = db.getProfiles(ls.id);
-        if (profiles.length) { profileRow = profiles[0]; break; }
+        if (profiles.length) {
+          profileRow = profiles[0];
+          break;
+        }
       }
       if (!profileRow) return res.status(404).json({ error: 'No profile found for this artist' });
 
@@ -505,7 +603,9 @@ ${body}`,
         profileData.themes?.length ? `Themes: ${profileData.themes.join(', ')}` : '',
         profileData.tone_and_mood ? `Tone and mood: ${profileData.tone_and_mood}` : '',
         profileData.vocabulary_notes ? `Vocabulary: ${profileData.vocabulary_notes}` : '',
-      ].filter(Boolean).join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
 
       const llmProvider = llmService.getProvider(provider);
       const effModel = model || llmProvider.defaultModel;

@@ -16,7 +16,6 @@ export const HttpStatus = {
   conflict: 409,
   serviceUnavailable: 503,
 } as const;
-export type HttpStatusValue = typeof HttpStatus[keyof typeof HttpStatus];
 
 export class ApiError extends Error {
   readonly status: number;
@@ -26,7 +25,13 @@ export class ApiError extends Error {
   readonly currentRevision?: number | string;
   /** e.g. 'unsupported-version' on a 409 for a stored document this build can't read. */
   readonly reason?: string;
-  constructor(status: number, message: string, body: unknown, currentRevision?: number, reason?: string) {
+  constructor(
+    status: number,
+    message: string,
+    body: unknown,
+    currentRevision?: number,
+    reason?: string,
+  ) {
     super(message);
     this.status = status;
     this.body = body;

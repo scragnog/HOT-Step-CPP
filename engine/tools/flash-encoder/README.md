@@ -154,7 +154,7 @@ the real-audio eval. Both measured the same 200 L1 songs and 20 L2 clips.
 L2 used the flat token head's best checkpoint with shift 0.
 
 | Metric | E0 | E1 |
-| --- | ---: | ---: |
+|---|---:|---:|
 | L1 flow loss ratio | 0.864 | 0.831 |
 | L1 latent NMSE | 0.0530 | 0.0599 |
 | L1 log-mel distance | 0.259 | 0.263 |

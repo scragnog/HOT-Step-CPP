@@ -16,6 +16,7 @@ import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { QueryError } from '@/components/shared/feedback/QueryError';
 import { saveText } from '@/utils/storage/saveFile';
+import { copyText } from '@/utils/storage/clipboard';
 import { formatDecimal } from '@/utils/format/format';
 
 interface Props {
@@ -26,7 +27,7 @@ interface Props {
   afterGrid?: React.ReactNode;
 }
 
-const input = 'w-full px-2.5 py-1.5 rounded-lg text-xs bg-zinc-100 dark:bg-black/30 border border-zinc-200 dark:border-white/10 text-zinc-900 dark:text-white placeholder-zinc-400 outline-none focus:border-purple-500/40';
+const input = 'w-full px-2.5 py-1.5 rounded-lg text-xs bg-zinc-100 dark:bg-black/30 border border-zinc-200 dark:border-white/10 text-zinc-900 dark:text-white placeholder-zinc-400 outline-none focus:border-pink-500/40';
 
 export function MidiGridPlaceholder() {
   const { t } = useTranslation();
@@ -44,7 +45,7 @@ export function MidiGridPlaceholder() {
   </fieldset>;
 }
 
-export function MidiDownbeatShift({ grid, busy, onShift }: {
+function MidiDownbeatShift({ grid, busy, onShift }: {
   grid: MidiGrid;
   busy: boolean;
   onShift: (downbeat: number) => void;
@@ -73,8 +74,8 @@ export function MidiDownbeatShift({ grid, busy, onShift }: {
       {([-1, 1] as const).map(direction => {
         const label = t(direction < 0 ? 'midiStudio.export.downbeatEarlier' : 'midiStudio.export.downbeatLater');
         const Icon = direction < 0 ? ChevronLeft : ChevronRight;
-        return <button key={direction} type="button" disabled={busy} aria-label={label} title={label}
-          className="rounded border border-zinc-200 p-1 hover:text-purple-500 disabled:opacity-50 dark:border-white/10"
+        return <button key={direction} type="button" disabled={busy} aria-label={label} data-tooltip={label}
+          className="rounded border border-zinc-200 p-1 hover:text-pink-500 disabled:opacity-50 dark:border-white/10"
           onClick={() => shift(direction)}><Icon size={15} /></button>;
       })}
     </div>
@@ -128,7 +129,7 @@ export const MidiExportPanel: React.FC<Props> = ({ jobId, applied, apply, busy, 
         </label>
         <div className="flex flex-col gap-1">
           <ParamLabel label={t('midiStudio.export.tempo')} info={t('midiStudio.export.tempoInfo')} />
-          <StyledSelect size="sm" accent="purple" value={opts.tempoMode ?? 'auto'}
+          <StyledSelect size="sm" accent="pink" value={opts.tempoMode ?? 'auto'}
             onChange={v => set({ tempoMode: v })}
             options={[
               { value: 'auto', label: t('midiStudio.export.tempoAuto') },
@@ -138,7 +139,7 @@ export const MidiExportPanel: React.FC<Props> = ({ jobId, applied, apply, busy, 
         </div>
         <div className="flex flex-col gap-1">
           <ParamLabel label={t('midiStudio.export.beatScale')} info={t('midiStudio.export.beatScaleInfo')} />
-          <StyledSelect size="sm" accent="purple" value={opts.beatScale ?? 1}
+          <StyledSelect size="sm" accent="pink" value={opts.beatScale ?? 1}
             onChange={v => set({ beatScale: v === 1 ? undefined : v })}
             options={[
               { value: 0.5, label: t('midiStudio.export.halfTime') },
@@ -159,13 +160,13 @@ export const MidiExportPanel: React.FC<Props> = ({ jobId, applied, apply, busy, 
     {afterGrid}
     <div className="rounded-lg border border-zinc-200 dark:border-white/5 bg-white dark:bg-black/20 p-3">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-3">
-        <Toggle size="sm" accent="purple" checked={!!opts.quantize} onChange={v => set({ quantize: v })}
+        <Toggle size="sm" accent="pink" checked={!!opts.quantize} onChange={v => set({ quantize: v })}
           label={t('midiStudio.export.quantize')} info={t('midiStudio.export.quantizeInfo')} />
         {opts.quantize && (
           <>
             <div className="flex items-center gap-2">
               <ParamLabel label={t('midiStudio.export.grid')} info={t('midiStudio.export.gridInfo')} />
-              <StyledSelect size="sm" accent="purple" value={opts.grid ?? 0} className="w-36"
+              <StyledSelect size="sm" accent="pink" value={opts.grid ?? 0} className="w-36"
                 onChange={v => set({ grid: v || undefined })}
                 options={[
                   { value: 0, label: grid.subdivision ? t('midiStudio.export.gridDetected', { n: grid.subdivision }) : t('midiStudio.export.gridAuto') },
@@ -178,27 +179,27 @@ export const MidiExportPanel: React.FC<Props> = ({ jobId, applied, apply, busy, 
             </div>
             <div className="flex items-center gap-2">
               <ParamLabel label={t('midiStudio.export.strength')} info={t('midiStudio.export.strengthInfo')} />
-              <StyledSelect size="sm" accent="purple" value={opts.strength ?? 1} className="w-24"
+              <StyledSelect size="sm" accent="pink" value={opts.strength ?? 1} className="w-24"
                 onChange={v => set({ strength: v === 1 ? undefined : v })}
                 options={[1, 0.75, 0.5, 0.25].map(s => ({ value: s, label: `${s * 100}%` }))} />
             </div>
           </>
         )}
-        <Toggle size="sm" accent="purple" checked={!!opts.fillGaps} onChange={v => set({ fillGaps: v ? 0.5 : undefined })}
+        <Toggle size="sm" accent="pink" checked={!!opts.fillGaps} onChange={v => set({ fillGaps: v ? 0.5 : undefined })}
           label={t('midiStudio.export.fillGaps')} info={t('midiStudio.export.fillGapsInfo')} />
-        <Toggle size="sm" accent="purple" checked={!!opts.trimLeadingBars} onChange={v => set({ trimLeadingBars: v })}
+        <Toggle size="sm" accent="pink" checked={!!opts.trimLeadingBars} onChange={v => set({ trimLeadingBars: v })}
           label={t('midiStudio.export.trimLeading')} info={t('midiStudio.export.trimLeadingInfo')} />
       </div>
 
       <div className="flex flex-wrap items-center gap-3 mt-3">
         <button onClick={() => apply(opts, () => setDraft({}))} disabled={busy}
-          className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white disabled:opacity-50 transition-colors flex items-center gap-1.5">
+          className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-pink-500 hover:bg-pink-400 text-white disabled:opacity-50 transition-colors flex items-center gap-1.5">
           {busy && <Loader2 size={12} className="animate-spin" />} {t('midiStudio.export.apply')}
         </button>
         <button onClick={() => apply({
           fullVelocity: applied.fullVelocity, programOverrides: applied.programOverrides,
         }, () => setDraft({}))} disabled={busy}
-          className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-purple-600 dark:hover:text-purple-400 border border-zinc-200 dark:border-white/10 transition-colors flex items-center gap-1.5">
+          className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-pink-600 dark:hover:text-pink-400 border border-zinc-200 dark:border-white/10 transition-colors flex items-center gap-1.5">
           <RotateCcw size={11} /> {t('midiStudio.export.reset')}
         </button>
       </div>
@@ -223,7 +224,7 @@ const AbcRow: React.FC<{ jobId: string }> = ({ jobId }) => {
   const { mutate: makeAbc, isPending: busy, error: abcError } = useMutation({
     mutationFn: async (action: 'copy' | 'save') => {
       const r = await getMidiAbc(jobId, { ins: ins >= 0 ? ins : undefined, melodyOnly: !chords });
-      if (action === 'copy') await navigator.clipboard.writeText(r.abc);
+      if (action === 'copy') await copyText(r.abc);
       else {
         saveText(r.abc, 'lead-sheet.abc', 'text/plain');
       }
@@ -245,18 +246,18 @@ const AbcRow: React.FC<{ jobId: string }> = ({ jobId }) => {
       <ParamLabel label={t('midiStudio.abc.title')} info={t('midiStudio.abc.info')} />
       <div className="flex items-center gap-2">
         <ParamLabel label={t('midiStudio.abc.ins')} info={t('midiStudio.abc.insInfo')} />
-        <StyledSelect size="sm" accent="purple" value={ins} className="w-40" onChange={setIns}
+        <StyledSelect size="sm" accent="pink" value={ins} className="w-40" onChange={setIns}
           options={[{ value: -1, label: t('midiStudio.abc.insAuto') },
             ...programs.map(p => ({ value: p, label: channelLabel({ channel: 0, program: p, isDrums: false, noteCount: 0 }) + ` (${p})` }))]} />
       </div>
-      <Toggle size="sm" accent="purple" checked={chords} onChange={setChords}
+      <Toggle size="sm" accent="pink" checked={chords} onChange={setChords}
         label={t('midiStudio.abc.chords')} info={t('midiStudio.abc.chordsInfo')} />
       <button onClick={() => makeAbc('copy')} disabled={busy}
-        className="px-3 py-1.5 rounded-lg text-xs font-medium text-purple-600 dark:text-purple-300 border border-purple-500/40 hover:bg-purple-500/10 disabled:opacity-50 transition-colors flex items-center gap-1.5">
+        className="px-3 py-1.5 rounded-lg text-xs font-medium text-pink-600 dark:text-pink-300 border border-pink-500/40 hover:bg-pink-500/10 disabled:opacity-50 transition-colors flex items-center gap-1.5">
         {busy ? <Loader2 size={11} className="animate-spin" /> : <Copy size={11} />} {t('midiStudio.abc.copy')}
       </button>
       <button onClick={() => makeAbc('save')} disabled={busy}
-        className="text-xs text-zinc-500 dark:text-zinc-400 hover:text-purple-600 dark:hover:text-purple-400 hover:underline flex items-center gap-1">
+        className="text-xs text-zinc-500 dark:text-zinc-400 hover:text-pink-600 dark:hover:text-pink-400 hover:underline flex items-center gap-1">
         <Download size={11} /> {t('midiStudio.abc.save')}
       </button>
       {note && <span className="text-[11px] text-zinc-500 dark:text-zinc-400 basis-full">{note}</span>}

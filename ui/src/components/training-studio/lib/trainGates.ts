@@ -9,8 +9,17 @@ import type { TrainingJobKind } from '@/services/trainingApi';
 import type { TrainingSection, TrainingTargetId } from './trainingPluginTypes';
 
 export type TrainGate =
-  | 'pick-dataset' | 'loading' | 'sa3' | 'no-binary' | 'yue2' | 'needs-build'
-  | 'mm3' | 'status-loading' | 'needs-preprocess' | 'other-job' | 'ace';
+  | 'pick-dataset'
+  | 'loading'
+  | 'sa3'
+  | 'no-binary'
+  | 'yue2'
+  | 'needs-build'
+  | 'mm3'
+  | 'status-loading'
+  | 'needs-preprocess'
+  | 'other-job'
+  | 'ace';
 
 export interface TrainGateInput {
   target: TrainingTargetId;
@@ -46,7 +55,9 @@ export function resolveTrainGate(i: TrainGateInput): TrainGate {
 // What handleStart / handleStartDit hand to resolveTrainingRecipe: the form
 // plus the variant the status reported.
 
-export const aceLmRecipeInput = (form: object, variantKey: string | undefined): Record<string, unknown> =>
-  ({ ...form, ...(variantKey ? { variantKey } : {}) });
+export const aceLmRecipeInput = (
+  form: object,
+  variantKey: string | undefined,
+): Record<string, unknown> => ({ ...form, ...(variantKey ? { variantKey } : {}) });
 
 export const aceDitRecipeInput = aceLmRecipeInput;

@@ -3,11 +3,12 @@
 //
 // Seven stages, fixed top-to-bottom order: 1 latent cache, 2 codes, 3 lead
 // sheets, 4 vocal stems, 5 lyric cursor spans, 6 NAR LoRA training, 7 AR LoRA
-// training. Each stage is its own card — exported from Yue2TrainCard.tsx (1
-// Yue2PreprocessCard, 6 Yue2NarTrainCard) or Yue2ArTrainCard.tsx (2
-// Yue2TokenizeCard, 3 Yue2SheetCard, 4 Yue2StemsCard, 5 Yue2AlignCard, 7
-// Yue2ArTrainStageCard) — and this file owns nothing about
-// any one stage's form. What it DOES own: the ONE useYue2Status() and ONE
+// training. Each stage is its own card — 1 Yue2PreprocessCard from
+// Yue2TrainCard.tsx, 2-5 from cards/yue2/ (CodesCard, SheetCard, StemsCard,
+// AlignCard), and 6+7 together in the
+// joint Yue2AitkTrainCard, which replaced the per-half NAR and AR cards (both
+// deleted: nothing rendered them, and their training routes stay live on the
+// server). This file owns nothing about any one stage's form. What it DOES own: the ONE useYue2Status() and ONE
 // useYue2ArStatus() call every stage reads from, so seven cards never
 // independently re-fetch the same two payloads; the licence banner and the
 // status-fetch error banner, both rendered once, above every stage; and the
@@ -26,6 +27,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ListChecks, Loader2, XCircle } from 'lucide-react';
+import { readStringOrNull, removeKey, writeString } from '@/utils/storage/storageJson';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { pollWhile } from '@/queries/contract';
@@ -37,11 +39,10 @@ import { useTrainingStore } from '@/stores/trainingStore';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { Yue2AitkBatchWizard } from './Yue2AitkBatchWizard';
 import { Yue2AitkTrainCard } from '@/components/training-studio/cards/Yue2AitkTrainCard';
-import {
-  Yue2AlignCard, Yue2SheetCard,
-  Yue2StemsCard,
-  Yue2TokenizeCard,
-} from '@/components/training-studio/cards/Yue2ArTrainCard';
+import { Yue2TokenizeCard } from '@/components/training-studio/cards/yue2/CodesCard';
+import { Yue2SheetCard } from '@/components/training-studio/cards/yue2/SheetCard';
+import { Yue2StemsCard } from '@/components/training-studio/cards/yue2/StemsCard';
+import { Yue2AlignCard } from '@/components/training-studio/cards/yue2/AlignCard';
 import { Yue2ClearPreparedCard } from '@/components/training-studio/cards/Yue2ClearPreparedCard';
 import { Yue2PreprocessCard } from '@/components/training-studio/cards/Yue2TrainCard';
 import { useYue2ArStatus } from '@/components/training-studio/hooks/useYue2ArStatus';
@@ -131,14 +132,12 @@ export const Yue2TrainStages: React.FC<{ datasetId: string; trigger?: string; se
     if (typeof window === 'undefined') return false;
     // 2026-09-28 reset of every stored training setting: lyric timing back off, once.
     const reset = `${LYRIC_TIMING_KEY}${datasetId}:reset-2026-09-28`;
-    try {
-      if (!window.localStorage.getItem(reset)) {
-        window.localStorage.removeItem(`${LYRIC_TIMING_KEY}${datasetId}`);
-        window.localStorage.setItem(reset, '1');
-        return false;
-      }
-      return window.localStorage.getItem(`${LYRIC_TIMING_KEY}${datasetId}`) === 'true';
-    } catch { return false; /* storage full or unavailable */ }
+    if (readStringOrNull(reset) == null) {
+      removeKey(`${LYRIC_TIMING_KEY}${datasetId}`);
+      writeString(reset, '1');
+      return false;
+    }
+    return readStringOrNull(`${LYRIC_TIMING_KEY}${datasetId}`) === 'true';
   });
   const [, setTimingLocked] = useState(false);
   const storeError = useTrainingStore(s => s.error);
@@ -196,7 +195,7 @@ export const Yue2TrainStages: React.FC<{ datasetId: string; trigger?: string; se
 
   if ((!yue2Status && !yue2StatusError) || (!arStatus && !arStatusError)) {
     return (
-      <div className="flex items-center justify-center py-20 text-zinc-500 text-sm">
+      <div className="flex min-h-[320px] w-full flex-1 items-center justify-center text-zinc-500 text-sm">
         <Loader2 size={18} className="animate-spin mr-2" /> …
       </div>
     );
@@ -205,7 +204,7 @@ export const Yue2TrainStages: React.FC<{ datasetId: string; trigger?: string; se
 
   const setAitkLyricTiming = (value: boolean) => {
     setLyricTiming(value);
-    window.localStorage.setItem(`${LYRIC_TIMING_KEY}${datasetId}`, String(value));
+    writeString(`${LYRIC_TIMING_KEY}${datasetId}`, String(value));
   };
 
   {
@@ -345,4 +344,3 @@ export const Yue2TrainStages: React.FC<{ datasetId: string; trigger?: string; se
   }
 };
 
-export default Yue2TrainStages;

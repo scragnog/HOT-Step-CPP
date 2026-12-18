@@ -44,12 +44,14 @@ type WaveTagField = 'artist' | 'album' | 'title';
 const INFO_FIELDS = new Map<string, WaveTagField>([
   ['IART', 'artist'], ['IPRD', 'album'], ['INAM', 'title'],
 ]);
-type WaveTagRepairs = Partial<Record<WaveTagField, { ascii: string; utf8: string }>>;
+type WaveTagRepairs = Partial<Record<WaveTagField, { ascii: string; latin1: string; utf8: string }>>;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
-/** music-metadata 11.12 decodes WAV LIST/INFO as ASCII, discarding each high
- * bit. Recover valid UTF-8 from the original bytes, without reading audio
- * payloads. Keep the ASCII form to identify values produced by the old reader.
+/** The metadata reader does not decode WAV LIST/INFO as UTF-8: 11.x read it
+ * as ASCII (discarding each high bit) and 12.x reads it as latin1 (mojibake
+ * such as `Ð˜ÑÐ¿Ð¾Ð»Ð½Ð¸Ñ‚ÐµÐ»ÑŒ`). Recover valid UTF-8 from the original bytes,
+ * without reading audio payloads, and keep both reader-side forms so the
+ * repair only applies to a value the reader itself produced.
  */
 export async function readWaveTagRepairs(audioPath: string): Promise<WaveTagRepairs> {
   if (path.extname(audioPath).toLowerCase() !== '.wav') return {};
@@ -96,7 +98,8 @@ export async function readWaveTagRepairs(audioPath: string): Promise<WaveTagRepa
           try {
             const text = sanitizeTag(utf8.decode(raw));
             const ascii = sanitizeTag(raw.toString('ascii'));
-            if (text && text !== ascii) repairs[field] = { ascii, utf8: text };
+            const latin1 = sanitizeTag(raw.toString('latin1'));
+            if (text && (text !== ascii || text !== latin1)) repairs[field] = { ascii, latin1, utf8: text };
           } catch {
             // The bytes are not UTF-8. Keep the metadata reader's value.
           }
@@ -118,7 +121,8 @@ export async function read(audioPath: string): Promise<AudioMetaResult> {
     const repairs = md.format.tagTypes.includes('exif') ? await readWaveTagRepairs(audioPath) : {};
     const text = (field: WaveTagField) => {
       const value = sanitizeTag(md.common[field]);
-      return repairs[field]?.ascii === value ? repairs[field].utf8 : value;
+      const repair = repairs[field];
+      return repair && (repair.ascii === value || repair.latin1 === value) ? repair.utf8 : value;
     };
     const rawBpm = (md.common as { bpm?: unknown }).bpm;
     const bpm = bpmTag(rawBpm);

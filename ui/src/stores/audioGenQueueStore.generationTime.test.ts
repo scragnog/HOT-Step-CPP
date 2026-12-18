@@ -25,7 +25,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
-import { createFakeIndexedDB, AudioQueueApiFake, MemoryStorage, startProjectionForTests } from './audioQueueStoreTestFake.js';
+import {
+  createFakeIndexedDB,
+  AudioQueueApiFake,
+  MemoryStorage,
+  startProjectionForTests,
+} from './audioQueue/fakes.js';
 
 register('./cssStubLoader.mjs', import.meta.url);
 Object.assign(globalThis, {
@@ -35,22 +40,41 @@ Object.assign(globalThis, {
 });
 
 const {
-  OWNER_KEY, addManualQueueItem, updateManualQueueItem, resumeQueue, refreshServerProjection,
-  _queueItemsForTests, _resetAudioQueueForTests,
+  OWNER_KEY,
+  addManualQueueItem,
+  updateManualQueueItem,
+  resumeQueue,
+  refreshServerProjection,
+  _queueItemsForTests,
+  _resetAudioQueueForTests,
 } = await import('./audioGenQueueStore.js');
 
-const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
-const settle = (ms = 300) => new Promise(resolve => setTimeout(resolve, ms));
+const ok = (body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+const settle = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test('server-owned queue: the row shows the server\'s elapsedSeconds live, and keeps it when the job finishes between polls', async () => {
+test("server-owned queue: the row shows the server's elapsedSeconds live, and keeps it when the job finishes between polls", async () => {
   localStorage.setItem(OWNER_KEY, 'server');
   const api = new AudioQueueApiFake();
-  api.serverItems = [{ id: 'srv1', status: 'submitted', jobId: 'job1', request: { title: 'Cover' },
-    meta: { source: 'cover-studio', workflowJobId: 'wf1' }, createdAt: 1, elapsedSeconds: null }];
+  api.serverItems = [
+    {
+      id: 'srv1',
+      status: 'submitted',
+      jobId: 'job1',
+      request: { title: 'Cover' },
+      meta: { source: 'cover-studio', workflowJobId: 'wf1' },
+      createdAt: 1,
+      elapsedSeconds: null,
+    },
+  ];
   const uninstall = api.install();
   const queue = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    if (String(url).includes('/generate/status/job1')) return ok({ jobId: 'job1', status: 'running', progress: 40 });
+    if (String(url).includes('/generate/status/job1'))
+      return ok({ jobId: 'job1', status: 'running', progress: 40 });
     return queue(url, init);
   }) as typeof fetch;
   _resetAudioQueueForTests([]);
@@ -58,8 +82,11 @@ test('server-owned queue: the row shows the server\'s elapsedSeconds live, and k
   try {
     await resumeQueue('t');
     await settle();
-    const row = () => _queueItemsForTests().find(item => item.serverQueueId === 'srv1')!;
-    assert.ok(!row().elapsed, 'still queued server-side (elapsedSeconds: null); nothing to show yet');
+    const row = () => _queueItemsForTests().find((item) => item.serverQueueId === 'srv1')!;
+    assert.ok(
+      !row().elapsed,
+      'still queued server-side (elapsedSeconds: null); nothing to show yet',
+    );
 
     // The server is now counting real generation time; the client just mirrors it.
     api.serverItems[0].elapsedSeconds = 5;
@@ -72,35 +99,57 @@ test('server-owned queue: the row shows the server\'s elapsedSeconds live, and k
     // exactly the case a client-side timer could not handle.
     api.serverItems[0].status = 'succeeded';
     api.serverItems[0].elapsedSeconds = 8;
-    (api.serverItems[0] as any).result = { audioUrls: ['/audio/a.wav'], durations: [12] };
+    api.serverItems[0].result = { audioUrls: ['/audio/a.wav'], durations: [12] };
     await settle(1700);
     assert.equal(row().elapsed, 8, 'the badge survives a job that finished between polls');
 
     // Further polls must not grow or recompute it on the client.
     await settle(1700);
     assert.equal(row().elapsed, 8);
-  } finally { stop(); _resetAudioQueueForTests(); uninstall(); }
+  } finally {
+    stop();
+    _resetAudioQueueForTests();
+    uninstall();
+  }
 });
 
-test('browser-owned queue: a workflow-backed Cover row reads the server\'s elapsedSeconds, not a client-side clock', async () => {
+test("browser-owned queue: a workflow-backed Cover row reads the server's elapsedSeconds, not a client-side clock", async () => {
   localStorage.setItem(OWNER_KEY, 'browser');
   const api = new AudioQueueApiFake();
   const uninstall = api.install();
   const queue = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    if (String(url).includes('/generate/status/job1')) return ok({ jobId: 'job1', status: 'running', progress: 40 });
-    if (String(url).includes('/workflows/jobs/wf1')) return ok({ job: { id: 'wf1', status: 'running', audioIntentIds: ['srv1'] }, events: [], gap: false });
+    if (String(url).includes('/generate/status/job1'))
+      return ok({ jobId: 'job1', status: 'running', progress: 40 });
+    if (String(url).includes('/workflows/jobs/wf1'))
+      return ok({
+        job: { id: 'wf1', status: 'running', audioIntentIds: ['srv1'] },
+        events: [],
+        gap: false,
+      });
     return queue(url, init);
   }) as typeof fetch;
   // Already shows 7s the very first time the UI ever asks — there was no
   // client-side observation of the job running at all.
-  api.serverItems = [{ id: 'srv1', status: 'submitted', jobId: 'job1', request: {}, createdAt: 1, elapsedSeconds: 7 }];
+  api.serverItems = [
+    {
+      id: 'srv1',
+      status: 'submitted',
+      jobId: 'job1',
+      request: {},
+      createdAt: 1,
+      elapsedSeconds: 7,
+    },
+  ];
   _resetAudioQueueForTests([]);
   try {
     const id = addManualQueueItem({ title: 'Cover' });
     updateManualQueueItem(id, { workflowJob: { id: 'wf1', token: 't' }, stage: 'Generating…' });
     await settle(1700);
-    const row = _queueItemsForTests().find(item => item.id === id)!;
+    const row = _queueItemsForTests().find((item) => item.id === id)!;
     assert.equal(row.elapsed, 7);
-  } finally { _resetAudioQueueForTests(); uninstall(); }
+  } finally {
+    _resetAudioQueueForTests();
+    uninstall();
+  }
 });

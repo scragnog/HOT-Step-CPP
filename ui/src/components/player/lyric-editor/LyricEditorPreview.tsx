@@ -32,7 +32,7 @@ import { WordHighlighter } from '@/components/player/WordHighlighter';
 /** The zoom slider's granularity, in pixels per second. */
 const ZOOM_SLIDER_STEP = 10;
 
-export interface PreviewWord {
+interface PreviewWord {
   word: string;
   start: number;
   end: number;
@@ -55,8 +55,15 @@ export interface LyricEditorPreviewProps {
 }
 
 export const LyricEditorPreview: React.FC<LyricEditorPreviewProps> = ({
-  lines, currentTime, pxPerSec, onZoom, onZoomBy, onGoToPlayhead,
-  onJumpToSelection, onFrameSelection, hasSelection,
+  lines,
+  currentTime,
+  pxPerSec,
+  onZoom,
+  onZoomBy,
+  onGoToPlayhead,
+  onJumpToSelection,
+  onFrameSelection,
+  hasSelection,
 }) => {
   const { t } = useTranslation();
   const idx = lineAtOrBefore(lines, currentTime);
@@ -67,18 +74,21 @@ export const LyricEditorPreview: React.FC<LyricEditorPreviewProps> = ({
   // During an instrumental — before the first line or between two — the row
   // still names the part when the sheet labels it.
   const nextSection = useMemo(
-    () => (line ? null : lines.find(l => l.start >= currentTime && l.section?.trim())?.section ?? null),
+    () =>
+      line
+        ? null
+        : (lines.find((l) => l.start >= currentTime && l.section?.trim())?.section ?? null),
     [line, lines, currentTime],
   );
 
-  const words: PreviewWord[] = (line?.words ?? []).map(w => ({
+  const words: PreviewWord[] = (line?.words ?? []).map((w) => ({
     word: w.word,
     start: w.start,
     end: w.end,
     confidence: w.confidence ?? 0,
     source: (w.source as PreviewWord['source']) ?? 'whisper',
   }));
-  const activeWordIndex = words.filter(w => w.start <= currentTime).length - 1;
+  const activeWordIndex = words.filter((w) => w.start <= currentTime).length - 1;
 
   return (
     <div className="flex min-h-[38px] shrink-0 items-center gap-2 border-t border-zinc-200 bg-zinc-50/60 px-3 py-1.5 text-[11px] text-zinc-600 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300">
@@ -86,7 +96,10 @@ export const LyricEditorPreview: React.FC<LyricEditorPreviewProps> = ({
       <div className="flex shrink-0 items-center gap-1">
         <HintButton
           label={t('lyrics.editor.zoomOut', 'Zoom out')}
-          info={t('lyrics.editor.zoomOutInfo', 'Shows more of the track per pixel, so a whole line fits at once. Ctrl+- does the same from anywhere.')}
+          info={t(
+            'lyrics.editor.zoomOutInfo',
+            'Shows more of the track per pixel, so a whole line fits at once. Ctrl+- does the same from anywhere.',
+          )}
           className={ICON_BTN}
           onClick={() => onZoomBy(1 / ZOOM_FACTOR)}
           ariaLabel={t('lyrics.editor.zoomOut', 'Zoom out')}
@@ -95,18 +108,28 @@ export const LyricEditorPreview: React.FC<LyricEditorPreviewProps> = ({
         </HintButton>
         <ParamLabel
           label={t('lyrics.editor.zoom', 'Timeline zoom')}
-          info={t('lyrics.editor.zoomHint', 'Pixels per second. At 30 a phrase is a few pixels; at 300 a syllable is wide enough to read and drag. Ctrl+- and Ctrl+= change it, and the chosen zoom is remembered.')}
+          info={t(
+            'lyrics.editor.zoomHint',
+            'Pixels per second. At 30 a phrase is a few pixels; at 300 a syllable is wide enough to read and drag. Ctrl+- and Ctrl+= change it, and the chosen zoom is remembered.',
+          )}
         >
           <input
-            type="range" min={MIN_PX} max={MAX_PX} step={ZOOM_SLIDER_STEP} value={pxPerSec}
-            onChange={e => onZoom(Number(e.target.value))}
+            type="range"
+            min={MIN_PX}
+            max={MAX_PX}
+            step={ZOOM_SLIDER_STEP}
+            value={pxPerSec}
+            onChange={(e) => onZoom(Number(e.target.value))}
             className="w-20 accent-pink-500"
             aria-label={t('lyrics.editor.zoom', 'Timeline zoom')}
           />
         </ParamLabel>
         <HintButton
           label={t('lyrics.editor.zoomIn', 'Zoom in')}
-          info={t('lyrics.editor.zoomInInfo', 'Shows less of the track per pixel, which is how a syllable gets wide enough to place. Ctrl+= does the same.')}
+          info={t(
+            'lyrics.editor.zoomInInfo',
+            'Shows less of the track per pixel, which is how a syllable gets wide enough to place. Ctrl+= does the same.',
+          )}
           className={ICON_BTN}
           onClick={() => onZoomBy(ZOOM_FACTOR)}
           ariaLabel={t('lyrics.editor.zoomIn', 'Zoom in')}
@@ -127,9 +150,11 @@ export const LyricEditorPreview: React.FC<LyricEditorPreviewProps> = ({
               </span>
             )}
             <span className="min-w-0 truncate text-center text-sm font-semibold text-zinc-800 md:text-base dark:text-zinc-100">
-              {words.length > 0
-                ? <WordHighlighter words={words} activeWordIndex={activeWordIndex} />
-                : line.text}
+              {words.length > 0 ? (
+                <WordHighlighter words={words} activeWordIndex={activeWordIndex} />
+              ) : (
+                line.text
+              )}
             </span>
           </>
         ) : (
@@ -153,7 +178,10 @@ export const LyricEditorPreview: React.FC<LyricEditorPreviewProps> = ({
       <div className="flex shrink-0 items-center gap-1">
         <HintButton
           label={t('lyrics.editor.goToPlayhead', 'Scroll to the playhead')}
-          info={t('lyrics.editor.goToPlayheadInfo', 'Brings the view back to the current time after a pan, without turning Follow on. The playhead keeps moving; this only moves the window.')}
+          info={t(
+            'lyrics.editor.goToPlayheadInfo',
+            'Brings the view back to the current time after a pan, without turning Follow on. The playhead keeps moving; this only moves the window.',
+          )}
           className={ICON_BTN}
           onClick={onGoToPlayhead}
           ariaLabel={t('lyrics.editor.goToPlayhead', 'Scroll to the playhead')}
@@ -162,7 +190,10 @@ export const LyricEditorPreview: React.FC<LyricEditorPreviewProps> = ({
         </HintButton>
         <HintButton
           label={t('lyrics.editor.jumpSelected', 'Jump to the selected word')}
-          info={t('lyrics.editor.jumpSelectedInfo', 'Scrolls the timeline to the selected word in both directions — along the track and down to its row — without moving the playhead. Disabled until a word is selected.')}
+          info={t(
+            'lyrics.editor.jumpSelectedInfo',
+            'Scrolls the timeline to the selected word in both directions — along the track and down to its row — without moving the playhead. Disabled until a word is selected.',
+          )}
           className={ICON_BTN}
           onClick={onJumpToSelection}
           disabled={!hasSelection}
@@ -172,7 +203,10 @@ export const LyricEditorPreview: React.FC<LyricEditorPreviewProps> = ({
         </HintButton>
         <HintButton
           label={t('lyrics.editor.zoomSelected', 'Frame the selected word')}
-          info={t('lyrics.editor.zoomSelectedInfo', 'Zooms so the selected word fills most of the window, then jumps to it on both axes, for work at syllable level. Needs a selected word.')}
+          info={t(
+            'lyrics.editor.zoomSelectedInfo',
+            'Zooms so the selected word fills most of the window, then jumps to it on both axes, for work at syllable level. Needs a selected word.',
+          )}
           className={ICON_BTN}
           onClick={onFrameSelection}
           disabled={!hasSelection}
@@ -185,4 +219,3 @@ export const LyricEditorPreview: React.FC<LyricEditorPreviewProps> = ({
   );
 };
 
-export default LyricEditorPreview;

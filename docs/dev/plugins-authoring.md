@@ -51,8 +51,8 @@ A file is skipped, with a warning in the engine log, when it has no `solver`,
 `scheduler`, `guidance` or `postprocess` table, when its `name` is empty, or when
 its table does not match its folder. Some files are never loaded as plugins
 because they are companion data for `require()`: any file whose name contains
-`_constants`, `_math` or `_data`, and `<name>_core.lua` when `<name>.lua` sits
-beside it. Keep those strings out of a plugin's own file name.
+`_constants`, `_math`, `_data`, `_commons` or `_decomposer`, and `<name>_core.lua`
+when `<name>.lua` sits beside it. Keep those strings out of a plugin's own file name.
 
 ---
 
@@ -857,7 +857,7 @@ end
 - **Sigma schedule has no trailing 0.** The HOT-Step engine passes the schedule to full-loop solvers without a trailing 0 entry (unlike ComfyUI). This means the schedule length equals the step count: use `n_steps = #sigmas`, not `#sigmas - 1`. With `#sigmas - 1` the loop exits one step early, the terminal x0 projection never runs, and the output keeps residual noise at the final sigma level.
 - **Test with Euler + Linear first.** The simplest solver/scheduler combination isolates your plugin's behaviour.
 - **Use `print()` for debugging.** It writes to the engine's stdout, which the app copies into `ace_engine.log` and the terminal panel.
-- **Lua tables for scratch space.** If you need temporary arrays, use Lua tables: `local tmp = {}; for i = 0, n-1 do tmp[i] = 0 end`. <!-- TODO(verify): this tip used to say tables are slower than float arrays. That was written for the Lua 5.4 userdata bridge and has not been measured against the LuaJIT views. -->
+- **Lua tables for scratch space.** If you need temporary arrays, use Lua tables: `local tmp = {}; for i = 0, n-1 do tmp[i] = 0 end`.
 - **Be careful with the loop range.** Float arrays are 0-indexed: `for i = 0, n - 1 do ... end`.
 - **Guidance plugins: always use `apg()`.** Raw math without APG produces audio artifacts. Apply your custom logic as a delta on top.
 - **Stateful plugins** can keep state across steps in file-level `local` variables (e.g., previous velocity buffers, error accumulators). The plugin's Lua state lives as long as the engine process and serves every generation, so reset that state when `step_index == 0`.

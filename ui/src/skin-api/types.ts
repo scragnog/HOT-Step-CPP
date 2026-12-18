@@ -6,7 +6,10 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 /** A generation parameter id: a core control (`inferenceSteps`) or `backendParams.<key>`. */
 export type ParamId = string;
 
-export interface ParamOption { value: string; label: string }
+export interface ParamOption {
+  value: string;
+  label: string;
+}
 
 /** What a control is: enough to draw it. `min`, `max` and `options` may be absent: draw a
  *  number or text field then, and fill select options from the catalogue hooks. */
@@ -24,7 +27,10 @@ export interface ParamMeta {
   editable: boolean;
 }
 
-export interface ParamHistoryStep { label: string; at: number }
+export interface ParamHistoryStep {
+  label: string;
+  at: number;
+}
 
 export interface SkinSong {
   id: string;
@@ -75,7 +81,11 @@ export interface GenerateRequest {
   vocalLanguage?: string;
 }
 
-export interface SkinBackend { id: string; name: string; active: boolean }
+export interface SkinBackend {
+  id: string;
+  name: string;
+  active: boolean;
+}
 
 export interface SkinCapabilities {
   backend: string;
@@ -104,9 +114,18 @@ export interface SkinModelCatalogue {
   selectable: boolean;
 }
 
-export interface SkinVram { usedMb: number; totalMb: number; freeMb: number }
+export interface SkinVram {
+  usedMb: number;
+  totalMb: number;
+  freeMb: number;
+}
 
-export interface SkinLogLine { id: number; ts: number; text: string; source: 'engine' | 'server' }
+export interface SkinLogLine {
+  id: number;
+  ts: number;
+  text: string;
+  source: 'engine' | 'server';
+}
 
 /** Where openInStudio() can send you. Each reloads into the classic UI for now. */
 export type StudioKind = 'library' | 'cover' | 'stem' | 'midi' | 'repaint' | 'settings';

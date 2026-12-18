@@ -13,6 +13,7 @@
 // to the rendering half defined here.
 
 import type { ReactNode } from 'react';
+import type { TFunction } from 'i18next';
 import type { TrainingRecipeFamily } from '../../../../../server/src/contracts/trainingRecipes';
 import type { TrainingTargetId } from '../../../../../server/src/contracts/training';
 import type { DatasetAssets } from '@/services/trainingApi';
@@ -29,16 +30,22 @@ export interface TrainingStageSpec {
 }
 
 /** Which recipe a stage resolves. SA3 has no server recipe family: its recipe is the status `defaults`. */
-export interface TrainingRecipeSpec {
+interface TrainingRecipeSpec {
   stage: string;
   family: TrainingRecipeFamily | 'sa3';
 }
 
 /** Where a backend's checkpoint previews come from. The ladder sources
  *  ('yue2-ladder', 'mm3-ladder', 'flash-ladder') all draw CheckpointLadder.tsx. */
-export type TrainingPreviewSource = 'none' | 'yue2-ladder' | 'mm3-ladder' | 'flash-ladder' | 'sa3-previews' | 'heartmula-previews';
+export type TrainingPreviewSource =
+  | 'none'
+  | 'yue2-ladder'
+  | 'mm3-ladder'
+  | 'flash-ladder'
+  | 'sa3-previews'
+  | 'heartmula-previews';
 
-export interface TrainingPhaseLabel {
+interface TrainingPhaseLabel {
   key: string;
   fallback: string;
 }
@@ -69,7 +76,8 @@ export interface TrainingChipSpec {
 }
 
 export interface TrainingChipContext {
-  t: (key: string, options?: Record<string, unknown>) => string;
+  /** The component's `t`, so a plugin can use the same overloads callers do. */
+  t: TFunction;
   formatWhen: (iso: string) => string;
 }
 
@@ -91,7 +99,7 @@ export interface TrainingRenderContext {
   section: TrainingSection;
 }
 
-export interface TrainingExecuteContext {
+interface TrainingExecuteContext {
   datasetId: string;
   trigger: string;
 }

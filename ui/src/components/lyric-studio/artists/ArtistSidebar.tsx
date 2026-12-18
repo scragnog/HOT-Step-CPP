@@ -6,6 +6,7 @@ import { Toggle } from '@/components/shared/controls/Toggle';
 import type { Artist } from '@/services/lireekApi';
 import { useDisguiseMode } from '@/hooks/useDisguiseMode';
 import { plural } from '@/utils/format/plural';
+import { readSessionString, readSessionStringOrNull, writeSessionString } from '@/utils/storage/sessionStorage';
 
 interface ArtistSidebarProps {
   artists: Artist[];
@@ -27,14 +28,26 @@ const FILTER_KEY = 'ls-artist-sidebar-filter';
 
 /** Lowercase + strip diacritics, so "Motorhead" finds "Motörhead". */
 const normalize = (s: string) =>
-  s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  s
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase();
 
 /** Sort key: a leading "The " is ignored, so "The Beach Boys" files under B. */
-const sortKey = (name: string) => normalize(name).replace(/^the\s+/, '').trim();
+const sortKey = (name: string) =>
+  normalize(name)
+    .replace(/^the\s+/, '')
+    .trim();
 
 export const ArtistSidebar: React.FC<ArtistSidebarProps> = ({
-  artists, selectedArtistId, onSelectArtist, onBack,
-  adapterAlbumCounts, adapterEngineName, adapterOnly = false, onAdapterOnlyChange,
+  artists,
+  selectedArtistId,
+  onSelectArtist,
+  onBack,
+  adapterAlbumCounts,
+  adapterEngineName,
+  adapterOnly = false,
+  onAdapterOnlyChange,
 }) => {
   const { t } = useTranslation();
   const { disguiseArtist, disguiseImageUrl } = useDisguiseMode();
@@ -43,21 +56,19 @@ export const ArtistSidebar: React.FC<ArtistSidebarProps> = ({
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   // Filter text survives navigating into an album and back (the sidebar remounts)
-  const [query, setQuery] = useState(() => {
-    try { return sessionStorage.getItem(FILTER_KEY) ?? ''; } catch { return ''; }
-  });
+  const [query, setQuery] = useState(() => readSessionString(FILTER_KEY));
 
   const filtering = adapterOnly && !!adapterAlbumCounts;
 
   // Sort + filter run on the REAL names — disguise mode is display-only
   const visibleArtists = useMemo(() => {
     const sorted = [...artists].sort((a, b) =>
-      sortKey(a.name).localeCompare(sortKey(b.name), undefined, { numeric: true })
+      sortKey(a.name).localeCompare(sortKey(b.name), undefined, { numeric: true }),
     );
-    const withAdapter = filtering ? sorted.filter(a => adapterAlbumCounts!.has(a.id)) : sorted;
+    const withAdapter = filtering ? sorted.filter((a) => adapterAlbumCounts!.has(a.id)) : sorted;
     const q = normalize(query.trim());
     if (!q) return withAdapter;
-    return withAdapter.filter(a => {
+    return withAdapter.filter((a) => {
       const n = normalize(a.name);
       return n.includes(q) || n.replace(/^the\s+/, '').includes(q);
     });
@@ -65,34 +76,33 @@ export const ArtistSidebar: React.FC<ArtistSidebarProps> = ({
 
   const setFilter = useCallback((value: string) => {
     setQuery(value);
-    try { sessionStorage.setItem(FILTER_KEY, value); } catch { /* ignore */ }
+    writeSessionString(FILTER_KEY, value);
     // Jump back to the top of the (now different) list
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, []);
 
-  const setAdapterOnly = useCallback((on: boolean) => {
-    onAdapterOnlyChange?.(on);
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [onAdapterOnlyChange]);
+  const setAdapterOnly = useCallback(
+    (on: boolean) => {
+      onAdapterOnlyChange?.(on);
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    },
+    [onAdapterOnlyChange],
+  );
 
   // Restore scroll position on mount
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    try {
-      const saved = sessionStorage.getItem(SCROLL_KEY);
-      if (saved) el.scrollTop = Number(saved);
-    } catch { /* ignore */ }
+    const saved = readSessionStringOrNull(SCROLL_KEY);
+    if (saved) el.scrollTop = Number(saved);
   }, []);
 
   // Debounced save on scroll
   const handleScroll = useCallback(() => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
-      try {
-        const el = scrollRef.current;
-        if (el) sessionStorage.setItem(SCROLL_KEY, String(el.scrollTop));
-      } catch { /* ignore */ }
+      const el = scrollRef.current;
+      if (el) writeSessionString(SCROLL_KEY, String(el.scrollTop));
     }, 150);
   }, []);
 
@@ -121,14 +131,19 @@ export const ArtistSidebar: React.FC<ArtistSidebarProps> = ({
             type="text"
             value={query}
             onChange={(e) => setFilter(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setFilter(''); } }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setFilter('');
+              }
+            }}
             placeholder="Filter artists..."
             className="w-full pl-8 pr-7 py-1.5 text-xs rounded-md bg-white dark:bg-white/5 border border-zinc-200 dark:border-white/10 text-zinc-700 dark:text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-pink-500/50"
           />
           {query && (
             <button
               onClick={() => setFilter('')}
-              title="Clear filter"
+              aria-label="Clear filter" data-tooltip="Clear filter"
               className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-zinc-500 hover:text-zinc-300 hover:bg-white/10"
             >
               <X className="w-3 h-3" />
@@ -137,10 +152,18 @@ export const ArtistSidebar: React.FC<ArtistSidebarProps> = ({
         </div>
         {adapterAlbumCounts && onAdapterOnlyChange && (
           <Toggle
-            size="sm" accent="pink" className="mt-2"
-            checked={adapterOnly} onChange={setAdapterOnly}
-            label={t('lyric.adapterFilter', 'Has {{engine}} adapter', { engine: adapterEngineName ?? '' })}
-            info={t('lyric.adapterFilterInfo', 'Shows only artists with at least one album whose preset assigns an adapter for the active engine. Switch engines and the list follows. Off: every artist.')}
+            size="sm"
+            accent="pink"
+            className="mt-2"
+            checked={adapterOnly}
+            onChange={setAdapterOnly}
+            label={t('lyric.adapterFilter', 'Has {{engine}} adapter', {
+              engine: adapterEngineName ?? '',
+            })}
+            info={t(
+              'lyric.adapterFilterInfo',
+              'Shows only artists with at least one album whose preset assigns an adapter for the active engine. Switch engines and the list follows. Off: every artist.',
+            )}
           />
         )}
       </div>
@@ -156,9 +179,14 @@ export const ArtistSidebar: React.FC<ArtistSidebarProps> = ({
         )}
         {visibleArtists.map((artist) => {
           const isSelected = artist.id === selectedArtistId;
-          const hasAdapter = !adapterAlbumCounts || adapterAlbumCounts.size === 0 || adapterAlbumCounts.has(artist.id);
+          const hasAdapter =
+            !adapterAlbumCounts ||
+            adapterAlbumCounts.size === 0 ||
+            adapterAlbumCounts.has(artist.id);
           // Filtered, the count is the albums the filter keeps, matching the album grid.
-          const albumCount = filtering ? adapterAlbumCounts!.get(artist.id) ?? 0 : artist.lyrics_set_count ?? 0;
+          const albumCount = filtering
+            ? (adapterAlbumCounts!.get(artist.id) ?? 0)
+            : (artist.lyrics_set_count ?? 0);
           return (
             <button
               key={artist.id}
@@ -167,7 +195,11 @@ export const ArtistSidebar: React.FC<ArtistSidebarProps> = ({
                   ? 'bg-pink-500/10 border-l-2 border-pink-500'
                   : 'hover:bg-white/5 border-l-2 border-transparent'
               }`}
-              style={!isSelected && !hasAdapter ? { backgroundColor: 'rgba(220, 38, 38, 0.08)' } : undefined}
+              style={
+                !isSelected && !hasAdapter
+                  ? { backgroundColor: 'rgba(220, 38, 38, 0.08)' }
+                  : undefined
+              }
               onClick={() => onSelectArtist(artist)}
             >
               {/* Mini avatar */}
@@ -176,25 +208,27 @@ export const ArtistSidebar: React.FC<ArtistSidebarProps> = ({
                   const dUrl = disguiseImageUrl(artist.image_url, artist.name);
                   const dName = disguiseArtist(artist.name);
                   return dUrl && !imageErrors.has(artist.id) ? (
-                  <img
-                    src={artworkSrc(dUrl)}
-                    alt={dName}
-                    className="w-full h-full object-cover"
-                    onError={() => setImageErrors(prev => new Set(prev).add(artist.id))}
-                  />
-                ) : (
-                  <div
-                    className="w-full h-full flex items-center justify-center text-xs font-bold text-white/60"
-                    style={{ backgroundColor: gradient(dName) }}
-                  >
-                    {dName.charAt(0).toUpperCase()}
-                  </div>
-                );
+                    <img
+                      src={artworkSrc(dUrl)}
+                      alt={dName}
+                      className="w-full h-full object-cover"
+                      onError={() => setImageErrors((prev) => new Set(prev).add(artist.id))}
+                    />
+                  ) : (
+                    <div
+                      className="w-full h-full flex items-center justify-center text-xs font-bold text-white/60"
+                      style={{ backgroundColor: gradient(dName) }}
+                    >
+                      {dName.charAt(0).toUpperCase()}
+                    </div>
+                  );
                 })()}
               </div>
 
               <div className="min-w-0 flex-1">
-                <p className={`text-sm font-medium truncate ${isSelected ? 'text-pink-400' : 'text-zinc-700 dark:text-zinc-300'}`}>
+                <p
+                  className={`text-sm font-medium truncate ${isSelected ? 'text-pink-400' : 'text-zinc-700 dark:text-zinc-300'}`}
+                >
                   {disguiseArtist(artist.name)}
                 </p>
                 <p className="text-[11px] text-zinc-500">

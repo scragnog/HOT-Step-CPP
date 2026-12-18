@@ -23,22 +23,20 @@
 // them rendered without touching this file.
 
 import React from 'react';
-import { useShallow } from 'zustand/react/shallow';
-import { useGlobalParamsStore } from '@/stores/globalParamsStore';
+import { useGlobalParamsSlice } from '@/stores/globalParamsStore';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { SeedControl } from './SeedControl';
 import { SamplerPluginControls } from './SamplerPluginControls';
 import {
   BackendExtensionControls,
-  useBackendExtensions,
-  useBackendExtensionSummary,
   backendInputClasses as inputClasses,
 } from './BackendExtensionControls';
+import { useBackendExtensions, useBackendExtensionSummary } from './backendExtensions';
+
+const GENERATION_KEYS = ['backendParams', 'randomSeed', 'seed'] as const;
 
 export const BackendGenerationDropdown: React.FC = () => {
-  const gp = useGlobalParamsStore(useShallow(s => ({
-    backendParams: s.backendParams, randomSeed: s.randomSeed, seed: s.seed,
-  })));
+  const gp = useGlobalParamsSlice(GENERATION_KEYS);
   const { capabilities } = useCapabilities();
 
   const extensions = useBackendExtensions('generation');
@@ -78,12 +76,8 @@ export const BackendGenerationDropdown: React.FC = () => {
 
 /** Summary badge — seed mode plus any declared knob moved off its default. */
 export const BackendGenerationBadge: React.FC = () => {
-  const gp = useGlobalParamsStore(useShallow(s => ({
-    backendParams: s.backendParams, randomSeed: s.randomSeed, seed: s.seed,
-  })));
+  const gp = useGlobalParamsSlice(GENERATION_KEYS);
   const changed = useBackendExtensionSummary('generation');
   const parts = [gp.randomSeed ? 'Rnd' : `Seed ${gp.seed}`, ...changed];
-  return (
-    <span className="text-[10px] text-zinc-500 font-mono truncate">{parts.join(' · ')}</span>
-  );
+  return <span className="text-[10px] text-zinc-500 font-mono truncate">{parts.join(' · ')}</span>;
 };

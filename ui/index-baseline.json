@@ -1,0 +1,9 @@
+{
+  "//": "Pilots for ledger items 149 and 150. Only lower a number: a rise means a new unchecked index access or an explicit undefined write landed, and the fix is to narrow the site rather than to raise the budget.",
+  "noUncheckedIndexedAccess": {
+    "utils": 0
+  },
+  "exactOptionalPropertyTypes": {
+    "stores": 0
+  }
+}

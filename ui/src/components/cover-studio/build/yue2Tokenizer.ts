@@ -8,7 +8,10 @@
 // the engine handles that from the adapter itself.
 
 import { useQuery } from '@tanstack/react-query';
-import type { Yue2TokenizerBody, Yue2TokenizerId } from '../../../../../server/src/contracts/preferences';
+import type {
+  Yue2TokenizerBody,
+  Yue2TokenizerId,
+} from '../../../../../server/src/contracts/preferences';
 import { queriedSettingsApi, settingOptions } from '@/queries/shell-queue/preferences';
 
 export type { Yue2TokenizerId };
@@ -22,7 +25,10 @@ export const YUE2_TOKENIZER_LABELS: Record<Yue2TokenizerId, string> = {
   'wannabe-v3': 'WannabeTokenizer V3',
 };
 
-export function useYue2Tokenizer(): { choice: Yue2TokenizerBody; set: (next: Partial<Yue2TokenizerBody>) => Promise<void> } {
+export function useYue2Tokenizer(): {
+  choice: Yue2TokenizerBody;
+  set: (next: Partial<Yue2TokenizerBody>) => Promise<void>;
+} {
   const { data } = useQuery(settingOptions<Yue2TokenizerBody>('yue2-tokenizer'));
   const doc = data?.document;
   const choice = doc?.body ?? DEFAULT;

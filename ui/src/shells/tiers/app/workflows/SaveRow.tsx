@@ -42,7 +42,7 @@ export function SaveRow() {
     const f = field.current; if (!f || !v.saveOpen) return;
     if (v.prefill) { f.value = v.prefill.text ? say(JSON.parse(v.prefill.text) as Msg).slice(0, MAX) : ''; setCount(f.value.length); }
     f.focus(); f.select();
-  }, [v.saveOpen, v.prefill]); // eslint-disable-line react-hooks/exhaustive-deps -- say is stable for a language
+  }, [v.saveOpen, v.prefill, say]);
   /* the row closes empty (C-22) */
   useEffect(() => { if (!v.saveOpen && field.current) { field.current.value = ''; setCount(0); } }, [v.saveOpen]);
   const refuse = (says: Msg, confirm: string | null = null) => {

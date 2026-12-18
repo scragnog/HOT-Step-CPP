@@ -191,6 +191,30 @@ applies the change without console errors + **the human confirms the visuals**.
 You cannot close this tier yourself. Ask the user to look and wait for their
 screenshot/feedback.
 
+### The mechanical half, without a browser package
+
+Chromium is already on disk (`~/.cache/ms-playwright`) and Node 22 has a
+WebSocket client, so `scripts/ui-audit.mjs` drives it over the DevTools protocol
+with nothing installed. It starts `scripts/skin-preview.config.mjs` itself
+(port 4174, every read stubbed), so no server and no engine are involved.
+
+```powershell
+cd ui
+node scripts/ui-audit.mjs contrast    # every text run against its real backdrop
+node scripts/ui-audit.mjs drawer      # focus in, Esc closes, focus back, closes on desktop
+node scripts/ui-audit.mjs shots       # one PNG per skin, theme and route
+```
+
+`contrast` reports the runs under 3:1 grouped by the class string that produced
+them, so a parity miss reads as `1.09 x28 [light] ... text-emerald-400`. It is a
+report, not a gate. `drawer` exits 1 on a failed check. `shots` writes to a temp
+folder and prints the path.
+
+This does not replace golden rule 8. It settles the part that has an answer (a
+colour that computes to 1.1:1, a focus trap that does not move, an overlay that
+survives a resize), so the ask to the human becomes "is this the right look"
+instead of "please check everything". Tier 3 still closes only when they say so.
+
 ## Tier 4 — Audio quality
 
 Bar: **the human's ear.** There is no mechanical substitute — see Golden rules 1–2.

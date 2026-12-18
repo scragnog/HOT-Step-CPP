@@ -16,12 +16,18 @@ export interface ShellManifest {
   license?: string;
 }
 
-const manifests = import.meta.glob<ShellManifest>('../shells/*/manifest.json', { eager: true, import: 'default' });
+const manifests = import.meta.glob<ShellManifest>('../shells/*/manifest.json', {
+  eager: true,
+  import: 'default',
+});
 const loaders = import.meta.glob<{ default: ComponentType }>('../shells/*/index.tsx');
 
-export const SHELLS: ShellManifest[] = Object.values(manifests).sort((a, b) => a.name.localeCompare(b.name));
+export const SHELLS: ShellManifest[] = Object.values(manifests).sort((a, b) =>
+  a.name.localeCompare(b.name),
+);
 
-export const isRegisteredShell = (id: unknown): id is string => typeof id === 'string' && SHELLS.some(s => s.id === id);
+export const isRegisteredShell = (id: unknown): id is string =>
+  typeof id === 'string' && SHELLS.some((s) => s.id === id);
 
 export function loadShell(id: string): Promise<{ default: ComponentType }> {
   const load = loaders[`../shells/${id}/index.tsx`];

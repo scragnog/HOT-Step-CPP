@@ -11,7 +11,10 @@ interface FetchLyricsModalProps {
 }
 
 export const FetchLyricsModal: React.FC<FetchLyricsModalProps> = ({
-  isOpen, onClose, onFetch, prefillArtist,
+  isOpen,
+  onClose,
+  onFetch,
+  prefillArtist,
 }) => {
   const backdropDismiss = useBackdropDismiss(onClose);
   const [artist, setArtist] = useState(prefillArtist || '');
@@ -19,13 +22,18 @@ export const FetchLyricsModal: React.FC<FetchLyricsModalProps> = ({
   const [album, setAlbum] = useState('');
   const [maxSongs, setMaxSongs] = useState(50);
 
-  // Reset form when modal opens with a new prefill
-  React.useEffect(() => {
+  // Reset the form when the modal opens, or when it is reopened with a new
+  // prefill. Render-time, keyed on that pair, so a reopen never shows the last
+  // search's text.
+  const openKey = `${isOpen}|${prefillArtist ?? ''}`;
+  const [formKey, setFormKey] = React.useState(openKey);
+  if (formKey !== openKey) {
+    setFormKey(openKey);
     if (isOpen) {
       setArtist(prefillArtist || '');
       setAlbum('');
     }
-  }, [isOpen, prefillArtist]);
+  }
 
   if (!isOpen) return null;
 
@@ -38,7 +46,8 @@ export const FetchLyricsModal: React.FC<FetchLyricsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
+    <div
+      className="fixed inset-0 bg-black/30 dark:bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" {...backdropDismiss}>
       <div
         className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
         onClick={(e) => e.stopPropagation()}
@@ -77,9 +86,7 @@ export const FetchLyricsModal: React.FC<FetchLyricsModalProps> = ({
               className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-zinc-300 dark:border-white/10 text-white placeholder:text-zinc-500 focus:outline-none focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20 transition-all disabled:opacity-50"
               autoFocus={!prefillArtist}
             />
-            <p className="text-xs text-zinc-500 mt-1">
-              Supports artist names or Genius URLs
-            </p>
+            <p className="text-xs text-zinc-500 mt-1">Supports artist names or Genius URLs</p>
           </div>
 
           <div>
@@ -97,9 +104,7 @@ export const FetchLyricsModal: React.FC<FetchLyricsModalProps> = ({
               className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-zinc-300 dark:border-white/10 text-white placeholder:text-zinc-500 focus:outline-none focus:border-pink-500/50 focus:ring-1 focus:ring-pink-500/20 transition-all disabled:opacity-50"
               autoFocus={!!prefillArtist}
             />
-            <p className="text-xs text-zinc-500 mt-1">
-              Also supports Genius album URLs
-            </p>
+            <p className="text-xs text-zinc-500 mt-1">Also supports Genius album URLs</p>
           </div>
 
           <div>
@@ -109,7 +114,9 @@ export const FetchLyricsModal: React.FC<FetchLyricsModalProps> = ({
             <input
               type="number"
               value={maxSongs}
-              onChange={(e) => setMaxSongs(Math.max(1, Math.min(100, parseInt(e.target.value) || 50)))}
+              onChange={(e) =>
+                setMaxSongs(Math.max(1, Math.min(100, parseInt(e.target.value) || 50)))
+              }
               min={1}
               max={100}
               className="w-24 px-3 py-2 rounded-xl bg-white/5 border border-zinc-300 dark:border-white/10 text-white text-center font-mono focus:outline-none focus:border-pink-500/50 transition-all disabled:opacity-50"

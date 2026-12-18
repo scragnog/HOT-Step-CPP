@@ -14,11 +14,11 @@ that a future UI migration sends the same state.
 
 The comparison includes caption and content fields, with their sanitized
 captured values supplied through `input`. No body fields are excluded. The
-written-song queue applies album preset overrides after assembling global
+written-song resolver applies album preset overrides after assembling global
 parameters. Its `masteringReference`, `timbreReference`, `triggerWord`,
 `triggerWords`, and `triggerPlacement` enter `input` for that reason. It can
 also retain earlier `triggerSpecs`, `adapterSectionAlignAt`, and
 `adapterSectionIsolation` after replacing the global adapter stack with a
 single preset adapter. Those observed values enter `input` and remain in the
-full body comparison. See `ui/src/stores/audioGenQueueStore.ts` near the
-adapter and reference override blocks.
+full body comparison. See `server/src/services/generation/resolve/resolveIntent.ts`
+near the adapter and reference preset override blocks.

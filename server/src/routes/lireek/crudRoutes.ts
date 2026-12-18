@@ -10,6 +10,7 @@ import * as genius from '../../services/lireek/geniusService.js';
 import { exportGeneration } from '../../services/lireek/exportService.js';
 import { updateAdapterReferences } from '../../services/lireek/adapterReferences.js';
 import { config } from '../../config.js';
+import { optionalQueryInt } from '../../utils/jsonColumn.js';
 
 /** Safely extract a route param as string (Express 5 types params as string | string[]) */
 function param(req: Request, name: string): string {
@@ -99,7 +100,10 @@ export function registerCrudRoutes(router: Router): void {
 
   router.get('/lyrics-sets', (req: Request, res: Response) => {
     try {
-      const artistId = req.query.artist_id ? parseInt(req.query.artist_id as string, 10) : undefined;
+      const artistId = optionalQueryInt(req.query.artist_id);
+      // NaN is a filter that cannot be satisfied; NaN would bind as NULL and
+      // quietly return every artist's sets instead.
+      if (Number.isNaN(artistId)) { res.status(400).json({ error: 'artist_id must be an integer' }); return; }
       const sets = db.getLyricsSets(artistId);
       res.json(sets);
     } catch (err: any) {
@@ -255,7 +259,9 @@ export function registerCrudRoutes(router: Router): void {
       if (result.album) {
         try {
           albumImageUrl = await genius.getAlbumImageUrl(result.album, result.artist);
-        } catch {}
+        } catch {
+          // Artwork is optional: the lyrics set is what this request is for.
+        }
       }
 
       const lyricsSet = db.saveLyricsSet(
@@ -296,7 +302,8 @@ export function registerCrudRoutes(router: Router): void {
 
   router.get('/profiles', (req: Request, res: Response) => {
     try {
-      const lyricsSetId = req.query.lyrics_set_id ? parseInt(req.query.lyrics_set_id as string, 10) : undefined;
+      const lyricsSetId = optionalQueryInt(req.query.lyrics_set_id);
+      if (Number.isNaN(lyricsSetId)) { res.status(400).json({ error: 'lyrics_set_id must be an integer' }); return; }
       res.json(db.getProfiles(lyricsSetId));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -329,8 +336,11 @@ export function registerCrudRoutes(router: Router): void {
 
   router.get('/generations', (req: Request, res: Response) => {
     try {
-      const profileId = req.query.profile_id ? parseInt(req.query.profile_id as string, 10) : undefined;
-      const lyricsSetId = req.query.lyrics_set_id ? parseInt(req.query.lyrics_set_id as string, 10) : undefined;
+      const profileId = optionalQueryInt(req.query.profile_id);
+      const lyricsSetId = optionalQueryInt(req.query.lyrics_set_id);
+      if (Number.isNaN(profileId) || Number.isNaN(lyricsSetId)) {
+        res.status(400).json({ error: 'profile_id and lyrics_set_id must be integers' }); return;
+      }
       res.json(db.getGenerations(profileId, lyricsSetId));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -438,7 +448,8 @@ export function registerCrudRoutes(router: Router): void {
   router.get('/generations/:id/audio', (req: Request, res: Response) => {
     try {
       const id = intParam(req, 'id');
-      const lyricsSetId = req.query.lyrics_set_id ? parseInt(req.query.lyrics_set_id as string, 10) : undefined;
+      const lyricsSetId = optionalQueryInt(req.query.lyrics_set_id);
+      if (Number.isNaN(lyricsSetId)) { res.status(400).json({ error: 'lyrics_set_id must be an integer' }); return; }
       const rows = db.getAudioGenerations(id, lyricsSetId);
       res.json({ audio_generations: rows });
     } catch (err: any) {

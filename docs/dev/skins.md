@@ -306,6 +306,16 @@ A `SkinSong` carries `backend`, `seed` (a decimal string) and `generationParams`
 | `uploadRecording(file)` | Uploads audio and returns `{ fileId, audioUrl, length }`, with length in seconds read from browser metadata. `audioUrl` is the continuation source; `fileId` is the server asset ID. Rejects if the browser cannot read its duration. |
 | `yue2` | YuE2 calls: `generateScore(params)` runs the planner; `planScore(input)` matches an existing ABC score to lyrics. `buildStart(params, lyrics?)`, `buildGet(id)`, `buildPlan(id, revision, upcoming, finished)`, `buildGenerate(id, revision, to, count, caption?, newChords?)`, `buildCancel(id)`, `buildKeep(id, revision, take)`, `buildUndo(id, revision, section?)`, `buildDelete(id, revision, take)`, `buildPreview(id)` and `buildDeleteAll(id)` use the server-owned build session. Use the latest session revision for writes. Preview renders kept takes; to save a song, submit a Create intent with the session's params and `yue2Build: { session: id }`, as classic does. |
 
+**Style presets.** The Create caption box's one-click band and mood strings. The Tiers pack's
+presets popover is the caller; the user's own presets live on the server, not in storage.
+
+| Export | What it does |
+|---|---|
+| `STYLE_PRESETS` | The built-in presets, `{ id, label, value }`, where `value` is the caption text to write into the style field. |
+| `useStylePresets()` | `{ entries, loaded, loadError }`. Each entry has `key`, `body` (`{ label, value }`), `status` (`saved`, `saving`, `error`) and `error`. The list loads on mount. |
+| `stylePresetCollection` | The same list without React: `load()`, `refresh()`, `create({ label, value })`, `update(key, body)`, `remove(key)`, `reapply(key)`, `discard(key)`. Writes are optimistic and carry a per-entry `status`. |
+| `<StylePresetManager caption="..." />` | The manager panel: save `caption` as a preset, rename, overwrite, delete, and retry a failed write. |
+
 **Navigation and storage**
 
 | Export | What it does |
@@ -317,8 +327,7 @@ A `SkinSong` carries `backend`, `seed` (a decimal string) and `generationParams`
 | `skinStorage` | The same corner without React, for stores outside components: `get(key, initial)`, `set(key, value)`, `remove(key)`, `keys()`. Same key rule and 64 KB cap. A mounted `useSkinStorage` sees a write made here after its next mount. |
 
 Not in version 0 (ask for it by opening an issue; each addition is reviewed as core code): seeds,
-drafts, presets, mastering controls, live-take streaming, the song
-menu actions.
+drafts, mastering controls, live-take streaming, the song menu actions.
 
 ### Two ways to hold state
 

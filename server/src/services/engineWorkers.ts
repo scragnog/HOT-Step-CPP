@@ -16,6 +16,7 @@
 // scope they all mean w0, which is every caller today.
 
 import { config, engineWorkerScope } from '../config.js';
+import type { EngineWorkerInfo } from '../contracts/settings.js';
 import { listGpusSync, type NvidiaGpu } from './gpuDevices.js';
 import * as engineState from '../engineState.js';
 
@@ -45,8 +46,7 @@ export interface EngineWorker {
 }
 
 /** Serialisable snapshot for the status route and tools/multi-gpu-check.mjs. */
-export type EngineWorkerStatus = Pick<EngineWorker,
-  'id' | 'index' | 'primary' | 'gpuUuid' | 'port' | 'url' | 'logFile' | 'pid' | 'ready' | 'status' | 'crashSeq' | 'device' | 'busy'>;
+export type EngineWorkerStatus = EngineWorkerInfo;
 
 /** Opt-in UUIDs in order, deduplicated; anything not GPU-/MIG-shaped is dropped. */
 export function parseWorkerGpus(setting: string): string[] {

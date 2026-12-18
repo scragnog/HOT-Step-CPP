@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import * as db from '../../db/lireekDb.js';
 import { registerWorkflowKind } from '../../routes/workflows.js';
 import type { WorkflowContext } from '../workflows/workflowJobs.js';

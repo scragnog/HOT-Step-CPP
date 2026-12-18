@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <stdexcept>
@@ -121,6 +122,36 @@ struct Weights {
             const char * name = gguf_get_tensor_name(file.gguf, i);
             ggml_tensor * src = ggml_get_tensor(file.meta, name);
             require(role != "rvq" || src->type == GGML_TYPE_F32, path + ": RVQ state must remain F32");
+            // Quantized scalar-encoder conv kernels are stored flattened as 2-D
+            // [k*in, out] with heartmula.original_shape.<tensor> = "k,in,out".
+            // Restore the 3-D F32 kernel so convolution graphs are unchanged.
+            const std::string shape_key = std::string("heartmula.original_shape.") + name;
+            const int64_t     shape_idx = gguf_find_key(file.gguf, shape_key.c_str());
+            if (shape_idx >= 0 && gguf_get_kv_type(file.gguf, shape_idx) == GGUF_TYPE_STRING &&
+                ggml_is_quantized(src->type) && ggml_n_dims(src) == 2) {
+                const char * shape = gguf_get_val_str(file.gguf, shape_idx);
+                long long    p0 = 0, p1 = 0, p2 = 0;
+                int          used = 0;
+                require(sscanf(shape, "%lld,%lld,%lld%n", &p0, &p1, &p2, &used) == 3 && shape[used] == '\0' &&
+                        p0 > 0 && p1 > 0 && p2 > 0 && p2 == src->ne[1] &&
+                        p1 <= src->ne[0] && src->ne[0] % p1 == 0 && p0 == src->ne[0] / p1,
+                        std::string(path) + ": invalid original shape for " + name);
+                const int64_t o0 = (int64_t) p0, o1 = (int64_t) p1, o2 = (int64_t) p2;
+                auto dst = ggml_new_tensor_3d(storage.ctx, GGML_TYPE_F32, o0, o1, o2);
+                ggml_set_name(dst, name);
+                const ggml_type_traits * traits = ggml_get_type_traits(src->type);
+                require(traits && traits->to_float, std::string(path) + ": cannot dequantize " + name);
+                auto data = std::make_unique<float[]>(size_t(ggml_nelements(src)));
+                const uint8_t * raw = (const uint8_t *) file.mapping + file.data_offset + gguf_get_tensor_offset(file.gguf, i);
+                const size_t    row_bytes = ggml_row_size(src->type, src->ne[0]);
+                for (int64_t r = 0; r < src->ne[1]; ++r) {
+                    traits->to_float(raw + (size_t) r * row_bytes, data.get() + (size_t) r * src->ne[0], src->ne[0]);
+                }
+                storage.pending.push_back({dst, data.get(), ggml_nbytes(dst), 0});
+                storage.staging.push_back(std::move(data));
+                tensors[name] = dst;
+                continue;
+            }
             if (keep_native(role, src, gpu)) {
                 tensors[name] = gf_load_tensor(&storage, file, name);
             } else if (src->type == GGML_TYPE_F16) {

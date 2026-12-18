@@ -1,3 +1,4 @@
+import { toastInfo, toastWarn } from '@/utils/toast';
 // useTimingEdits.ts — every operation that changes a word or a line's timing.
 //
 // These are the editor's verbs: nudge, start at the playhead, snap to the
@@ -13,12 +14,32 @@
 // rather than in the modal and again in each button.
 
 import { useTranslation } from 'react-i18next';
-import { toast } from 'react-toastify';
 import {
-  addSectionAt, addWordAfter, deleteWords, lineAtOrBefore, mergeLineAt, msToSec, removeSectionAt,
-  resizeWordEdge, selectedRefs, selectionEnds, selectionPrevEnd, setLineSection, setWordText, shiftEveryWord,
-  shiftFrom, shiftSelection, splitCutAt, splitLineAt,
-  type EditLine, type LineEditPlan, type Selection, type SelectionSpan, type WordRef,
+  addSectionAt,
+  addWordAfter,
+  deleteWords,
+  lineAtOrBefore,
+  mergeLineAt,
+  mergeWordsAt,
+  msToSec,
+  removeSectionAt,
+  resizeWordEdge,
+  selectedRefs,
+  selectionEnds,
+  selectionPrevEnd,
+  setLineSection,
+  setWordText,
+  shiftEveryWord,
+  shiftFrom,
+  shiftSelection,
+  splitCutAt,
+  splitLineAt,
+  splitWordAt,
+  type EditLine,
+  type LineEditPlan,
+  type Selection,
+  type SelectionSpan,
+  type WordRef,
 } from './timingModel';
 
 type LinesUpdater = EditLine[] | ((prev: EditLine[]) => EditLine[]);
@@ -42,7 +63,16 @@ export interface TimingEditOptions {
 }
 
 export function useTimingEdits({
-  lines, setLines, record, selected, selection, onSelect, step, currentTime, autoShift, total,
+  lines,
+  setLines,
+  record,
+  selected,
+  selection,
+  onSelect,
+  step,
+  currentTime,
+  autoShift,
+  total,
 }: TimingEditOptions) {
   const { t } = useTranslation();
 
@@ -53,7 +83,7 @@ export function useTimingEdits({
   // are what a block move, a snap and a resize need.
   const ends = selectionEnds(lines, selection);
   const wordAt = (ref: WordRef | null | undefined) =>
-    (ref ? lines[ref.line]?.words?.[ref.word] ?? null : null);
+    ref ? (lines[ref.line]?.words?.[ref.word] ?? null) : null;
 
   /** Move the selection by the step, clamped by the words around it. */
   const wordStep = (dir: 1 | -1) => {
@@ -81,7 +111,9 @@ export function useTimingEdits({
   const addWord = (): WordRef | null => {
     const li = ends ? ends.last.line : targetLine;
     if (li < 0) {
-      toast.info(t('lyrics.editor.noLine', 'Select a word to split from, or move the playhead into a line'));
+      toastInfo(
+        t('lyrics.editor.noLine', 'Select a word to split from, or move the playhead into a line'),
+      );
       return null;
     }
     let wi: number;
@@ -89,11 +121,15 @@ export function useTimingEdits({
       wi = ends.last.word;
     } else {
       wi = -1;
-      lines[li].words.forEach((w, i) => { if (w.start <= currentTime) wi = i; });
+      lines[li].words.forEach((w, i) => {
+        if (w.start <= currentTime) wi = i;
+      });
     }
     const res = addWordAfter(lines, li, wi, t('lyrics.editor.newWord', 'new'), { total });
     if (!res) {
-      toast.warn(t('lyrics.editor.noRoomNewWord', 'No room for another word here: the audio ends first'));
+      toastWarn(
+        t('lyrics.editor.noRoomNewWord', 'No room for another word here: the audio ends first'),
+      );
       return null;
     }
     record();
@@ -108,7 +144,12 @@ export function useTimingEdits({
     if (refs.length === 0) return;
     const words = lines.reduce((n, l) => n + l.words.length, 0);
     if (refs.length >= words) {
-      toast.info(t('lyrics.editor.keepLastWord', 'The last word cannot be deleted: the lyrics would be empty'));
+      toastInfo(
+        t(
+          'lyrics.editor.keepLastWord',
+          'The last word cannot be deleted: the lyrics would be empty',
+        ),
+      );
       return;
     }
     const next = deleteWords(lines, refs);
@@ -117,7 +158,46 @@ export function useTimingEdits({
     // Stay where the deletion happened, on whatever now sits in its place.
     const li = Math.min(selected?.line ?? 0, next.length - 1);
     const line = next[li];
-    onSelect(line?.words.length ? { line: li, word: Math.min(selected?.word ?? 0, line.words.length - 1) } : null);
+    onSelect(
+      line?.words.length
+        ? { line: li, word: Math.min(selected?.word ?? 0, line.words.length - 1) }
+        : null,
+    );
+  };
+
+  /**
+   * Cut the selected word in two at the playhead, or at its midpoint when the
+   * playhead is elsewhere. A syllable sung across two notes is the case this
+   * exists for: stretching one chip cannot express it.
+   */
+  const splitWord = () => {
+    if (!selected) return;
+    const res = splitWordAt(lines, selected.line, selected.word, currentTime);
+    if (!res) {
+      toastInfo(
+        t(
+          'lyrics.editor.cannotSplitWord',
+          'This word is too short, or has a single letter, to split: lengthen it first',
+        ),
+      );
+      return;
+    }
+    record();
+    setLines(res.lines);
+    onSelect({ line: selected.line, word: res.at });
+  };
+
+  /** Join the selected word with its neighbour on that side, as one undo step. */
+  const mergeWord = (dir: -1 | 1) => {
+    if (!selected) return;
+    const res = mergeWordsAt(lines, selected.line, selected.word, dir);
+    if (!res) {
+      toastInfo(t('lyrics.editor.noWordNeighbour', 'There is no word on that side of the line'));
+      return;
+    }
+    record();
+    setLines(res.lines);
+    onSelect({ line: selected.line, word: res.at });
   };
 
   /** Put the selection's first word on the playhead; the rest follow it. */
@@ -140,7 +220,7 @@ export function useTimingEdits({
     if (!first) return;
     const prevEnd = selectionPrevEnd(lines, selection);
     if (prevEnd == null) {
-      toast.info(t('lyrics.editor.noPrevious', 'This is the first word of the track'));
+      toastInfo(t('lyrics.editor.noPrevious', 'This is the first word of the track'));
       return;
     }
     const next = shiftSelection(lines, selection, prevEnd - first.start);
@@ -158,13 +238,17 @@ export function useTimingEdits({
     const w = wordAt(lastRef);
     if (!lastRef || !w) return;
     const res = resizeWordEdge(
-      lines, lastRef.line, lastRef.word, 'right', w.end + (dir * msToSec(step)),
+      lines,
+      lastRef.line,
+      lastRef.word,
+      'right',
+      w.end + dir * msToSec(step),
       { autoShift, total },
     );
     if (!res) return;
     record();
     setLines(res.lines);
-    if (res.noRoom) toast.warn(t('lyrics.editor.noRoom', 'No room before the end of the track'));
+    if (res.noRoom) toastWarn(t('lyrics.editor.noRoom', 'No room before the end of the track'));
   };
 
   /** Every word and line by the same amount, for a uniform offset. */
@@ -191,15 +275,22 @@ export function useTimingEdits({
   const splitLine = () => {
     const idx = ends ? ends.first.line : lineAtOrBefore(lines, currentTime);
     if (idx < 0) {
-      toast.info(t('lyrics.editor.noLine', 'Select a word to split from, or move the playhead into a line'));
+      toastInfo(
+        t('lyrics.editor.noLine', 'Select a word to split from, or move the playhead into a line'),
+      );
       return;
     }
     const cut = splitCutAt(lines, idx, selection, currentTime);
     const next = splitLineAt(lines, idx, cut);
     if (!next) {
-      toast.info(cut <= 0
-        ? t('lyrics.editor.noCutFirst', 'That word already starts its line. Pick a later word to split there')
-        : t('lyrics.editor.noCut', 'Put the playhead on the word the new line should start with'));
+      toastInfo(
+        cut <= 0
+          ? t(
+              'lyrics.editor.noCutFirst',
+              'That word already starts its line. Pick a later word to split there',
+            )
+          : t('lyrics.editor.noCut', 'Put the playhead on the word the new line should start with'),
+      );
       return;
     }
     record();
@@ -211,7 +302,7 @@ export function useTimingEdits({
   const mergeLine = (dir: -1 | 1) => {
     const merged = mergeLineAt(lines, targetLine, dir);
     if (!merged) {
-      toast.info(t('lyrics.editor.noNeighbour', 'Nothing to merge with on that side'));
+      toastInfo(t('lyrics.editor.noNeighbour', 'Nothing to merge with on that side'));
       return;
     }
     record();
@@ -226,14 +317,14 @@ export function useTimingEdits({
    */
   const applyLinePlan = (plan: LineEditPlan) => {
     record();
-    setLines(prev => prev.map((line, index) => (index === plan.line ? plan.edited : line)));
+    setLines((prev) => prev.map((line, index) => (index === plan.line ? plan.edited : line)));
   };
 
   /** Relabel the target line: a section is renamed where it starts, not moved. */
   const renameSection = (section: string) => {
     if (targetLine < 0) return;
     record();
-    setLines(prev => setLineSection(prev, targetLine, section));
+    setLines((prev) => setLineSection(prev, targetLine, section));
   };
 
   /**
@@ -248,13 +339,15 @@ export function useTimingEdits({
     // and no word is selected. A section can still start at the top of the
     // track, so fall back to the first line rather than doing nothing — that
     // fallback is what makes Add work without selecting a word first.
-    const li = targetLine >= 0 ? targetLine : (lines.length > 0 ? 0 : -1);
+    const li = targetLine >= 0 ? targetLine : lines.length > 0 ? 0 : -1;
     if (li < 0) {
-      toast.info(t('lyrics.editor.noLine', 'Select a word to split from, or move the playhead into a line'));
+      toastInfo(
+        t('lyrics.editor.noLine', 'Select a word to split from, or move the playhead into a line'),
+      );
       return;
     }
     if (!name.trim()) {
-      toast.info(t('lyrics.editor.sectionNeedsName', 'Type a section name first, such as Chorus'));
+      toastInfo(t('lyrics.editor.sectionNeedsName', 'Type a section name first, such as Chorus'));
       return;
     }
     const result = addSectionAt(lines, li, currentTime, name);
@@ -276,13 +369,22 @@ export function useTimingEdits({
 
   return {
     data: { targetLine },
-    wordStep, renameWord, addWord, deleteWord, setWordAtPlayhead, snapToPrevious, resizeWordBy,
-    shiftAll, shiftFromSelection, splitLine, mergeLine, addSection, deleteSection,
-    applyLinePlan, renameSection,
+    wordStep,
+    renameWord,
+    splitWord,
+    mergeWord,
+    addWord,
+    deleteWord,
+    setWordAtPlayhead,
+    snapToPrevious,
+    resizeWordBy,
+    shiftAll,
+    shiftFromSelection,
+    splitLine,
+    mergeLine,
+    addSection,
+    deleteSection,
+    applyLinePlan,
+    renameSection,
   };
 }
-
-/** The hook's whole return, so its shape is never written twice. */
-export type TimingEdits = ReturnType<typeof useTimingEdits>;
-/** What a component may call: the handlers, without the state. */
-export type TimingEditHandlers = Omit<TimingEdits, 'data'>;

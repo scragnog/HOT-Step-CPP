@@ -29,7 +29,14 @@ export interface HintButtonProps {
 }
 
 export const HintButton: React.FC<HintButtonProps> = ({
-  label, info, children, onClick, disabled, className = '', rootClassName = '', ariaLabel,
+  label,
+  info,
+  children,
+  onClick,
+  disabled,
+  className = '',
+  rootClassName = '',
+  ariaLabel,
   ariaPressed,
 }) => (
   <ParamLabel label={label} info={info} rootClassName={rootClassName}>
@@ -46,4 +53,3 @@ export const HintButton: React.FC<HintButtonProps> = ({
   </ParamLabel>
 );
 
-export default HintButton;

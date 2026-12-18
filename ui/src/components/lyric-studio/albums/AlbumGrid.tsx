@@ -1,16 +1,32 @@
 import { artworkSrc } from '@/utils/artworkSrc';
 import React, { useState, useRef } from 'react';
-import { Disc3, Plus, FileText, MoreVertical, RefreshCw, Link2, Trash2, Search, PenLine, ChevronDown, Sparkles } from 'lucide-react';
-import type { LyricsSet, SongLyric } from '@/services/lireekApi';
+import { useTranslation } from 'react-i18next';
+import {
+  Disc3,
+  Plus,
+  FileText,
+  MoreVertical,
+  RefreshCw,
+  Link2,
+  Trash2,
+  Search,
+  PenLine,
+  Sparkles,
+} from 'lucide-react';
+import type { LyricsSet } from '@/services/lireekApi';
 import { useDisguiseMode } from '@/hooks/useDisguiseMode';
 import { useClickOutside } from '@/hooks/useClickOutside';
+import { EmptyState } from '@/components/shared/layout/EmptyState';
+import { cardGradient } from '@/utils/coverGradient';
+import { parseSongsColumn } from '@/utils/lyrics/songsColumn';
+import { AddMenuButton } from '@/components/lyric-studio/shared/gridChrome';
+import { askText } from '@/stores/confirmStore';
+import {
+  useGridMenuPosition,
+  useImageErrors,
+} from '@/components/lyric-studio/shared/useGridChrome';
 
-function parseSongs(songs: SongLyric[] | string): SongLyric[] {
-  if (typeof songs === 'string') {
-    try { return JSON.parse(songs); } catch { return []; }
-  }
-  return songs || [];
-}
+const LOADING_CARD_IDS = ['album-1', 'album-2', 'album-3', 'album-4'];
 
 interface AlbumGridProps {
   albums: LyricsSet[];
@@ -26,31 +42,35 @@ interface AlbumGridProps {
 }
 
 export const AlbumGrid: React.FC<AlbumGridProps> = ({
-  albums, loading, artistName, onSelectAlbum, onAddAlbum, onAddManual, onDeleteAlbum, onRefreshImage, onSetImage, onCuratedProfile,
+  albums,
+  loading,
+  artistName,
+  onSelectAlbum,
+  onAddAlbum,
+  onAddManual,
+  onDeleteAlbum,
+  onRefreshImage,
+  onSetImage,
+  onCuratedProfile,
 }) => {
+  const { t } = useTranslation();
   const { disguiseArtist, disguiseAlbum, disguiseImageUrl } = useDisguiseMode();
-  const [imageErrors, setImageErrors] = useState<Set<number>>(new Set());
+  const { failed: imageErrors, markFailed } = useImageErrors();
   const [menuOpenId, setMenuOpenId] = useState<number | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const gridRef = useRef<HTMLDivElement>(null);
-  const addBtnRef = useRef<HTMLDivElement>(null);
+  const menuPositionRef = useGridMenuPosition(gridRef);
 
   // Close context menus on click outside
   useClickOutside([gridRef], () => setMenuOpenId(null), menuOpenId !== null);
-  useClickOutside([addBtnRef], () => setAddMenuOpen(false), addMenuOpen);
 
-  const gradient = (name: string) => {
-    const hash = (name || 'album').split('').reduce((a, c) => ((a << 5) - a + c.charCodeAt(0)) | 0, 0);
-    const h1 = Math.abs(hash) % 360;
-    const h2 = (h1 + 30) % 360;
-    return `linear-gradient(135deg, hsl(${h1}, 50%, 25%), hsl(${h2}, 40%, 18%))`;
-  };
+  const gradient = (name: string) => cardGradient(name, 'album');
 
   if (loading) {
     return (
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(220px,calc(50%_-_8px)),1fr))] gap-4 p-3 sm:p-4 min-[1280px]:p-6">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="aspect-square rounded-2xl bg-white/5 animate-pulse" />
+        {LOADING_CARD_IDS.map((id) => (
+          <div key={id} className="aspect-square rounded-2xl bg-white/5 animate-pulse" />
         ))}
       </div>
     );
@@ -61,7 +81,9 @@ export const AlbumGrid: React.FC<AlbumGridProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6 min-w-0">
         <div>
           <h2 className="text-xl font-bold text-zinc-900 dark:text-white">Albums</h2>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-0.5">{disguiseArtist(artistName)}</p>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-0.5">
+            {disguiseArtist(artistName)}
+          </p>
         </div>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
           {onCuratedProfile && albums.length >= 2 && (
@@ -70,70 +92,52 @@ export const AlbumGrid: React.FC<AlbumGridProps> = ({
               className="flex max-w-full min-w-0 items-center gap-2 px-4 py-2 rounded-xl bg-purple-600/80 hover:bg-purple-500 text-white text-sm font-semibold transition-all hover:scale-105 shadow-lg shadow-purple-600/20"
             >
               <Sparkles className="w-4 h-4 flex-shrink-0" />
-              <span className="truncate">Curated Profile</span>
+              <span className="truncate">{t('lyric.curatedProfile', 'Curated Profile')}</span>
             </button>
           )}
-          <div className="relative min-w-0 max-w-full" ref={addBtnRef}>
-            <button
-              onClick={() => setAddMenuOpen(!addMenuOpen)}
-              className="flex max-w-full min-w-0 items-center gap-2 px-4 py-2 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-sm font-semibold transition-all hover:scale-105 shadow-lg shadow-pink-600/20"
-            >
-              <Plus className="w-4 h-4 flex-shrink-0" />
-              <span className="truncate">Add Album</span>
-              <ChevronDown className="w-3.5 h-3.5 flex-shrink-0 opacity-70" />
-            </button>
-            {addMenuOpen && (
-              <div className="absolute right-0 top-full mt-1 z-30 min-w-[180px] rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 shadow-2xl py-1 animate-in fade-in slide-in-from-top-1">
-                <button
-                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-white/5 hover:text-white transition-colors"
-                  onClick={() => { setAddMenuOpen(false); onAddAlbum(); }}
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  Fetch from Genius
-                </button>
-                <button
-                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-white/5 hover:text-white transition-colors"
-                  onClick={() => { setAddMenuOpen(false); onAddManual(); }}
-                >
-                  <PenLine className="w-3.5 h-3.5" />
-                  Add Manually
-                </button>
-              </div>
-            )}
-          </div>
+          <AddMenuButton
+            label="Add Album"
+            open={addMenuOpen}
+            onOpenChange={setAddMenuOpen}
+            onFetch={onAddAlbum}
+            onManual={onAddManual}
+          />
         </div>
       </div>
 
       {albums.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center mb-4">
-            <Disc3 className="w-8 h-8 text-zinc-600" />
-          </div>
-          <h3 className="text-base font-semibold text-zinc-600 dark:text-zinc-400 mb-2">No albums yet</h3>
-          <p className="text-sm text-zinc-500 max-w-xs mb-4">
-            Fetch lyrics for an album or add one manually.
-          </p>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={onAddAlbum}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-sm font-semibold transition-all"
-            >
-              <Search className="w-4 h-4" />
-              Fetch from Genius
-            </button>
-            <button
-              onClick={onAddManual}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-zinc-300 dark:border-white/10 text-zinc-700 dark:text-zinc-300 hover:text-white text-sm font-semibold transition-all"
-            >
-              <PenLine className="w-4 h-4" />
-              Add Manually
-            </button>
-          </div>
-        </div>
+        <EmptyState
+          icon={Disc3}
+          title="No albums yet"
+          hint="Fetch lyrics for an album or add one manually."
+          size="lg"
+          action={
+            <div className="flex items-center gap-3">
+              <button
+                onClick={onAddAlbum}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-sm font-semibold transition-all"
+              >
+                <Search className="w-4 h-4" />
+                {t('lyric.fetchFromGenius', 'Fetch from Genius')}
+              </button>
+              <button
+                onClick={onAddManual}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-zinc-300 dark:border-white/10 text-zinc-700 dark:text-zinc-300 hover:text-white text-sm font-semibold transition-all"
+              >
+                <PenLine className="w-4 h-4" />
+                {t('lyric.addManually', 'Add Manually')}
+              </button>
+            </div>
+          }
+        />
       ) : (
-        <div ref={gridRef} className="grid grid-cols-[repeat(auto-fill,minmax(min(220px,calc(50%_-_8px)),1fr))] gap-4">
+        <div
+          ref={gridRef}
+          className="grid grid-cols-[repeat(auto-fill,minmax(min(220px,calc(50%_-_8px)),1fr))] gap-4"
+        >
           {albums.map((album, idx) => {
-            const songCount = album.total_songs ?? (album.songs ? parseSongs(album.songs).length : 0);
+            const songCount =
+              album.total_songs ?? (album.songs ? parseSongsColumn(album.songs).length : 0);
             return (
               <div
                 key={album.id}
@@ -145,24 +149,24 @@ export const AlbumGrid: React.FC<AlbumGridProps> = ({
                     const dAlbumName = disguiseAlbum(album.album || '');
                     const dUrl = disguiseImageUrl(album.image_url, album.album || String(album.id));
                     return dUrl && !imageErrors.has(album.id) ? (
-                    <img
-                      src={artworkSrc(dUrl)}
-                      alt={dAlbumName || 'Album'}
-                      className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                      onError={() => setImageErrors(prev => new Set(prev).add(album.id))}
-                    />
-                  ) : (
-                    <>
-                      <div
-                        className="absolute inset-0"
-                        style={{ background: gradient(dAlbumName || String(album.id)) }}
+                      <img
+                        src={artworkSrc(dUrl)}
+                        alt={dAlbumName || 'Album'}
+                        className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+                        onError={() => markFailed(album.id)}
                       />
-                      {/* Decorative vinyl record */}
-                      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[60%] h-[60%] rounded-full border border-zinc-200 dark:border-white/5 opacity-20">
-                        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[30%] h-[30%] rounded-full border border-zinc-300 dark:border-white/10" />
-                      </div>
-                    </>
-                  );
+                    ) : (
+                      <>
+                        <div
+                          className="absolute inset-0"
+                          style={{ background: gradient(dAlbumName || String(album.id)) }}
+                        />
+                        {/* Decorative vinyl record */}
+                        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[60%] h-[60%] rounded-full border border-zinc-200 dark:border-white/5 opacity-20">
+                          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[30%] h-[30%] rounded-full border border-zinc-300 dark:border-white/10" />
+                        </div>
+                      </>
+                    );
                   })()}
 
                   {/* Overlay */}
@@ -183,7 +187,6 @@ export const AlbumGrid: React.FC<AlbumGridProps> = ({
 
                   {/* Hover ring */}
                   <div className="absolute inset-0 rounded-2xl ring-1 ring-white/10 group-hover:ring-indigo-500/40 transition-all duration-300" />
-
                 </div>
 
                 {/* Context menu button */}
@@ -200,33 +203,17 @@ export const AlbumGrid: React.FC<AlbumGridProps> = ({
                 {/* Context menu */}
                 {menuOpenId === album.id && (
                   <div
-                    ref={(menu) => {
-                      const grid = gridRef.current;
-                      const card = menu?.parentElement;
-                      if (!menu || !grid || !card) return;
-                      const position = () => {
-                        const bounds = grid.getBoundingClientRect();
-                        const cardBounds = card.getBoundingClientRect();
-                        const scale = cardBounds.width / card.offsetWidth;
-                        const width = bounds.width / scale;
-                        menu.style.minWidth = `${Math.min(160, width)}px`;
-                        menu.style.maxWidth = `${width}px`;
-                        const left = (bounds.left - cardBounds.left) / scale;
-                        menu.style.left = `${Math.max(left, Math.min(card.offsetWidth - menu.offsetWidth - 8, left + width - menu.offsetWidth))}px`;
-                      };
-                      position();
-                      const observer = new ResizeObserver(position);
-                      observer.observe(grid);
-                      observer.observe(card);
-                      return () => observer.disconnect();
-                    }}
+                    ref={menuPositionRef}
                     className="absolute top-10 z-20 min-w-[160px] rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 shadow-2xl py-1 animate-in fade-in slide-in-from-top-1"
                     onClick={(e) => e.stopPropagation()}
                   >
                     {onRefreshImage && (
                       <button
                         className="w-full flex items-center gap-2 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-white/5 hover:text-white transition-colors"
-                        onClick={() => { onRefreshImage(album); setMenuOpenId(null); }}
+                        onClick={() => {
+                          onRefreshImage(album);
+                          setMenuOpenId(null);
+                        }}
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         Re-fetch from Genius
@@ -235,9 +222,15 @@ export const AlbumGrid: React.FC<AlbumGridProps> = ({
                     {onSetImage && (
                       <button
                         className="w-full flex items-center gap-2 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-white/5 hover:text-white transition-colors"
-                        onClick={() => {
+                        onClick={async () => {
                           setMenuOpenId(null);
-                          const url = prompt(`Paste an image URL for "${album.album || 'Album'}":`, album.image_url || '');
+                          const url = await askText({
+                            title: `Set a custom image for "${album.album || 'Album'}"`,
+                            label: 'Image URL',
+                            defaultValue: album.image_url || '',
+                            confirmLabel: 'Use image',
+                            allowEmpty: true,
+                          });
                           if (url && url.trim()) onSetImage(album, url.trim());
                         }}
                       >
@@ -248,7 +241,10 @@ export const AlbumGrid: React.FC<AlbumGridProps> = ({
                     <div className="border-t border-zinc-200 dark:border-white/5 my-1" />
                     <button
                       className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10 hover:text-red-300 transition-colors"
-                      onClick={() => { onDeleteAlbum(album); setMenuOpenId(null); }}
+                      onClick={() => {
+                        onDeleteAlbum(album);
+                        setMenuOpenId(null);
+                      }}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       Delete Album

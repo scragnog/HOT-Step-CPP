@@ -6,15 +6,17 @@
 // without storing anything. Which SET is in play is a user preference.
 
 import { useSyncExternalStore } from 'react';
+import { readStringOrNull, writeString } from '@/utils/storage/storageJson';
+import { onStorageKey } from '@/utils/storage/storageEvents';
 
-export const DEFAULT_COVER_COUNT = 50;
+const DEFAULT_COVER_COUNT = 50;
 
 export const COVER_SETS = [
   { id: 'cyber', label: 'Cyberpunk' },
   { id: 'scenic', label: 'Scenic' },
 ] as const;
 
-export type CoverSet = typeof COVER_SETS[number]['id'];
+export type CoverSet = (typeof COVER_SETS)[number]['id'];
 
 const STORAGE_KEY = 'hs-coverSet';
 export const FALLBACK_SET: CoverSet = 'cyber';
@@ -25,41 +27,39 @@ let currentSet: CoverSet = readSet();
 const subscribers = new Set<() => void>();
 
 function readSet(): CoverSet {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return COVER_SETS.some(s => s.id === stored) ? stored as CoverSet : FALLBACK_SET;
-  } catch {
-    return FALLBACK_SET;
-  }
+  const stored = readStringOrNull(STORAGE_KEY);
+  return COVER_SETS.some((s) => s.id === stored) ? (stored as CoverSet) : FALLBACK_SET;
 }
 
 function publish() {
   const next = readSet();
   if (next === currentSet) return;
   currentSet = next;
-  subscribers.forEach(fn => fn());
+  subscribers.forEach((fn) => fn());
 }
 
-if (typeof window !== 'undefined') {
-  // Covers the other tab and, via setCoverSet below, this one.
-  window.addEventListener('storage', (e) => {
-    if (e.key === STORAGE_KEY) publish();
-  });
-}
+// Covers the other tab and, via setCoverSet below, this one.
+onStorageKey(STORAGE_KEY, () => publish());
 
 function subscribe(fn: () => void): () => void {
   subscribers.add(fn);
-  return () => { subscribers.delete(fn); };
+  return () => {
+    subscribers.delete(fn);
+  };
 }
 
 /** The set currently in use. Re-renders the caller when it changes. */
 export function useCoverSet(): CoverSet {
-  return useSyncExternalStore(subscribe, () => currentSet, () => FALLBACK_SET);
+  return useSyncExternalStore(
+    subscribe,
+    () => currentSet,
+    () => FALLBACK_SET,
+  );
 }
 
 /** Switch sets. Every mounted cover updates immediately. */
 export function setCoverSet(set: CoverSet): void {
-  try { localStorage.setItem(STORAGE_KEY, set); } catch { /* storage unavailable */ }
+  writeString(STORAGE_KEY, set);
   publish();
 }
 
@@ -79,7 +79,7 @@ function hash(seed: string): number {
 }
 
 /** Pick this seed's generic cover from the given set. */
-export function defaultCoverUrl(seed: string, set: CoverSet = currentSet): string {
+function defaultCoverUrl(seed: string, set: CoverSet = currentSet): string {
   const n = hash(seed || 'untitled') % DEFAULT_COVER_COUNT;
   return `/covers/${set}/${String(n).padStart(2, '0')}.webp`;
 }
@@ -90,6 +90,10 @@ export function defaultCoverUrl(seed: string, set: CoverSet = currentSet): strin
  * art exists (the metadata editor, the "generate cover art" menu) — check the
  * raw field there.
  */
-export function coverSrc(url: string | null | undefined, seed: string, set: CoverSet = currentSet): string {
+export function coverSrc(
+  url: string | null | undefined,
+  seed: string,
+  set: CoverSet = currentSet,
+): string {
   return url?.trim() || defaultCoverUrl(seed, set);
 }

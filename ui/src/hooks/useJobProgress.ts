@@ -7,27 +7,41 @@
  */
 import { useEffect, useRef } from 'react';
 import { useAudioGenQueue, useAudioGenQueueSelector } from '@/stores/audioGenQueueStore';
-import { summarizeJobs, formatTitle, formatBadge, newlySucceeded, statusSnapshot, type JobSummary } from '@/utils/jobBadge';
+import {
+  summarizeJobs,
+  formatTitle,
+  formatBadge,
+  newlySucceeded,
+  statusSnapshot,
+  type JobSummary,
+} from '@/utils/jobBadge';
 import { emit } from '@/utils/appEvents';
+import { readStringOrNull, writeString } from '@/utils/storage/storageJson';
 
 const ASKED_KEY = 'hotstep.notify.asked';
 
-export function notificationsSupported(): boolean {
+function notificationsSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 
 /** Call from a click handler. Asks once (or always when `force`, for the toggle). */
-export async function requestNotifyPermissionFromGesture(force = false): Promise<NotificationPermission | 'unsupported'> {
+export async function requestNotifyPermissionFromGesture(
+  force = false,
+): Promise<NotificationPermission | 'unsupported'> {
   if (!notificationsSupported()) return 'unsupported';
   if (Notification.permission !== 'default') return Notification.permission;
-  if (!force && localStorage.getItem(ASKED_KEY)) return Notification.permission;
-  localStorage.setItem(ASKED_KEY, '1');
-  try { return await Notification.requestPermission(); } catch { return Notification.permission; }
+  if (!force && readStringOrNull(ASKED_KEY)) return Notification.permission;
+  writeString(ASKED_KEY, '1');
+  try {
+    return await Notification.requestPermission();
+  } catch {
+    return Notification.permission;
+  }
 }
 
 /** Badge text ("2 · 43%") for the sidebar / mobile header, or null when idle. */
 export function useJobBadge(): string | null {
-  const key = useAudioGenQueueSelector(s => {
+  const key = useAudioGenQueueSelector((s) => {
     const sum = summarizeJobs(s.items);
     return `${sum.running}|${sum.activePct ?? ''}`;
   });
@@ -38,11 +52,22 @@ export function useJobBadge(): string | null {
 
 async function showDoneNotification(title: string, body: string, songId?: string): Promise<void> {
   if (!notificationsSupported() || Notification.permission !== 'granted') return;
-  const options: NotificationOptions = { body, icon: '/logo.webp', tag: songId ? `song-${songId}` : undefined, data: { songId } };
+  const options: NotificationOptions = {
+    body,
+    icon: '/logo.webp',
+    tag: songId ? `song-${songId}` : undefined,
+    data: { songId },
+  };
   try {
-    const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
-    if (reg) { await reg.showNotification(title, options); return; }
-  } catch { /* fall through */ }
+    const reg =
+      'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
+    if (reg) {
+      await reg.showNotification(title, options);
+      return;
+    }
+  } catch {
+    /* fall through */
+  }
   try {
     const n = new Notification(title, options);
     n.onclick = () => {
@@ -50,7 +75,9 @@ async function showDoneNotification(title: string, body: string, songId?: string
       if (songId) emit('hotstep:open-song', { songId });
       n.close();
     };
-  } catch { /* some mobile browsers only allow SW notifications */ }
+  } catch {
+    /* some mobile browsers only allow SW notifications */
+  }
 }
 
 /** Mount once (App). Drives document.title and the completion notification. */
@@ -71,7 +98,12 @@ export function useJobProgressWatcher(doneTitle: string, doneBody: (name: string
     prev.current = statusSnapshot(state.items);
   }, [state.items, doneTitle, doneBody]);
 
-  useEffect(() => () => { document.title = baseTitle.current; }, []);
+  useEffect(
+    () => () => {
+      document.title = baseTitle.current;
+    },
+    [],
+  );
 
   // Service worker relays notification clicks as a message.
   useEffect(() => {
@@ -79,7 +111,10 @@ export function useJobProgressWatcher(doneTitle: string, doneBody: (name: string
     const timers = new Set<ReturnType<typeof setTimeout>>();
     // AppContent installs its song listener in a separate effect.
     const afterMount = (fn: () => void) => {
-      const timer = setTimeout(() => { timers.delete(timer); fn(); }, 0);
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        fn();
+      }, 0);
       timers.add(timer);
     };
     const onMsg = (e: MessageEvent) => {
@@ -93,11 +128,12 @@ export function useJobProgressWatcher(doneTitle: string, doneBody: (name: string
     navigator.serviceWorker.addEventListener('message', onMsg);
     const url = new URL(window.location.href);
     const songId = url.searchParams.get('open-song');
-    if (songId) afterMount(() => {
-      emit('hotstep:open-song', { songId });
-      url.searchParams.delete('open-song');
-      history.replaceState(history.state, '', url);
-    });
+    if (songId)
+      afterMount(() => {
+        emit('hotstep:open-song', { songId });
+        url.searchParams.delete('open-song');
+        history.replaceState(history.state, '', url);
+      });
     return () => {
       navigator.serviceWorker.removeEventListener('message', onMsg);
       timers.forEach(clearTimeout);

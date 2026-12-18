@@ -45,11 +45,11 @@ Each archive has a matching `.sha256` file if you want to check the download.
   The Vulkan build needs a Vulkan 1.1 driver and `libvulkan1`.
 - macOS on Apple Silicon. If macOS refuses to run the unsigned binaries, see
   [Troubleshooting](troubleshooting.md#macos-blocks-the-app).
-- An NVIDIA driver new enough for the CUDA version in the file name, for the CUDA builds.
+- An NVIDIA driver **570.xx or newer for the CUDA 12.8 builds** and **580.xx or newer for the CUDA 13.x builds**, for the CUDA builds.
 - Disk space for the app (100 to 500 MB depending on the build) plus the models. The
   smallest ACE-Step 1.5 starter pack is about 5 GB, the recommended one about 9 GB.
 
-<!-- TODO(verify): minimum NVIDIA driver per CUDA build. engine/src/backend.h prints "560.xx for CUDA 12.8, 570.xx for CUDA 13.x", which looks lower than NVIDIA's own CUDA 13 requirement. Also the minimum macOS version (the old README said 13+; CI builds on macos-15). -->
+The macOS build runs on GitHub's `macos-15` runner and needs Xcode 16 or newer. The app declares no separate `LSMinimumSystemVersion`, and the vendored VSTGUI targets macOS 10.15, so treat macOS 15 as the supported baseline; older versions are untested rather than supported.
 
 ## Extract and launch
 
@@ -103,16 +103,15 @@ than guessing.
 | Pack | Backend | Download | VRAM |
 |---|---|---|---|
 | Minimal Setup | ACE-Step 1.5 | ~5.2 GB | Aimed at low-VRAM cards. Uses the 1.7B LM, so not for Vulkan. |
-| Quick Start | ACE-Step 1.5 | ~9.1 GB | Not stated. <!-- TODO(verify): VRAM peak for Quick Start at default settings. --> |
+| Quick Start | ACE-Step 1.5 | ~9.1 GB | ~6.7 GB peak (30 s, RTX 5090). |
 | XL Quality | ACE-Step 1.5 | ~11.9 GB | About 12 GB |
-| Blackwell Optimized | ACE-Step 1.5 | ~9.3 GB | RTX 50-series, CUDA builds only. <!-- TODO(verify): VRAM figure. --> |
-| MiniMax-Music3 Q4_K_M | MiniMax-Music3 | ~7.6 GB | Described as the option for limited VRAM. |
-| MiniMax-Music3 Q8_0 | MiniMax-Music3 | ~13.8 GB | Not stated. |
+| Blackwell Optimized | ACE-Step 1.5 | ~9.3 GB | ~8.5 GB peak (30 s, RTX 5090). RTX 50-series, CUDA builds only. |
+| MiniMax-Music3 Q4_K_M | MiniMax-Music3 | ~7.6 GB | ~8.1 GB peak (30 s, RTX 5090). |
+| MiniMax-Music3 Q8_0 | MiniMax-Music3 | ~13.8 GB | ~11.5 GB peak (30 s, RTX 5090). |
 | MiniMax-Music3 F16 | MiniMax-Music3 | ~23.6 GB | About 22.5 GB of weights plus about 3 GB of working memory. |
-| YuE2 Compact (imatrix) | YuE2 | ~3.1 GB | Described as the usual choice for limited VRAM. |
-| YuE2 Recommended | YuE2 | ~4.6 GB | Not stated. |
+| YuE2 Compact (imatrix) | YuE2 | ~3.1 GB | ~4.7 GB peak (30 s, RTX 5090); slower than the Q8 pack. |
+| YuE2 Recommended | YuE2 | ~4.6 GB | ~4.7 GB peak (30 s, RTX 5090). |
 
-<!-- TODO(verify): measured VRAM peaks for the MM3 Q4/Q8 and YuE2 packs on a named GPU. -->
 
 The CUDA runtime DLLs, which the Windows CUDA packs also list, are left out of the download
 sizes above because the first launch already fetched them.

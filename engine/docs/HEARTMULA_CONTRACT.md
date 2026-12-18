@@ -474,6 +474,9 @@ and id keys are fixed:
 
 `quantize` keeps every `heartmula.*` key and adds `quantize.imatrix`,
 `quantize.imatrix_file` and `quantize.imatrix_chunks` when an imatrix was used.
+For the scalar encoder it also writes `heartmula.original_shape.<tensor>`
+(string `"k,in,out"`) for each 3-D conv `.weight` kernel flattened to 2-D
+`[k*in, out]`; `Weights::load` uses it to restore the 3-D F32 tensor.
 It does not embed hashes: the ladder manifest (below) holds the SHA-256 of the
 F16 source, the imatrix and each output. `heartmula.tensor_manifest` describes
 the F16 source, not this file.
@@ -488,9 +491,12 @@ imatrix with `heartmula-quant --mode collect` on the F16 pair, score a rung with
 `quantize` leaves the 1-D norms, `unconditional_text_embedding` and `muq_linear`
 alone, floors the embeddings, `codebook0_head`, `audio_head.*` and `projection` at
 the embedding type, and bumps `mlp.w2` (and `attn.output_proj` in the L levels).
-Codec files get Q8_0 on the 2-D `.weight` matrices only (the flow transformer);
-the scalar decoder and RVQ have none, so they stay F16 and F32. The ladder
-manifest, not the GGUF, holds the source and imatrix SHA-256.
+Codec files get Q8_0 on the 2-D `.weight` matrices (the flow transformer) and,
+in the scalar encoder, on 3-D `.weight` conv kernels flattened to 2-D
+`[k*in, out]` with the original shape recorded (see above). A kernel whose
+`k*in` is not block-aligned stays F16. The scalar decoder and RVQ are not
+flattened and stay F16 and F32. The ladder manifest, not the GGUF, holds the
+source and imatrix SHA-256.
 
 ### LoRA adapter (`heartmula-lora`)
 

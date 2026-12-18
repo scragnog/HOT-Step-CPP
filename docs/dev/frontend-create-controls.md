@@ -47,7 +47,7 @@ below means that one, or the active backend when there is none.
   format): skips `GENERATION_DEFAULTS` entirely and goes straight to
   `buildEnvelope()` (`services/generation/envelope.ts:99-157`). The bundled
   UI builds the engine params in the browser with `getGlobalParams()`
-  (`ui/src/stores/globalParamsStore.ts`, a hand-kept mirror of
+  (`ui/src/stores/params/derived.ts`, behind `globalParamsStore.ts`; a hand-kept mirror of
   `resolveGenerationParams()`), adds Create's content fields, and posts the
   result as a Create intent to `POST /api/resolve/preview`. There
   `resolveCreateIntent()`

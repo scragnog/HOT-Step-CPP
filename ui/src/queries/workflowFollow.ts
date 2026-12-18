@@ -52,17 +52,35 @@ export function followWorkflowJob(
     void queryManager.songs.views(queryClient);
     for (const key of extras) void queryManager.invalidate(queryClient, key);
   };
-  const invalidate = () => { timer ??= setTimeout(flush, 50); };
+  const invalidate = () => {
+    timer ??= setTimeout(flush, 50);
+  };
 
-  return followJob(id, {
-    ...handlers,
-    onSnapshot: (job, gap) => { if (current()) { invalidate(); handlers.onSnapshot?.(job, gap); } },
-    onEvent: event => { if (current()) { invalidate(); handlers.onEvent?.(event); } },
-  }, { ...opts, signal: controller.signal }).then(status => {
-    if (!current()) throw new DOMException('Auth session changed', 'AbortError');
-    return status;
-  }).finally(() => {
-    opts?.signal?.removeEventListener('abort', abort);
-    flush();
-  });
+  return followJob(
+    id,
+    {
+      ...handlers,
+      onSnapshot: (job, gap) => {
+        if (current()) {
+          invalidate();
+          handlers.onSnapshot?.(job, gap);
+        }
+      },
+      onEvent: (event) => {
+        if (current()) {
+          invalidate();
+          handlers.onEvent?.(event);
+        }
+      },
+    },
+    { ...opts, signal: controller.signal },
+  )
+    .then((status) => {
+      if (!current()) throw new DOMException('Auth session changed', 'AbortError');
+      return status;
+    })
+    .finally(() => {
+      opts?.signal?.removeEventListener('abort', abort);
+      flush();
+    });
 }

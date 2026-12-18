@@ -9,6 +9,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { subscribeEventSource } from '@/services/sharedEventSource';
+import { parseJson } from '@/utils/json';
 
 export interface LogLine {
   id: number;
@@ -32,42 +33,37 @@ export function useEventSource(url: string, enabled: boolean) {
     if (batchRef.current.length === 0) return;
     const batch = batchRef.current;
     batchRef.current = [];
-    setLines(prev => {
+    setLines((prev) => {
       const next = [...prev, ...batch];
-      return next.length > MAX_CLIENT_LINES
-        ? next.slice(next.length - MAX_CLIENT_LINES)
-        : next;
+      return next.length > MAX_CLIENT_LINES ? next.slice(next.length - MAX_CLIENT_LINES) : next;
     });
   }, []);
 
   useEffect(() => {
-    if (!enabled) {
-      // Deliberate: disabling the stream must clear the connection indicator
-      // immediately (one bounded render), not wait for an error event that
-      // will never come.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setConnected(false);
-      return;
-    }
-    const unsubscribe = subscribeEventSource(url, {
-      open: () => setConnected(true),
-      message: (data) => {
-        try {
-          const line: LogLine = JSON.parse(data);
+    if (!enabled) return;
+    const unsubscribe = subscribeEventSource(
+      url,
+      {
+        open: () => setConnected(true),
+        message: (data) => {
+          const line = parseJson<LogLine | null>(data, null);
+          if (!line) return; // Ignore malformed data
           batchRef.current.push(line);
           // Schedule a flush if one isn't already pending
           if (!flushTimer.current) {
             flushTimer.current = setTimeout(flush, BATCH_INTERVAL_MS);
           }
-        } catch {
-          // Ignore malformed data
-        }
+        },
+        error: () => setConnected(false),
       },
-      error: () => setConnected(false),
-    }, { reconnect: true });
+      { reconnect: true },
+    );
 
     return () => {
       unsubscribe();
+      // Disabling the stream clears the connection indicator immediately (one
+      // bounded render), not on an error event that will never come.
+      setConnected(false);
       batchRef.current = [];
       if (flushTimer.current) {
         clearTimeout(flushTimer.current);

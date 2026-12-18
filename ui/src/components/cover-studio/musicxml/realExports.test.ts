@@ -16,7 +16,7 @@ const parseable = (abc: string) => {
   assert.ok(tune);
   assert.deepEqual(tune.warnings ?? [], []);
 };
-const vocal = (abc: string) => [...abc.matchAll(/V: Vocal\n([^\n]*)/g)].map(m => m[1]).join('');
+const vocal = (abc: string) => [...abc.matchAll(/V: Vocal\n([^\n]*)/g)].map((m) => m[1]).join('');
 
 test('MuseScore MXL follows its container and offers voice and piano parts', async () => {
   const name = 'openscore_nun_seh_ich_wohl.mxl';
@@ -26,7 +26,7 @@ test('MuseScore MXL follows its container and offers voice and piano parts', asy
   assert.ok(first.parts[0].hasLyrics);
   const chosen = await importMusicXml(fixture(name), name, { partId: first.parts[0].id });
   assert.ok(chosen.lyrics.startsWith('[Verse]\n'));
-  assert.ok(chosen.warnings.some(w => w.includes('Multiple voices')));
+  assert.ok(chosen.warnings.some((w) => w.includes('Multiple voices')));
   parseable(chosen.abc);
 });
 
@@ -55,8 +55,13 @@ test('Finale chord symbols become native chords, extensions simplified', async (
   const chosen = await importMusicXml(fixture(name), name);
   assert.equal(chosen.parts.length, 1);
   assert.equal(chosen.chords, 'score');
-  assert.deepEqual([...chosen.abc.matchAll(/"([^"]+)"/g)].map(m => m[1]).filter(c => !/Melody|Vocal|Inst/.test(c)), ['G6/D', 'G6/D', 'A', 'A7']);
-  assert.ok(chosen.warnings.some(w => w.includes("outside YuE2's chord set")));
+  assert.deepEqual(
+    [...chosen.abc.matchAll(/"([^"]+)"/g)]
+      .map((m) => m[1])
+      .filter((c) => !/Melody|Vocal|Inst/.test(c)),
+    ['G6/D', 'G6/D', 'A', 'A7'],
+  );
+  assert.ok(chosen.warnings.some((w) => w.includes("outside YuE2's chord set")));
   parseable(chosen.abc);
 });
 
@@ -82,7 +87,7 @@ test('later tempo is ignored with a warning', async () => {
   const name = 'testsuite_31c-MetronomeMarks.musicxml';
   const result = await importMusicXml(fixture(name), name);
   assert.match(result.abc, /^Q:1\/4=100$/m);
-  assert.ok(result.warnings.some(w => w.includes('tempo')));
+  assert.ok(result.warnings.some((w) => w.includes('tempo')));
   parseable(result.abc);
 });
 
@@ -99,7 +104,10 @@ test('a verse from another score falls back on lyric and instrumental parts', as
   const multi = 'testsuite_61b-MultipleLyrics.musicxml';
   const instrumental = 'testsuite_72a-TransposingInstruments.musicxml';
   const first = await importMusicXml(fixture(instrumental), instrumental);
-  const noLyrics = await importMusicXml(fixture(instrumental), instrumental, { partId: first.parts[0].id, verse: '2' });
+  const noLyrics = await importMusicXml(fixture(instrumental), instrumental, {
+    partId: first.parts[0].id,
+    verse: '2',
+  });
   assert.equal(noLyrics.lyrics, '');
   assert.ok(noLyrics.abc);
   const fallback = await importMusicXml(fixture(multi), multi, { verse: '' });

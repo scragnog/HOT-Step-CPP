@@ -4,10 +4,22 @@ import { yue2PreparationStageSchema } from '../../../../../server/src/contracts/
 import { trainingRecipeFamilySchema } from '../../../../../server/src/contracts/trainingRecipes';
 import type { TrainingPhase } from '@/stores/trainingStore';
 import {
-  TRAINING_TARGETS, resolvePhase, resolveTrainingTarget, targetForBackend, targetForJobKind,
+  TRAINING_TARGETS,
+  resolvePhase,
+  resolveTrainingTarget,
+  targetForBackend,
+  targetForJobKind,
 } from './trainingTargets';
 
-const ALL_PHASES: TrainingPhase[] = ['dataset', 'preprocess', 'optimise', 'train', 'refine', 'review', 'monitor'];
+const ALL_PHASES: TrainingPhase[] = [
+  'dataset',
+  'preprocess',
+  'optimise',
+  'train',
+  'refine',
+  'review',
+  'monitor',
+];
 
 // ── The "before" matrix for ace / yue2 / minimax-m3 with target = active ──
 // Frozen from PhaseStepper.tsx and TrainingStudio.tsx as they stood before the
@@ -19,11 +31,16 @@ const LEGACY_VISIBLE: Record<string, TrainingPhase[]> = {
   yue2: ['dataset', 'preprocess', 'optimise', 'train', 'review'],
 };
 const LEGACY_LABEL: Record<string, string | undefined> = {
-  ace: undefined, 'minimax-m3': 'trainingStudio.phase.prepare', yue2: 'trainingStudio.phase.prepare',
+  ace: undefined,
+  'minimax-m3': 'trainingStudio.phase.prepare',
+  yue2: 'trainingStudio.phase.prepare',
 };
 const legacyFallback = (backendId: string, phase: TrainingPhase): TrainingPhase =>
-  (backendId === 'yue2' && phase === 'monitor') || (backendId !== 'yue2' && phase === 'optimise')
-  || (backendId === 'minimax-m3' && phase === 'refine') ? 'train' : phase;
+  (backendId === 'yue2' && phase === 'monitor') ||
+  (backendId !== 'yue2' && phase === 'optimise') ||
+  (backendId === 'minimax-m3' && phase === 'refine')
+    ? 'train'
+    : phase;
 
 for (const backend of ['ace', 'minimax-m3', 'yue2']) {
   test(`${backend}, target=active: visible phases, labels and fallbacks match the pre-shell behaviour`, () => {
@@ -32,22 +49,40 @@ for (const backend of ['ace', 'minimax-m3', 'yue2']) {
     const spec = TRAINING_TARGETS[target];
     assert.deepEqual(spec.phases, LEGACY_VISIBLE[backend]);
     assert.equal(spec.phaseLabels.preprocess?.key, LEGACY_LABEL[backend]);
-    for (const p of ALL_PHASES) assert.equal(resolvePhase(target, p), legacyFallback(backend, p), `${backend}/${p}`);
+    for (const p of ALL_PHASES)
+      assert.equal(resolvePhase(target, p), legacyFallback(backend, p), `${backend}/${p}`);
   });
 }
 
 test('stage ids and recipe families are stable and match the server contracts', () => {
   const yue2 = TRAINING_TARGETS.yue2;
-  assert.deepEqual(yue2.prepareStages.map(s => s.id), ['latents', 'codes', 'sheet', 'stems', 'align']);
-  assert.deepEqual(yue2.trainStages.map(s => s.id), ['nar', 'ar', 'joint']);
+  assert.deepEqual(
+    yue2.prepareStages.map((s) => s.id),
+    ['latents', 'codes', 'sheet', 'stems', 'align'],
+  );
+  assert.deepEqual(
+    yue2.trainStages.map((s) => s.id),
+    ['nar', 'ar', 'joint'],
+  );
   const serverIds = yue2PreparationStageSchema.options as readonly string[];
-  for (const s of [...yue2.prepareStages, ...yue2.trainStages]) assert.ok(serverIds.includes(s.id), s.id);
-  assert.deepEqual(TRAINING_TARGETS.ace.trainStages.map(s => s.id), ['lm', 'dit']);
-  assert.deepEqual(TRAINING_TARGETS['minimax-m3'].prepareStages.map(s => s.id), ['codes']);
+  for (const s of [...yue2.prepareStages, ...yue2.trainStages])
+    assert.ok(serverIds.includes(s.id), s.id);
+  assert.deepEqual(
+    TRAINING_TARGETS.ace.trainStages.map((s) => s.id),
+    ['lm', 'dit'],
+  );
+  assert.deepEqual(
+    TRAINING_TARGETS['minimax-m3'].prepareStages.map((s) => s.id),
+    ['codes'],
+  );
   for (const spec of Object.values(TRAINING_TARGETS)) {
     for (const r of spec.recipeFields) {
-      if (r.family !== 'sa3') assert.ok(trainingRecipeFamilySchema.options.includes(r.family), r.family);
-      assert.ok([...spec.prepareStages, ...spec.trainStages].some(s => s.id === r.stage), `${spec.id}/${r.stage}`);
+      if (r.family !== 'sa3')
+        assert.ok(trainingRecipeFamilySchema.options.includes(r.family), r.family);
+      assert.ok(
+        [...spec.prepareStages, ...spec.trainStages].some((s) => s.id === r.stage),
+        `${spec.id}/${r.stage}`,
+      );
     }
   }
 });
@@ -62,10 +97,22 @@ test('training follows the active generation backend', () => {
 });
 
 test('a running job keeps the target it was submitted with', () => {
-  assert.equal(resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'sa3-train' }), 'sa3');
-  assert.equal(resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'train-dit' }), 'ace');
-  assert.equal(resolveTrainingTarget({ activeBackendId: 'yue2', runningJobKind: 'yue2-joint-train' }), 'yue2');
-  assert.equal(resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'mm3-train-lm' }), 'minimax-m3');
+  assert.equal(
+    resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'sa3-train' }),
+    'sa3',
+  );
+  assert.equal(
+    resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'train-dit' }),
+    'ace',
+  );
+  assert.equal(
+    resolveTrainingTarget({ activeBackendId: 'yue2', runningJobKind: 'yue2-joint-train' }),
+    'yue2',
+  );
+  assert.equal(
+    resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'mm3-train-lm' }),
+    'minimax-m3',
+  );
   // Kinds that are not target-bound never pin it.
   for (const kind of ['label', 'build', 'enhance-caption'] as const) {
     assert.equal(targetForJobKind(kind), null);
@@ -102,12 +149,18 @@ test('HeartMuLa trains under its own target: Prepare, Train, Review, no ACE stag
   const hm = TRAINING_TARGETS.heartmula;
   assert.deepEqual(hm.phases, ['dataset', 'preprocess', 'train', 'review']);
   assert.equal(hm.phaseLabels.preprocess?.fallback, 'Prepare');
-  assert.deepEqual(hm.prepareStages.map(s => s.id), ['codes']);
+  assert.deepEqual(
+    hm.prepareStages.map((s) => s.id),
+    ['codes'],
+  );
   assert.equal(hm.previewSource, 'heartmula-previews');
   assert.equal(targetForJobKind('heartmula-prepare'), 'heartmula');
   assert.equal(targetForJobKind('heartmula-train'), 'heartmula');
   assert.equal(targetForBackend('heartmula'), 'heartmula');
-  assert.equal(resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'heartmula-train' }), 'heartmula');
+  assert.equal(
+    resolveTrainingTarget({ activeBackendId: 'ace', runningJobKind: 'heartmula-train' }),
+    'heartmula',
+  );
   assert.equal(resolvePhase('heartmula', 'optimise'), 'train');
 });
 

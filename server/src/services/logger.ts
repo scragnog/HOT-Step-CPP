@@ -19,6 +19,9 @@ let sessionDir: string | null = null;
 let generationsDir: string | null = null;
 let consoleLogStream: fs.WriteStream | null = null;
 let engineLogStream: fs.WriteStream | null = null;
+/** stdout/stderr are wrapped once per process; a later initLogger reuses the
+ *  wrapper instead of stacking a second one that writes every line twice. */
+let stdioHooked = false;
 
 /** Per-generation log buffers: jobId → lines[] */
 const generationBuffers = new Map<string, string[]>();
@@ -38,6 +41,40 @@ function isoTimestamp(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}${sign}${pad(Math.floor(offset / 60))}:${pad(offset % 60)}`;
 }
 
+/** How many session folders `logs/` keeps. One per server start, so an
+ *  unbounded folder is thousands of directories for a long-lived install. */
+export const KEEP_SESSIONS = 20;
+
+/** Session folders are `YYYY-MM-DD_HH-MM-SS`; anything else is not ours. */
+const SESSION_DIR = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/;
+
+/**
+ * Delete all but the newest `keep` session folders under `logsRoot`.
+ * Exported for its test; `initLogger` calls it on every start. Never throws —
+ * retention must not stop the server from booting.
+ */
+export function pruneSessions(logsRoot: string, keep = KEEP_SESSIONS): string[] {
+  let names: string[];
+  try {
+    names = fs
+      .readdirSync(logsRoot, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && SESSION_DIR.test(e.name))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+  const doomed = names.slice(0, Math.max(0, names.length - keep));
+  for (const name of doomed) {
+    try {
+      fs.rmSync(path.join(logsRoot, name), { recursive: true, force: true });
+    } catch {
+      // A session held open by another process is skipped, not fatal.
+    }
+  }
+  return doomed;
+}
+
 /**
  * Initialize the logging system. Call once at server startup, before any
  * console output you care about.
@@ -50,6 +87,7 @@ export function initLogger(): string {
 
   sessionDir = path.join(logsRoot, timestamp());
   fs.mkdirSync(sessionDir, { recursive: true });
+  pruneSessions(logsRoot);
 
   generationsDir = path.join(sessionDir, 'generations');
   fs.mkdirSync(generationsDir, { recursive: true });
@@ -57,24 +95,29 @@ export function initLogger(): string {
   // Open console log stream
   const consoleLogPath = path.join(sessionDir, 'node_console.log');
   consoleLogStream = fs.createWriteStream(consoleLogPath, { flags: 'a' });
+  consoleLogStream.on('error', () => { /* logging must not crash the server */ });
 
   // Open engine log stream
   const engineLogPath = path.join(sessionDir, 'ace_engine.log');
   engineLogStream = fs.createWriteStream(engineLogPath, { flags: 'a' });
+  engineLogStream.on('error', () => { /* logging must not crash the server */ });
 
   // Hook stdout/stderr to mirror transparently (same pattern as hot-step-9000)
-  const originalStdoutWrite = process.stdout.write.bind(process.stdout);
-  const originalStderrWrite = process.stderr.write.bind(process.stderr);
+  if (!stdioHooked) {
+    stdioHooked = true;
+    const originalStdoutWrite = process.stdout.write.bind(process.stdout);
+    const originalStderrWrite = process.stderr.write.bind(process.stderr);
 
-  (process.stdout as any).write = (chunk: any, encoding?: any, callback?: any) => {
-    try { consoleLogStream?.write(chunk); } catch { /* ignore */ }
-    return originalStdoutWrite(chunk, encoding, callback);
-  };
+    (process.stdout as any).write = (chunk: any, encoding?: any, callback?: any) => {
+      try { consoleLogStream?.write(chunk); } catch { /* ignore */ }
+      return originalStdoutWrite(chunk, encoding, callback);
+    };
 
-  (process.stderr as any).write = (chunk: any, encoding?: any, callback?: any) => {
-    try { consoleLogStream?.write(chunk); } catch { /* ignore */ }
-    return originalStderrWrite(chunk, encoding, callback);
-  };
+    (process.stderr as any).write = (chunk: any, encoding?: any, callback?: any) => {
+      try { consoleLogStream?.write(chunk); } catch { /* ignore */ }
+      return originalStderrWrite(chunk, encoding, callback);
+    };
+  }
 
   consoleLogStream.write(`[Logger] Session started at ${isoTimestamp()}\n`);
   consoleLogStream.write(`[Logger] Log directory: ${sessionDir}\n`);
@@ -236,8 +279,18 @@ export function getSessionDir(): string | null {
  * Close all log streams. Call during shutdown.
  */
 export function closeLogger(): void {
-  try { consoleLogStream?.end(); } catch { /* ignore */ }
-  try { engineLogStream?.end(); } catch { /* ignore */ }
+  const end = (stream: fs.WriteStream | null | undefined) => {
+    try { stream?.end(); } catch { /* ignore */ }
+  };
+  end(consoleLogStream);
+  end(engineLogStream);
+  for (const stream of workerLogStreams.values()) end(stream);
+  for (const stream of trainingStreams.values()) end(stream);
+  workerLogStreams.clear();
+  trainingStreams.clear();
+  generationBuffers.clear();
   consoleLogStream = null;
   engineLogStream = null;
+  sessionDir = null;
+  generationsDir = null;
 }

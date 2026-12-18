@@ -1,0 +1,367 @@
+type ParamOpt = { value: string; label: string };
+export type ParamDef = {
+  type?: 'slider' | 'select';
+  key: string;
+  label: string;
+  color: string;
+  title?: string;
+  meta?: string;
+  // slider fields
+  min?: number;
+  max?: number;
+  step?: number;
+  default?: number | string;
+  fmt?: (v: number) => string;
+  // select fields
+  options?: ParamOpt[];
+};
+
+export const SCHEDULER_PARAMS: Record<string, ParamDef[]> = {
+  hap: [
+    {
+      key: 'kinetic_energy',
+      label: 'Kinetic E',
+      min: 0,
+      max: 5,
+      step: 0.05,
+      default: 1.5,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-cyan-700 dark:text-cyan-400',
+      title: 'Hamiltonian kinetic energy',
+    },
+    {
+      key: 'damping_friction',
+      label: 'Friction',
+      min: 0,
+      max: 8,
+      step: 0.1,
+      default: 3.0,
+      fmt: (v) => v.toFixed(1),
+      color: 'text-blue-600 dark:text-blue-400',
+      title: 'Damping friction coefficient',
+    },
+  ],
+  ht_scheduler: [
+    {
+      key: 'kinetic_energy',
+      label: 'Kinetic E',
+      min: 0,
+      max: 2,
+      step: 0.05,
+      default: 0.3,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-cyan-700 dark:text-cyan-400',
+      title:
+        'HAP leading-edge sharpness in the timestep schedule. 0 is uniform spacing; raising it front-loads more steps at high sigma.',
+      meta: 'default 0.3 · range 0–2',
+    },
+    {
+      key: 'damping_friction',
+      label: 'Friction',
+      min: 0,
+      max: 5,
+      step: 0.1,
+      default: 2.2,
+      fmt: (v) => v.toFixed(1),
+      color: 'text-blue-600 dark:text-blue-400',
+      title:
+        'HAP tail compression in the timestep schedule. Higher values cluster steps toward the front and away from the end of the run.',
+      meta: 'default 2.2 · range 0–5',
+    },
+    {
+      key: 'critical_temp',
+      label: 'Crit Temp',
+      min: 0.1,
+      max: 1,
+      step: 0.05,
+      default: 0.6,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-orange-600 dark:text-orange-400',
+      title:
+        'Sigma fraction where the TPT phase transition centers — steps cluster around this point in the schedule.',
+      meta: 'default 0.6 · range 0.1–1',
+    },
+    {
+      key: 'phase_intensity',
+      label: 'Phase Int',
+      min: 0,
+      max: 3,
+      step: 0.1,
+      default: 1.0,
+      fmt: (v) => v.toFixed(1),
+      color: 'text-violet-600 dark:text-violet-400',
+      title:
+        'TPT clustering strength added on top of the HAP curve. 0 is pure HAP (off), 1 is moderate, higher values cluster steps more strongly around Crit Temp.',
+      meta: 'default 1.0 · range 0–3',
+    },
+  ],
+  otto: [
+    {
+      key: 'combustion_point',
+      label: 'Combustion',
+      min: 0.1,
+      max: 0.9,
+      step: 0.01,
+      default: 0.4,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-orange-600 dark:text-orange-400',
+      title:
+        'Sent to the otto scheduler as combustion_point when that scheduler is selected. No otto scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default 0.4 · range 0.1–0.9',
+    },
+    {
+      key: 'compression_ratio',
+      label: 'Compress',
+      min: 1,
+      max: 20,
+      step: 0.5,
+      default: 10.0,
+      fmt: (v) => v.toFixed(1),
+      color: 'text-red-600 dark:text-red-400',
+      title:
+        'Sent to the otto scheduler as compression_ratio when that scheduler is selected. No otto scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default 10.0 · range 1–20',
+    },
+    {
+      key: 'adiabatic_index',
+      label: 'Adiabatic',
+      min: 0.5,
+      max: 5,
+      step: 0.1,
+      default: 2.0,
+      fmt: (v) => v.toFixed(1),
+      color: 'text-amber-700 dark:text-amber-400',
+      title:
+        'Sent to the otto scheduler as adiabatic_index when that scheduler is selected. No otto scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default 2.0 · range 0.5–5',
+    },
+  ],
+  brayton: [
+    {
+      key: 'combustion_start',
+      label: 'C Start',
+      min: 0.01,
+      max: 0.9,
+      step: 0.01,
+      default: 0.2,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-orange-600 dark:text-orange-400',
+      title:
+        'Sent to the brayton scheduler as combustion_start when that scheduler is selected. No brayton scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default 0.2 · range 0.01–0.9',
+    },
+    {
+      key: 'combustion_duration',
+      label: 'C Dur',
+      min: 0.05,
+      max: 0.99,
+      step: 0.01,
+      default: 0.5,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-amber-700 dark:text-amber-400',
+      title:
+        'Sent to the brayton scheduler as combustion_duration when that scheduler is selected. No brayton scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default 0.5 · range 0.05–0.99',
+    },
+    {
+      key: 'pressure_ratio',
+      label: 'Pressure',
+      min: 1,
+      max: 30,
+      step: 0.5,
+      default: 8.0,
+      fmt: (v) => v.toFixed(1),
+      color: 'text-sky-700 dark:text-sky-400',
+      title:
+        'Sent to the brayton scheduler as pressure_ratio when that scheduler is selected. No brayton scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default 8.0 · range 1–30',
+    },
+    {
+      key: 'spool_speed',
+      label: 'Spool',
+      min: 1,
+      max: 50,
+      step: 1,
+      default: 20.0,
+      fmt: (v) => v.toFixed(0),
+      color: 'text-teal-700 dark:text-teal-400',
+    },
+  ],
+  causal: [
+    {
+      type: 'select',
+      key: 'mode',
+      label: 'Mode',
+      default: 'polynomial',
+      color: 'text-teal-700 dark:text-teal-400',
+      title:
+        'Base timestep curve before the LINA warp is applied — Karras, linear, polynomial, beta, AYS and others. Changes the shape of the step schedule the other causal knobs (Rho, Power, Blend, …) warp on top of.',
+      meta: 'default polynomial',
+      options: [
+        { value: 'karras', label: 'Karras (rho)' },
+        { value: 'simple', label: 'Simple (Smoothstep)' },
+        { value: 'linear', label: 'Linear' },
+        { value: 'exponential', label: 'Exponential' },
+        { value: 'polynomial', label: 'Polynomial' },
+        { value: 'beta', label: 'Beta' },
+        { value: 'ays', label: 'AYS' },
+        { value: 'bong', label: 'Bong (Tangent)' },
+        { value: 'linear_quadratic', label: 'Linear-Quadratic' },
+        { value: 'ddim_uniform', label: 'DDIM Uniform' },
+        { value: 'sgm_uniform', label: 'SGM Uniform' },
+        { value: 'blended', label: 'Blended (Karras+Lin)' },
+        { value: 'variance_preserving', label: 'Variance Preserving' },
+        { value: 'kl_optimal', label: 'KL Optimal' },
+      ],
+    },
+    {
+      type: 'slider',
+      key: 'lina_shift',
+      label: 'LINA Shift',
+      min: 0.1,
+      max: 3.0,
+      step: 0.05,
+      default: 1.0,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-teal-700 dark:text-teal-400',
+    },
+    {
+      type: 'slider',
+      key: 'rho',
+      label: 'Rho',
+      min: 1,
+      max: 15,
+      step: 0.5,
+      default: 7.0,
+      fmt: (v) => v.toFixed(1),
+      color: 'text-cyan-700 dark:text-cyan-400',
+      title: 'Karras rho — higher=more steps at low sigma',
+    },
+    {
+      type: 'slider',
+      key: 'blend_factor',
+      label: 'Blend',
+      min: 0,
+      max: 1,
+      step: 0.05,
+      default: 0.5,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-violet-600 dark:text-violet-400',
+      title:
+        'Blend between the Karras curve (0) and the Linear curve (1). Only active when Mode is set to Blended.',
+      meta: 'default 0.5 · range 0–1',
+    },
+  ],
+  hyper: [
+    {
+      key: 'warp_factor',
+      label: 'Warp',
+      min: 0.1,
+      max: 3.0,
+      step: 0.05,
+      default: 1.2,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-pink-600 dark:text-pink-400',
+      title:
+        'Sent to the hyper scheduler as warp_factor. No hyper scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default 1.2 · range 0.1–3',
+    },
+  ],
+  pam: [
+    {
+      key: 'focal_sigma',
+      label: 'Focal σ',
+      min: 0.01,
+      max: 0.99,
+      step: 0.01,
+      default: 0.5,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-pink-600 dark:text-pink-400',
+      title:
+        'Sent to the pam scheduler as focal_sigma. No pam scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default 0.5 · range 0.01–0.99',
+    },
+    {
+      key: 'bandwidth',
+      label: 'Bandwidth',
+      min: 0.05,
+      max: 2,
+      step: 0.05,
+      default: 0.5,
+      fmt: (v) => v.toFixed(2),
+      color: 'text-violet-600 dark:text-violet-400',
+      title:
+        'Sent to the pam scheduler as bandwidth. No pam scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default 0.5 · range 0.05–2',
+    },
+    {
+      key: 'intensity',
+      label: 'Intensity',
+      min: 0,
+      max: 10,
+      step: 0.1,
+      default: 3.0,
+      fmt: (v) => v.toFixed(1),
+      color: 'text-amber-700 dark:text-amber-400',
+      title:
+        'Sent to the pam scheduler as intensity. No pam scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default 3.0 · range 0–10',
+    },
+  ],
+  noise_decay: [
+    {
+      type: 'select',
+      key: 'algorithm',
+      label: 'Algorithm',
+      default: 'polynomial',
+      color: 'text-amber-700 dark:text-amber-400',
+      title:
+        'Sent to the noise_decay scheduler as algorithm. No noise_decay scheduler plugin ships in this build, so it currently has no effect.',
+      meta: 'default polynomial',
+      options: [
+        { value: 'polynomial', label: 'Polynomial' },
+        { value: 'sigmoidal', label: 'Sigmoidal' },
+        { value: 'piecewise', label: 'Piecewise' },
+        { value: 'fourier', label: 'Fourier' },
+        { value: 'exponential', label: 'Exponential' },
+        { value: 'gaussian', label: 'Gaussian' },
+      ],
+    },
+    {
+      type: 'slider',
+      key: 'decay_exponent',
+      label: 'Exponent',
+      min: 0.1,
+      max: 8,
+      step: 0.1,
+      default: 2.0,
+      fmt: (v) => v.toFixed(1),
+      color: 'text-amber-700 dark:text-amber-400',
+      title: 'Poly=power, Sigmoid=steepness, Fourier=freq, Exp=fall rate',
+    },
+    {
+      type: 'slider',
+      key: 'smooth_window',
+      label: 'Smooth',
+      min: 1,
+      max: 9,
+      step: 1,
+      default: 2,
+      fmt: (v) => String(Math.round(v)),
+      color: 'text-zinc-600 dark:text-zinc-400',
+      title: 'Moving average window — 1=off',
+    },
+    {
+      type: 'slider',
+      key: 'shift',
+      label: 'Shift',
+      min: 0.5,
+      max: 8,
+      step: 0.1,
+      default: 1.0,
+      fmt: (v) => v.toFixed(1),
+      color: 'text-sky-700 dark:text-sky-400',
+      title: 'HOT-Step shift warp applied after curve',
+    },
+  ],
+};

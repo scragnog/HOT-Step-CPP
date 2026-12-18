@@ -13,7 +13,11 @@ export const yue2Plugin: TrainingPlugin = {
   ...TRAINING_TARGETS.yue2,
   chips: yue2Chips,
   readiness: yue2Readiness,
-  renderPrepare: ({ datasetId, trigger }) => <Yue2TrainStages datasetId={datasetId} trigger={trigger} section="prepare" />,
+  renderPrepare: ({ datasetId, trigger }) => (
+    <Yue2TrainStages datasetId={datasetId} trigger={trigger} section="prepare" />
+  ),
   renderOptimise: ({ datasetId }) => <Yue2OptimisePanel datasetId={datasetId} />,
-  renderTrain: ({ datasetId, trigger }) => <Yue2TrainStages datasetId={datasetId} trigger={trigger} section="train" />,
+  renderTrain: ({ datasetId, trigger }) => (
+    <Yue2TrainStages datasetId={datasetId} trigger={trigger} section="train" />
+  ),
 };

@@ -289,10 +289,6 @@ export class ReferenceClient {
     return asJson(await fetch(`${this.origin}/api/songs${qs}`, { headers: this.headers() }));
   }
 
-  async songIds(): Promise<{ ids: string[] }> {
-    return asJson(await fetch(`${this.origin}/api/songs/ids`, { headers: this.headers() }));
-  }
-
   async recentSongs(source = 'all', limit = 50): Promise<{ songs: Array<Record<string, unknown>> }> {
     return asJson(await fetch(`${this.origin}/api/songs/recent?source=${source}&limit=${limit}`, { headers: this.headers() }));
   }

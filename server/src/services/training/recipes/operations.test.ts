@@ -47,6 +47,11 @@ test('joint recipe keeps the former default and a saved tuned form across method
   assert.equal('effective' in tuned, false);
 });
 
+test('ACE LM keeps flash attention when the soft prompt prefix is on', () => {
+  const body = aceLmExecutionBody({ ...ACE_LM_FORM_DEFAULTS, attnBackend: 'flash' });
+  assert.equal(body.attnBackend, 'flash');
+});
+
 test('ACE interactive projection does not leak stored pipeline fields under default form values', () => {
   const stored = { batch: 4, dora: true };
   const lm = resolveRecipe('ace-lm', ACE_LM_FORM_DEFAULTS, 'lora',

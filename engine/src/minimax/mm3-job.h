@@ -768,6 +768,65 @@ static MM3FitInputs mm3_fit_inputs(const MM3SynthRequest & req, const std::strin
     return in;
 }
 
+// ── Per-take diagnostics (T10) ─────────────────────────────────────────────
+//
+// One structured line per rendered take, after planning has settled and the
+// candidate list is compacted. It records why the take stopped (EOS, the frame
+// cap, or a batch stop), where the cap landed, the adapter and its dials, and
+// a cheap drift proxy computed from the semantic code stream: per 25 s block,
+// the number of distinct semantic codes and the top code's share in the last
+// block, plus the longest run of an identical code. A plan that leaves its
+// prompt (looped or collapsed under an adapter) shows a falling distinct count
+// and a rising top share near the cap. This is a code-stream proxy, not an
+// audio tempo/key measurement.
+static void mm3_log_take_diag(const std::string & jid, int t, int K, const MM3GenResult & r,
+                              const MM3SynthRequest & req) {
+    const int64_t cap    = req.max_frames;
+    const int64_t frames = r.ar.n_frames > 0 ? r.ar.n_frames : r.frames;
+    const bool    ended  = r.ar.eos_hit;
+    const bool    capped = !ended && cap > 0 && frames >= cap;
+    const uint64_t base_seed = req.gen.ar_seed_set ? req.gen.ar_seed : req.gen.seed;
+    const uint64_t seed  = r.ar.seed ? r.ar.seed : base_seed + (uint64_t) t;
+    std::string blocks;
+    double      last_top_share = 0.0;
+    const size_t n = r.ar.semantic_all.size();
+    int          max_run       = n > 0 ? 1 : 0;
+    for (size_t off = 0; off < n; off += 625) {  // 625 frames = 25 s at 25 fps
+        const size_t           end = std::min(n, off + 625);
+        std::map<int32_t, int> freq;
+        for (size_t i = off; i < end; i++) {
+            freq[r.ar.semantic_all[i]]++;
+        }
+        int top = 0;
+        for (const auto & kv : freq) {
+            top = std::max(top, kv.second);
+        }
+        blocks += (blocks.empty() ? "" : ",") + std::to_string(freq.size());
+        last_top_share = end > off ? (double) top / (double) (end - off) : 0.0;
+    }
+    for (size_t i = 1, run = 1; i < n; i++) {
+        run = r.ar.semantic_all[i] == r.ar.semantic_all[i - 1] ? run + 1 : 1;
+        max_run = std::max(max_run, (int) run);
+    }
+    std::string extra;
+    if (r.rescued) {
+        char buf[128];
+        snprintf(buf, sizeof(buf), " cue=%.1fs handoff_eos=%.1fs", r.handoff_cue, r.handoff_eos);
+        extra = buf;
+    }
+    const MM3LmAdapterScales & sc = req.lm_adapter_scales;
+    fprintf(stderr,
+            "[MM3-Diag] %s: take %d/%d seed %llu round %d frames %lld cap %lld (%.1fs) %s rescued=%d%s "
+            "adapter=%s mode=%s scale=%.2f/%.2f/%.2f plan=%.2f drift: distinct_25s=[%s] top_share_last=%.3f "
+            "max_run=%d\n",
+            jid.c_str(), t + 1, K, (unsigned long long) seed, r.round, (long long) frames, (long long) cap,
+            (double) cap / 25.0, capped ? "capped_at_frame_cap" : (ended ? "ended_eos" : "stopped_early"),
+            r.rescued ? 1 : 0, extra.c_str(), req.lm_adapter.empty() ? "base" : req.lm_adapter.c_str(),
+            req.lm_adapter.empty() ? "-" : req.lm_adapter_mode.c_str(), (double) sc.global, (double) sc.attn,
+            (double) sc.mlp, (double) req.lm_adapter_plan, blocks.empty() ? "-" : blocks.c_str(),
+            last_top_share, max_run);
+}
+
 static void mm3_synth_worker(std::shared_ptr<Job> job, std::shared_ptr<MM3JobState> st, MM3SynthRequest req) {
     auto set_stage = [&](const char * stage, int64_t window, int64_t n_windows, int64_t step, int64_t n_steps) {
         std::lock_guard<std::mutex> lock(st->mtx);
@@ -1789,8 +1848,10 @@ static void mm3_synth_worker(std::shared_ptr<Job> job, std::shared_ptr<MM3JobSta
         to.handoff_cue  = rt.handoff_cue;
         to.handoff_eos  = rt.handoff_eos;
         to.handoff_seed = rt.handoff_seed;
-        to.seed        = rt.ar.seed ? rt.ar.seed : req.gen.seed + (uint64_t) t;
+        to.seed        = rt.ar.seed ? rt.ar.seed
+                                     : (req.gen.ar_seed_set ? req.gen.ar_seed : req.gen.seed) + (uint64_t) t;
         to.lrc         = rt.ar.lrc;
+        mm3_log_take_diag(job->id, t, K, rt, req);
         if (t == 0) {
             continue;  // already in job->result_body; do not hold a second copy
         }
@@ -1930,8 +1991,9 @@ static void mm3_handle_synth(const httplib::Request & hreq, httplib::Response & 
     st->n_takes = mm3_clamp_takes(g_mm3.lm_cfg, req.takes,
                                   req.lm_adapter_plan < 1.0f && !req.lm_adapter.empty() && req.lm_adapter_mode != "merge");
     st->takes.resize((size_t) st->n_takes);
+    const uint64_t take_seed0 = req.gen.ar_seed_set ? req.gen.ar_seed : req.gen.seed;
     for (int t = 0; t < st->n_takes; t++) {
-        st->takes[(size_t) t].seed = req.gen.seed + (uint64_t) t;
+        st->takes[(size_t) t].seed = take_seed0 + (uint64_t) t;
         if (req.stream) {
             st->takes[(size_t) t].stream = std::make_shared<MM3StreamQueue>();
         }

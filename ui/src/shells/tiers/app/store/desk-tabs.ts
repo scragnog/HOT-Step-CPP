@@ -24,7 +24,7 @@ const offered = new Set<string>();
  *  last did (its newer desk is then offered). A desk in storage that no tab marked (an older page, a test, a hand) is
  *  read as it is. */
 export function bootDesk(key: string): string | null {
-  let text: string | null = null;
+  let text: string | null;
   try { text = localStorage.getItem(key); } catch { return own(key); }
   const theirs = parse(text), mine = parse(own(key));
   if (mine && theirs && typeof theirs.tab === 'string' && theirs.tab !== mine.tab && isNum(theirs.at)) {

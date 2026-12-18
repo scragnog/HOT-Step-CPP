@@ -13,17 +13,18 @@ import { closePop, placeFloat, popHost } from './pop.ts';
 
 export function Popover() {
   const st = usePop();
+  const openCount = st.n;
   useLayoutEffect(() => {
+    const cur = usePop.getState();
     const el = popHost();
-    if (!el || !st.body || !st.anchor) return;
-    el.hidden = false; el.classList.remove('up'); el.classList.toggle('fixedpop', st.fixed);
-    const label = st.label !== null ? sayNow(st.label) : st.anchor.getAttribute('aria-label') || st.anchor.textContent?.trim() || '';
+    if (!el || !cur.body || !cur.anchor) return;
+    el.hidden = false; el.classList.remove('up'); el.classList.toggle('fixedpop', cur.fixed);
+    const label = cur.label !== null ? sayNow(cur.label) : cur.anchor.getAttribute('aria-label') || cur.anchor.textContent?.trim() || '';
     if (label) el.setAttribute('aria-label', label); else el.removeAttribute('aria-label');
-    placeFloat(el, st.anchor, st.place);
-    layerOpen(el, { trigger: st.anchor, close: () => closePop() });
-    ((st.focus ? el.querySelector<HTMLElement>(st.focus) : null) ?? el.querySelector<HTMLElement>('[aria-pressed="true"], .primary:not(:disabled)') ?? focusables(el)[0])?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st.n]);
+    placeFloat(el, cur.anchor, cur.place);
+    layerOpen(el, { trigger: cur.anchor, close: () => closePop() });
+    ((cur.focus ? el.querySelector<HTMLElement>(cur.focus) : null) ?? el.querySelector<HTMLElement>('[aria-pressed="true"], .primary:not(:disabled)') ?? focusables(el)[0])?.focus({ preventScroll: true });
+  }, [openCount]);
   useEffect(() => {
     const el = popHost(); if (!el || !st.body) return;
     let raf = 0;

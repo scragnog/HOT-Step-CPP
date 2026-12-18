@@ -11,7 +11,7 @@ import { Router, Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
 import { randomUUID } from 'crypto';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { aceClient, type AceRequest } from '../services/aceClient.js';
 import { ensureEngineFormat } from '../services/audioConvert.js';
 import { config } from '../config.js';
@@ -28,6 +28,21 @@ const VALID_TRACKS: readonly string[] = STEM_TRACK_NAMES;
 
 const stemsBaseDir = path.join(config.data.dir, 'stems');
 fs.mkdirSync(stemsBaseDir, { recursive: true });
+
+/** A job folder name. Ids this router creates are UUIDs, but a folder on disk
+ *  may be any name /jobs lists; one safe token keeps `..`, separators and NUL
+ *  bytes out of path.join, which matters most on DELETE. */
+const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** A stem file name, before `.wav`: the twelve track names, or a SuperSep
+ *  stem's sanitizeStemName() output. */
+const STEM_NAME = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$/;
+
+/** The folder for a route's `:jobId`, or null when it is not a safe job name. */
+function jobDirOf(jobId: string): string | null {
+  if (!SAFE_JOB_ID.test(jobId)) return null;
+  const dir = path.resolve(stemsBaseDir, jobId);
+  return dir.startsWith(path.resolve(stemsBaseDir) + path.sep) ? dir : null;
+}
 
 // ── Job State ────────────────────────────────────────────────────────────
 
@@ -453,8 +468,9 @@ router.get('/:jobId/progress', (req: Request, res: Response) => {
   const job = jobs.get(jobId);
   if (!job) {
     // Check if this is a completed job on disk (server restarted)
-    const metaPath = path.join(stemsBaseDir, jobId, '_meta.json');
-    if (fs.existsSync(metaPath)) {
+    const diskJobDir = jobDirOf(jobId);
+    const metaPath = diskJobDir ? path.join(diskJobDir, '_meta.json') : '';
+    if (metaPath && fs.existsSync(metaPath)) {
       res.json({
         status: 'done',
         progress: 100,
@@ -509,10 +525,10 @@ router.get('/:jobId/progress', (req: Request, res: Response) => {
  */
 router.get('/:jobId/result', (req: Request, res: Response) => {
   const jobId = req.params.jobId as string;
-  const jobDir = path.join(stemsBaseDir, jobId);
-  const metaPath = path.join(jobDir, '_meta.json');
+  const jobDir = jobDirOf(jobId);
+  const metaPath = jobDir ? path.join(jobDir, '_meta.json') : '';
 
-  if (!fs.existsSync(metaPath)) {
+  if (!jobDir || !fs.existsSync(metaPath)) {
     res.status(404).json({ error: 'Job not found or not complete' });
     return;
   }
@@ -550,7 +566,12 @@ router.get('/:jobId/result', (req: Request, res: Response) => {
 router.get('/:jobId/stem/:trackName', (req: Request, res: Response) => {
   const jobId = req.params.jobId as string;
   const trackName = req.params.trackName as string;
-  const stemPath = path.join(stemsBaseDir, jobId, `${trackName}.wav`);
+  const jobDir = jobDirOf(jobId);
+  if (!jobDir || !STEM_NAME.test(trackName)) {
+    res.status(400).json({ error: 'Invalid job id or stem name' });
+    return;
+  }
+  const stemPath = path.join(jobDir, `${trackName}.wav`);
 
   if (!fs.existsSync(stemPath)) {
     res.status(404).json({ error: `Stem not found: ${trackName}` });
@@ -567,21 +588,24 @@ router.get('/:jobId/stem/:trackName', (req: Request, res: Response) => {
  */
 router.get('/:jobId/download-all', (req: Request, res: Response) => {
   const jobId = req.params.jobId as string;
-  const jobDir = path.join(stemsBaseDir, jobId);
-  const metaPath = path.join(jobDir, '_meta.json');
+  const jobDir = jobDirOf(jobId);
+  const metaPath = jobDir ? path.join(jobDir, '_meta.json') : '';
 
-  if (!fs.existsSync(metaPath)) {
+  if (!jobDir || !fs.existsSync(metaPath)) {
     res.status(404).json({ error: 'Job not found' });
     return;
   }
 
   const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
-  const sourceBase = (meta.sourceFileName || 'stems').replace(/\.[^.]+$/, '');
+  // The archive name goes into a Content-Disposition header and into every
+  // entry name, so it keeps only filename-safe characters.
+  const sourceBase = String(meta.sourceFileName || 'stems').replace(/\.[^.]+$/, '')
+    .replace(/[^a-zA-Z0-9 _()-]/g, '').trim() || 'stems';
 
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="${sourceBase}-stems.zip"`);
 
-  const archive = archiver('zip', { zlib: { level: 1 } }); // Fast compression for large WAVs
+  const archive = new ZipArchive({ zlib: { level: 1 } }); // Fast compression for large WAVs
   archive.pipe(res);
 
   for (const trackName of (meta.completedStems || [])) {
@@ -664,7 +688,7 @@ router.delete('/all', (_req: Request, res: Response) => {
  */
 router.delete('/:jobId', (req: Request, res: Response) => {
   const jobId = req.params.jobId as string;
-  const jobDir = path.join(stemsBaseDir, jobId);
+  const jobDir = jobDirOf(jobId);
 
   // Cancel if still running
   const job = jobs.get(jobId);
@@ -673,7 +697,7 @@ router.delete('/:jobId', (req: Request, res: Response) => {
   }
   jobs.delete(jobId);
 
-  if (fs.existsSync(jobDir)) {
+  if (jobDir && fs.existsSync(jobDir)) {
     fs.rmSync(jobDir, { recursive: true, force: true });
     console.log(`[StemStudio] Deleted job ${jobId}`);
     res.json({ ok: true });

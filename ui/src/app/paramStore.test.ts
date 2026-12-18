@@ -2,15 +2,23 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { register } from 'node:module';
 
-register('data:text/javascript,' + encodeURIComponent(
-  'export async function load(url, ctx, next) { if (url.endsWith(".css")) return { format: "module", source: "export default {}", shortCircuit: true }; return next(url, ctx); }'));
+register(
+  'data:text/javascript,' +
+    encodeURIComponent(
+      'export async function load(url, ctx, next) { if (url.endsWith(".css")) return { format: "module", source: "export default {}", shortCircuit: true }; return next(url, ctx); }',
+    ),
+);
 const storage = new Map<string, string>();
-Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-  getItem: (key: string) => storage.get(key) ?? null,
-  setItem: (key: string, value: string) => storage.set(key, value),
-} });
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  },
+});
 const { useGlobalParamsStore } = await import('../stores/globalParamsStore');
-const { setParam, resetParam, isEditableParam, defaultOf, paramHistory, readParam, snapshot } = await import('./paramStore');
+const { setParam, resetParam, isEditableParam, defaultOf, paramHistory, readParam, snapshot } =
+  await import('./paramStore');
 
 const steps = () => useGlobalParamsStore.getState().inferenceSteps;
 
@@ -57,7 +65,11 @@ test('undo after a backend switch restores the backend that was edited, not the 
   const mm3 = useGlobalParamsStore.getState().inferMethod;
   paramHistory.undo();
   assert.equal(storage.get('hs-inferMethod'), '"euler"');
-  assert.equal(useGlobalParamsStore.getState().inferMethod, mm3, 'the live (mm3) value is untouched');
+  assert.equal(
+    useGlobalParamsStore.getState().inferMethod,
+    mm3,
+    'the live (mm3) value is untouched',
+  );
   assert.notEqual(storage.get('hs-inferMethod@mm3'), '"euler"');
   useBackendStore.setState({ activeBackendId: 'ace' });
 });

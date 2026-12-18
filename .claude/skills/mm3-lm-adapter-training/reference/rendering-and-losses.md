@@ -32,7 +32,10 @@ almost certainly never exercised because the app pins q8_0.
   `server/src/services/training/mm3Preview.ts`) and record `renderBase`.
   Generation runs the LM quant chosen in the app, persisted as `mm3_lm_quant`;
   empty means the engine's best-first pick, which is f16 when it is installed.
-  <!-- TODO(verify): whether the f16 adapter-apply fault below still reproduces on the current engine; nothing in the generation path pins q8_0 for adapters. -->
+  Generation refuses an adapter render on f16 or auto before submitting
+  (`mm3AdapterLmProblem` in `server/src/services/backends/minimax/generate.ts`),
+  so the q8_0 rule is enforced at the app boundary. The underlying f16
+  adapter-apply defect remains open.
 - Any script that starts its own `ace-server` MUST pin the base first, because a
   bare engine picks the best-quality variant it can find, which is f16:
 

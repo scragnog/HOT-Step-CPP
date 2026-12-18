@@ -3,7 +3,7 @@
 //
 // Sources, which these must keep matching:
 //   expandWildcards, hasWildcards, randomWildcardSeed  ui/src/utils/wildcardUtils.ts
-//   composeCreateCaption                               ui/src/components/create/CreatePanel.tsx (buildCaption)
+//   composeCreateCaption                               ui/src/components/create/createContent.ts (composeCaption)
 //   estimateDuration, resolveDuration                  ui/src/utils/format/estimateDuration.ts
 
 import { randomInt } from 'node:crypto';

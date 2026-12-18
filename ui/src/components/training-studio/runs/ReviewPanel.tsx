@@ -8,9 +8,11 @@ import { ListChecks, RefreshCw } from 'lucide-react';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { usePersistedState } from '@/hooks/usePersistedState';
-import { resourceKey } from '@/queries/keys';
+import { confirmAction } from '@/stores/confirmStore';
+import { confirmDeleteEntity } from '@/utils/confirmations';
+import { datasetAnyWorkerKey } from '@/queries/training-data/queries';
 import { runQueries, trainingWritePlan } from '@/queries/training-runs/queries';
-import { formatBytes } from '@/services/stemStudioApi';
+import { formatBytes } from '@/utils/format/format';
 import {
   deleteMm3Run,
   deleteYue2AitkRun,
@@ -18,7 +20,8 @@ import {
   type Yue2ReviewRow
 } from '@/services/trainingApi';
 import { cleanupMm3Checkpoint, finishReviewBatch, pickFromLadder, selectMm3Checkpoint, type ReviewPick } from '@/services/trainingReviewApi';
-import { mm3Overall } from './Mm3LadderRows';
+import { scoredOverall as mm3Overall } from './scoredLadderModel';
+import { awaitingReview, selectFinishable } from './reviewRows';
 import { useTrainingStore } from '@/stores/trainingStore';
 import { ConfirmDialog } from '@/components/shared/overlays/ConfirmDialog';
 import { Toggle } from '@/components/shared/controls/Toggle';
@@ -40,18 +43,6 @@ export function TrainingReviewHeader({ title, description, actions }: {
 
 export function TrainingReviewRunRow({ onOpen, children }: { onOpen: () => void; children: React.ReactNode }) {
   return <button type="button" onClick={onOpen} className="w-full text-left rounded-lg border border-zinc-300/70 dark:border-white/10 bg-white/50 dark:bg-black/10 hover:bg-amber-500/5 px-4 py-3 flex flex-wrap items-center gap-x-4 gap-y-1">{children}</button>;
-}
-
-/** Scored, not-yet-finished, not-already-queued rows eligible for "Finish
- *  scored". A worker-origin row is eligible too: the mirror has already
- *  copied its rungs here, so it finishes like any local run. Exported for a
- *  direct unit test since this logic has no UI to click through in CI. */
-export function selectFinishable(rest: readonly Yue2ReviewRow[], queued: ReadonlySet<string | undefined>): Yue2ReviewRow[] {
-  return rest.filter(r => r.best && !r.finished && !r.live && r.status !== 'running' && !queued.has(r.refineRun));
-}
-
-export function awaitingReview(row: Yue2ReviewRow): boolean {
-  return row.unscored > 0 && !row.reviewed && !row.finished;
 }
 
 /** The worker mirror's last pass, pending files and Sync now, for the
@@ -79,7 +70,7 @@ export const WorkerMirrorStatus: React.FC = () => {
           files: mirror.pendingFiles, size: formatBytes(mirror.pendingBytes),
         })}
     </span>
-    {error && <span className="text-amber-600 dark:text-amber-400 truncate" title={error}>{error}</span>}
+    {error && <span className="text-amber-600 dark:text-amber-400 truncate" data-tooltip={error}>{error}</span>}
     <button type="button" onClick={() => syncMut.mutate(trainingWorker)} disabled={syncing || mirror?.running}
       className="px-2 py-0.5 rounded border border-zinc-300/70 dark:border-white/10 hover:bg-zinc-500/10 disabled:opacity-40">
       {syncing ? t('trainingStudio.review.mirrorSyncing', 'Syncing…') : t('trainingStudio.review.mirrorSync', 'Sync now')}
@@ -124,9 +115,11 @@ export const ReviewPanel: React.FC<{ family?: 'yue2' | 'mm3' }> = ({ family = 'y
   const [confirmMm3, setConfirmMm3] = useState<Yue2ReviewRow | null>(null);
   const remove = (r: Yue2ReviewRow) => {
     if (mm3) { setConfirmMm3(r); return; }
-    if (!window.confirm(t('trainingStudio.review.deleteRunConfirm', 'Delete this run? The run folder, including its checkpoints, previews and MP3 cache, will be removed. Archived logs and any checkpoint saved outside the run folder stay.'))) return;
-    setError('');
-    removeMut.mutate({ datasetId: r.datasetId, jobId: r.refineRun });
+    void confirmAction(confirmDeleteEntity({ entity: 'run', message: t('trainingStudio.review.deleteRunConfirm', 'The run folder, including its checkpoints, previews and MP3 cache, will be removed. Archived logs and any checkpoint saved outside the run folder stay. This cannot be undone.') })).then(ok => {
+      if (!ok) return;
+      setError('');
+      removeMut.mutate({ datasetId: r.datasetId, jobId: r.refineRun });
+    });
   };
   // "Reviewing complete" on the Refine tab counts as scored; a finished
   // (linked and cleaned up) ladder has nothing left to review.
@@ -135,8 +128,8 @@ export const ReviewPanel: React.FC<{ family?: 'yue2' | 'mm3' }> = ({ family = 'y
   // Scored ladders can be finished in one go on the server: NAR further
   // training from the best-scored rung, then link + cleanup (yue2BatchRunner).
   // Finish always runs on this machine, so its batch is read from the local
-  // base — the store's `yue2Batches` tracks job control on "Train on" worker
-  // and would never see this one.
+  // base — the batch panel's query follows the "Train on" worker and would
+  // never see this one.
   const batchesQuery = useQuery(runQueries.localBatches());
   const batches = batchesQuery.data ?? [];
   const error = commandError || reviewQuery.error?.message || batchesQuery.error?.message || '';
@@ -201,7 +194,7 @@ export const ReviewPanel: React.FC<{ family?: 'yue2' | 'mm3' }> = ({ family = 'y
       return v.items;
     },
     onSuccess: items => { setFinishOpen(false); setApproved([]); setSkip({});
-      void trainingWritePlan(client, null, ...items.map(item => resourceKey('training-data/dataset', undefined, item.pick?.datasetId ?? item.mm3!.dataset.id))); },
+      void trainingWritePlan(client, null, ...items.map(item => datasetAnyWorkerKey(item.pick?.datasetId ?? item.mm3!.dataset.id))); },
     onError: err => { setError(errorMessage(err)); void trainingWritePlan(client, null); },
   });
   const finishing = finishMut.isPending;
@@ -218,7 +211,7 @@ export const ReviewPanel: React.FC<{ family?: 'yue2' | 'mm3' }> = ({ family = 'y
       <div className="flex-1 min-w-0">
         <TrainingReviewRunRow onOpen={() => open(r)}>
           <span className="font-semibold text-sm text-zinc-800 dark:text-zinc-100 max-[1023px]:min-w-0 min-[1024px]:min-w-[180px]">{r.datasetName}</span>
-          {r.origin && <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-500/15 text-violet-700 dark:text-violet-300" title={t('trainingStudio.review.originInfo', 'Trained on this worker and mirrored here; previews and scoring run here.') as string}>{r.origin}</span>}
+          {r.origin && <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-500/15 text-violet-700 dark:text-violet-300" data-tooltip={t('trainingStudio.review.originInfo', 'Trained on this worker and mirrored here; previews and scoring run here.') as string}>{r.origin}</span>}
           <span className="text-[11px] text-zinc-500">{formatDateTime(r.createdAt)}</span>
           <span className="text-[11px] text-zinc-600 dark:text-zinc-300 tabular-nums">{t('trainingStudio.review.rungs', '{{n}} rungs', { n: r.rungs })}{!(r.baseMatched && blindRungs) && r.klMin !== null && r.klMax !== null ? ` · KL ${formatDecimal(r.klMin, 2)}–${formatDecimal(r.klMax, 2)}` : ''} · {t('trainingStudio.review.previews', '{{n}} previews', { n: r.previews })}</span>
           <span className="flex-1" />
@@ -287,4 +280,3 @@ export const ReviewPanel: React.FC<{ family?: 'yue2' | 'mm3' }> = ({ family = 'y
   );
 };
 
-export default ReviewPanel;

@@ -14,6 +14,12 @@ export const REPO = path.resolve(HERE, '..', '..');
 export const BASE = (process.env.GATE_URL || 'http://localhost:3001').replace(/\/$/, '');
 /** Root of the app under test: the extracted release, or the repo. */
 export const APP_ROOT = process.env.GATE_APP_ROOT || REPO;
+/** Folders whose `logs/` can hold this run's session logs. A release booted with
+ *  its own data folder writes `<data root>/logs`; dev and an attach to a checkout
+ *  write `<app root>/logs`. GATE_DATA_ROOT comes from run.mjs, which chose it. */
+export const LOG_ROOTS = [
+  ...new Set([process.env.GATE_DATA_ROOT, process.env.HOT_STEP_DATA_ROOT, APP_ROOT].filter(Boolean)),
+];
 export const RUN_DIR = process.env.GATE_RUN_DIR || path.join(REPO, 'logs', 'release-gate', 'adhoc');
 fs.mkdirSync(RUN_DIR, { recursive: true });
 
@@ -204,14 +210,16 @@ export async function keep(label, url) {
 
 /** Newest per-generation log for a job, when the app's log folder is on this disk. */
 export function generationLog(jobId) {
-  const root = path.join(APP_ROOT, 'logs');
-  if (!fs.existsSync(root)) return null;
-  const sessions = fs.readdirSync(root).filter((d) => /^\d{4}-\d{2}-\d{2}_/.test(d)).sort().reverse();
-  for (const s of sessions) {
-    const gen = path.join(root, s, 'generations');
-    if (!fs.existsSync(gen)) continue;
-    const hit = fs.readdirSync(gen).find((f) => f.startsWith(`gen_${jobId}_`));
-    if (hit) return path.join(gen, hit);
+  for (const base of LOG_ROOTS) {
+    const root = path.join(base, 'logs');
+    if (!fs.existsSync(root)) continue;
+    const sessions = fs.readdirSync(root).filter((d) => /^\d{4}-\d{2}-\d{2}_/.test(d)).sort().reverse();
+    for (const s of sessions) {
+      const gen = path.join(root, s, 'generations');
+      if (!fs.existsSync(gen)) continue;
+      const hit = fs.readdirSync(gen).find((f) => f.startsWith(`gen_${jobId}_`));
+      if (hit) return path.join(gen, hit);
+    }
   }
   return null;
 }

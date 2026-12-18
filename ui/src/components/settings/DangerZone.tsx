@@ -2,6 +2,9 @@
 // generated audio, generated lyrics, or artist profiles. Each is a two-click
 // confirm; failures are toasted by the transport's one notifier, so there is
 // no local error line (a "Failed:" copy of the same message was a double toast).
+//
+// Styling is utility classes against the red theme tokens rather than inline
+// styles, so the danger row looks the same in light and dark skins.
 
 import React, { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -14,6 +17,13 @@ import { invalidateEvents } from '@/queries/invalidation';
 interface DangerZoneProps {
   onNukeComplete?: () => void;
 }
+
+const DANGER_BUTTON =
+  'px-4 py-2 rounded-lg text-sm font-medium transition-colors bg-red-500/15 border border-red-500/30 text-red-500 hover:bg-red-500/25 hover:border-red-500/50 disabled:opacity-60';
+const CONFIRM_BUTTON =
+  'px-4 py-2 rounded-lg text-sm font-bold transition-colors bg-red-600 border border-red-500 text-white disabled:opacity-60 disabled:cursor-wait';
+const CANCEL_BUTTON =
+  'px-3 py-2 rounded-lg text-sm text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors bg-white/5 border border-white/10';
 
 export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
   const { t } = useTranslation();
@@ -28,10 +38,12 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
   // used to skip it entirely (F4#11).
   const nukeMut = useMutation({
     mutationFn: () => songApi.nukeGenerations(),
-    onMutate: () => { setNukeResult(null); },
-    onSuccess: res => {
+    onMutate: () => {
+      setNukeResult(null);
+    },
+    onSuccess: (res) => {
       setNukeResult(
-        `Nuked ${res.songsDeleted} songs, ${res.filesDeleted} audio files, ${res.lireekAudioGensDeleted} Lyric Studio entries.`
+        `Nuked ${res.songsDeleted} songs, ${res.filesDeleted} audio files, ${res.lireekAudioGensDeleted} Lyric Studio entries.`,
       );
       setNukeConfirm(false);
       onNukeComplete?.();
@@ -45,8 +57,10 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
 
   const nukeLyricsMut = useMutation({
     mutationFn: () => lireekApi.purgeGenerations(),
-    onMutate: () => { setNukeResult(null); },
-    onSuccess: res => {
+    onMutate: () => {
+      setNukeResult(null);
+    },
+    onSuccess: (res) => {
       setNukeResult(`Deleted ${res.generations_deleted} generated lyrics.`);
       setNukeLyricsConfirm(false);
       void invalidateEvents(queryClient, ['cover-lyrics:lireek-purged']);
@@ -57,9 +71,13 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
 
   const nukeProfilesMut = useMutation({
     mutationFn: () => lireekApi.purgeProfiles(),
-    onMutate: () => { setNukeResult(null); },
-    onSuccess: res => {
-      setNukeResult(`Deleted ${res.profiles_deleted} profiles and ${res.generations_deleted} dependent lyrics.`);
+    onMutate: () => {
+      setNukeResult(null);
+    },
+    onSuccess: (res) => {
+      setNukeResult(
+        `Deleted ${res.profiles_deleted} profiles and ${res.generations_deleted} dependent lyrics.`,
+      );
       setNukeProfilesConfirm(false);
       void invalidateEvents(queryClient, ['cover-lyrics:lireek-purged']);
     },
@@ -68,18 +86,21 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
   const nukeProfiles = () => nukeProfilesMut.mutate();
 
   return (
-    <div className="settings-section" style={{ borderColor: 'rgba(239, 68, 68, 0.2)' }}>
+    <div className="settings-section border-red-500/20">
       <div className="settings-section-header">
-        <AlertTriangle size={16} style={{ color: '#ef4444' }} />
-        <span className="settings-section-title" style={{ color: '#ef4444' }}>{t('settings.storage.dangerZone')}</span>
+        <AlertTriangle size={16} className="text-red-500" />
+        <span className="settings-section-title text-red-500">
+          {t('settings.storage.dangerZone')}
+        </span>
       </div>
 
       <div className="setting-row setting-row--danger">
         <div className="setting-info">
           <div className="setting-label">{t('settings.storage.nukeGenerations')}</div>
           <div className="setting-description">
-            Permanently delete <strong>all</strong> generated audio — songs from the library, audio files from disk,
-            and all Lyric Studio audio generation entries. Lyrics, profiles, and artist data are preserved.
+            Permanently delete <strong>all</strong> generated audio — songs from the library, audio
+            files from disk, and all Lyric Studio audio generation entries. Lyrics, profiles, and
+            artist data are preserved.
           </div>
         </div>
         <div className="settings-danger-actions">
@@ -88,35 +109,23 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
               id="nuke-generations-btn"
               onClick={() => setNukeConfirm(true)}
               disabled={nukeRunning}
-              className="px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200"
-              style={{
-                background: 'rgba(239, 68, 68, 0.15)',
-                border: '1px solid rgba(239, 68, 68, 0.3)',
-                cursor: 'pointer',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(239, 68, 68, 0.25)'; e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.5)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(239, 68, 68, 0.15)'; e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.3)'; }}
+              className={DANGER_BUTTON}
             >
               ☢️ {t('settings.storage.nukeGenerations')}
             </button>
           ) : (
             <div className="settings-actions">
-              <span className="text-xs text-red-400" style={{ whiteSpace: 'nowrap' }}>{t('settings.storage.areYouSure')}</span>
+              <span className="text-xs text-red-400 whitespace-nowrap">
+                {t('settings.storage.areYouSure')}
+              </span>
               <button
                 id="nuke-confirm-btn"
                 onClick={nuke}
                 disabled={nukeRunning}
-                className="px-4 py-2 rounded-lg text-sm font-bold transition-all duration-200"
-                style={{
-                  background: '#dc2626',
-                  border: '1px solid #ef4444',
-                  color: 'white',
-                  cursor: nukeRunning ? 'wait' : 'pointer',
-                  opacity: nukeRunning ? 0.6 : 1,
-                }}
+                className={CONFIRM_BUTTON}
               >
                 {nukeRunning ? (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span className="flex items-center gap-1.5">
                     <Loader2 size={14} className="animate-spin" /> {t('settings.storage.nuking')}
                   </span>
                 ) : (
@@ -126,8 +135,7 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
               <button
                 onClick={() => setNukeConfirm(false)}
                 disabled={nukeRunning}
-                className="px-3 py-2 rounded-lg text-sm text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors"
-                style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }}
+                className={CANCEL_BUTTON}
               >
                 Cancel
               </button>
@@ -141,8 +149,8 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
         <div className="setting-info">
           <div className="setting-label">{t('settings.storage.nukeLyrics')}</div>
           <div className="setting-description">
-            Permanently delete <strong>all</strong> generated/written song lyrics across all artists.
-            Profiles and source lyrics are preserved.
+            Permanently delete <strong>all</strong> generated/written song lyrics across all
+            artists. Profiles and source lyrics are preserved.
           </div>
         </div>
         <div className="settings-danger-actions">
@@ -151,35 +159,23 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
               id="nuke-lyrics-btn"
               onClick={() => setNukeLyricsConfirm(true)}
               disabled={nukeLyricsRunning}
-              className="px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200"
-              style={{
-                background: 'rgba(239, 68, 68, 0.15)',
-                border: '1px solid rgba(239, 68, 68, 0.3)',
-                cursor: 'pointer',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(239, 68, 68, 0.25)'; e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.5)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(239, 68, 68, 0.15)'; e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.3)'; }}
+              className={DANGER_BUTTON}
             >
               🗑️ {t('settings.storage.nukeLyrics')}
             </button>
           ) : (
             <div className="settings-actions">
-              <span className="text-xs text-red-400" style={{ whiteSpace: 'nowrap' }}>{t('settings.storage.areYouSure')}</span>
+              <span className="text-xs text-red-400 whitespace-nowrap">
+                {t('settings.storage.areYouSure')}
+              </span>
               <button
                 id="nuke-lyrics-confirm-btn"
                 onClick={nukeLyrics}
                 disabled={nukeLyricsRunning}
-                className="px-4 py-2 rounded-lg text-sm font-bold transition-all duration-200"
-                style={{
-                  background: '#dc2626',
-                  border: '1px solid #ef4444',
-                  color: 'white',
-                  cursor: nukeLyricsRunning ? 'wait' : 'pointer',
-                  opacity: nukeLyricsRunning ? 0.6 : 1,
-                }}
+                className={CONFIRM_BUTTON}
               >
                 {nukeLyricsRunning ? (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span className="flex items-center gap-1.5">
                     <Loader2 size={14} className="animate-spin" /> {t('settings.storage.nuking')}
                   </span>
                 ) : (
@@ -189,8 +185,7 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
               <button
                 onClick={() => setNukeLyricsConfirm(false)}
                 disabled={nukeLyricsRunning}
-                className="px-3 py-2 rounded-lg text-sm text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors"
-                style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }}
+                className={CANCEL_BUTTON}
               >
                 Cancel
               </button>
@@ -204,8 +199,8 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
         <div className="setting-info">
           <div className="setting-label">{t('settings.storage.nukeProfiles')}</div>
           <div className="setting-description">
-            Permanently delete <strong>all</strong> artist profiles and their dependent written lyrics.
-            Source lyrics and artist data are preserved.
+            Permanently delete <strong>all</strong> artist profiles and their dependent written
+            lyrics. Source lyrics and artist data are preserved.
           </div>
         </div>
         <div className="settings-danger-actions">
@@ -214,35 +209,23 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
               id="nuke-profiles-btn"
               onClick={() => setNukeProfilesConfirm(true)}
               disabled={nukeProfilesRunning}
-              className="px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200"
-              style={{
-                background: 'rgba(239, 68, 68, 0.15)',
-                border: '1px solid rgba(239, 68, 68, 0.3)',
-                cursor: 'pointer',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(239, 68, 68, 0.25)'; e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.5)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(239, 68, 68, 0.15)'; e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.3)'; }}
+              className={DANGER_BUTTON}
             >
               🧬 {t('settings.storage.nukeProfiles')}
             </button>
           ) : (
             <div className="settings-actions">
-              <span className="text-xs text-red-400" style={{ whiteSpace: 'nowrap' }}>{t('settings.storage.lyricsAlsoDeleted')}</span>
+              <span className="text-xs text-red-400 whitespace-nowrap">
+                {t('settings.storage.lyricsAlsoDeleted')}
+              </span>
               <button
                 id="nuke-profiles-confirm-btn"
                 onClick={nukeProfiles}
                 disabled={nukeProfilesRunning}
-                className="px-4 py-2 rounded-lg text-sm font-bold transition-all duration-200"
-                style={{
-                  background: '#dc2626',
-                  border: '1px solid #ef4444',
-                  color: 'white',
-                  cursor: nukeProfilesRunning ? 'wait' : 'pointer',
-                  opacity: nukeProfilesRunning ? 0.6 : 1,
-                }}
+                className={CONFIRM_BUTTON}
               >
                 {nukeProfilesRunning ? (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span className="flex items-center gap-1.5">
                     <Loader2 size={14} className="animate-spin" /> {t('settings.storage.nuking')}
                   </span>
                 ) : (
@@ -252,8 +235,7 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
               <button
                 onClick={() => setNukeProfilesConfirm(false)}
                 disabled={nukeProfilesRunning}
-                className="px-3 py-2 rounded-lg text-sm text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors"
-                style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }}
+                className={CANCEL_BUTTON}
               >
                 Cancel
               </button>
@@ -263,15 +245,11 @@ export const DangerZone: React.FC<DangerZoneProps> = ({ onNukeComplete }) => {
       </div>
       {nukeResult && (
         <div
-          className="text-sm px-4 py-3 rounded-lg"
-          style={{
-            background: nukeResult.startsWith('Failed')
-              ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.1)',
-            border: `1px solid ${nukeResult.startsWith('Failed')
-              ? 'rgba(239, 68, 68, 0.2)' : 'rgba(34, 197, 94, 0.2)'}`,
-            color: nukeResult.startsWith('Failed') ? '#fca5a5' : '#86efac',
-            marginTop: '8px',
-          }}
+          className={`text-sm px-4 py-3 rounded-lg mt-2 border ${
+            nukeResult.startsWith('Failed')
+              ? 'bg-red-500/10 border-red-500/20 text-red-300'
+              : 'bg-green-500/10 border-green-500/20 text-green-300'
+          }`}
         >
           {nukeResult}
         </div>

@@ -2,7 +2,8 @@
 // contracts/studioDrafts.ts) through the real /api/studio-drafts router.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import express from 'express';
 import { STUDIO_DRAFT_FIELDS, draftFieldType, studioForDraftKey, validDraftField } from './studioDraftFields.js';
@@ -69,12 +70,22 @@ test('every draft key keeps its recorded studio and accepted value kinds', () =>
   }
 });
 
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return sourceFiles(path);
+    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [path] : [];
+  });
+}
+
 test('every Cover Studio field literal belongs to the cover draft allowlist', () => {
-  const source = readFileSync(new URL('../../../ui/src/components/cover-studio/CoverStudio.tsx', import.meta.url), 'utf8');
+  const root = new URL('../../../ui/src/components/cover-studio/', import.meta.url);
+  const source = sourceFiles(root.pathname).map(path => readFileSync(path, 'utf8')).join('\n');
   const keys = [...new Set([...source.matchAll(/['"](cover-studio-[^'"]+)['"]/g)].map(match => match[1]))];
   assert.ok(keys.includes('cover-studio-mm3Cover'), 'the UI field scan must include MM3 cover settings');
-  // The Drafts fold stores display state locally, outside the mirrored draft.
-  for (const key of keys.filter(key => key !== 'cover-studio-fold-drafts')) {
+  // Display-only localStorage keys, outside the mirrored draft.
+  const localOnly = new Set(['cover-studio-fold-drafts', 'cover-studio-abcView', 'cover-studio-barClick', 'cover-studio-trackCache']);
+  for (const key of keys.filter(key => !localOnly.has(key))) {
     assert.equal(studioForDraftKey(key), 'cover', key);
   }
 });

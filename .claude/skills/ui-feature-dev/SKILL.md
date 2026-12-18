@@ -12,13 +12,13 @@ can place individual children elsewhere.
 The UI tier is a single-page React 19 app in `ui/`, with Vite, Tailwind,
 TanStack Query, Zustand, react-i18next, axios and lucide-react icons. Each studio has
 a component folder under `ui/src/components/`. Routing uses `history.pushState`
-in `App.tsx`. TanStack Query owns server snapshots; services remain the HTTP
+through `app/navStore.ts` and the route table in `app/viewRoutes.ts`. TanStack Query owns server snapshots; services remain the HTTP
 transports. Read [the server-state contract](../../../docs/dev/ui-server-state.md)
 and the owning `ui/src/queries/<area>/README.md` before adding a reader.
 
 Terms used below:
 - **DiT**: the diffusion transformer, the C++ engine's core music-generation model. The UI only ever references it as a model name string.
-- **Studio**: one feature area (Lyric Studio, Stem Studio, Cover Studio...), i.e. one folder under `ui/src/components/` plus a branch in `App.tsx`.
+- **Studio**: one feature area (Lyric Studio, Stem Studio, Cover Studio...), i.e. one folder under `ui/src/components/` plus a row in `ui/src/app/studios.tsx` (or a branch in `ui/src/app/AppViewContent.tsx`).
 - **Backend**: the active generation engine family (`ace`, `minimax-m3`, `yue2`, `sa3`), held in `ui/src/stores/backendStore.ts`; its capability manifest (`useCapabilities()`) decides which controls and studios show.
 - **hs-\***: the localStorage key namespace used for persisted UI state.
 
@@ -36,8 +36,8 @@ Terms used below:
 1. **NEVER use a browser agent for visual verification; ask the human user for screenshots/feedback.** The browser agent is too slow/unreliable in this environment. It is acceptable ONLY for non-visual checks (hitting API endpoints). Workflow: make the change → confirm type-check is clean → ask the user "please check X on the /stem-studio page".
 2. **Don't `npm run build` during dev.** Vite HMR means UI edits need no build and no restart. Type-check with `npx tsc -b` from `ui\` (or `npx tsc --noEmit -p tsconfig.app.json`; `tsconfig.app.json` and `tsconfig.node.json` both set `noEmit: true`, so nothing is emitted). A bare `npx tsc --noEmit` in `ui\` checks nothing, because `ui/tsconfig.json` has no files of its own. Only build right before user prod testing. WHY: builds are slow and pointless mid-dev; the dev server already serves source.
 3. **Node 20 to 24 LTS, 24 recommended.** `ui/package.json` enforces `"node": ">=20.0.0 <25.0.0"`.
-4. **Registering a new studio requires SIX edits**: four in `App.tsx` (the import + `viewFromUrl` + `urlForView` + the `renderContent` branch), one `NavItem` in `Sidebar.tsx`, and one entry in `PALETTE_VIEWS` in `ui/src/components/shared/overlays/CommandPalette.tsx` (see procedure below). Skipping `viewFromUrl()`/`urlForView()` gives a studio that renders but breaks on refresh/back-button; skipping the palette entry leaves it out of Ctrl+K.
-5. **Any new generation parameter MUST be added to `getGlobalParams()`** in `ui/src/stores/globalParamsStore.ts` (starts line 741). That function is the SINGLE assembly point for the request body the UI sends. A slider not wired there silently does nothing. Submissions resolved on the server (`generation-intent/1`, used by the durable audio queue and headless callers) are built by `resolveGenerationParams()` in `server/src/services/generation/defaults.ts`, which mirrors `getGlobalParams()` by hand; add the field there too and list it in `server/src/contracts/generationControls.ts` ([frontend-create-controls.md](../../../docs/dev/frontend-create-controls.md) has the table).
+4. **Registering a new studio requires FIVE edits**: a lazy export in `ui/src/app/views.tsx`, a row in `VIEW_ROUTES` (`ui/src/app/viewRoutes.ts`), a row in `STUDIOS` (`ui/src/app/studios.tsx`) — or a branch in `renderContent()` (`ui/src/app/AppViewContent.tsx`) for a custom shell — a `NavItem` in `ui/src/components/sidebar/SidebarNav.tsx`, and an entry in `PALETTE_VIEWS` (`ui/src/components/shared/overlays/paletteViews.ts`) (see procedure below). Skipping the route row gives a studio that renders but breaks on refresh/back-button; skipping the palette entry leaves it out of Ctrl+K.
+5. **Any new generation parameter MUST be added to `buildGlobalParams()`** in `ui/src/stores/params/derived.ts` (exposed as `getGlobalParams()` by the `globalParamsStore.ts` facade). That function is the SINGLE assembly point for the request body the UI sends. A slider not wired there silently does nothing. Submissions resolved on the server (`generation-intent/1`, used by the durable audio queue and headless callers) are built by `resolveGenerationParams()` in `server/src/services/generation/defaults.ts`, which mirrors `getGlobalParams()` by hand; add the field there too and list it in `server/src/contracts/generationControls.ts` ([frontend-create-controls.md](../../../docs/dev/frontend-create-controls.md) has the table).
 6. **Every string through `t()`** (react-i18next), written as `t('key', 'English default')`, with the key in `ui/src/i18n/locales/en.json`; other locales fall back to English. Note: en.json nests everything under a top-level `"translation"` key, and the keys inside are flat dotted strings (`"stem.queue": "Queue"`), not nested objects.
 7. **Git discipline (repo-wide):** all work on `master`, never `git add -A`, never `git add -f` on gitignored paths; stage explicit paths only. Push only with explicit user approval, commit locally often. Never push a `v*` tag casually: it triggers a full multi-platform CI release build.
 8. **Cross-tier:** if your UI feature needs engine (C++) changes, rebuild via `dev-rebuild.bat` at repo root, NEVER `engine/build.cmd` directly, under any circumstances (Node auto-respawns ace-server; only dev-rebuild.bat performs the clean shutdown). Never `cmake --clean-first` (20+ min CUDA recompile).
@@ -57,7 +57,7 @@ Checks while developing:
 ```powershell
 cd D:\Ace-Step-Latest\hot-step-cpp\ui
 npx tsc -b          # type-check UI (project references; catches what a plain tsc --noEmit on one file misses)
-node --import ../server/node_modules/tsx/dist/loader.mjs --test --test-force-exit --test-timeout=60000 "src/**/*.test.ts"
+npm test            # parallel, except files marked @needs-memory (queued); RAM-gated (tools/test-queue.mjs)
 npx eslint .        # lint; also bans queryClient.fetchQuery (use queryClient.query())
 ```
 
@@ -70,10 +70,10 @@ Only before handing to the user for prod testing: `npm run build` in `ui\` (runs
 Say the studio is "My Studio", slug `my-studio`.
 
 1. **Create the folder** `ui/src/components/my-studio/` with an orchestrator `MyStudio.tsx` (PascalCase files, kebab-case folder). Export both named and default (`export const MyStudio: React.FC = ...` + `export default MyStudio`; see `StemStudio.tsx:44,536`). Layout convention (documented in-source at `StemStudio.tsx:12-13`): flex columns with border dividers, resizable right sidebar.
-2. **Register the route** in `ui/src/App.tsx`: add the `import { MyStudio } ...` at the top (cf. App.tsx:54), then three places:
-   - `viewFromUrl()` (App.tsx:103-119): `if (path.startsWith('/my-studio')) return 'my-studio';`
-   - `urlForView()` (App.tsx:121-150): `if (view === 'my-studio') return '/my-studio';`
-   - `renderContent()` (App.tsx:910 onward): add a branch, wrapped in `DiscoPulseWrapper` (a beat-reactive visual wrapper) with a hue from the `DISCO` constants (App.tsx:351-363, e.g. `DISCO.assistant` = 175 cyan):
+2. **Register the route**:
+   - Add a lazy export `export const MyStudio = React.lazy(() => import('../components/my-studio/MyStudio').then((m) => ({ default: m.MyStudio })));` in `ui/src/app/views.tsx` (cf. `StemStudio` at :34).
+   - Add a row `{ view: 'my-studio', url: '/my-studio' }` to `VIEW_ROUTES` in `ui/src/app/viewRoutes.ts` (add `deepLinkKey` only if the studio has a sub-route worth restoring).
+   - Studio views: add a row to `STUDIOS` in `ui/src/app/studios.tsx` with its `hue` (from `DISCO` in `ui/src/app/appChrome.ts:18`, e.g. `DISCO.assistant` = 175 cyan), `className: STUDIO_CONTENT` and `frame` (the shell wraps it in `StudioFrame`). A view with a custom shell instead adds a branch in `renderContent()` in `ui/src/app/AppViewContent.tsx:132`:
      ```tsx
      if (activeView === 'my-studio') {
        return (
@@ -83,9 +83,9 @@ Say the studio is "My Studio", slug `my-studio`.
        );
      }
      ```
-   Navigation flows through `navigateTo()` (App.tsx:486-499) → `setActiveView` + `history.pushState`; back/forward is a `popstate` listener (App.tsx:503-507). Only Lyric Studio and Training Studio persist a deep URL (`hs-lastLyricStudioUrl`, `hs-lastTrainingStudioUrl`); copy that only if your studio has sub-routes. The studio area is wrapped in an `ErrorBoundary` keyed on the active view, so a render throw in your studio does not blank the app.
-3. **Add a nav item** in `ui/src/components/sidebar/Sidebar.tsx`: copy an existing `NavItem` block inside `SidebarNav` (e.g. Stem Studio at Sidebar.tsx:144-150): `icon` (lucide-react), `label={t('sidebar.myStudio')}`, `active={activeView === 'my-studio'}`, `onClick={() => onNav('my-studio')}`, `isExpanded={isExpanded}`. If the studio only works on some backends, add a predicate to `STUDIO_NEEDS` (Sidebar.tsx:20-27) and render the item as `{available('my-studio') && <NavItem ... />}`; the sidebar then moves the user to Custom-Gen when they switch to an engine that lacks it.
-4. **Add it to the command palette**: `{ view: 'my-studio', labelKey: 'sidebar.myStudio' }` in `PALETTE_VIEWS` (`ui/src/components/shared/overlays/CommandPalette.tsx:15-30`).
+   Navigation flows through `navigateTo()` in `ui/src/app/navStore.ts:33` → `history.pushState`; back/forward is a `popstate` listener in `ui/src/app/useViewRouting.ts`. Only Lyric Studio and Training Studio persist a deep URL (`hs-lastLyricStudioUrl`, `hs-lastTrainingStudioUrl`); copy that only if your studio has sub-routes. The studio area is wrapped in an `ErrorBoundary` keyed on the active view, so a render throw in your studio does not blank the app.
+3. **Add a nav item** in `ui/src/components/sidebar/SidebarNav.tsx`: copy an existing `NavItem` block inside `SidebarNav` (e.g. Stem Studio at SidebarNav.tsx:124-130): `icon` (lucide-react), `label={t('sidebar.myStudio')}`, `active={activeView === 'my-studio'}`, `onClick={() => onNav('my-studio')}`, `isExpanded={isExpanded}`. If the studio only works on some backends, add a predicate to `STUDIO_NEEDS` in `ui/src/components/sidebar/sidebarNavModel.ts:6-14` and render the item as `{available('my-studio') && <NavItem ... />}`; the sidebar then moves the user to Custom-Gen when they switch to an engine that lacks it.
+4. **Add it to the command palette**: `{ view: 'my-studio', labelKey: 'sidebar.myStudio' }` in `PALETTE_VIEWS` (`ui/src/components/shared/overlays/paletteViews.ts:7-22`).
 5. **If it needs server endpoints**: create `server/src/routes/myStudio.ts`, mount it in `server/src/index.ts` (`app.use('/api/my-studio', ...)`; see the mount block at index.ts:104-151), put shared response types in `server/src/contracts/myStudio.ts`, and create a per-studio client `ui/src/services/myStudioApi.ts` over `apiClient` (see API layer below). Keep all endpoints under `/api/...` or the Vite proxy won't forward them in dev.
 6. **Add i18n keys** to `ui/src/i18n/locales/en.json` (under the `"translation"` root) for every user-visible string.
 7. **Document it**: a user page `docs/user/studios/my-studio.md`, a row in `STUDIO_PAGES` in `tools/docs/check-docs.mjs`, and a line in `FEATURES.md`; then `node tools/docs/check-docs.mjs`.
@@ -128,9 +128,9 @@ compatibility projections may expose Query data but cannot own a second cache
 or independent fetch loop. The integration audit and open migration requests
 live in [architecture.md](../../../docs/dev/architecture.md#ui-server-state-integration-audit).
 
-**Pattern A: hand-rolled external store (majority; canonical example `ui/src/stores/abCompareStore.ts`, 101 lines).** Module-level `let _state`, a `Set` of listeners, `setState()` that spreads + notifies, exported *plain action functions* (importable from non-React code), plus a `useXxx()` hook (`useSyncExternalStore(subscribe, getSnapshot)`) and a ref-cached `useXxxSelector(selector)` hook. Selector hooks are the preferred subscription style: `useAudioGenQueueSelector(s => s.items.filter(...).length)` (StemStudio.tsx:101-103). Used by: `playbackStore`, `audioGenQueueStore`, `discoStore`, `streamingStore`, `mm3StreamStore`, `postProcessStore`, `compareStore`, `abCompareStore`, `components/lyric-studio/playlistStore` (studio-local stores may live inside the studio folder).
+**Pattern A: hand-rolled external store (majority; canonical example `ui/src/stores/abCompareStore.ts`, 101 lines).** Module-level `let _state`, a `Set` of listeners, `setState()` that spreads + notifies, exported *plain action functions* (importable from non-React code), plus a `useXxx()` hook (`useSyncExternalStore(subscribe, getSnapshot)`) and a ref-cached `useXxxSelector(selector)` hook. Selector hooks are the preferred subscription style: `useAudioGenQueueSelector(s => s.items.filter(...).length)` (StemStudio.tsx:101-103). Used by: `playbackStore`, `audioGenQueueStore`, `discoStore`, `lyricStreamStore`, `mm3StreamStore`, `postProcessStore`, `abCompareStore`, `components/lyric-studio/playlistStore` (studio-local stores may live inside the studio folder).
 
-**Pattern B: zustand + per-field localStorage (`ui/src/stores/globalParamsStore.ts`, ~1040 lines).** `create<any>()((set, get) => ({...}))` (line 313); the `any` is deliberate. Every field initialises via `readKey('hs-<name>', GLOBAL_PARAM_DEFAULTS.<name>)` (defaults table at line 44, so reset-to-default controls can read it) and every setter does `set({...}); writeKey('hs-<name>', v)`: per-key `hs-*` persistence, NOT zustand/persist middleware. Fields listed in `BACKEND_SCOPED_FIELDS` (line 219) are remembered per backend under `hs-<name>@<backendId>` (ACE keeps the bare key); `scopedKey()` maps them. `getGlobalParams()` (line 741) assembles the knobs into a `Partial<GenerationParams>` request body with conditional gating; **new generation params go here or nowhere**. `ui/src/context/GlobalParamsContext.tsx` is a legacy compat shim; its own header (lines 1-8) says new code must import the store directly. Don't extend the context. Other zustand stores (`backendStore`, `trainingStore`, `vstChainStore`, `coverStemsStore`) follow the plain `create<State>()` form.
+**Pattern B: zustand + per-field localStorage (`ui/src/stores/globalParamsStore.ts` facade over `ui/src/stores/params/`).** `create<GlobalParamsState>()((set, get) => ({...}))` (`globalParamsStore.ts:28`) composes `readInitialParams()` (`params/initialState.ts`; every field read through `readKey('hs-<name>', GLOBAL_PARAM_DEFAULTS.<name>)`; `GLOBAL_PARAM_DEFAULTS` is `GENERATION_DEFAULTS` from the server contract, re-exported at `params/model.ts:134`), `createSetters()` (`params/actions.ts:18`; every setter does `set({...}); writeKey('hs-<name>', v)`) and `getGlobalParams()` → `buildGlobalParams()` (`params/derived.ts:10`). Per-key `hs-*` persistence, NOT zustand/persist middleware. Fields listed in `BACKEND_SCOPED_FIELDS` (`params/persist.ts:38`) are remembered per backend under `hs-<name>@<backendId>` (ACE keeps the bare key); `scopedKey()` (`params/persist.ts:71`) maps them. `buildGlobalParams()` assembles the knobs into a `Partial<GenerationParams>` request body with conditional gating; **new generation params go here or nowhere**. Components read the store directly (`useGlobalParamsStore(s => s.field)` or the whole-store read for legacy dropdown bodies); there is no context layer. Other zustand stores (`backendStore`, `trainingStore`, `vstChainStore`, `coverStemsStore`) follow the plain `create<State>()` form.
 
 **Pattern C: plain `useState` + localStorage inside the studio.** StemStudio persists studio-local state via manual `localStorage` with `hs-stem-*` keys (StemStudio.tsx:64-67, 105-122) or via `usePersistedState(key, default)` (`ui/src/hooks/usePersistedState.ts:9`). **Cross-component/same-tab sync requires `writePersistedState()`** (usePersistedState.ts:43-49), which manually dispatches a `StorageEvent`; native StorageEvents only fire cross-tab.
 
@@ -160,7 +160,7 @@ Two tiers, both in `ui/src/services/`:
   and `{ signal }` for local-only routes. Pass explicit `worker: null` for a
   local target; omitted worker can mean the live selection in legacy callers.
 
-**Auth**: single-user local app. `AuthContext` auto-logs-in on mount via `authApi.autoLogin()` (`GET /api/auth/auto`), hands the token to the transport (`setAuthToken`, `axiosClient.ts`), and logs in again when a request answers 401. The axios request interceptor adds the bearer to every call, so **no API function takes a token**. `useAuth()` still exposes `token` (the queue store's runner takes it) and `sessionEpoch`. Server routes that call `getUserId` need the bearer; stem-studio, vst, settings and song detail do not check it. Any Query key whose read needs the session sets `{ auth: true }` so it carries `sessionEpoch` (see above); the song-detail key carries one too, but only so sign-out drops it.
+**Auth**: single-user local app. `AuthContext` auto-logs-in on mount via `authApi.autoLogin()` (`GET /api/auth/auto`), hands the token to the transport (`setAuthToken`, `axiosClient.ts`), and logs in again when a request answers 401. The axios request interceptor adds the bearer to every call, so **no API function takes a token**. `useAuth()` still exposes `token` (the queue store's enqueue/migration functions take it) and `sessionEpoch`. Server routes that call `getUserId` need the bearer; stem-studio, vst, settings and song detail do not check it. Any Query key whose read needs the session sets `{ auth: true }` so it carries `sessionEpoch` (see above); the song-detail key carries one too, but only so sign-out drops it.
 
 **snake_case gotcha**: the server returns SQLite snake_case rows. `normalizeSong()` (api.ts:51-91) maps to camelCase while keeping BOTH spellings (`audioUrl` and `audio_url`) and parses `generation_params` if it arrives as a JSON string. Any new endpoint returning songs must route through it or the player/library break.
 
@@ -195,23 +195,22 @@ stream reducers stay; reconnect and terminal events reconcile cached snapshots.
 
 | Path | Role |
 |---|---|
-| `ui/src/App.tsx` (~1690 ln) | Root: hand-rolled routing (`viewFromUrl`/`urlForView`/`navigateTo`), `renderContent()`, `DISCO` hues, player wiring |
+| `ui/src/App.tsx`, `ui/src/app/` | Root shell: routing (`viewRoutes.ts`, `navStore.ts`, `useViewRouting.ts`), lazy views (`views.tsx`), `STUDIOS` frame registry (`studios.tsx`), `DISCO` hues (`appChrome.ts`), content rendering (`AppViewContent.tsx`), player wiring |
 | `ui/src/main.tsx` | Entry: StrictMode > ErrorBoundary > QueryClientProvider > AuthProvider > (ToastContainer, Suspense > App) |
 | `ui/src/components/<studio>/` | One folder per studio; orchestrator component named after the studio |
 | `ui/src/components/shared/` | `StyledSelect`, `Toggle`, `ParamLabel`, `Slider`, `EditableSlider`, `Section` (in `ActivitySidebar.tsx`), `Toast`, `ConfirmDialog`, `StemMixer`, `DiscoPulseWrapper`, `CommandPalette`, `BottomSheet`, `ErrorBoundary`, `BackendCapabilityGate`, ... |
-| `ui/src/components/sidebar/Sidebar.tsx` | Left nav: one `NavItem` per studio, `STUDIO_NEEDS` engine gating |
-| `ui/src/stores/globalParamsStore.ts` | zustand; all generation knobs; `getGlobalParams()` = sole request assembler (line 741) |
+| `ui/src/components/sidebar/SidebarNav.tsx`, `sidebarNavModel.ts` | Left nav: one `NavItem` per studio, `STUDIO_NEEDS` engine gating |
+| `ui/src/stores/globalParamsStore.ts`, `ui/src/stores/params/` | zustand facade over split param modules; `buildGlobalParams()` (`params/derived.ts:10`) = sole request assembler (exposed as `getGlobalParams()`) |
 | `ui/src/stores/backendStore.ts` | Active backend, capability and model projections |
 | `ui/src/stores/abCompareStore.ts` | Smallest canonical hand-rolled store; copy this as a template |
-| `ui/src/stores/audioGenQueueStore.ts` | Generation executor, persistence, projection scheduling and completion guards |
+| `ui/src/stores/audioGenQueueStore.ts`, `ui/src/stores/audioQueue/` | Queue facade and split implementation (runtime, projection, migration, manualApi, restore, media takes); server owns execution, client projects snapshots |
 | `ui/src/queries/` | Canonical keys/client/policy, area options, observers and event mappings |
 | `ui/src/services/httpClient.ts`, `axiosClient.ts` | Shared transport: bearer injection, `ApiError`, global error toast |
 | `ui/src/services/api.ts` | Domain clients + `normalizeSong()` (line 51) |
 | `ui/src/services/stemStudioApi.ts` | Per-studio transport and Query-observed progress waiter |
 | `ui/src/hooks/usePersistedState.ts` | Persisted useState + `writePersistedState()` same-tab sync |
 | `ui/src/hooks/useCapabilities.ts` | The active backend's capability manifest |
-| `ui/src/context/AuthContext.tsx` | Auto-login, `useAuth()` exposes user, token and sessionEpoch |
-| `ui/src/context/GlobalParamsContext.tsx` | LEGACY compat shim; do not extend |
+| `ui/src/context/AuthProvider.tsx`, `AuthContext.ts` | Auto-login; `useAuth()` (context + hook) exposes user, token and sessionEpoch |
 | `ui/src/i18n/locales/en.json` | Source-of-truth strings (root key `"translation"`) |
 | `ui/vite.config.ts` | Dev proxy: `/api`, `/audio`, `/references` → :3001 |
 | `ui/tailwind.config.js` | `suno` palette, `brand` pink, `darkMode: 'class'` |
@@ -223,16 +222,16 @@ stream reducers stay; reconnect and terminal events reconcile cached snapshots.
 | Symptom | Cause → fix |
 |---|---|
 | `npm install`/dev fails with dep/engine errors | Check Node 20 to 24 range (`ui/package.json` engines field) and lockfile consistency. |
-| New studio renders but URL resets to `/` on refresh, or back-button breaks | Added `renderContent()` branch but missed `viewFromUrl()` and/or `urlForView()`; all four App.tsx edits + Sidebar + palette are required. |
+| New studio renders but URL resets to `/` on refresh, or back-button breaks | Added the view but missed the `VIEW_ROUTES` row in `app/viewRoutes.ts`; all five registration edits are required. |
 | New studio missing from the sidebar on one engine | Its `STUDIO_NEEDS` predicate is false for the active backend's capabilities; check `useCapabilities()`. |
 | API 404 in dev but works in prod (or vice versa) | Route prefix not proxied: only `/api`, `/audio`, `/references` are in `vite.config.ts`. Keep endpoints under `/api/...`. |
 | Songs missing audio/cover in one studio only | Endpoint bypassed `normalizeSong()`; raw snake_case leaked (api.ts:51-91). |
 | Effects/API calls fire twice in dev | React StrictMode double-invoke (main.tsx:18). Dev-only; make mount effects idempotent, don't "fix" with flags. |
 | A failed request shows an unexpected toast, or none | The axios response interceptor decides (`axiosClient.ts`); pass `{ silent: true }` for a call that handles its own errors. |
-| New slider has no effect on generations | Value not wired into `getGlobalParams()` (globalParamsStore.ts:741), the only place the UI request body is assembled. If it reaches `getGlobalParams()` but never reaches `/synth`: the server chain is `routes/generate.ts` → backend `generate()` → `translateParams()` (`server/src/services/generation/translateParams.ts:47`) → `aceReq`; sideband params must join `aceReq` BEFORE the LM phase (Golden rule 9, never whitelist across the LM echo). If it works from Create but not from the audio queue or an MCP call, `resolveGenerationParams()` in `server/src/services/generation/defaults.ts` lacks it (Golden rule 5). |
+| New slider has no effect on generations | Value not wired into `buildGlobalParams()` (`stores/params/derived.ts:10`, exposed as `getGlobalParams()`), the only place the UI request body is assembled. If it reaches `getGlobalParams()` but never reaches `/synth`: the server chain is `routes/generate.ts` → backend `generate()` → `translateParams()` (`server/src/services/generation/translateParams.ts:47`) → `aceReq`; sideband params must join `aceReq` BEFORE the LM phase (Golden rule 9, never whitelist across the LM echo). If it works from Create but not from the audio queue or an MCP call, `resolveGenerationParams()` in `server/src/services/generation/defaults.ts` lacks it (Golden rule 5). |
 | Setting change in one studio doesn't reflect in another | Wrote `localStorage` directly instead of `writePersistedState()`; same-tab listeners need the manually-dispatched StorageEvent. |
 | A sampler pick changes when switching backend | The field is in `BACKEND_SCOPED_FIELDS`, so each backend keeps its own value (`hs-<name>@<backendId>`). Intended. |
-| Progress bar jumps 0→100 or shows 5000% | Server progress is 0-1 on some paths, 0-100 on others; normalise like audioGenQueueStore.ts:1196. |
+| Progress bar jumps 0→100 or shows 5000% | Server progress is 0-1 on some paths, 0-100 on others; normalise like `stores/audioQueue/serverProjection.ts:61-64`. |
 | Queue items stuck after reload | Check server/browser ownership, migration fences and reattachment before changing execution. Never blindly resubmit an existing server job. |
 | UI shows a raw key like `stem.queue` | Key missing from `i18n/locales/en.json`. |
 | `npx tsc --noEmit` passes but `npm run build` fails | A bare `tsc --noEmit` in `ui\` checks nothing; `build` runs `tsc -b` across ALL project references. Reproduce with `npx tsc -b` from `ui\`. |
@@ -243,8 +242,8 @@ stream reducers stay; reconnect and terminal events reconcile cached snapshots.
 - **VALIDATED (lead engineer, verbatim rule): Never use a browser agent for visual verification; ask the human user for screenshots/feedback. Browser agent is acceptable only for non-visual API checks.**
 - VALIDATED: `getGlobalParams()` is the sole assembly point for UI generation request bodies; params bypass it → silently dropped. Confirmed by code and by commit 8ea519b ("adapter param plumbing bugs").
 - Client stores use Zustand or hand-rolled `useSyncExternalStore` subscriptions. Query owns server reads; match existing client-state patterns without copying fetched snapshots into an unscoped store.
-- VALIDATED: queue persistence moved localStorage → IndexedDB because 600+-item queues exceeded the 5 MB localStorage cap (comment at audioGenQueueStore.ts:243-246).
-- VALIDATED: `GlobalParamsContext.tsx` is a migration shim by its own header; extend the store, not the context.
+- VALIDATED: the old browser queue moved localStorage → IndexedDB because 600+-item queues exceeded the 5 MB localStorage cap; the DB is now a read-only restore source (`stores/audioQueue/db.ts:1-5`).
+- VALIDATED: the `GlobalParamsContext` shim is gone; consumers import `useGlobalParamsStore` from `stores/globalParamsStore` directly.
 - NOTE: `ui/README.md` is the untouched Vite template; ignore it as documentation. `ui/PWA.md` documents the installable app and phone sheets.
 
 ## Deeper reading

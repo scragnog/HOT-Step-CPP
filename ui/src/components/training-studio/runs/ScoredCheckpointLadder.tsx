@@ -9,16 +9,20 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { Trash2 } from 'lucide-react';
-import React, { useEffect, useRef, useState, type ReactNode } from 'react';
+import React, { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useReload } from '@/queries/training-runs/hooks';
+import { confirmAction } from '@/stores/confirmStore';
+import { confirmDeleteEntity } from '@/utils/confirmations';
 import { trainingWritePlan } from '@/queries/training-runs/queries';
 import type { ServerKey } from '@/queries/keys';
 import { queryManager } from '@/queries/invalidation';
 import type { Yue2CleanupChoice, Yue2CleanupPlan } from '@/services/trainingApi';
-import { AlbumScoreBar, BlindRungsToggle, LadderCleanupModal, LadderScoreboard, mib, useBlindRungs, type AlbumPatch, type CleanupItemRow, type RungPatch } from './LadderReview';
-import { scoredOverall, ScoredLadderRows, type ScoredAlbumScore, type ScoredLadder, type ScoredPreview, type ScoredRungScore } from './ScoredLadderRows';
-import { checkpointRenderKey, useCheckpointRenderState } from './CheckpointLadder';
+import { AlbumScoreBar, BlindRungsToggle, LadderCleanupModal, LadderScoreboard, type AlbumPatch, type CleanupItemRow, type RungPatch } from './LadderReview';
+import { mib, useBlindRungs } from './ladderScoring';
+import { scoredOverall } from './scoredLadderModel';
+import { ScoredLadderRows, type ScoredAlbumScore, type ScoredLadder, type ScoredPreview, type ScoredRungScore } from './ScoredLadderRows';
+import { checkpointRenderKey, useCheckpointRenderState } from './checkpointRenderState';
 import { TrainingCheckpointLadder } from '@/components/training-studio/panels/TrainingPreviewPanel';
 import { formatDateTime } from '@/utils/format/dateUtils';
 import { errorMessage } from '@/utils/format/errorMessage';
@@ -98,12 +102,19 @@ export const ScoredCheckpointLadder: React.FC<{
   const renderKey = checkpointRenderKey(family.renderFamily, datasetId, run);
   const { rendering, renderError } = useCheckpointRenderState(renderKey);
   const [pickError, setPickError] = useState<{ step: number; message: string } | null>(null);
-  useEffect(() => { setPickError(null); }, [datasetId, run]);
+  const ladderKey = `${String(datasetId)}:${String(run)}`;
+  const [ladderOf, setLadderOf] = useState(ladderKey);
+  if (ladderOf !== ladderKey) {
+    setLadderOf(ladderKey);
+    setPickError(null);
+  }
   const renderMut = useMutation({
     mutationKey: renderKey,
     mutationFn: (step: number) => family.render(datasetId, run, step, renderOpts),
-    onMutate: () => { setError(''); },
-    onSuccess: () => queryManager.invalidate(client, options.queryKey),
+    onMutate: () => {
+      setError('');
+    },
+    onSuccess: refresh,
   });
   const reviewedMut = useMutation({
     mutationFn: (complete: boolean) => family.setReviewComplete(datasetId, run, complete),
@@ -116,9 +127,13 @@ export const ScoredCheckpointLadder: React.FC<{
     onError: fail,
   });
   const remove = () => {
-    if (!window.confirm(family.deleteConfirm(t))) return;
-    setError('');
-    deleteMut.mutate();
+    void confirmAction(
+      confirmDeleteEntity({ entity: 'run', message: family.deleteConfirm(t) }),
+    ).then((ok) => {
+      if (!ok) return;
+      setError('');
+      deleteMut.mutate();
+    });
   };
 
   // Rung scores: the click shows at once, and only the newest save for a
@@ -126,7 +141,13 @@ export const ScoredCheckpointLadder: React.FC<{
   const scoreSeq = useRef<Record<number, number>>({});
   const [noteDraft, setNoteDraft] = useState<Record<number, string>>({});
   const [albumNote, setAlbumNote] = useState<string | undefined>(undefined);
-  useEffect(() => { setNoteDraft({}); setAlbumNote(undefined); }, [datasetId, run]);
+  const notesKey = `${String(datasetId)}:${String(run)}`;
+  const [notesOf, setNotesOf] = useState(notesKey);
+  if (notesOf !== notesKey) {
+    setNotesOf(notesKey);
+    setNoteDraft({});
+    setAlbumNote(undefined);
+  }
   const patchScore = (step: number, patch: object) => patchLadder(l => {
     const rest = l.scores.filter(s => s.step !== step);
     const was = l.scores.find(s => s.step === step);
@@ -203,15 +224,15 @@ export const ScoredCheckpointLadder: React.FC<{
     <div className="flex flex-wrap items-center gap-2">
       <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">{t('trainingStudio.yue2.method.ladderTitle', 'Checkpoint ladder')} · {formatDateTime(ladder.createdAt)}{ladder.running ? ` · ${t('trainingStudio.yue2.method.ladderLive', 'training')}` : ''}
         {ladder.origin && <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-500/15 text-violet-700 dark:text-violet-300"
-          title={t('trainingStudio.review.originInfo', 'Trained on this worker and mirrored here; previews and scoring run here.') as string}>{ladder.origin}</span>}</p>
+          data-tooltip={t('trainingStudio.review.originInfo', 'Trained on this worker and mirrored here; previews and scoring run here.') as string}>{ladder.origin}</span>}</p>
       <span className="flex-1" />
       {ladder.checkpoints.length > 0 && <button type="button" disabled={reviewedMut.isPending} onClick={() => reviewedMut.mutate(!ladder.reviewComplete)}
-        title={t('trainingStudio.refine.reviewCompleteInfo', 'You have found the winner and will not score the other rungs. The Review tab then counts this ladder as scored and offers it to Finish scored, which uses the best-scored rung.')}
+        data-tooltip={t('trainingStudio.refine.reviewCompleteInfo', 'You have found the winner and will not score the other rungs. The Review tab then counts this ladder as scored and offers it to Finish scored, which uses the best-scored rung.')}
         className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${ladder.reviewComplete ? 'border-emerald-500 text-emerald-700 dark:text-emerald-300 bg-emerald-500/10' : 'border-zinc-300/70 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-500/10'}`}>
         {ladder.reviewComplete ? t('trainingStudio.refine.reviewCompleteOn', 'Review complete ✓') : t('trainingStudio.refine.reviewComplete', 'Reviewing complete')}
       </button>}
       {!ladder.running && <button type="button" onClick={remove} disabled={deleteMut.isPending}
-        title={t('trainingStudio.refine.deleteRun', 'Delete run')} aria-label={t('trainingStudio.refine.deleteRun', 'Delete run') as string}
+        data-tooltip={t('trainingStudio.refine.deleteRun', 'Delete run')} aria-label={t('trainingStudio.refine.deleteRun', 'Delete run') as string}
         className="p-1.5 rounded-lg border border-zinc-300/70 dark:border-white/10 text-zinc-500 hover:text-red-500 hover:border-red-500/40 disabled:opacity-40"><Trash2 size={13} /></button>}
     </div>
     {picker}

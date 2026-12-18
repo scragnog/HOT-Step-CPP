@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { getBackend, getActiveBackendId } from '../backends/registry.js';
 import { getProvider } from '../lireek/llm/registry.js';
 import { stripThinkingBlocks, postprocessLyrics, fixSectionLabels, enforceLineCounts, fixAPrefix } from '../lireek/llm/postprocess.js';

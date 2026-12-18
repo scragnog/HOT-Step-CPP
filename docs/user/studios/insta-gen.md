@@ -3,7 +3,6 @@
 Genre-first song creation: pick one or more genres, choose how lyrics get written, and Auto-Gen fills in everything else, style caption, lyrics, BPM, key, time signature and title, then queues the song. Reach for it when you want a finished song fast and don't need to hand-tune every generation parameter; for that, use Custom-Gen instead.
 
 ![Auto-Gen](../../images/studio-insta-gen.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 

@@ -2,7 +2,7 @@
 // stream it is proxying (STORM slots, MM3 windows), with per-chunk analysis
 // and an explicit canonical recording. Playback and device capture stay in
 // the client.
-import { z } from 'zod/v4';
+import { z } from 'zod';
 
 export const STREAM_EXPORT_FORMATS = ['wav', 'flac', 'mp3', 'opus'] as const;
 export type StreamExportFormat = typeof STREAM_EXPORT_FORMATS[number];

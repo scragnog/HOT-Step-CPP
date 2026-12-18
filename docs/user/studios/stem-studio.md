@@ -3,7 +3,6 @@
 Splits an existing track into isolated stems, vocals, drums, bass and more, so you can remix, sample, or feed a stripped-down source into another studio. Two engines live behind one panel: SuperSep, a neural separator that is the general-purpose default, and Extract, which asks the DiT model to regenerate each instrument from scratch while listening to the full mix. Reach for SuperSep for quick, accurate splits of a real recording; reach for Extract when you want an AI reinterpretation of a part rather than the original signal.
 
 ![Stem Separator](../../images/studio-stem-studio.webp)
-<!-- screenshot: needed -->
 
 ## Where to find it
 

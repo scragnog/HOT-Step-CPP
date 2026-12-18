@@ -9,7 +9,7 @@
 // Submits, cancels and other commands stay direct transport calls.
 
 import { queryOptions } from '@tanstack/react-query';
-import { generateApi, songApi } from '@/services/api';
+import { generateApi } from '@/services/api';
 import { audioQueueApi } from '@/services/audioQueueApi';
 import { apiClient } from '@/services/httpClient';
 import { queryClient } from '@/queries/client';
@@ -18,19 +18,22 @@ import { serverKey } from '@/queries/keys';
 import { songOptions } from './songs';
 import { workflowOptions } from '@/queries/cover-lyrics/workflows';
 
-export const audioQueueItemsOptions = () => queryOptions({
-  queryKey: serverKey('shell-queue/audio-queue', { auth: true }),
-  queryFn: ({ signal }) => audioQueueApi.list({ signal }),
-  retry: false,
-});
+export const audioQueueItemsOptions = () =>
+  queryOptions({
+    queryKey: serverKey('shell-queue/audio-queue', { auth: true }),
+    queryFn: ({ signal }) => audioQueueApi.list({ signal }),
+    retry: false,
+  });
 
-export const generationStatusOptions = (jobId: string, options: { signal?: AbortSignal } = {}) => queryOptions({
-  queryKey: serverKey('shell-queue/generation-status', { id: jobId }),
-  queryFn: ({ signal }) => generateApi.status(jobId, {
-    signal: options.signal ? AbortSignal.any([signal, options.signal]) : signal,
-  }),
-  retry: false,
-});
+export const generationStatusOptions = (jobId: string, options: { signal?: AbortSignal } = {}) =>
+  queryOptions({
+    queryKey: serverKey('shell-queue/generation-status', { id: jobId }),
+    queryFn: ({ signal }) =>
+      generateApi.status(jobId, {
+        signal: options.signal ? AbortSignal.any([signal, options.signal]) : signal,
+      }),
+    retry: false,
+  });
 
 export interface CoverArtJob {
   status: string;
@@ -39,13 +42,15 @@ export interface CoverArtJob {
 }
 
 /** One cover-art generation job, polled by the prompt modal. */
-export const coverArtJobOptions = (jobId: string) => queryOptions({
-  queryKey: serverKey('shell-queue/cover-art-job', { id: jobId }),
-  queryFn: ({ signal }) => apiClient.get<CoverArtJob>(`/cover-art/generate/${encodeURIComponent(jobId)}`, { signal }),
-  staleTime: 0,
-});
+export const coverArtJobOptions = (jobId: string) =>
+  queryOptions({
+    queryKey: serverKey('shell-queue/cover-art-job', { id: jobId }),
+    queryFn: ({ signal }) =>
+      apiClient.get<CoverArtJob>(`/cover-art/generate/${encodeURIComponent(jobId)}`, { signal }),
+    staleTime: 0,
+  });
 
-export interface CoverArtFileProgress {
+interface CoverArtFileProgress {
   filename: string;
   description: string;
   status: string;
@@ -65,10 +70,11 @@ export interface CoverArtStatus {
   };
 }
 /** Cover-art model install status, polled while a download runs. */
-export const coverArtStatusOptions = () => queryOptions({
-  queryKey: serverKey('shell-queue/cover-art-status'),
-  queryFn: ({ signal }) => apiClient.get<CoverArtStatus>('/cover-art/status', { signal }),
-});
+export const coverArtStatusOptions = () =>
+  queryOptions({
+    queryKey: serverKey('shell-queue/cover-art-status'),
+    queryFn: ({ signal }) => apiClient.get<CoverArtStatus>('/cover-art/status', { signal }),
+  });
 
 export interface SavedSeed {
   name: string;
@@ -79,10 +85,11 @@ export interface SavedSeed {
   favorite: boolean;
 }
 /** The seed manager's saved list. Written by the drawer's own mutations. */
-export const seedsOptions = () => queryOptions({
-  queryKey: serverKey('shell-queue/seeds'),
-  queryFn: ({ signal }) => apiClient.get<{ seeds: SavedSeed[] }>('/seeds', { signal }),
-});
+export const seedsOptions = () =>
+  queryOptions({
+    queryKey: serverKey('shell-queue/seeds'),
+    queryFn: ({ signal }) => apiClient.get<{ seeds: SavedSeed[] }>('/seeds', { signal }),
+  });
 
 /** The Directed Drift panel's live control snapshot (GET /storm/control). */
 export interface DriftSnapshot {
@@ -98,19 +105,17 @@ export interface DriftSnapshot {
 
 /** Polled by the panel only while its stream is playing; no retry, because a
  *  dropped tick is replaced by the next one anyway. */
-export const stormDriftOptions = (streamId: string) => queryOptions({
-  queryKey: serverKey('shell-queue/storm-drift', { filters: { streamId } }),
-  queryFn: ({ signal }) => apiClient.get<{ drift?: DriftSnapshot }>(
-    `/generate/storm/control?streamId=${encodeURIComponent(streamId)}`, { signal }),
-  staleTime: 0,
-  retry: false,
-});
-
-export const songIdsOptions = () => queryOptions({
-  queryKey: serverKey('shell-queue/song-ids', { auth: true }),
-  queryFn: ({ signal }) => songApi.listIds({ signal }),
-  retry: false,
-});
+export const stormDriftOptions = (streamId: string) =>
+  queryOptions({
+    queryKey: serverKey('shell-queue/storm-drift', { filters: { streamId } }),
+    queryFn: ({ signal }) =>
+      apiClient.get<{ drift?: DriftSnapshot }>(
+        `/generate/storm/control?streamId=${encodeURIComponent(streamId)}`,
+        { signal },
+      ),
+    staleTime: 0,
+    retry: false,
+  });
 
 /** The server queue's items. `maxAgeMs` 0 always asks the server (joining a
  *  request already in flight); a waiter that only needs "recent" passes the
@@ -128,8 +133,4 @@ export const readWorkflowJob = (jobId: string) =>
 
 /** A finished render's song row, fresh: the queue reads it the moment the
  *  render is saved. Shares the canonical song key with every other reader. */
-export const readSong = (id: string) =>
-  queryClient.query({ ...songOptions(id), staleTime: 0 });
-
-export const readSongIds = () =>
-  queryClient.query({ ...songIdsOptions(), staleTime: 0 });
+export const readSong = (id: string) => queryClient.query({ ...songOptions(id), staleTime: 0 });

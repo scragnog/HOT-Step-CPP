@@ -193,6 +193,14 @@ The NAR flow heads are different. The inference loader treats them as ordinary a
 
 So the loader is ready for 200 NAR sites. The joint trainer produces 196. That gap is section 2.
 
+**Resolved 2026-12-09 — the contract is block-only.** A joint adapter covers the four block
+sites per layer (196 on the 28-layer base) and never the flow heads. `vae2llm`, `llm2vae` and
+`time_embd.{0,1}` stay the property of the NAR-only `nar_attn_mlp_proj` preset, which the joint
+card does not select; a joint export is therefore a block delta plus its AR companion. The 200
+against 196 difference is a scope difference, not a defect, and the card makes no site-count
+claim. Wiring the heads into the joint graph is a separate change (item E2 prices it) and is not
+needed for a joint run to be complete.
+
 ## 2. Finding 1: the joint adapter cannot reach the flow heads
 
 ### Observation
@@ -300,10 +308,11 @@ defaults inferred from the UI.
 | Planner LR scale | 1 | 0.5 |
 | Drift meters | `--nar-drift` on | off |
 
-Sources: `BASE_MATCHED_FORCED` and `BASE_MATCHED_DEFAULTS` in
-`server/src/services/training/yue2JointTrainRunner.ts:341-370`, `applyFixedRecipe` at
-`:382-400`, `YUE2_JOINT_FIXED_RECIPE_DROPOUTS` in
-`server/src/contracts/trainingRecipes.ts:352-354`.
+Sources: `YUE2_JOINT_SHARED_FORCED`, `YUE2_JOINT_SHARED_DEFAULTS`,
+`YUE2_JOINT_BASE_MATCHED_DEFAULTS` and `YUE2_JOINT_FIXED_RECIPE` in
+`server/src/contracts/trainingRecipes.ts`, applied by `applyBaseMatchedRecipe` and
+`applyFixedRecipe` in `server/src/services/training/yue2JointTrainRunner.ts`. Since item 3 of
+section 9, a setting the two recipes share is declared once and a test pins both paths to it.
 
 ### What each difference does to the gradient
 
@@ -347,11 +356,14 @@ distribution and the optimizer schedule.
 ### Dead stop values
 
 `YUE2_JOINT_LORA_STOP` sets `targetKl 1.4`, `plannerLrScale 0.3` and
-`YUE2_JOINT_LOKR_STOP` sets `targetKl 1.0`, `plannerLrScale 0.6` (`trainingRecipes.ts:360-362`).
-`BASE_MATCHED_FORCED` then sets `targetKl` undefined, `stopMode` steps, and both LR scales to 1
-(`yue2JointTrainRunner.ts:347-355`). Under the presets none of those numbers can take effect.
-They survive only for the retired tuned path. Either delete them or stop overriding them, so
-the values a preset displays are the values the run uses.
+`YUE2_JOINT_LOKR_STOP` sets `targetKl 1.0`, `plannerLrScale 0.6` and `narLrScale 1`
+(`server/src/contracts/trainingRecipes.ts`). The base-matched path then overrides them:
+`YUE2_JOINT_SHARED_FORCED` sets `stopMode: 'steps'`, `targetKl` and `targetLoss` undefined and
+both LR scales to 1, and `YUE2_JOINT_BASE_MATCHED_VALUES` clears every key in
+`YUE2_JOINT_TUNED_KEYS` — which is where `plannerLrScale`, `narLrScale` and `targetKlMode` live.
+Under the presets none of those numbers can take effect. They survive for the retired tuned
+path and for the card's defaults. Either delete them or stop overriding them, so the values a
+preset displays are the values the run uses.
 
 ## 4. Finding 3: rank, alpha and type are not comparable across entry points
 
@@ -420,21 +432,24 @@ Render side:
 // 2026-09-14 pinned it.
 ```
 
-The renderer now composes the sentence from the adapter's own header. Four gaps remain:
+The renderer now composes the sentence from the adapter's own header and warns when the two
+halves disagree or when the requested CoT is outside the adapter's recorded modes. Three
+behaviours remain visible but not fixed:
 
-1. **One sentence, two adapters.** The template carries one trigger, and the NAR slot drives it
-   (`generate.ts:172-180`). If the AR adapter was trained on a different dataset, its trigger is
-   absent from the prompt and the adapter is merged but not addressed. The renderer logs a note
-   (`:192-195`); it cannot fix it.
-2. **CoT is not recorded by joint exports.** `generate.ts:186-188`: "A file that does not record
-   its CoT modes (joint exports do not yet) is unknown, never guessed as off." So the renderer
-   cannot warn that a joint adapter trained with `abc_dropout 0` is being used with `cot=off`.
-   Fixed-recipe adapters always have both arms, so this is mostly a legacy-run risk.
-3. **Absent template means `bare`.** `generate.ts:216-219` treats a missing field as the old
-   behaviour rather than guessing `upstream`. Correct, but it means an old file silently gets
-   the bare grammar.
-4. **Empty caption.** `generate.ts:259-267` warns whether the adapter trained for a bare trigger
-   or not. The opposite case, a long caption for a caption-dropout adapter, has no warning.
+1. **One sentence, two adapters.** The template carries one trigger, and the NAR slot drives it.
+   If the AR adapter was trained on a different dataset, its trigger is absent from the prompt
+   and the adapter is merged but not addressed. The renderer logs a warning; it cannot carry
+   both triggers in one sentence.
+2. ~~**CoT is not recorded by joint exports.**~~ **Fixed 2026-12-09:** joint exports write `cot`
+   in `adapter_meta` (`yue2-aitk-runtime.cpp:550`), and generation warns when the requested mode
+   is not one the adapter recorded. Fixed-recipe adapters always have both arms, so this is
+   mostly a legacy-run risk.
+3. **Absent template means `bare`.** A missing field is still the old behaviour rather than a
+   guess at `upstream`, which is correct for old files. The renderer now says the file has no
+   `style_template` and that it is using the legacy bare grammar.
+4. **Empty or full caption against caption dropout.** The renderer warns when an empty caption
+   relies on a trigger the adapter may not have trained alone, and when a full caption is sent
+   to an adapter that trained with caption dropout 1.0.
 
 Mismatch matrix:
 
@@ -696,10 +711,10 @@ Most of the pieces exist. The missing part is the join and the decision layer.
 | Meter-only scoring of a finished run | Exists | `--meter-only` in `yue2-aitk-runtime.h` |
 | Held-out CE and flow MSE, base vs adapted | Exists | `--eval-base-loss`, `--eval-adapted`, `--holdout-items`, planner gate |
 | Blind 1 to 5 score sheet with likeness and quality series | Exists | `.claude/skills/ear-test-scoresheet/` writes `scores.json` |
-| Arm orchestration for a matrix, not a ladder | Missing | Extend the ladder or add `server/scripts/yue2-eval.mjs`; the ACE eval scripts show the idempotent pattern |
-| Join of scores, meters and gates into one table | Missing | New report module; `server/scripts/lm-adapter-eval-report.ts` is the pattern for the statistics and the report |
-| Memorization check for YuE2 | Missing | The LCS idea is in `lm-adapter-eval-report.ts`, but it needs the planner's code sequence captured per render |
-| Run registry with commit, config hash, panel hash and verdict | Missing | One JSONL file per experiment under the run directory |
+| Arm orchestration for a matrix, not a ladder | Exists (2026-12-16) | `server/scripts/yue2-eval.ts`: `render` runs arms x panel x takes through `/api/generate`, resumes from `renders/` + `results.jsonl`, writes `manifest.json` and the blind score sheet |
+| Join of scores, meters and gates into one table | Exists (2026-12-16) | `server/src/services/training/yue2EvalReport.ts` (+ test): WAV T0 gates, paired per-track deltas, bootstrap CI, noise-floor and superiority rules, `report.md` |
+| Memorization check for YuE2 | Exists (2026-12-16) | `server/scripts/yue2-eval.ts` pulls each render's planner code sidecar (`renders/<id>.semantic.json`) and saves the training manifests' `semantic_tokens` as `training-semantic.json`; `yue2EvalReport.ts` computes the longest common contiguous code run at 25 Hz, warns above 5 s, and fails above 15 s before scoring |
+| Run registry with commit, config hash, panel hash and verdict | Exists (2026-12-16) | `registry.jsonl` appended by `yue2-eval.ts report` in the experiment folder |
 
 ### Cost and cadence
 
@@ -745,21 +760,24 @@ top and one condition to every acceptance check, not a new program of work.
 
 ## 9. Recommended order of work
 
+Indexed in [backlog.md](../backlog.md).
+
 | # | Change | Files | Acceptance check |
 |---|---|---|---|
-| 0 | Stand up the measurement harness in section 8 | `server/scripts/yue2-ladder.mjs`, new join and report | Base vs base on the fixed panel has a CI containing zero |
-| 1 | Decide the flow-head contract: add a joint flag for the four heads, or document block-only | `yue2-aitk-lora.h`, `yue2-aitk-train-state.h`, adapter card | A joint export either carries 200 NAR sites or the card says 196, and E2 prices the difference |
+| 0 | Stand up the measurement harness in section 8 | `server/scripts/yue2-eval.ts`, `server/src/services/training/yue2EvalReport.ts` (+ test) | Harness landed 2026-12-16, including the code-replay memorisation check; base vs base on the 10-track fixed panel has a CI containing zero — the renders are done and the blind `scores.json` ear scoring is the remaining step |
+| ~~1~~ | ~~Decide the flow-head contract~~ **done 2026-12-09: documented block-only** — a joint adapter is the four block sites (196) and the flow heads stay with the NAR-only `nar_attn_mlp_proj` preset (section 2) | `yue2-aitk-lora.h`, `yue2-aitk-train-state.h`, this page | The contract is written in section 2; the card claims no site count, so neither side is wrong |
 | 2 | Prove a joint `llm2vae` delta survives the companion merge | adapter export, `yue2-model.h` | An adapter that changes only `llm2vae` shows its effect at render |
-| 3 | Put both joint recipes on one shared table | `yue2JointTrainRunner.ts`, `trainingRecipes.ts` | One test asserts every shared field |
-| 4 | Show effective scale next to rank and alpha | Training Studio card | Scale comes from the same constants the engine uses |
-| 5 | Delete or wire the dead stop values | `trainingRecipes.ts` | No constant is overridden before it can act |
-| 6 | Record CoT in joint exports and warn on mismatch | `yue2-aitk-adapter-io.h`, `generate.ts` | Joint adapter header carries `cot` |
-| 7 | Add a cached-latent decode command | `engine/tools/yue2-probe.cpp` | A cached latent plus gain produces a WAV |
-| 8 | Port `--audio-loss` to the joint trainer | `yue2-aitk-joint-step.h` | Flag accepted, alignment gate passes on one clip |
-| 9 | Fix the stale cache loudness line | `docs/dev/training-internals.md` | Page matches `YUE2_CACHE_LUFS` |
+| ~~3~~ | ~~Put both joint recipes on one shared table~~ **done 2026-12-07**: the shared settings are `YUE2_JOINT_SHARED_FORCED` and `YUE2_JOINT_SHARED_DEFAULTS`, and the card's HOT-Approved button writes `YUE2_JOINT_FIXED_RECIPE` | `trainingRecipes.ts`, `yue2JointTrainRunner.ts`, the joint card | `yue2JointTrainRunner.test.ts` asserts every shared field from both recipes |
+| ~~4~~ | ~~Show effective scale next to rank and alpha~~ **done 2026-12-09**: `effectiveScale` in `yue2AitkModel.ts` ports `lokr-common.h`'s factorization and mono rule, and the joint card prints the scale under the rank/alpha row | Training Studio card | Scale comes from the same constants the engine uses |
+| ~~5~~ | ~~Delete or wire the dead stop values~~ **done 2026-12-15**: `YUE2_JOINT_LORA_STOP`/`YUE2_JOINT_LOKR_STOP` deleted; the card no longer writes a KL stop on an adapter-type switch and the legacy preset resolver no longer spreads one | `trainingRecipes.ts`, `yue2AitkModel.ts`, `AitkModelFields.tsx`, `yue2PresetPolicy.ts` | No constant is overridden before it can act |
+| ~~6~~ | ~~Record CoT in joint exports and warn on mismatch~~ **done 2026-12-09**: joint exports write `cot` in `adapter_meta`, and generation warns when the requested mode was not trained | `yue2-aitk-runtime.cpp`, `generate.ts` | Joint adapter header carries `cot`; a mismatch is logged |
+| ~~7~~ | ~~Add a cached-latent decode command~~ **done 2026-12-15**: `yue2-probe --decode-latent <latents/<stem>.f32> <out.wav> --models <dir>` decodes the frame-major cache through the VAE and undoes the sibling `.gain` (or `--gain-file`) into a 48 kHz stereo WAV | `engine/tools/yue2-probe.cpp` | A cached latent plus gain produces a WAV |
+| ~~8~~ | ~~Port `--audio-loss` to the joint trainer~~ **done 2026-12-16**: `--audio-loss`, `--audio-tmax`, `--audio-frames`, `--audio-margin`, `--vae` and `--audio-check`; the audio term decodes `x0_hat = x_t - t*v_pred` from the joint step's prediction and adds `-t * weight * d aux/d x0` into the flow gradient | `yue2-aitk-joint-step.h`, `yue2-aitk-audio.h`, `yue2-aitk-runtime.cpp`, `yue2-aitk-runtime.h` | Flag accepted; alignment gate passes on the prepared clip (corr 0.8055, lag 0, recon SNR 4.0 dB), and the aux gradient graph returns finite `|d aux/d x0|` 9.58e-2 |
+| ~~9~~ | ~~Fix the stale cache loudness line~~ **done 2026-12-09**: the page now says `YUE2_CACHE_LUFS` is 0 (off) where it claimed -14, in both the joint method and the preprocess paragraph | `docs/dev/training-internals.md` | Page matches `YUE2_CACHE_LUFS` |
 
-Item 3 is the cheapest and the one that most changes what a user can conclude. Item 1 is the
-most expensive and the only one that changes what a joint adapter can represent.
+Item 3 is done: both recipes now read one table per shared setting, so a change to one path
+cannot leave the other on the old value. Item 1 is the most expensive and the only one that
+changes what a joint adapter can represent.
 
 Item 0 is now the precondition: without the panel, the control arm and the decision rule, the
 rest of the table produces runs, not evidence. A row is done when its rung in section 8 clears
@@ -775,7 +793,7 @@ rg -n "dims\{2048" engine/src/train/yue2-aitk-train-state.h # 1.2 site dims
 rg -n "make_site\(" engine/src/train/yue2-aitk-lora.h      # 1.2 four sites
 rg -n "vae2llm|llm2vae|time_embd" engine/src/train/yue2-nar-train-graph.h  # 2 head sites
 rg -n "vae2llm|llm2vae" engine/src/train/yue2-aitk-lora.h  # 2 absence in joint
-rg -n "BASE_MATCHED_FORCED|applyFixedRecipe" server/src/services/training/yue2JointTrainRunner.ts
+rg -n "YUE2_JOINT_SHARED|BASE_MATCHED_FORCED|applyFixedRecipe" server/src/services/training/yue2JointTrainRunner.ts server/src/contracts/trainingRecipes.ts
 rg -n "YUE2_JOINT_(LORA|LOKR)_STOP" server/src/contracts/trainingRecipes.ts
 rg -n "ar_targets|ar_loss_weight" engine/src/train/yue2-aitk-runtime.cpp
 rg -n "keep_base_targets" engine/src/train/yue2-aitk-batch.h
@@ -789,17 +807,15 @@ Line numbers in this page are the output of these searches at `be818f66`.
 
 ## 11. Limits and open questions
 
-- No training and no render was run. Everything about listening is a hypothesis tied to a code
-  path, not a result.
-- The protocol in section 8 is a design, not a result. The panel has not been built, no rung has
-  been run, and its thresholds are derived from the ear-test noise figure rather than measured on
-  YuE2.
+- No training run was executed. The only renders are the 2026-12-16 base-vs-base E0/E1 harness renders on the local RTX 5090 (no adapter arm). Everything about listening is a hypothesis tied to a code path, not a result.
+- The protocol in section 8 has a harness and a fixed 10-track original panel (three families) since 2026-12-16, with E0/E1 base-vs-base renders under `_experiments/_LISTENING/2026-12-16-yue2-eval-e0|e1/` and planner-code memorisation checked from their semantic sidecars. No ear scores exist yet, so the noise floor is still unmeasured and the 0.3/0.5 thresholds still come from the ear-test figure.
 - Parameter counts are arithmetic from the site shapes; they were not read off a checkpoint.
 - Merge order is resolved in code (`yue2-model.h:1638-1671`), but not demonstrated with a file
   that targets `llm2vae`. That is item 2 in section 9.
 - The NAR-only and AR-only endpoints are still served but are no longer offered by the Training
-  Studio card. Every comparison with "the campaign's adapter" is a comparison with an endpoint a
-  user cannot reach from the current UI.
+  Studio card; they are reachable from the API, which the user guide now names. Every comparison
+  with "the campaign's adapter" is a comparison with an endpoint a user cannot reach from the
+  current UI.
 - Whether a quantized base changes the picture is out of scope. The recipe comments say the AR
   path is only proven on bf16, and the NAR VRAM model was fitted on `nar_attn_mlp`.
 

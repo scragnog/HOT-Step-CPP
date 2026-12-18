@@ -2,14 +2,20 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { FolderOpen } from 'lucide-react';
+import { emit } from '@/utils/appEvents';
 import { workspaceArchiveApi, type ArchiveImportPreview } from '../../services/workspaceArchiveApi';
-import { workspaceArchiveImportJobOptions } from '../../queries/shell-queue/settings';
-import { serverKey } from '../../queries/keys';
-import { dataFolderApi } from '../../services/dataFolderApi';
+import {
+  workspaceArchiveImportJobOptions,
+  workspaceArchiveVerifyOptions,
+} from '../../queries/shell-queue/settings';
 import { queryManager } from '../../queries/invalidation';
 import { ConfirmDialog } from '@/components/shared/overlays/ConfirmDialog';
 import { FileBrowserModal } from '@/components/shared/overlays/FileBrowserModal';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
+import { errorMessage } from '@/utils/format/errorMessage';
+import { formatDateTime } from '@/utils/format/dateUtils';
+import { parseJson } from '@/utils/json';
+import { readSessionStringOrNull, removeSessionKey, writeSessionString } from '@/utils/storage/sessionStorage';
 
 const gb = (n: number) => `${(n / 1e9).toFixed(2)} GB`;
 // The accepted import (id and target) survives the restart's page reload here, so the outcome can be checked afterwards.
@@ -22,8 +28,19 @@ const samePath = (a: string, b: string) => {
   return win ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b);
 };
 const parentDir = (p: string) => p.replace(/[\\/]+[^\\/]*$/, '');
-const readPending = (): Pending | null => { try { const v = JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? 'null'); return v && typeof v.id === 'string' && typeof v.target === 'string' ? v : null; } catch { return null; } };
-const writePending = (v: Pending | null) => { try { if (v) sessionStorage.setItem(PENDING_KEY, JSON.stringify(v)); else sessionStorage.removeItem(PENDING_KEY); } catch { /* storage unavailable: no outcome check */ } };
+const readPending = (): Pending | null => {
+  const raw = readSessionStringOrNull(PENDING_KEY);
+  if (raw == null) return null;
+  const v = parseJson<Record<string, unknown> | null>(raw, null);
+  return v && typeof v.id === 'string' && typeof v.target === 'string'
+    ? { id: v.id, target: v.target }
+    : null;
+};
+// Storage unavailable: no outcome check after the reload.
+const writePending = (v: Pending | null) => {
+  if (v) writeSessionString(PENDING_KEY, JSON.stringify(v));
+  else removeSessionKey(PENDING_KEY);
+};
 
 /** Import half of the workspace archive: pick a zip and a new folder, preview, confirm, restart. */
 export function WorkspaceArchiveImport({ exporting }: { exporting: boolean }) {
@@ -52,29 +69,30 @@ export function WorkspaceArchiveImport({ exporting }: { exporting: boolean }) {
   // below runs from the saved mark after the reload, not from seeing `done`.
   const done = job?.state === 'done';
   const announce = done && !!job && job.id === startedId;
-  useEffect(() => { if (announce) window.dispatchEvent(new CustomEvent('hotstep:restarting')); }, [announce]);
+  useEffect(() => { if (announce) emit('hotstep:restarting'); }, [announce]);
   const mine = !!pending && job?.id === pending.id;
-  // Only this import's own failure or cancel clears the mark. After a reload, any other job is a stale mark.
-  useEffect(() => {
-    if (!pending || !jobQuery.isSuccess) return;
-    if (mine ? job.state === 'failed' || job.state === 'cancelled' : !!job && reloaded) { writePending(null); setPending(null); }
-  }, [pending, jobQuery.isSuccess, mine, job, reloaded]);
+  // Only this import's own failure or cancel retires the mark. After a reload,
+  // any other job is a stale mark. Derived during render, so the stale mark
+  // stops being shown in the same pass; forgetting it in storage is the effect.
+  const staleMark = !!pending && jobQuery.isSuccess
+    && (mine ? job.state === 'failed' || job.state === 'cancelled' : !!job && reloaded);
+  const activePending = staleMark ? null : pending;
+  useEffect(() => { if (staleMark) writePending(null); }, [staleMark]);
   // A new server has no job (it lives in memory). After a reload, a `done` job of ours means the old server still runs.
-  const verifying = !!pending && jobQuery.isSuccess && (!job || (reloaded && mine && job.state === 'done'));
+  const verifying = !!activePending && jobQuery.isSuccess && (!job || (reloaded && mine && job.state === 'done'));
   // Own key and no cache: DataFolderPanel's cached location would still show the old root.
   const locationQuery = useQuery({
-    queryKey: serverKey('shell-queue/data-folder', { filters: { verifyImport: pending?.id ?? '' } }),
-    queryFn: ({ signal }) => dataFolderApi.location({ signal }),
+    ...workspaceArchiveVerifyOptions(activePending?.id ?? ''),
     enabled: verifying, gcTime: 0, staleTime: 0, refetchInterval: q => (q.state.data ? false : 2000),
   });
   const verdict = verifying && locationQuery.isSuccess ? locationQuery.data : null;
-  const switched = !!verdict && !!pending && samePath(verdict.dataRoot ?? '', pending.target);
-  const reportPath = pending ? `${pending.target}${/[\\/]$/.test(pending.target) ? '' : '/'}import-report.json` : '';
+  const switched = !!verdict && !!activePending && samePath(verdict.dataRoot ?? '', activePending.target);
+  const reportPath = activePending ? `${activePending.target}${/[\\/]$/.test(activePending.target) ? '' : '/'}import-report.json` : '';
   const dismiss = () => { writePending(null); setPending(null); };
 
   const refresh = () => void queryManager.invalidate(queryClient, workspaceArchiveImportJobOptions().queryKey);
   const fail = (e: unknown) => {
-    setError(e instanceof Error ? e.message : String(e));
+    setError(errorMessage(e));
     const body = (e as { body?: { errors?: string[] } } | null)?.body;
     setErrors(body?.errors ?? []);
   };
@@ -117,19 +135,19 @@ export function WorkspaceArchiveImport({ exporting }: { exporting: boolean }) {
   const tooSmall = free !== null && need > free;
   const canStart = !busy && !!preview && !!preview.target && problems.length === 0 && !tooSmall;
   const pct = job?.progress && job.progress.bytesTotal > 0 ? Math.min(100, Math.round(100 * job.progress.bytesDone / job.progress.bytesTotal)) : 0;
-  const date = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(); };
+  const date = (iso: string) => formatDateTime(iso, iso);
 
   return <div className="space-y-2">
     <p className="font-semibold">{t('settings.workspaceArchive.import.title')}</p>
     <p>{t('settings.workspaceArchive.import.intro')}</p>
     {exporting && <p>{t('settings.workspaceArchive.import.exporting')}</p>}
-    {error && <div role="alert" className="text-red-600 dark:text-red-400"><p>{error}</p>{errors.filter(e => e !== error).map((e, i) => <p key={i}>{e}</p>)}</div>}
+    {error && <div role="alert" className="text-red-600 dark:text-red-400"><p>{error}</p>{errors.filter(e => e !== error).map((e, i) => <p key={`${i}-${e}`}>{e}</p>)}</div>}
     {jobQuery.error && !done && <p role="alert" className="text-red-600 dark:text-red-400">{jobQuery.error.message}</p>}
 
     {running && job && <div className="space-y-2" role="status">
       <p className="break-all">{job.zipFile} → {job.target}</p>
       {waiting
-        ? <><p>{t('settings.workspaceArchive.import.waiting')}</p>{job.progress?.blockers?.map((b, i) => <p key={i}>{b}</p>)}</>
+        ? <><p>{t('settings.workspaceArchive.import.waiting')}</p>{job.progress?.blockers?.map((b, i) => <p key={`${i}-${b}`}>{b}</p>)}</>
         : <>
           <progress className="w-full" max={100} value={pct} aria-label={t('settings.workspaceArchive.import.progress')} />
           <p>{t(`settings.workspaceArchive.import.phase.${job.progress?.phase ?? 'checking'}`)}{job.progress && job.progress.bytesTotal > 0 ? ` · ${gb(job.progress.bytesDone)} / ${gb(job.progress.bytesTotal)} · ${job.progress.filesDone} / ${job.progress.filesTotal}` : ''}</p>
@@ -142,8 +160,8 @@ export function WorkspaceArchiveImport({ exporting }: { exporting: boolean }) {
       <p className="break-all">{t('settings.workspaceArchive.import.reportAt', { path: reportPath })}</p>
     </div>}
     {verifying && !verdict && <p role="status">{t('settings.workspaceArchive.import.checking')}</p>}
-    {verdict && pending && <div role="status" className="space-y-1">
-      <p>{t(switched ? 'settings.workspaceArchive.import.switched' : 'settings.workspaceArchive.import.notSwitched', { target: pending.target, root: verdict.dataRoot ?? '' })}</p>
+    {verdict && activePending && <div role="status" className="space-y-1">
+      <p>{t(switched ? 'settings.workspaceArchive.import.switched' : 'settings.workspaceArchive.import.notSwitched', { target: activePending.target, root: verdict.dataRoot ?? '' })}</p>
       <p className="break-all">{t('settings.workspaceArchive.import.reportAt', { path: reportPath })}</p>
       <button type="button" className="settings-save-btn" onClick={dismiss}>{t('settings.workspaceArchive.import.dismiss')}</button>
     </div>}
@@ -151,21 +169,21 @@ export function WorkspaceArchiveImport({ exporting }: { exporting: boolean }) {
     {job?.state === 'failed' && <div role="alert" className="text-red-600 dark:text-red-400">
       {job.report && <p className="break-all font-medium">{t('settings.workspaceArchive.import.keptNotActive', { path: job.target })}</p>}
       <p>{t('settings.workspaceArchive.import.failed', { error: job.error ?? '' })}</p>
-      {job.errors.filter(e => e !== job.error).map((e, i) => <p key={i}>{e}</p>)}
+      {job.errors.filter(e => e !== job.error).map((e, i) => <p key={`${i}-${e}`}>{e}</p>)}
     </div>}
 
     <div className="setting-row">
       <div className="setting-info"><ParamLabel className="setting-label" label={t('settings.workspaceArchive.import.zip')} info={t('settings.workspaceArchive.import.zipInfo')} /></div>
       <div className="settings-path-actions">
         <input className="env-input" aria-label={t('settings.workspaceArchive.import.zip')} disabled={busy} value={zip} onChange={e => { setZip(e.target.value); clear(); }} />
-        <button type="button" className="env-browse-btn" disabled={busy} title={t('settings.workspaceArchive.import.browseZip')} aria-label={t('settings.workspaceArchive.import.browseZip')} onClick={() => setBrowse('zip')}><FolderOpen size={16} /></button>
+        <button type="button" className="env-browse-btn" disabled={busy} data-tooltip={t('settings.workspaceArchive.import.browseZip')} aria-label={t('settings.workspaceArchive.import.browseZip')} onClick={() => setBrowse('zip')}><FolderOpen size={16} /></button>
       </div>
     </div>
     <div className="setting-row">
       <div className="setting-info"><ParamLabel className="setting-label" label={t('settings.workspaceArchive.import.target')} info={t('settings.workspaceArchive.import.targetInfo')} /></div>
       <div className="settings-path-actions">
         <input className="env-input" aria-label={t('settings.workspaceArchive.import.target')} disabled={busy} value={target} onChange={e => { setTarget(e.target.value); clear(); }} />
-        <button type="button" className="env-browse-btn" disabled={busy} title={t('settings.workspaceArchive.import.browseTarget')} aria-label={t('settings.workspaceArchive.import.browseTarget')} onClick={() => setBrowse('target')}><FolderOpen size={16} /></button>
+        <button type="button" className="env-browse-btn" disabled={busy} data-tooltip={t('settings.workspaceArchive.import.browseTarget')} aria-label={t('settings.workspaceArchive.import.browseTarget')} onClick={() => setBrowse('target')}><FolderOpen size={16} /></button>
         <button type="button" className="settings-save-btn" disabled={busy || !zip.trim()} onClick={() => previewMut.mutate()}>{t('settings.workspaceArchive.import.preview')}</button>
       </div>
     </div>
@@ -181,7 +199,7 @@ export function WorkspaceArchiveImport({ exporting }: { exporting: boolean }) {
         <ul className="font-mono break-all">{preview.externals.map(x => <li key={x.path} className={x.existsHere ? '' : 'text-amber-600 dark:text-amber-400'}>{x.path}{x.existsHere ? '' : ` — ${t('settings.workspaceArchive.import.missing')}`}</li>)}</ul>
       </div>}
       {tooSmall && <p role="alert" className="text-red-600 dark:text-red-400">{t('settings.workspaceArchive.noSpace')}</p>}
-      {problems.map((p, i) => <p key={i} role="alert" className="text-red-600 dark:text-red-400">{p}</p>)}
+      {problems.map((p, i) => <p key={`${i}-${p}`} role="alert" className="text-red-600 dark:text-red-400">{p}</p>)}
       <button type="button" className="settings-save-btn" disabled={!canStart} onClick={() => setConfirming(true)}>{t('settings.workspaceArchive.import.start')}</button>
     </div>}
 

@@ -443,7 +443,9 @@ function findFileRecursive(dir: string, filename: string): string | null {
         if (found) return found;
       }
     }
-  } catch {}
+  } catch {
+    // An unreadable folder simply holds no match for this search.
+  }
   return null;
 }
 

@@ -40,7 +40,12 @@ export function createStreamSessionsRouter(store: () => StreamSessions): Router 
       const session = store().get(String(req.params.id));
       const { file, cleanup } = await session.exportTo(query.data.format, query.data.bitrate);
       const stamp = new Date(session.createdAt).toISOString().slice(0, 19).replace(/[T:]/g, '-');
-      res.download(file, `${session.kind}-recording-${stamp}.${query.data.format}`, () => cleanup());
+      // A data folder may sit under a dot directory (.scratch, .config): allow
+      // dotfile segments, and answer an error the download callback reports.
+      res.download(file, `${session.kind}-recording-${stamp}.${query.data.format}`, { dotfiles: 'allow' }, (err) => {
+        cleanup();
+        if (err && !res.headersSent) fail(res, err);
+      });
       res.on('close', () => { if (fs.existsSync(file)) cleanup(); });
     } catch (err) { fail(res, err); }
   });

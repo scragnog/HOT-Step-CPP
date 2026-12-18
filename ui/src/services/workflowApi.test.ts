@@ -16,10 +16,13 @@ test('followJob resumes after a dropped stream without losing or repeating event
   const http = await startWorkflowTestServer();
   const { jobs } = http;
   let release!: () => void;
-  const step = new Promise<void>(r => { release = r; });
+  const step = new Promise<void>((r) => {
+    release = r;
+  });
   jobs.register({
-    kind: 'count', input: z.object({ n: z.number() }),
-    run: async ctx => {
+    kind: 'count',
+    input: z.object({ n: z.number() }),
+    run: async (ctx) => {
       ctx.emit('progress', { i: 1 });
       await step;
       for (let i = 2; i <= ctx.input.n; i++) ctx.emit('progress', { i });
@@ -39,39 +42,59 @@ test('followJob resumes after a dropped stream without losing or repeating event
     const cut = new ReadableStream<Uint8Array>({
       async pull(controller) {
         const { value, done } = await reader.read();
-        if (done) { controller.close(); return; }
+        if (done) {
+          controller.close();
+          return;
+        }
         controller.enqueue(value);
         seen += new TextDecoder().decode(value);
-        if (seen.includes('"progress"')) { void reader.cancel(); controller.error(new Error('network dropped')); }
+        if (seen.includes('"progress"')) {
+          void reader.cancel();
+          controller.error(new Error('network dropped'));
+        }
       },
     });
     return new Response(cut, { status: response.status, headers: response.headers });
   }) as typeof fetch;
 
   try {
-    setAuthToken('t');  // the session accessor is the bearer's source of truth now
+    setAuthToken('t'); // the session accessor is the bearer's source of truth now
     const { job } = await workflowApi.submit('count', 'k', { n: 5 });
     const events: WorkflowEvent[] = [];
     const errors: unknown[] = [];
     const snapshots: boolean[] = [];
-    const done = followJob(job.id, {
-      onEvent: e => { events.push(e); if (e.type === 'progress' && (e.data as { i: number }).i === 1) setTimeout(release, 20); },
-      onSnapshot: (_, gap) => snapshots.push(gap),
-      onError: e => errors.push(e),
-    }, { retryMs: 10 });
+    const done = followJob(
+      job.id,
+      {
+        onEvent: (e) => {
+          events.push(e);
+          if (e.type === 'progress' && (e.data as { i: number }).i === 1) setTimeout(release, 20);
+        },
+        onSnapshot: (_, gap) => snapshots.push(gap),
+        onError: (e) => errors.push(e),
+      },
+      { retryMs: 10 },
+    );
     assert.equal(await done, 'succeeded');
     assert.equal(errors.length, 1, 'one drop');
     assert.deepEqual(snapshots, [false, false]);
     const total = jobs.get(job.id).lastSeq;
-    assert.deepEqual(events.map(e => e.seq), Array.from({ length: total }, (_, i) => i + 1));
+    assert.deepEqual(
+      events.map((e) => e.seq),
+      Array.from({ length: total }, (_, i) => i + 1),
+    );
 
     // A stale document write surfaces the current revision.
     const { document } = await workflowApi.createDocument('draft', { a: 1 });
     await workflowApi.updateDocument(document.id, 1, { a: 2 });
-    await assert.rejects(workflowApi.updateDocument(document.id, 1, { a: 3 }),
-      (e: unknown) => e instanceof ApiError && e.status === 409 && e.currentRevision === 2);
-    await assert.rejects(followJob('missing', { onEvent: () => {} }),
-      (e: unknown) => e instanceof ApiError && e.status === 404);
+    await assert.rejects(
+      workflowApi.updateDocument(document.id, 1, { a: 3 }),
+      (e: unknown) => e instanceof ApiError && e.status === 409 && e.currentRevision === 2,
+    );
+    await assert.rejects(
+      followJob('missing', { onEvent: () => {} }),
+      (e: unknown) => e instanceof ApiError && e.status === 404,
+    );
   } finally {
     setAuthToken(null);
     globalThis.fetch = realFetch;
@@ -82,11 +105,16 @@ test('followJob resumes after a dropped stream without losing or repeating event
 test('followJob on a retried job ends at the current attempt, not the first failure', async () => {
   const http = await startWorkflowTestServer();
   http.jobs.register({
-    kind: 'flaky', input: z.object({}),
-    run: async ctx => { if (ctx.attempt === 1) throw new Error('first try fails'); return 'ok'; },
+    kind: 'flaky',
+    input: z.object({}),
+    run: async (ctx) => {
+      if (ctx.attempt === 1) throw new Error('first try fails');
+      return 'ok';
+    },
   });
   const realFetch = globalThis.fetch;
-  globalThis.fetch = ((url: string, init?: RequestInit) => realFetch(http.origin + url, init)) as typeof fetch;
+  globalThis.fetch = ((url: string, init?: RequestInit) =>
+    realFetch(http.origin + url, init)) as typeof fetch;
   try {
     setAuthToken('t');
     const { job } = await workflowApi.submit('flaky', 'k', {});
@@ -95,7 +123,9 @@ test('followJob on a retried job ends at the current attempt, not the first fail
     await http.jobs.settled();
     const seen: string[] = [];
     const status = await followJob(job.id, {
-      onEvent: e => { if (e.type === 'status') seen.push((e.data as { status: string }).status); },
+      onEvent: (e) => {
+        if (e.type === 'status') seen.push((e.data as { status: string }).status);
+      },
     });
     assert.equal(status, 'succeeded');
     assert.deepEqual(seen, ['pending', 'running', 'failed', 'pending', 'running', 'succeeded']);
@@ -110,7 +140,15 @@ test('revisionedRequest carries the stale revision and the unsupported-version r
   const realFetch = globalThis.fetch;
   const replies: Array<[number, unknown]> = [
     [409, { error: 'Stale revision', currentRevision: 4 }],
-    [409, { error: 'Saved as version 3', reason: 'unsupported-version', schemaVersion: 3, supportedVersion: 2 }],
+    [
+      409,
+      {
+        error: 'Saved as version 3',
+        reason: 'unsupported-version',
+        schemaVersion: 3,
+        supportedVersion: 2,
+      },
+    ],
     [200, { ok: true }],
   ];
   const seen: Array<{ url: string; init?: RequestInit }> = [];
@@ -123,11 +161,13 @@ test('revisionedRequest carries the stale revision and the unsupported-version r
     // The bearer no longer travels per call — the request interceptor injects
     // it from the session accessor, so the test sets the session.
     setAuthToken('tok');
-    const stale = await revisionedRequest('/api/presets/x', 'PUT', { expectedRevision: 3 }).catch(e => e);
+    const stale = await revisionedRequest('/api/presets/x', 'PUT', { expectedRevision: 3 }).catch(
+      (e) => e,
+    );
     assert.ok(stale instanceof ApiError);
     assert.equal(stale.status, 409);
     assert.equal(stale.currentRevision, 4);
-    const newer = await revisionedRequest('/api/presets/y').catch(e => e);
+    const newer = await revisionedRequest('/api/presets/y').catch((e) => e);
     assert.equal(newer.reason, 'unsupported-version');
     assert.equal(newer.message, 'Saved as version 3');
     assert.deepEqual(await revisionedRequest('/api/presets/z'), { ok: true });

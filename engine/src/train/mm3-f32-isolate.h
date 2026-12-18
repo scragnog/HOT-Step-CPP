@@ -185,7 +185,7 @@ static bool mm3_f32_isolate(MM3TrainLm * t, int n_layers, MM3F32Slice * M, std::
             // A quantized base is a legitimate thing to TRAIN (the in-graph cast
             // handles it) but not a thing to ISOLATE: dequantizing here would
             // measure the quantizer, not the wiring.
-            char b[200];
+            char b[320];
             snprintf(b, sizeof(b),
                      "f32-isolate: '%s' is %s — the gate needs an F16/BF16/F32 base "
                      "(run the gate on f16 even when training on q8_0)",

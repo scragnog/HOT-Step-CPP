@@ -1,9 +1,10 @@
+import { toastError } from '@/utils/toast';
 // PostProcessFailureToasts.tsx — failures of a post-processing run, shown as toasts.
 //
 // A post-processing run is minutes long, so it is usually started and left. When
-// it fails, a pass started from the
-// Library, or from a menu that has since closed, fails silently unless someone
-// happens to open the app. A toast is the only surface that follows the run.
+// it fails, a pass started from the Library, or from a menu that has since
+// closed, fails silently unless someone happens to open the app. A toast is the
+// only surface that follows the run.
 //
 // The toast is also where the failure becomes actionable. A missing stage is a
 // switch that can be turned on, so it offers "Enable … & retry" and re-queues
@@ -19,13 +20,18 @@
 import React, { useEffect, useRef } from 'react';
 import { toast } from 'react-toastify';
 import {
-  enablePpDependency, ppDependency, revertPostProcessingById, ppFailureKind, retryPostProcessing,
+  enablePpDependency,
+  ppDependency,
+  revertPostProcessingById,
+  ppFailureKind,
+  retryPostProcessing,
   usePostProcessRunList,
   type PpDependencyInfo,
 } from '@/stores/postProcessStore';
 
-const RETRY_BTN = 'mt-0.5 w-fit rounded-md border border-pink-400 px-2 py-0.5 text-[11px] '
-  + 'font-semibold text-pink-400 hover:bg-pink-500/10';
+const RETRY_BTN =
+  'mt-0.5 w-fit rounded-md border border-pink-400 px-2 py-0.5 text-[11px] ' +
+  'font-semibold text-pink-400 hover:bg-pink-500/10';
 
 export const PostProcessFailureToasts: React.FC = () => {
   const runs = usePostProcessRunList();
@@ -39,10 +45,13 @@ export const PostProcessFailureToasts: React.FC = () => {
       announced.current.add(key);
 
       const kind = ppFailureKind(run.error);
-      const dependency: PpDependencyInfo | null = kind === 'dependency' ? ppDependency(run.error) : null;
+      const dependency: PpDependencyInfo | null =
+        kind === 'dependency' ? ppDependency(run.error) : null;
 
-      let id = 0 as unknown as ReturnType<typeof toast.error>;
-      id = toast.error(
+      // Assigned immediately below; the toast's own button closes over this
+      // binding, so it cannot be a const. `0` is a valid toast Id.
+      let id: ReturnType<typeof toast.error> = 0;
+      id = toastError(
         <div className="flex max-w-[340px] flex-col gap-1">
           <span className="text-[11px] font-semibold">
             {run.title || 'Untitled'}: post-processing failed
@@ -65,10 +74,12 @@ export const PostProcessFailureToasts: React.FC = () => {
             <button
               type="button"
               className={RETRY_BTN}
-              title="Delete the processed version so the chain can be run again. The raw render is untouched."
+              data-tooltip="Delete the processed version so the chain can be run again. The raw render is untouched."
               onClick={() => {
                 toast.dismiss(id);
-                void revertPostProcessingById(run.songId, run.title).catch(() => { /* reported by the store as a failure toast */ });
+                void revertPostProcessingById(run.songId, run.title).catch(() => {
+                  /* reported by the store as a failure toast */
+                });
               }}
             >
               Undo processed version
@@ -101,4 +112,3 @@ export const PostProcessFailureToasts: React.FC = () => {
   return null;
 };
 
-export default PostProcessFailureToasts;

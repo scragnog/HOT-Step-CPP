@@ -75,7 +75,7 @@ export function ScorePreview() {
     card.current.querySelectorAll<SVGTextElement>('.staff text.sc-sec[data-si]').forEach(t => {
       const r = t.previousElementSibling; try { const b = t.getBBox(); if (r && b.width) { r.setAttribute('width', String(b.width + 8)); r.setAttribute('x', String(b.x - 4)); r.setAttribute('y', String(b.y - 2)); r.setAttribute('height', String(b.height + 4)); } } catch { /* not drawn */ }
     });
-  }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [kind, v]);
   /* the paper follows the playhead from system to system */
   const row = p.at?.row ?? -1;
   useEffect(() => {

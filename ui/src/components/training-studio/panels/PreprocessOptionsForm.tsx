@@ -11,64 +11,18 @@ import { useTranslation } from 'react-i18next';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
+import { FIELD, LABEL } from '@/components/shared/layout/formField';
 import type {
   PreprocessCompat,
   PreprocessDtype,
   PreprocessNormalize,
   TrainingCapabilities,
 } from '@/services/trainingApi';
-
-/** Everything the panel needs to POST, with every default already resolved. */
-export interface PreprocessFormState {
-  ditModel: string;
-  vaeModel: string;
-  textEncoder: string;
-  maxDuration: number;
-  normalize: PreprocessNormalize;
-  targetDb: number;
-  dtype: PreprocessDtype;
-  compat: PreprocessCompat;
-  maxCaptionTokens: number;
-  maxLyricTokens: number;
-  vaeChunk: number;
-  vaeOverlap: number;
-  overwrite: boolean;
-  stopEngine: boolean;
-}
-
-export const PREPROCESS_DEFAULTS: PreprocessFormState = {
-  ditModel: '',
-  vaeModel: '',
-  textEncoder: '',
-  maxDuration: 600,
-  // Off (2026-11-04): every backend's training data is encoded at the
-  // track's own level, as MM3's always has been.
-  normalize: 'none',
-  targetDb: -1.0,
-  dtype: 'f32',
-  compat: 'hotstep',
-  // Raised from Side-Step's 256/512 (2026-07-30) — every caption in every
-  // dataset was being truncated. See the train-preprocess route for the
-  // reasoning and docs/plans/2026-07-30-conditioning-token-caps.md for the
-  // measurements and how to roll back.
-  maxCaptionTokens: 512,
-  maxLyricTokens: 2048,
-  vaeChunk: 384,
-  vaeOverlap: 48,
-  overwrite: false,
-  stopEngine: true,
-};
-
-/** BF16 bases are the only valid training targets — quantized ones are not. */
-export const BF16_RE = /bf16/i;
-
-const FIELD =
-  'rounded-lg px-3 py-2 text-sm bg-zinc-100 dark:bg-black/20 border border-zinc-300 dark:border-white/10 text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-amber-500 disabled:opacity-50 disabled:cursor-not-allowed';
-const LABEL = 'text-xs font-semibold text-zinc-600 dark:text-zinc-400';
+import { BF16_RE, PREPROCESS_DEFAULTS, type PreprocessFormState } from './preprocessForm';
 
 /** BF16 names first — they are what the picker should land on. */
 function orderForTraining(names: string[]): string[] {
-  return [...names.filter(n => BF16_RE.test(n)), ...names.filter(n => !BF16_RE.test(n))];
+  return [...names.filter((n) => BF16_RE.test(n)), ...names.filter((n) => !BF16_RE.test(n))];
 }
 
 interface Props {
@@ -78,7 +32,12 @@ interface Props {
   disabled?: boolean;
 }
 
-export const PreprocessOptionsForm: React.FC<Props> = ({ capabilities, value, onChange, disabled }) => {
+export const PreprocessOptionsForm: React.FC<Props> = ({
+  capabilities,
+  value,
+  onChange,
+  disabled,
+}) => {
   const { t } = useTranslation();
 
   const pp = capabilities?.preprocess;
@@ -97,14 +56,14 @@ export const PreprocessOptionsForm: React.FC<Props> = ({ capabilities, value, on
   };
 
   const onReset = <K extends keyof PreprocessFormState>(key: K) =>
-    (!disabled && value[key] !== PREPROCESS_DEFAULTS[key])
+    !disabled && value[key] !== PREPROCESS_DEFAULTS[key]
       ? () => onChange({ [key]: PREPROCESS_DEFAULTS[key] } as Partial<PreprocessFormState>)
       : undefined;
 
   /** BF16 bases carry the "training ready" note; everything else is bare. */
   const modelOptions = (names: string[], current: string) => [
     ...(current === '' ? [{ value: '', label: '—' }] : []),
-    ...names.map(name => ({
+    ...names.map((name) => ({
       value: name,
       label: name,
       hint: BF16_RE.test(name) ? t('trainingStudio.preprocess.trainingReady') : undefined,
@@ -380,4 +339,3 @@ export const PreprocessOptionsForm: React.FC<Props> = ({ capabilities, value, on
   );
 };
 
-export default PreprocessOptionsForm;

@@ -6,7 +6,7 @@ import express from 'express';
 import Database from 'better-sqlite3';
 import type { Server } from 'node:http';
 import type { Request } from 'express';
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { WorkflowJobs, type WorkflowDeps } from './workflowJobs.js';
 import { WorkflowDocuments } from './revisions.js';
 import { createWorkflowRouter } from '../../routes/workflows.js';

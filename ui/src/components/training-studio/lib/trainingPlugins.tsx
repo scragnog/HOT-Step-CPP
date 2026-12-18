@@ -5,7 +5,7 @@
 // backend ids themselves.
 
 import type { TrainingPlugin, TrainingTargetId } from './trainingPluginTypes';
-import { acePlugin } from '@/components/training-studio/plugins/ace';
+import { acePlugin } from '@/components/training-studio/plugins/acePlugin';
 import { mm3Plugin } from '@/components/training-studio/plugins/mm3';
 import { sa3Plugin } from '@/components/training-studio/plugins/sa3';
 import { createHeartmulaPlugin } from '@/components/training-studio/plugins/heartmula';
@@ -29,4 +29,5 @@ export const TRAINING_PLUGINS: Record<TrainingTargetId, TrainingPlugin> = {
   flash: flashPlugin,
 };
 
-export const getTrainingPlugin = (target: TrainingTargetId): TrainingPlugin => TRAINING_PLUGINS[target];
+export const getTrainingPlugin = (target: TrainingTargetId): TrainingPlugin =>
+  TRAINING_PLUGINS[target];

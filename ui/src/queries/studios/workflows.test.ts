@@ -11,26 +11,45 @@ test('workflow bursts and replay invalidate captured snapshots once while reduce
   const original = globalThis.fetch;
   queryClient.clear();
   startAuthSession(queryClient, 'test-A');
-  const keys = [sharedKeys.workflowJob('job'), sharedKeys.workflowJob('job', 7),
-    sharedKeys.workflowDocument('doc'), sharedKeys.songs()];
+  const keys = [
+    sharedKeys.workflowJob('job'),
+    sharedKeys.workflowJob('job', 7),
+    sharedKeys.workflowDocument('doc'),
+    sharedKeys.songs(),
+  ];
   assert.deepEqual(workflowOptions('job', 7).queryKey, keys[1]);
   assert.deepEqual(documentOptions('doc').queryKey, keys[2]);
   for (const key of keys) queryClient.setQueryData(key, {});
   let invalidations = 0;
-  const unsubscribe = queryClient.getQueryCache().subscribe(event => {
+  const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
     if (event.type === 'updated' && event.action.type === 'invalidate') invalidations++;
   });
-  const status = frame({ type: 'event', event: { seq: 1, type: 'status', data: { status: 'succeeded' } } });
-  globalThis.fetch = async () => new Response(finished + status + status, { headers: { 'Content-Type': 'text/event-stream' } });
+  const status = frame({
+    type: 'event',
+    event: { seq: 1, type: 'status', data: { status: 'succeeded' } },
+  });
+  globalThis.fetch = async () =>
+    new Response(finished + status + status, { headers: { 'Content-Type': 'text/event-stream' } });
   let effects = 0;
   try {
-    assert.equal(await followStudioJob('job', { onEvent: () => { effects++; } }), 'succeeded');
+    assert.equal(
+      await followStudioJob('job', {
+        onEvent: () => {
+          effects++;
+        },
+      }),
+      'succeeded',
+    );
     assert.equal(effects, 1);
     assert.equal(invalidations, 4);
     for (const key of keys) assert.equal(queryClient.getQueryState(key)?.isInvalidated, true);
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(invalidations, 4, 'terminal cleanup removed the pending coalescing timer');
-  } finally { unsubscribe(); globalThis.fetch = original; queryClient.clear(); }
+  } finally {
+    unsubscribe();
+    globalThis.fetch = original;
+    queryClient.clear();
+  }
 });
 
 test('a delayed old-session stream cannot deliver effects or invalidate the new session', async () => {
@@ -38,19 +57,39 @@ test('a delayed old-session stream cannot deliver effects or invalidate the new 
   queryClient.clear();
   startAuthSession(queryClient, 'test-old');
   let release!: (response: Response) => void;
-  const held = new Promise<Response>(resolve => { release = resolve; });
+  const held = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
   let signal: AbortSignal | undefined;
-  globalThis.fetch = async (_url, opts) => { signal = opts?.signal ?? undefined; return held; };
+  globalThis.fetch = async (_url, opts) => {
+    signal = opts?.signal ?? undefined;
+    return held;
+  };
   let effects = 0;
   try {
-    const following = followStudioJob('job', { onEvent: () => { effects++; } });
+    const following = followStudioJob('job', {
+      onEvent: () => {
+        effects++;
+      },
+    });
     startAuthSession(queryClient, 'test-new');
     const key = sharedKeys.songs();
     queryClient.setQueryData(key, { songs: [] });
-    release(new Response(finished + frame({ type: 'event', event: { seq: 1, type: 'status', data: { status: 'succeeded' } } })));
+    release(
+      new Response(
+        finished +
+          frame({
+            type: 'event',
+            event: { seq: 1, type: 'status', data: { status: 'succeeded' } },
+          }),
+      ),
+    );
     await assert.rejects(following, { name: 'AbortError' });
     assert.equal(effects, 0);
     assert.equal(signal?.aborted, true);
     assert.equal(queryClient.getQueryState(key)?.isInvalidated, false);
-  } finally { globalThis.fetch = original; queryClient.clear(); }
+  } finally {
+    globalThis.fetch = original;
+    queryClient.clear();
+  }
 });

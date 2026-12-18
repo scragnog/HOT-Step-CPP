@@ -8,7 +8,7 @@ import { useHihatEnergy } from '@/stores/discoStore';
 
 const MAX_PARTICLES = 30;
 const PARTICLE_LIFETIME = 1200; // ms — matches CSS animation duration
-const SPAWN_THRESHOLD = 0.08;   // Minimum energy to spawn particles
+const SPAWN_THRESHOLD = 0.08; // Minimum energy to spawn particles
 
 export const HiHatParticles: React.FC = () => {
   const discoMode = useDiscoMode();

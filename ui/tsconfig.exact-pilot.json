@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "exactOptionalPropertyTypes": true,
+    "composite": false,
+    "incremental": false
+  },
+  "include": ["src/stores"]
+}

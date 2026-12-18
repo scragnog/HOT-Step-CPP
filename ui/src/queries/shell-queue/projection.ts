@@ -10,7 +10,10 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  applyServerItems, hasActiveQueueWork, useAudioGenQueueSelector, useAudioQueueOwner,
+  applyServerItems,
+  hasActiveQueueWork,
+  useAudioGenQueueSelector,
+  useAudioQueueOwner,
 } from '@/stores/audioGenQueueStore';
 import { ACTIVE_POLL_MS } from '@/queries/contract';
 import { queryClient } from '@/queries/client';
@@ -34,11 +37,12 @@ export function useAudioQueueProjection(token?: string): void {
   const { data } = useQuery({
     ...audioQueueItemsOptions(),
     enabled,
-    refetchInterval: query => {
+    refetchInterval: (query) => {
       if (!enabled) return false;
-      const active = localActive
-        || !query.state.data
-        || query.state.data.items.some(item => ACTIVE_SERVER_STATUS.has(item.status));
+      const active =
+        localActive ||
+        !query.state.data ||
+        query.state.data.items.some((item) => ACTIVE_SERVER_STATUS.has(item.status));
       return active ? ACTIVE_POLL_MS : IDLE_POLL_MS;
     },
   });
@@ -51,7 +55,8 @@ export function useAudioQueueProjection(token?: string): void {
     const engine = data.activeEngine;
     const store = useBackendStore.getState();
     if (engine && engine !== store.activeBackendId) {
-      void queryClient.query({ ...backendsOptions(), staleTime: 0 })
+      void queryClient
+        .query({ ...backendsOptions(), staleTime: 0 })
         .then(() => Promise.all([store.fetchCapabilities(engine), store.fetchModels(engine)]))
         .catch(() => {});
     }

@@ -11,7 +11,12 @@
 //   shared failure handling every upload used to hand-roll.
 
 import { useCallback, useRef, useState } from 'react';
-import { useMutation, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import {
+  useMutation,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+} from '@tanstack/react-query';
 import { apiClient } from '@/services/httpClient';
 import { invalidateEvents, queryManager, type EventRef } from './invalidation';
 
@@ -20,18 +25,22 @@ export type WritePlan = (client: QueryClient) => Promise<unknown> | unknown;
 
 /** Compose a plan from named events (queryManager.events). */
 export function events(...refs: EventRef[]): WritePlan {
-  return client => invalidateEvents(client, refs);
+  return (client) => invalidateEvents(client, refs);
 }
 
 /** A parameterized plan: the write knows its own keys (a worker scope, an id)
  *  and names them here; the manager still owns the invalidateQueries call. */
 export function keysPlan(...keys: QueryKey[]): WritePlan {
-  return client => queryManager.invalidate(client, ...keys);
+  return (client) => queryManager.invalidate(client, ...keys);
 }
 
 /** Run a command and invalidate what it dirtied. The plan is required: a
  *  write that forgets invalidation cannot be expressed here. */
-export async function writeAndInvalidate<T>(client: QueryClient, fn: () => Promise<T>, plan: WritePlan): Promise<T> {
+export async function writeAndInvalidate<T>(
+  client: QueryClient,
+  fn: () => Promise<T>,
+  plan: WritePlan,
+): Promise<T> {
   const result = await fn();
   await plan(client);
   return result;
@@ -75,14 +84,24 @@ export function useUpload<T = unknown>() {
         fields: input.fields,
         signal: controller.signal,
         silent: input.silent,
-        onProgress: fraction => { setProgress(fraction); input.onProgress?.(fraction); },
+        onProgress: (fraction) => {
+          setProgress(fraction);
+          input.onProgress?.(fraction);
+        },
       });
     },
-    onSuccess: (data, input) => { input.onSuccess?.(data); if (input.plan) void input.plan(queryClient); },
-    onError: (err, input) => { input.onError?.(err); },
+    onSuccess: (data, input) => {
+      input.onSuccess?.(data);
+      if (input.plan) void input.plan(queryClient);
+    },
+    onError: (err, input) => {
+      input.onError?.(err);
+    },
   });
 
-  const abort = useCallback(() => { controllerRef.current?.abort(); }, []);
+  const abort = useCallback(() => {
+    controllerRef.current?.abort();
+  }, []);
 
   return { ...mutation, progress, abort };
 }

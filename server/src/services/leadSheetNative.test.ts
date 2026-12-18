@@ -1,3 +1,4 @@
+// @needs-memory — spawns a stub child process per case; it does not share the machine.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

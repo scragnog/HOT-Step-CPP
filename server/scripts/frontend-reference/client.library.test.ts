@@ -123,11 +123,9 @@ test('Library: create, list, patch, get and delete a song', async () => {
   await assert.rejects(() => client.getSong(song.id as string), (err: unknown) => err instanceof ClientError && err.status === 404);
 });
 
-test('Library: bulk-delete, songIds and recent all reflect the same rows', async () => {
+test('Library: bulk-delete removes both rows it is given', async () => {
   const a = await client.createSong({ title: 'Bulk A' });
   const b = await client.createSong({ title: 'Bulk B' });
-  const { ids } = await client.songIds();
-  assert.ok(ids.includes(a.song.id as string) && ids.includes(b.song.id as string));
 
   const bulk = await client.bulkDeleteSongs([a.song.id as string, b.song.id as string]);
   assert.equal(bulk.success, true);

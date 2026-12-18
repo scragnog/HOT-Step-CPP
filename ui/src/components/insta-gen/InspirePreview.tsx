@@ -45,9 +45,7 @@ export const InspirePreview: React.FC<InspirePreviewProps> = ({
           <ArrowLeft size={16} />
           {t('instaGen.preview.back')}
         </button>
-        <h2 className="text-sm font-semibold text-zinc-300">
-          {t('instaGen.preview.title')}
-        </h2>
+        <h2 className="text-sm font-semibold text-zinc-300">{t('instaGen.preview.title')}</h2>
       </div>
 
       {/* Metadata badges */}
@@ -55,7 +53,7 @@ export const InspirePreview: React.FC<InspirePreviewProps> = ({
         <MetaBadge label="BPM" value={String(result.bpm)} color="amber" />
         <MetaBadge label="Key" value={result.keyScale} color="emerald" />
         <MetaBadge label="Time" value={`${result.timeSignature}/4`} color="sky" />
-        <MetaBadge label="Duration" value={`${result.duration}s`} color="purple" />
+        <MetaBadge label="Duration" value={`${result.duration}s`} color="pink" />
       </div>
 
       {/* Caption editor */}
@@ -91,7 +89,7 @@ export const InspirePreview: React.FC<InspirePreviewProps> = ({
         <button
           onClick={onGenerate}
           disabled={isGenerating}
-          className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-pink-600 to-violet-600 hover:from-pink-500 hover:to-violet-500 shadow-lg shadow-pink-500/20 hover:shadow-pink-500/30 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+          className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-400 hover:to-rose-400 shadow-lg shadow-pink-500/20 hover:shadow-pink-500/30 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
         >
           <Music size={16} />
           {isGenerating ? t('instaGen.inspireLoading') : t('instaGen.preview.generate')}
@@ -112,15 +110,21 @@ export const InspirePreview: React.FC<InspirePreviewProps> = ({
 };
 
 /** Coloured metadata badge */
-const MetaBadge: React.FC<{ label: string; value: string; color: string }> = ({ label, value, color }) => {
+const MetaBadge: React.FC<{ label: string; value: string; color: string }> = ({
+  label,
+  value,
+  color,
+}) => {
   const colorClasses: Record<string, string> = {
     amber: 'bg-amber-500/15 text-amber-400 border-amber-500/20',
     emerald: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20',
     sky: 'bg-sky-500/15 text-sky-400 border-sky-500/20',
-    purple: 'bg-purple-500/15 text-purple-400 border-purple-500/20',
+    pink: 'bg-pink-500/15 text-pink-400 border-pink-500/20',
   };
   return (
-    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border ${colorClasses[color] || colorClasses.amber}`}>
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border ${colorClasses[color] || colorClasses.amber}`}
+    >
       <span className="text-zinc-500 dark:text-zinc-400">{label}:</span>
       {value}
     </span>

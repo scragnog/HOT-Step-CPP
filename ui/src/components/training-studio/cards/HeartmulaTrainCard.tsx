@@ -10,6 +10,7 @@ import { trainingRunEta } from '@/components/training-studio/lib/trainingRunEta'
 import { TrainingEtaLine } from '@/components/training-studio/charts/TrainingEtaLine';
 import { PreviewField, TrainingPreviewSettings, TrainingRunPicker, TrainingPresetChoice } from '@/components/training-studio/panels/TrainingPreviewPanel';
 import { TrainingBatchCard, TrainingAllStagesCard, TrainingRunPanel } from './Yue2StageCard';
+import { LogTail } from '@/components/training-studio/shared/LogTail';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { saveJson } from '@/utils/storage/saveFile';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
@@ -19,6 +20,7 @@ import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
 import { readJson } from '@/utils/storage/storageJson';
 import { writeJson } from '@/utils/storage/storageJson';
 import { formatLoss } from '@/utils/format/format';
+import { parseJson } from '@/utils/json';
 
 export interface HeartmulaTrainCardProps {
   datasetId?: string;
@@ -70,15 +72,23 @@ export function HeartmulaTrainCard({ datasetId, status, slug, busy, previews: ta
     return typeof number === 'number' && Number.isFinite(number) && number >= field.min && number <= field.max
       && (field.step !== 1 || Number.isInteger(number));
   });
+  const storedRecipe = (recipe: HeartmulaRecipe): HeartmulaRecipe => ({
+    ...Object.fromEntries(FIELDS.map(field => [field.key, recipe[field.key]])),
+    trainMlp: recipe.trainMlp === true,
+    cropSeconds: Number(recipe.cropSeconds) || 0,
+    ...(typeof recipe.variant === 'string' ? { variant: recipe.variant } : {}),
+    ...(typeof recipe.quant === 'string' ? { quant: recipe.quant } : {}),
+  }) as HeartmulaRecipe;
   const [presets, setPresets] = useState<Array<{ name: string; recipe: HeartmulaRecipe }>>(() => {
     try {
       const stored: unknown = readJson('hs-heartmula-training-presets', []);
-      return Array.isArray(stored) ? stored.filter(item => typeof item?.name === 'string' && item.name.trim() && item.name.length <= 64 && validRecipe(item.recipe)).slice(0, 32).map(item => ({ name: item.name, recipe: { ...Object.fromEntries(FIELDS.map(field => [field.key, item.recipe[field.key]])), trainMlp: item.recipe.trainMlp === true, cropSeconds: Number(item.recipe.cropSeconds) || 0, ...(typeof item.recipe.variant === 'string' ? { variant: item.recipe.variant } : {}), ...(typeof item.recipe.quant === 'string' ? { quant: item.recipe.quant } : {}) } as unknown as HeartmulaRecipe })) : [];
+      return Array.isArray(stored) ? stored.filter(item => typeof item?.name === 'string' && item.name.trim() && item.name.length <= 64 && validRecipe(item.recipe)).slice(0, 32).map(item => ({ name: item.name, recipe: storedRecipe(item.recipe) })) : [];
     } catch { return []; }
   });
   const persist = (next: typeof presets) => {
-    try { writeJson('hs-heartmula-training-presets', next); setPresets(next); setPresetError(''); }
-    catch { setPresetError(t('trainingStudio.heartmula.presetStorageError', 'Could not save presets in this browser.')); }
+    writeJson('hs-heartmula-training-presets', next);
+    setPresets(next);
+    setPresetError('');
   };
   const manualPath = manualResume.trim().replaceAll('\\', '/').replace(/\/$/, '');
   const selectedResume = resumeRun ?? status.runs.find(item => item.run === manualPath || manualPath.endsWith('/' + item.run))?.run ?? null;
@@ -143,12 +153,13 @@ export function HeartmulaTrainCard({ datasetId, status, slug, busy, previews: ta
   const importPresets = async (file: File) => {
     try {
       if (file.size > 100_000) throw new Error('Preset file is too large');
-      const data = JSON.parse(await file.text());
-      if (data.version !== 1 || data.target !== 'heartmula' || !Array.isArray(data.presets) || data.presets.length > 32
-        || !data.presets.every((item: { name?: unknown; recipe?: unknown }) => typeof item.name === 'string'
+      const data = parseJson<Record<string, unknown>>(await file.text(), {});
+      const presetsIn = data.presets;
+      if (data.version !== 1 || data.target !== 'heartmula' || !Array.isArray(presetsIn) || presetsIn.length > 32
+        || !presetsIn.every((item: { name?: unknown; recipe?: unknown }) => typeof item.name === 'string'
           && item.name.trim().length > 0 && item.name.length <= 64 && validRecipe(item.recipe))) throw new Error('Invalid HeartMuLa presets');
       const merged = new Map(presets.map(item => [item.name, item]));
-      for (const item of data.presets) merged.set(item.name, { name: item.name, recipe: { ...Object.fromEntries(FIELDS.map(field => [field.key, item.recipe[field.key]])), trainMlp: item.recipe.trainMlp === true, cropSeconds: Number(item.recipe.cropSeconds) || 0, ...(typeof item.recipe.variant === 'string' ? { variant: item.recipe.variant } : {}), ...(typeof item.recipe.quant === 'string' ? { quant: item.recipe.quant } : {}) } as unknown as HeartmulaRecipe });
+      for (const item of presetsIn as Array<{ name: string; recipe: HeartmulaRecipe }>) merged.set(item.name, { name: item.name, recipe: storedRecipe(item.recipe) });
       persist([...merged.values()].slice(-32));
     } catch { setPresetError(t('trainingStudio.heartmula.presetImportError', 'Import a valid HeartMuLa preset file of up to 100 KB.')); }
   };
@@ -179,7 +190,7 @@ export function HeartmulaTrainCard({ datasetId, status, slug, busy, previews: ta
           ...status.runs.map(item => ({ value: item.run, label: `${item.run} · ${item.step} · ${item.state}`, disabled: !item.resumable }))]} />
         {!resumeRun && <input className={`${INPUT} mt-2`} disabled={busy} value={manualResume} onChange={event => setManualResume(event.target.value)}
           placeholder={t('trainingStudio.heartmula.resumePath', 'Or paste a run folder (optional)')}
-          title={t('trainingStudio.heartmula.resumePathInfo', 'Paste the ID or folder of a resumable run belonging to this dataset. Its saved recipe is restored.')} />}
+          data-tooltip={t('trainingStudio.heartmula.resumePathInfo', 'Paste the ID or folder of a resumable run belonging to this dataset. Its saved recipe is restored.')} />}
         {resume && !resumable && !busy && <p role="alert" className="text-xs text-amber-600">{t('trainingStudio.heartmula.resumeInvalid', 'Choose a resumable run from this dataset.')}</p>}
       </div>
       <PreviewField label={t('trainingStudio.heartmula.adapterName', 'Adapter name')}
@@ -207,9 +218,9 @@ export function HeartmulaTrainCard({ datasetId, status, slug, busy, previews: ta
           ? 'border-blue-500 bg-blue-500/15 text-blue-700 dark:text-blue-300' : 'border-zinc-300 dark:border-white/15 text-zinc-800 dark:text-zinc-100'}`}>
           <button type="button" disabled={locked} onClick={() => { setEdits({ ...preset.recipe }); setPresetKey('custom'); }} className="font-semibold hover:underline disabled:opacity-40">{preset.name}</button>
           <button type="button" disabled={!validRecipe(presetRecipe)} onClick={() => persist(presets.map(item => item.name === preset.name ? { ...item, recipe: { ...presetRecipe } } : item))}
-            title={t('trainingStudio.yue2.method.presetUpdate', 'Overwrite this preset with the current settings')} className="rounded p-0.5 text-zinc-400 hover:text-amber-600 disabled:opacity-40"><Save size={12} /></button>
-          <button type="button" onClick={() => exportPreset(preset)} title={t('trainingStudio.yue2.method.presetExport', 'Download this preset as a .json file to share or back up')} className="rounded p-0.5 text-zinc-400 hover:text-amber-600"><Download size={12} /></button>
-          <button type="button" onClick={() => persist(presets.filter(item => item.name !== preset.name))} title={t('trainingStudio.yue2.method.presetRemove', 'Delete this preset')} className="rounded p-0.5 text-zinc-400 hover:text-red-600 disabled:opacity-40"><X size={12} /></button>
+            aria-label={t('trainingStudio.yue2.method.presetUpdate', 'Overwrite this preset with the current settings')} data-tooltip={t('trainingStudio.yue2.method.presetUpdate', 'Overwrite this preset with the current settings')} className="rounded p-0.5 text-zinc-400 hover:text-amber-600 disabled:opacity-40"><Save size={12} /></button>
+          <button type="button" onClick={() => exportPreset(preset)} aria-label={t('trainingStudio.yue2.method.presetExport', 'Download this preset as a .json file to share or back up')} data-tooltip={t('trainingStudio.yue2.method.presetExport', 'Download this preset as a .json file to share or back up')} className="rounded p-0.5 text-zinc-400 hover:text-amber-600"><Download size={12} /></button>
+          <button type="button" onClick={() => persist(presets.filter(item => item.name !== preset.name))} aria-label={t('trainingStudio.yue2.method.presetRemove', 'Delete this preset')} data-tooltip={t('trainingStudio.yue2.method.presetRemove', 'Delete this preset')} className="rounded p-0.5 text-zinc-400 hover:text-red-600 disabled:opacity-40"><X size={12} /></button>
         </span>)}
         <input className={`${INPUT} !w-48 !py-1 !text-xs`} placeholder={t('trainingStudio.yue2.method.presetNamePlaceholder', 'New preset name')}
           maxLength={64} value={presetName} onChange={event => setPresetName(event.target.value)} />
@@ -222,7 +233,7 @@ export function HeartmulaTrainCard({ datasetId, status, slug, busy, previews: ta
         <span className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider">{t('trainingStudio.yue2.method.changedSettings', 'Changed from defaults')}</span>
         {!changed.length ? <span className="text-[11px] text-zinc-500">{t('trainingStudio.yue2.method.noChangedSettings', 'none: this form is the recipe defaults')}</span>
           : <>{changed.map(field => <span key={field.key} className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 pl-2 pr-1 py-0.5 text-[11px] text-sky-700 dark:text-sky-300">{field.key}: {shown(field.key)}
-            <button type="button" disabled={locked} title={t('trainingStudio.yue2.method.resetSetting', 'Reset this setting to its default')} onClick={() => setEdits(previous => { const next = { ...previous }; delete next[field.key]; return next; })} className="rounded p-0.5 hover:text-sky-900 dark:hover:text-white disabled:opacity-40"><RotateCcw size={11} /></button>
+            <button type="button" disabled={locked} aria-label={t('trainingStudio.yue2.method.resetSetting', 'Reset this setting to its default')} data-tooltip={t('trainingStudio.yue2.method.resetSetting', 'Reset this setting to its default')} onClick={() => setEdits(previous => { const next = { ...previous }; delete next[field.key]; return next; })} className="rounded p-0.5 hover:text-sky-900 dark:hover:text-white disabled:opacity-40"><RotateCcw size={11} /></button>
           </span>)}<button type="button" disabled={locked} onClick={() => setEdits({})} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold border border-zinc-300 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-500/10 disabled:opacity-40"><RotateCcw size={11} />{t('trainingStudio.yue2.method.resetAll', 'Reset all to defaults')}</button></>}
       </div>
     </div>
@@ -347,10 +358,7 @@ export function HeartmulaTrainCard({ datasetId, status, slug, busy, previews: ta
         {eta && <TrainingEtaLine eta={eta} />}
       </div>
     </div>}
-    {ownLog.length > 0 && <details className="mt-2">
-      <summary className="cursor-pointer text-[11px] text-zinc-600 dark:text-zinc-400">{t('trainingStudio.yue2.method.showLogs', 'Show training log (last 100 lines)')}</summary>
-      <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-zinc-950 p-2 text-[10px] leading-4 text-zinc-300 whitespace-pre-wrap">{ownLog.slice(-100).map(line => line.message).join('\n')}</pre>
-    </details>}
+    <LogTail lines={ownLog.map((line) => line.message)} />
     </TrainingRunPanel>
   </div>;
 }

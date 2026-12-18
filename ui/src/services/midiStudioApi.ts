@@ -14,15 +14,27 @@ const P = '/midi-studio';
 export type MuscriptorModel = 'small' | 'medium' | 'large';
 /** What MIDI Studio can transcribe with: a MuScriptor size, or dettato (four folders, one download). */
 export type MidiModel = MuscriptorModel | 'dettato';
+
+/** The MuScriptor sizes this build ships. */
+const MUSCRIPTOR_MODELS: readonly MuscriptorModel[] = ['small', 'medium', 'large'];
+
+/** A stored model id, only when this build can still run it. A value saved by
+ *  a build that offered something else must not be sent as the model. Mirrors
+ *  the server's guard in services/muscriptor.ts. */
+export const isMidiModel = (value: unknown): value is MidiModel =>
+  value === 'dettato' || (MUSCRIPTOR_MODELS as readonly unknown[]).includes(value);
 /** dettato's four weight folders; its repairer is needed only while the Evidence repairer switch is on. */
-export const DETTATO_PARTS = ['dettato', 'dettato-evidence', 'dettato-grouper', 'dettato-drums'] as const;
-export type DettatoPart = typeof DETTATO_PARTS[number];
+const DETTATO_PARTS = ['dettato', 'dettato-evidence', 'dettato-grouper', 'dettato-drums'] as const;
+type DettatoPart = (typeof DETTATO_PARTS)[number];
 /** The status key holding each part's own state. 'dettato' itself is the total of all four. */
-export const DETTATO_PART_STATUS_KEY: Record<DettatoPart, string> = {
-  dettato: 'dettato-transcriber', 'dettato-evidence': 'dettato-evidence', 'dettato-grouper': 'dettato-grouper', 'dettato-drums': 'dettato-drums',
+const DETTATO_PART_STATUS_KEY: Record<DettatoPart, string> = {
+  dettato: 'dettato-transcriber',
+  'dettato-evidence': 'dettato-evidence',
+  'dettato-grouper': 'dettato-grouper',
+  'dettato-drums': 'dettato-drums',
 };
 
-export interface ModelState {
+interface ModelState {
   downloaded: boolean;
   sizeBytes: number;
   downloading: boolean;
@@ -36,8 +48,14 @@ export interface ModelState {
 export const BEAT_MODEL = 'beat-this';
 
 /** dettato can transcribe when the folders this run reads are there: the repairer's only while its switch is on. */
-export function dettatoReady(models: Record<string, { downloaded: boolean } | undefined> | undefined, repair: boolean): boolean {
-  return DETTATO_PARTS.every(p => (!repair && p === 'dettato-evidence') || !!models?.[DETTATO_PART_STATUS_KEY[p]]?.downloaded);
+export function dettatoReady(
+  models: Record<string, { downloaded: boolean } | undefined> | undefined,
+  repair: boolean,
+): boolean {
+  return DETTATO_PARTS.every(
+    (p) =>
+      (!repair && p === 'dettato-evidence') || !!models?.[DETTATO_PART_STATUS_KEY[p]]?.downloaded,
+  );
 }
 
 export interface MidiStudioStatus {
@@ -89,10 +107,14 @@ export interface MidiJobSummary {
 /** Both the live player and the polled job list display the engine's current phase. */
 export function midiPhaseLabel(t: TFunction, phase?: string, sub?: number): string | undefined {
   switch (phase) {
-    case 'repair': return t('midiStudio.statusRepairing');
-    case 'group': return t('midiStudio.statusGrouping');
-    case 'drums': return sub == null ? t('midiStudio.statusDrums')
-      : t('midiStudio.drumProgress', { percent: Math.round(sub * 100) });
+    case 'repair':
+      return t('midiStudio.statusRepairing');
+    case 'group':
+      return t('midiStudio.statusGrouping');
+    case 'drums':
+      return sub == null
+        ? t('midiStudio.statusDrums')
+        : t('midiStudio.drumProgress', { percent: Math.round(sub * 100) });
   }
 }
 
@@ -109,7 +131,7 @@ export const HF_MODEL_URLS: Record<MuscriptorModel, string> = {
 
 export const HF_TOKEN_SETTINGS_URL = 'https://huggingface.co/settings/tokens';
 
-export interface MidiNote {
+interface MidiNote {
   pitch: number;
   velocity: number;
   channel: number;
@@ -231,7 +253,10 @@ export async function deleteMidiJob(jobId: string): Promise<void> {
 
 /** Rewrite a job's MIDI on a corrected and/or quantized grid. Silent:
  *  MidiExportPanel renders failures itself (its inline error line). */
-export async function exportMidi(jobId: string, options: MidiExportOptions): Promise<{ grid: MidiGrid | null; noteCount: number }> {
+export async function exportMidi(
+  jobId: string,
+  options: MidiExportOptions,
+): Promise<{ grid: MidiGrid | null; noteCount: number }> {
   return apiClient.post(`${P}/${jobId}/export`, options, { silent: true });
 }
 
@@ -241,7 +266,10 @@ export interface MidiAbcResult {
 }
 
 /** The transcription as a YuE2 ABC lead sheet on the job's current grid. */
-export async function getMidiAbc(jobId: string, options: { ins?: number; melodyOnly?: boolean }): Promise<MidiAbcResult> {
+export async function getMidiAbc(
+  jobId: string,
+  options: { ins?: number; melodyOnly?: boolean },
+): Promise<MidiAbcResult> {
   // Silent: MidiExportPanel renders the failure in its inline error line.
   return apiClient.post(`${P}/${jobId}/abc`, options, { silent: true });
 }
@@ -254,9 +282,22 @@ export function getMidiFileUrl(jobId: string): string {
 // ── GM instrument names (for channel legend) ─────────────────────────────
 
 const GM_FAMILIES = [
-  'Piano', 'Chromatic Perc.', 'Organ', 'Guitar', 'Bass', 'Strings',
-  'Ensemble', 'Brass', 'Reed', 'Pipe', 'Synth Lead', 'Synth Pad',
-  'Synth FX', 'Ethnic', 'Percussive', 'Sound FX',
+  'Piano',
+  'Chromatic Perc.',
+  'Organ',
+  'Guitar',
+  'Bass',
+  'Strings',
+  'Ensemble',
+  'Brass',
+  'Reed',
+  'Pipe',
+  'Synth Lead',
+  'Synth Pad',
+  'Synth FX',
+  'Ethnic',
+  'Percussive',
+  'Sound FX',
 ];
 
 /** Coarse GM name for a channel (family-level; channel 9 = drums). */

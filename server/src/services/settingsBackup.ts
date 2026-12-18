@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import type { z } from 'zod/v4';
+import type { z } from 'zod';
 import { appSchema, backupSchema, backupTables } from '../contracts/settingsBackup.js';
 import type { SettingsBackup, BackupCounts, BackupPreview } from '../contracts/settingsBackup.js';
 export type { SettingsBackup, BackupCounts, BackupPreview } from '../contracts/settingsBackup.js';

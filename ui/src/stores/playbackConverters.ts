@@ -6,6 +6,7 @@
  */
 
 import type { Song } from '../types';
+import { songParams } from '../utils/songs/params';
 import type { PlaylistItem } from './playlistStore';
 import type { PlaybackTrack } from './playbackStore';
 
@@ -44,7 +45,7 @@ export function songToTrack(song: Song): PlaybackTrack {
     style: song.style || '',
     lyrics: song.lyrics || '',
     caption: song.caption || '',
-    generationParams: song.generationParams || song.generation_params as any,
+    generationParams: songParams(song),
     // Live MiniMax-Music3 render: the transport delegates to mm3StreamStore
     // instead of loading a URL that does not exist yet.
     streamJobId: song.streamJobId,

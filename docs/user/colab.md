@@ -15,13 +15,16 @@ For headless renders on Kaggle, see [Running on Kaggle](kaggle.md).
 | Cell | What it does |
 |---|---|
 | 1. Install | Downloads the `linux-x64-cuda12.8` archive of the chosen release (`latest` by default), unless that version is already installed. Adds the CUDA 12 runtime and cuBLAS from pip when the engine can't find them on the Colab image. |
-| 2. Google Drive | Optional. Puts `models/` and `adapters/` on your Drive under `HOT-Step/`, so they download once. Restores your songs and training data from the last backup. |
-| 3. Models | Downloads one pack from the app's model registry: `quick-start`, `minimal` or `xl-quality` for ACE-Step 1.5, or a `yue2-*` pack (`yue2-recommended` by default). `none` skips it. Files already present at the right size are skipped. A Hugging Face token is optional and only speeds up downloads. |
+| 2. Google Drive | Optional. Puts `models/` and `adapters/` on your Drive under `HOT-Step/`, so they download once, and restores songs and training data into `HOT-Step-Data` from the last backup. |
+| 3. Models | Downloads one pack from the app's model registry into `HOT-Step-Data/models`: `quick-start`, `minimal` or `xl-quality` for ACE-Step 1.5, or a `yue2-*` pack (`yue2-recommended` by default). `none` skips it. Files already present at the right size are skipped. A Hugging Face token is optional and only speeds up downloads. |
 | 4. Start | Launches the server through `HOT-Step.sh` and waits for `/api/health`. Prints the end of the log if the engine fails to start. |
 | 5. Open the app | Prints the link. `colab` uses Colab's own port proxy: no account, and only your signed-in browser can open it. `ngrok` gives a public link and needs a free authtoken. |
-| 6. Back up | Copies your songs, the library database, training datasets and runs to `data/` in the Drive folder. |
+| 6. Back up | Copies the `HOT-Step-Data` folder (songs, library database, training datasets and runs) to `data/` in the Drive folder. |
 
-<!-- TODO(verify): the notebook predates the v1.4.1 data folder. With a current release, HOT-Step-Data sits at /content/HOT-Step-Data: the first start moves the Drive-linked models/ and adapters/ off Drive into it, later downloads land there, and cells 2 and 6 still restore and back up server/data, which no longer holds the library. Fix the notebook, then recheck cells 2, 3 and 6 and the adapters and Model Manager tips below. -->
+Since v1.4.1 the app keeps its library, models, adapters and training data in
+`/content/HOT-Step-Data`, a sibling of the app folder. Cells 2, 3 and 6 use that
+folder; `server/data` holds only catalogues that ship with the release, so it is
+not backed up.
 
 ## Tips and limits
 

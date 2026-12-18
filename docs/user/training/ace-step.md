@@ -66,8 +66,7 @@ When to move off the defaults:
 - For LoRA-only runs, prior preservation every 3rd step together with caption dropout 0.3 measured best in the one experiment behind it. Prior preservation needs at least one other artist preprocessed at the 600 s cap to act as the reference.
 - Pick a smaller base size if 4B does not fit your card. Once a run has started, the form shows the trainer's VRAM estimate and the longest sequence it can fit; songs longer than that are skipped and reported.
 
-How long it takes: in the measurements behind the trainer, a 4B run that stopped at target 4.0 took about 12 minutes on an RTX 5090. That was an earlier recipe without the soft prompt.
-<!-- TODO(verify): wall-clock time for the current 4B default recipe (artist token + prefix on). -->
+How long it takes: the measurements behind the trainer recorded a 4B run that stopped at target 4.0 in about 12 minutes on an RTX 5090, but that was an earlier recipe without the soft prompt. No current-recipe timing (artist token and prefix on) is recorded in this checkout; a current run needs an album dataset, so the 12-minute figure is not a claim about the shipped default.
 
 ## Sound LoRA (DiT)
 
@@ -97,8 +96,6 @@ When to move off the defaults:
 - On AdamW or Muon, if you change the learning rate, change gradient accumulation with it. For LoKR the two were tuned together, and one without the other is untested.
 
 VRAM: the trainer refuses to start only when its cheapest configuration does not fit your free VRAM, and the refusal names what it tried. On the tested XL base, a card with 12 GB free trained all 32 layers at a short window with a rank-16 LoRA, and the frozen base alone sets a floor of about 8.3 GB. The larger LoKR default with MLP projections needs more, and bigger cards get longer windows. On a 32 GB card, flash attention let the auto-fit choose full-song windows.
-<!-- TODO(verify): the Sound LoRA panel still says "Needs a 16 GB GPU (24 GB for full depth)"; the trainer no longer refuses on that rule. -->
-
 How long it takes: measured on an RTX 5090 with a 14-song dataset, LoKR dim 512 with MLP projections at a window of about 28 seconds ran at about 2.7 seconds per epoch. Longer windows cost more per epoch.
 
 ### Checkpoint previews
@@ -145,7 +142,4 @@ New adapters are available straight away, with no restart. Planner adapters appe
 - [Backends](../backends.md)
 - [Getting higher quality output](../quality.md)
 - [Training internals](../../dev/training-internals.md)
-
-## Release storage
-
-Training defaults to `<data folder>/library/training`; models and adapters remain in the shared data folder across app upgrades. External folder overrides stay external. See [Data folder and upgrades](../data-folder.md).
+- [Data folder and upgrades](../data-folder.md#what-lives-there)

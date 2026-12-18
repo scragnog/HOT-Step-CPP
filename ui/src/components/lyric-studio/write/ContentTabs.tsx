@@ -22,15 +22,45 @@ interface ContentTabsProps {
 }
 
 export const ContentTabs: React.FC<ContentTabsProps> = ({
-  activeTab, onTabChange, sourceLyricsCount, profilesCount, writtenSongsCount, recordingsCount, children,
+  activeTab,
+  onTabChange,
+  sourceLyricsCount,
+  profilesCount,
+  writtenSongsCount,
+  recordingsCount,
+  children,
 }) => {
   const { t } = useTranslation();
   const tabs: Tab[] = [
-    { id: 'source-lyrics', label: 'Source Lyrics', icon: <FileText className="w-4 h-4" />, badge: sourceLyricsCount },
-    { id: 'profiles', label: 'Profiles', icon: <Users className="w-4 h-4" />, badge: profilesCount },
-    { id: 'write-lyrics', label: t('lyric.scratch.tab', 'Write Lyrics'), icon: <FileText className="w-4 h-4" /> },
-    { id: 'written-songs', label: 'Generated Lyrics', icon: <Music2 className="w-4 h-4" />, badge: writtenSongsCount },
-    { id: 'recordings', label: 'Generated Songs', icon: <Headphones className="w-4 h-4" />, badge: recordingsCount },
+    {
+      id: 'source-lyrics',
+      label: 'Source Lyrics',
+      icon: <FileText className="w-4 h-4" />,
+      badge: sourceLyricsCount,
+    },
+    {
+      id: 'profiles',
+      label: 'Profiles',
+      icon: <Users className="w-4 h-4" />,
+      badge: profilesCount,
+    },
+    {
+      id: 'write-lyrics',
+      label: t('lyric.scratch.tab', 'Write Lyrics'),
+      icon: <FileText className="w-4 h-4" />,
+    },
+    {
+      id: 'written-songs',
+      label: 'Generated Lyrics',
+      icon: <Music2 className="w-4 h-4" />,
+      badge: writtenSongsCount,
+    },
+    {
+      id: 'recordings',
+      label: 'Generated Songs',
+      icon: <Headphones className="w-4 h-4" />,
+      badge: recordingsCount,
+    },
   ];
 
   return (
@@ -38,12 +68,12 @@ export const ContentTabs: React.FC<ContentTabsProps> = ({
       {/* Tab bar */}
       <div className="flex-shrink-0 border-b border-zinc-200 dark:border-white/5 bg-zinc-50/30 dark:bg-zinc-950/30">
         <div className="flex overflow-x-auto scrollbar-none">
-          {tabs.map(tab => {
+          {tabs.map((tab) => {
             const isActive = tab.id === activeTab;
             return (
               <button
                 key={tab.id}
-                title={tab.label}
+                data-tooltip={tab.label}
                 aria-label={tab.label}
                 onClick={() => onTabChange(tab.id)}
                 className={`flex items-center gap-2 px-4 py-3 text-sm font-medium transition-all border-b-2 flex-shrink-0 ${
@@ -55,9 +85,13 @@ export const ContentTabs: React.FC<ContentTabsProps> = ({
                 {tab.icon}
                 <span className="max-[1023px]:hidden">{tab.label}</span>
                 {tab.badge != null && tab.badge > 0 && (
-                  <span className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
-                    isActive ? 'bg-pink-500/20 text-pink-300' : 'bg-white/10 text-zinc-600 dark:text-zinc-400'
-                  }`}>
+                  <span
+                    className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
+                      isActive
+                        ? 'bg-pink-500/20 text-pink-300'
+                        : 'bg-white/10 text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
                     {tab.badge}
                   </span>
                 )}

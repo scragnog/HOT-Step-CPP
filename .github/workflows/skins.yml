@@ -31,10 +31,29 @@ jobs:
           const paths = execFileSync('git', [
             'diff', '--name-only', '-z', '--no-renames', `${BASE_SHA}...${HEAD_SHA}`, '--',
           ], { encoding: 'utf8' }).split('\0').filter(Boolean);
+          // Built-in shells and themes ship with the app and change in core
+          // PRs. A contributed skin is any other folder under themes/ or
+          // shells/; a PR touching one must stay inside that one folder.
+          const builtInFolders = new Set([
+            'ui/src/shells/starter/',
+            'ui/src/shells/studio/',
+            'ui/src/shells/tiers/',
+            'ui/src/themes/ice/',
+            'ui/src/themes/ivory/',
+            'ui/src/themes/neon/',
+            'ui/src/themes/phosphor/',
+            'ui/src/themes/retro/',
+            'ui/src/themes/skeuo/',
+          ]);
           const skinPath = /^ui\/src\/(?:themes|shells)\//;
-          const skinChange = paths.find(path => skinPath.test(path));
-          if (skinChange) {
-            const folder = skinChange.match(/^ui\/src\/(?:themes|shells)\/[a-z0-9-]+\//)?.[0];
+          const folderOf = path => path.match(/^ui\/src\/(?:themes|shells)\/[a-z0-9-]+\//)?.[0];
+          const skinChanges = paths.filter(path => skinPath.test(path));
+          const contributedSkin = skinChanges.find(path => {
+            const folder = folderOf(path);
+            return folder !== undefined && !builtInFolders.has(folder);
+          });
+          if (contributedSkin) {
+            const folder = folderOf(contributedSkin);
             const outside = paths.filter(path => !folder || !path.startsWith(folder));
             if (outside.length) {
               console.error('Skin PRs must touch only one skin folder. Send core changes for separate review.');
@@ -42,7 +61,7 @@ jobs:
               process.exit(1);
             }
           }
-          appendFileSync(GITHUB_OUTPUT, `skin=${Boolean(skinChange)}\n`);
+          appendFileSync(GITHUB_OUTPUT, `skin=${skinChanges.length > 0}\n`);
           NODE
       - if: steps.scope.outputs.skin == 'true'
         run: npm ci --ignore-scripts

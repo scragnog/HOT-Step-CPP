@@ -10,6 +10,7 @@ import { Toggle } from '@/components/shared/controls/Toggle';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { CoverArtistGrid } from './CoverArtistGrid';
 import { formatDecimal } from '@/utils/format/format';
+import { baseName } from '@/utils/paths/baseName';
 
 interface ArtistSettingsPanelProps {
   artists: Artist[];
@@ -53,19 +54,45 @@ interface ArtistSettingsPanelProps {
 
 export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) => {
   const {
-    artists, isLoadingArtists, selectedArtistId, onSelectArtist, onClearArtist,
-    artistPresets, selectedPreset, onSelectPreset,
-    audioCoverStrength, onAudioCoverStrength, coverNoiseStrength, onCoverNoiseStrength,
-    coverNoiseMethod, onCoverNoiseMethodChange,
-    noFsq, onNoFsqChange, instrumental, onInstrumentalChange,
-    tempoScale, onTempoScale, pitchShift, onPitchShift, analysis, bpmCorrection, keyOverride,
-    artistCaption, onArtistCaptionChange,
-    canGenerate, isGenerating, genProgress, genStage, onGenerate, onCancel,
-    isGeneratingCaption, onRegenerateCaption,
+    artists,
+    isLoadingArtists,
+    selectedArtistId,
+    onSelectArtist,
+    onClearArtist,
+    artistPresets,
+    selectedPreset,
+    onSelectPreset,
+    audioCoverStrength,
+    onAudioCoverStrength,
+    coverNoiseStrength,
+    onCoverNoiseStrength,
+    coverNoiseMethod,
+    onCoverNoiseMethodChange,
+    noFsq,
+    onNoFsqChange,
+    instrumental,
+    onInstrumentalChange,
+    tempoScale,
+    onTempoScale,
+    pitchShift,
+    onPitchShift,
+    analysis,
+    bpmCorrection,
+    keyOverride,
+    artistCaption,
+    onArtistCaptionChange,
+    canGenerate,
+    isGenerating,
+    genProgress,
+    genStage,
+    onGenerate,
+    onCancel,
+    isGeneratingCaption,
+    onRegenerateCaption,
   } = props;
 
   const { t } = useTranslation();
-  const presetsWithAdapters = artistPresets.filter(p => p.preset?.adapter_path);
+  const presetsWithAdapters = artistPresets.filter((p) => p.preset?.adapter_path);
   const effectiveKey = keyOverride || analysis?.key || null;
 
   return (
@@ -89,10 +116,18 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
         {artists.length === 0 && !isLoadingArtists ? (
           <div className="text-center py-4">
             <p className="text-xs text-zinc-500">{t('cover.noArtistsAvailable')}</p>
-            <p className="text-[10px] text-zinc-600 dark:text-zinc-400 mt-1">Describe the target style below, or add artists in Lyric Studio for adapter-powered covers.</p>
+            <p className="text-[10px] text-zinc-600 dark:text-zinc-400 mt-1">
+              Describe the target style below, or add artists in Lyric Studio for adapter-powered
+              covers.
+            </p>
           </div>
         ) : (
-          <CoverArtistGrid artists={artists} loading={isLoadingArtists} selectedArtistId={selectedArtistId} onSelectArtist={onSelectArtist} />
+          <CoverArtistGrid
+            artists={artists}
+            loading={isLoadingArtists}
+            selectedArtistId={selectedArtistId}
+            onSelectArtist={onSelectArtist}
+          />
         )}
 
         {/* Album selector */}
@@ -105,14 +140,17 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
             />
             <StyledSelect
               accent="cyan"
-              value={artistPresets.findIndex(p => p.preset === selectedPreset)}
+              value={artistPresets.findIndex((p) => p.preset === selectedPreset)}
               onChange={(idx) => {
                 const chosen = artistPresets[idx];
                 if (chosen?.preset) {
                   onSelectPreset(chosen.preset);
                 }
               }}
-              options={presetsWithAdapters.map(p => ({ value: artistPresets.indexOf(p), label: p.album }))}
+              options={presetsWithAdapters.map((p) => ({
+                value: artistPresets.indexOf(p),
+                label: p.album,
+              }))}
               className="flex-1"
             />
           </div>
@@ -125,18 +163,22 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
               <div className="flex items-center gap-2">
                 <Zap className="w-3 h-3 text-pink-400" />
                 <span className="text-[10px] text-zinc-500 truncate flex-1">
-                  {selectedPreset.adapter_path.split(/[\\/]/).pop()}
+                  {baseName(selectedPreset.adapter_path)}
                 </span>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-pink-900/30 text-pink-400">ADAPTER</span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-pink-900/30 text-pink-400">
+                  ADAPTER
+                </span>
               </div>
             )}
             {selectedPreset.reference_track_path && (
               <div className="flex items-center gap-2">
                 <Music className="w-3 h-3 text-amber-400" />
                 <span className="text-[10px] text-zinc-500 truncate flex-1">
-                  {selectedPreset.reference_track_path.split(/[\\/]/).pop()}
+                  {baseName(selectedPreset.reference_track_path)}
                 </span>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-900/30 text-amber-400">REF</span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-900/30 text-amber-400">
+                  REF
+                </span>
               </div>
             )}
           </div>
@@ -146,7 +188,7 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
       {/* Style Description */}
       <div className="space-y-2">
         <div className="flex items-center gap-2 text-sm font-semibold text-zinc-700 dark:text-zinc-300">
-          <Type className="w-4 h-4 text-purple-400" />
+          <Type className="w-4 h-4 text-cyan-400" />
           <ParamLabel
             label="Style Description"
             className="text-sm font-semibold text-zinc-700 dark:text-zinc-300"
@@ -156,19 +198,23 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
             <button
               onClick={onRegenerateCaption}
               disabled={isGeneratingCaption}
-              className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium text-purple-400 hover:text-purple-300 hover:bg-purple-500/10 transition-colors disabled:opacity-50"
-              title="Regenerate style caption using LLM"
+              className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium text-cyan-400 hover:text-cyan-300 hover:bg-cyan-500/10 transition-colors disabled:opacity-50"
+              data-tooltip="Regenerate style caption using LLM"
             >
-              {isGeneratingCaption ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+              {isGeneratingCaption ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3 h-3" />
+              )}
               {isGeneratingCaption ? 'Generating...' : 'Generate'}
             </button>
           )}
         </div>
         <textarea
           value={artistCaption}
-          onChange={e => onArtistCaptionChange(e.target.value)}
+          onChange={(e) => onArtistCaptionChange(e.target.value)}
           placeholder="Describe the target style, e.g. 'indie rock, breathy female vocal, lo-fi production, dreamy reverb, 2010s alternative'"
-          className="w-full h-24 resize-none rounded-xl bg-white dark:bg-black/20 border border-zinc-200 dark:border-white/10 px-3 py-2 text-xs text-zinc-900 dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-purple-500 transition-colors leading-relaxed"
+          className="w-full h-24 resize-none rounded-xl bg-white dark:bg-black/20 border border-zinc-200 dark:border-white/10 px-3 py-2 text-xs text-zinc-900 dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-cyan-500 transition-colors leading-relaxed"
         />
       </div>
 
@@ -185,7 +231,12 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
             onReset={instrumental ? () => onInstrumentalChange(false) : undefined}
           />
         </div>
-        <Toggle accent="cyan" checked={instrumental} onChange={onInstrumentalChange} aria-label={t('cover.instrumental')} />
+        <Toggle
+          accent="cyan"
+          checked={instrumental}
+          onChange={onInstrumentalChange}
+          aria-label={t('cover.instrumental')}
+        />
       </div>
 
       <div className="border-t border-zinc-200 dark:border-white/5" />
@@ -196,14 +247,28 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
           <Disc3 className="w-4 h-4 text-teal-400" />
           {t('cover.coverSettings')}
         </div>
-        <EditableSlider label="Structure Fidelity" value={audioCoverStrength} min={0} max={1} step={0.05}
-          onChange={onAudioCoverStrength} formatDisplay={v => formatDecimal(v, 2)}
+        <EditableSlider
+          label="Structure Fidelity"
+          value={audioCoverStrength}
+          min={0}
+          max={1}
+          step={0.05}
+          onChange={onAudioCoverStrength}
+          formatDisplay={(v) => formatDecimal(v, 2)}
           defaultValue={0.5}
-          helpText="How closely the output follows the source's arrangement" />
-        <EditableSlider label={t('cover.sourcePreservation')} value={coverNoiseStrength} min={0} max={1} step={0.05}
-          onChange={onCoverNoiseStrength} formatDisplay={v => formatDecimal(v, 2)}
+          helpText="How closely the output follows the source's arrangement"
+        />
+        <EditableSlider
+          label={t('cover.sourcePreservation')}
+          value={coverNoiseStrength}
+          min={0}
+          max={1}
+          step={0.05}
+          onChange={onCoverNoiseStrength}
+          formatDisplay={(v) => formatDecimal(v, 2)}
           defaultValue={0}
-          helpText={t('cover.sourcePreservationHelp')} />
+          helpText={t('cover.sourcePreservationHelp')}
+        />
         {coverNoiseStrength > 0 && (
           <div className="flex items-center justify-between px-1 py-1">
             <ParamLabel
@@ -236,23 +301,37 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
           />
           <Toggle accent="cyan" checked={noFsq} onChange={onNoFsqChange} aria-label="NoFSQ Mode" />
         </div>
-        <EditableSlider label="Tempo Scale" value={tempoScale} min={0.5} max={2.0} step={0.05}
+        <EditableSlider
+          label="Tempo Scale"
+          value={tempoScale}
+          min={0.5}
+          max={2.0}
+          step={0.05}
           onChange={onTempoScale}
           defaultValue={1.0}
-          formatDisplay={v => {
+          formatDisplay={(v) => {
             const bpm = analysis?.bpm ? Math.round(analysis.bpm * bpmCorrection) : null;
-            return bpm ? `${formatDecimal(v, 2)}x (${Math.round(bpm * v)} BPM)` : `${formatDecimal(v, 2)}x`;
+            return bpm
+              ? `${formatDecimal(v, 2)}x (${Math.round(bpm * v)} BPM)`
+              : `${formatDecimal(v, 2)}x`;
           }}
-          helpText={`1.0 = original tempo${analysis?.bpm ? ` (${Math.round(analysis.bpm * bpmCorrection)} BPM)` : ''}`} />
-        <EditableSlider label="Pitch Shift" value={pitchShift} min={-12} max={12} step={1}
+          helpText={`1.0 = original tempo${analysis?.bpm ? ` (${Math.round(analysis.bpm * bpmCorrection)} BPM)` : ''}`}
+        />
+        <EditableSlider
+          label="Pitch Shift"
+          value={pitchShift}
+          min={-12}
+          max={12}
+          step={1}
           onChange={onPitchShift}
           defaultValue={0}
-          formatDisplay={v => {
+          formatDisplay={(v) => {
             const shifted = effectiveKey ? transposeKey(effectiveKey, v) : null;
             const sign = v > 0 ? '+' : '';
             return shifted && v !== 0 ? `${sign}${v} st → ${shifted}` : `${sign}${v} st`;
           }}
-          helpText={`Semitones (-12 to +12)${effectiveKey ? `. Source: ${effectiveKey}` : ''}`} />
+          helpText={`Semitones (-12 to +12)${effectiveKey ? `. Source: ${effectiveKey}` : ''}`}
+        />
       </div>
 
       <div className="border-t border-zinc-200 dark:border-white/5" />
@@ -267,20 +346,29 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
               <span className="text-zinc-500 font-mono">{genProgress}%</span>
             </div>
             <div className="w-full h-2 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
-              <div className="h-full bg-gradient-to-r from-cyan-500 to-teal-500 transition-all duration-500 rounded-full"
-                style={{ width: `${genProgress}%` }} />
+              <div
+                className="h-full bg-gradient-to-r from-cyan-500 to-teal-500 transition-all duration-500 rounded-full"
+                style={{ width: `${genProgress}%` }}
+              />
             </div>
-            <button onClick={onCancel}
-              className="w-full py-1.5 rounded-xl text-xs font-medium text-red-400 hover:bg-red-500/10 transition-colors">
+            <button
+              onClick={onCancel}
+              className="w-full py-1.5 rounded-xl text-xs font-medium text-red-400 hover:bg-red-500/10 transition-colors"
+            >
               {t('common.cancel')}
             </button>
           </div>
         )}
-        <button onClick={onGenerate} disabled={!canGenerate}
+        <button
+          onClick={onGenerate}
+          disabled={!canGenerate}
           className={`w-full flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm font-bold transition-all duration-300 shadow-lg
-            ${canGenerate
-              ? 'bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-400 hover:to-teal-400 text-white shadow-cyan-500/20 hover:shadow-cyan-400/30 hover:scale-[1.02]'
-              : 'bg-zinc-200 dark:bg-white/5 text-zinc-600 dark:text-zinc-400 cursor-not-allowed shadow-none'}`}>
+            ${
+              canGenerate
+                ? 'bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-400 hover:to-teal-400 text-white shadow-cyan-500/20 hover:shadow-cyan-400/30 hover:scale-[1.02]'
+                : 'bg-zinc-200 dark:bg-white/5 text-zinc-600 dark:text-zinc-400 cursor-not-allowed shadow-none'
+            }`}
+        >
           <Disc3 className="w-4 h-4" />
           {isGenerating ? t('cover.addToQueue', 'Add to Queue') : t('cover.generateCover')}
         </button>

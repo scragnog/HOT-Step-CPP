@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express, { Router } from 'express';
 import type { Server } from 'node:http';
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import {
   acceptTrainingSnapshot, assertDatasetCurrent, registerTrainingOperations, resolveTrainingWorker, trainingOp, trainingOperationsRouter,
   TrainingOperationFailure, type TrainingOperationDeps,

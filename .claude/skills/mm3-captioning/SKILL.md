@@ -101,8 +101,9 @@ not markdown):
 Cross-checked `upstream/SKILL.md`'s Output Contract against
 `D:\Ace-Step-Latest\mm3-weights\fixtures\tok_prompt_template.txt`, the literal
 prompt-assembly template the reference pipeline builds (the engine's port is
-`mm3_assemble_prompt`, `engine/src/minimax/mm3-request.h:527-535`):
-<!-- TODO(verify): D:\Ace-Step-Latest\mm3-weights\ was absent on the dev machine on 2026-10-23; confirm where the fixture lives now. -->
+`mm3_assemble_prompt`, `engine/src/minimax/mm3-request.h:527-535`). The
+fixture is not in this checkout (checked 2026-12-09); the template below is the
+copy recorded when the reference pipeline was ported:
 
 ```
 <|im_start|><|caption_start|>Energetic synthwave with driving bass, retro drums, and soaring lead synths. 120 BPM, A minor.<|caption_end|><|lyrics_start|>[start]
@@ -249,8 +250,9 @@ tighter clustering" hypothesis. Every proxy either misled or measured something
 adjacent. Ears decided it; keep it that way.
 
 Artifacts: `M:\HOT-Step-CPP\_experiments\caption-ab-2026-08-14\` (10 WAVs, both
-captions, `results.json`, and the runner).
-<!-- TODO(verify): this folder was not found on 2026-10-23 (no M:\HOT-Step-CPP); confirm where the artifacts were moved. -->
+captions, `results.json`, and the runner). That folder is not in this checkout
+or on a mounted M: drive (checked 2026-12-09); the conclusion above is the
+record that survives.
 
 ## RESOLVED 2026-08-15: caption from the AUDIO with `ace-caption --mode mm3`
 
@@ -416,8 +418,9 @@ plan-only, same six seeds, candidates off:
   recipe to 0/6 and was removed as a feature.
 - Lyric Studio's own generated MM3 captions are being screened the same way
   (`_experiments/2026-09-07-mm3-eos-probe/caption_stage2b.py`); if they
-  underperform training captions, the caption prompt is the lever.
-  <!-- TODO(verify): _experiments/2026-09-07-mm3-eos-probe/ was not found under the checkout or D:\Ace-Step-Latest\_experiments on 2026-10-23, and no result of that screen is recorded here. -->
+  underperform training captions, the caption prompt is the lever. That probe
+  folder is not in this checkout or under a mounted D: drive (checked
+  2026-12-09), and no result of that screen is recorded here.
 
 ## Directory contents
 

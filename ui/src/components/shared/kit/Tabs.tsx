@@ -4,7 +4,7 @@
 
 import React, { useLayoutEffect, useRef, useState } from 'react';
 
-export interface TabItem<T extends string> {
+interface TabItem<T extends string> {
   value: T;
   label: React.ReactNode;
   disabled?: boolean;
@@ -18,7 +18,13 @@ export interface TabsProps<T extends string> {
   'aria-label'?: string;
 }
 
-export function Tabs<T extends string>({ items, value, onChange, className = '', 'aria-label': ariaLabel }: TabsProps<T>) {
+export function Tabs<T extends string>({
+  items,
+  value,
+  onChange,
+  className = '',
+  'aria-label': ariaLabel,
+}: TabsProps<T>) {
   const listRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ left: number; width: number } | null>(null);
 
@@ -39,8 +45,11 @@ export function Tabs<T extends string>({ items, value, onChange, className = '',
     const dir = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!dir) return;
     e.preventDefault();
-    const enabled = items.filter(i => !i.disabled);
-    const next = enabled[(enabled.findIndex(i => i.value === value) + dir + enabled.length) % enabled.length];
+    const enabled = items.filter((i) => !i.disabled);
+    const next =
+      enabled[
+        (enabled.findIndex((i) => i.value === value) + dir + enabled.length) % enabled.length
+      ];
     if (next) {
       onChange(next.value);
       listRef.current?.querySelector<HTMLElement>(`[data-tab="${next.value}"]`)?.focus();
@@ -48,9 +57,21 @@ export function Tabs<T extends string>({ items, value, onChange, className = '',
   };
 
   return (
-    <div ref={listRef} role="tablist" aria-label={ariaLabel} onKeyDown={onKeyDown} className={`kit-tabs ${className}`}>
-      {box && <span className="kit-tab-indicator" style={{ left: 0, width: box.width, transform: `translateX(${box.left}px)` }} aria-hidden="true" />}
-      {items.map(i => (
+    <div
+      ref={listRef}
+      role="tablist"
+      aria-label={ariaLabel}
+      onKeyDown={onKeyDown}
+      className={`kit-tabs ${className}`}
+    >
+      {box && (
+        <span
+          className="kit-tab-indicator"
+          style={{ left: 0, width: box.width, transform: `translateX(${box.left}px)` }}
+          aria-hidden="true"
+        />
+      )}
+      {items.map((i) => (
         <button
           key={i.value}
           type="button"

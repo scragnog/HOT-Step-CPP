@@ -4,8 +4,11 @@ import { dettatoReady } from './midiStudioApi';
 
 // The server's status for three folders present and the repairer missing: 'dettato' is the four-folder total.
 const threeOfFour = {
-  dettato: { downloaded: false }, 'dettato-transcriber': { downloaded: true },
-  'dettato-evidence': { downloaded: false }, 'dettato-grouper': { downloaded: true }, 'dettato-drums': { downloaded: true },
+  dettato: { downloaded: false },
+  'dettato-transcriber': { downloaded: true },
+  'dettato-evidence': { downloaded: false },
+  'dettato-grouper': { downloaded: true },
+  'dettato-drums': { downloaded: true },
 };
 
 test('with the repairer off, dettato is ready without the repairer folder', () => {

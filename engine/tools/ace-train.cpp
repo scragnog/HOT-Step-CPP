@@ -261,7 +261,7 @@ static void print_usage(void) {
             "                [--pissa-fold on|off] default off. With --weights bf16 on a\n"
             "                q8_0 base (CUDA) and --pissa/--hot-pizza: each layer's BF16\n"
             "                weights are built as W - s B0 A0, so the frozen branch\n"
-            "                leaves the graph (~11 % per step). Not bit-identical.\n"
+            "                leaves the graph (~11 %% per step). Not bit-identical.\n"
             "                [--ckpt-offload on|off] default off. The per-layer\n"
             "                activation checkpoints live in pinned host RAM, two on\n"
             "                the GPU: less VRAM for PCIe copies. Bit-identical.\n"
@@ -407,6 +407,12 @@ static void print_usage(void) {
             "                attention V + to_out. No q,k (ablation-proven structure poison),\n"
             "                no proj heads (seed-dependent fuzz). Concentrates the whole delta\n"
             "                budget in what survives, instead of filtering at export.\n"
+            "                [--attn exact|flash|flash-f32] default exact. flash swaps the\n"
+            "                manual attention chain for the fused FLASH_ATTN_TRAIN/_BACK ops\n"
+            "                (no mask, bidirectional); flash-f32 pins strict F32 kernels.\n"
+            "                [--attn-verify] run one micro-batch on exact and flash arms and\n"
+            "                report loss/gradient drift, then exit (GGML_BACKEND=CPU for the\n"
+            "                f32 parity rung).\n"
             "                [--sign-check] measure the velocity target's sign, train nothing\n"
             "                [--bwd outprod] restore the slow CPU mul_mat backward (510x slower)\n"
             "                [--tf32 on|off] default off\n"
@@ -4720,6 +4726,13 @@ static int cmd_mm3_train_dit(int argc, char ** argv) {
                 fprintf(stderr, "ace-train: --target must be all or mlpv\n"); return 2;
             }
         }
+        else if (!strcmp(argv[i], "--attn")) {
+            a.attn = next("--attn");
+            if (a.attn != "exact" && a.attn != "flash" && a.attn != "flash-f32") {
+                fprintf(stderr, "ace-train mm3-train-dit: --attn must be exact|flash|flash-f32\n"); return 2;
+            }
+        }
+        else if (!strcmp(argv[i], "--attn-verify")) a.attn_verify = true;
         else if (!strcmp(argv[i], "--sign-check")) a.sign_check = true;
         else if (!strcmp(argv[i], "--tf32"))       tf32         = !strcmp(next("--tf32"), "on");
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { print_usage(); return 0; }

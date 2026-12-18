@@ -14,6 +14,12 @@ static void jl(const char * fmt, ...) { (void) fmt; }
 #include "yue2-aitk-planner-best.h"
 #include "yue2-aitk-embedding-dequant.h"
 #include "yue2-aitk-fixture-replay.h"
+// ace-train.cpp already compiles the minimp3 implementation through
+// yue2-preprocess-run.h; include only its declarations here so this archive
+// member does not define a second copy of the decoder.
+#define AUDIO_IO_MP3DEC_IMPL
+#include "vendor/minimp3/minimp3.h"
+#include "yue2-aitk-audio.h"
 #include "../yue2/yue2-lm-name.h"
 
 #include <cstring>
@@ -42,6 +48,24 @@ bool fail(std::string * error, const char * message) {
     if (error) *error = message;
     return false;
 }
+
+// --audio-loss lifetime: VAE weights + decoder twin on the joint backend, and
+// a schedule for the frozen decoder/STFT backward graph.
+struct AudioState {
+    Yue2Model            vae;
+    Yue2AudioLoss        al;
+    Yue2AlRefCache       refc;
+    ggml_backend_t       cpu   = nullptr;
+    ggml_backend_sched_t sched = nullptr;
+    bool                 loaded = false;
+    bool                 al_ready = false;
+    ~AudioState() {
+        if (sched) ggml_backend_sched_free(sched);
+        if (al_ready) yue2_al_free(&al);
+        if (loaded) { vae.backend_ref = false; yue2_unload(&vae); }
+        if (cpu) ggml_backend_free(cpu);
+    }
+};
 
 bool fresh_output(const std::filesystem::path & path, std::string * error) {
     std::error_code ec;
@@ -516,13 +540,27 @@ static int run_impl(Config config, std::string * error) {
     // train without it, and the adapter says so for the renderer.
     std::string codec_tokenizer;
     bool        companion_off = false;
+    std::unordered_map<std::string, yue2_aitk::audio::Source> audio_sources;
     if (yyjson_doc * sm = yyjson_read_file(source_copy.u8string().c_str(), 0, nullptr, nullptr)) {
         yyjson_val * r  = yyjson_doc_get_root(sm);
         yyjson_val * cc = yyjson_obj_get(r, "codec_ids_companion");
         yyjson_val * tk = yyjson_obj_get(r, "codec_ids_tokenizer");
         companion_off   = cc && yyjson_is_bool(cc) && !yyjson_get_bool(cc);
         if (tk && yyjson_is_str(tk)) codec_tokenizer = yyjson_get_str(tk);
+        if (config.audio_loss > 0.0f || config.audio_check)
+            yue2_aitk::audio::parse_sources(r, source_copy.parent_path(), &audio_sources);
         yyjson_doc_free(sm);
+    }
+    if (config.audio_loss > 0.0f || config.audio_check) {
+        if (audio_sources.empty()) { fail(error, "audio-loss: source-manifest.json has no resolvable sources[]"); return 1; }
+        for (const auto & item : dataset.items) {
+            const auto it = audio_sources.find(item.id);
+            if (it == audio_sources.end()) { fail(error, ("audio-loss: no source audio for item: " + item.id).c_str()); return 1; }
+            if (!it->second.has_gain || !std::filesystem::is_regular_file(std::filesystem::u8path(it->second.path))) {
+                fail(error, ("audio-loss: source audio missing or has no loudness gain: " + it->second.path).c_str());
+                return 1;
+            }
+        }
     }
     if (companion_off && !config.companion.empty()) {
         std::fprintf(stderr, "[yue2-aitk] codes from %s render without the companion: --companion ignored\n", codec_tokenizer.c_str());
@@ -701,7 +739,93 @@ static int run_impl(Config config, std::string * error) {
     const auto attention_precision = reinterpret_cast<AttentionPrecision>(ggml_backend_reg_get_proc_address(
         ggml_backend_dev_backend_reg(device), "ggml_backend_cuda_fattn_train_last_prec"));
     try {
-        event("load"); Yue2AitkModel model; Yue2AitkTrainState state;
+        event("load"); Yue2AitkModel model; Yue2AitkTrainState state; AudioState audio;
+        if (config.audio_loss > 0.0f || config.audio_check) {
+            event("audio");
+            if (config.vae_path.empty()) { fail(error, "--audio-loss/--audio-check needs --vae <yue2-vae-standard-*.gguf>"); return 1; }
+            const auto vpath = std::filesystem::u8path(config.vae_path);
+            if (!std::filesystem::is_regular_file(vpath)) { fail(error, "--vae file not found"); return 1; }
+            // Probe the exact file named by --vae: discovery would otherwise pick
+            // the best-ranked yue2-vae-* file in its folder and silently ignore
+            // the requested path (or load a standard file when a dec2x/rs-x3 was named).
+            Yue2FileInfo vfi{};
+            Yue2VaeConfig vcfg{};
+            std::vector<std::string> vperrs;
+            yue2_probe_file(vpath.u8string(), &vfi, false, nullptr, &vcfg, &vperrs);
+            if (!vfi.probe_ok || vcfg.variant != "standard") {
+                const std::string why = !vfi.probe_ok ? (vperrs.empty() ? vfi.probe_error : vperrs[0])
+                                                       : ("variant is '" + vcfg.variant + "', expected 'standard'");
+                fail(error, ("--vae must be a yue2-vae-standard-*.gguf file: " + why).c_str()); return 1;
+            }
+            const std::string vdir = vpath.parent_path().u8string();
+            yue2_discover(&audio.vae, vdir.c_str());
+            audio.vae.vae_file[YUE2_VAE_STANDARD] = vfi;
+            // Share the joint trainer's backend: the VAE weights and the decoder
+            // twin live there, and the joint runtime owns that backend's lifetime.
+            audio.vae.backend     = backend.value;
+            audio.vae.cpu_backend = backend.value;
+            audio.vae.backend_ref = true;
+            std::string verr;
+            if (!yue2_load_parts(&audio.vae, false, true, YUE2_VAE_STANDARD, false, &verr)) {
+                fail(error, ("audio-loss: VAE load: " + verr).c_str()); return 1;
+            }
+            audio.loaded = true;
+            audio.vae.backend_ref = false;  // do not release the joint backend in yue2_unload
+            if ((int64_t) config.audio_frames * (int64_t) audio.vae.vae_cfg.downsampling_ratio < 2048) {
+                fail(error, "--audio-frames too short: the scored span must be at least 2048 samples (the widest STFT window)"); return 1;
+            }
+            if (!yue2_al_init(audio.vae, config.audio_frames, config.audio_margin, &audio.al, error)) return 1;
+            audio.al_ready = true;
+            audio.refc.ffmpeg  = "ffmpeg";
+            audio.refc.tmp_wav = (std::filesystem::u8path(config.output) / "yue2_audio_ref.wav").u8string();
+            audio.cpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
+            if (!audio.cpu) { fail(error, "audio-loss: CPU backend unavailable for the decoder scheduler"); return 1; }
+            ggml_backend_t ab[2] = { backend.value, audio.cpu };
+            ggml_backend_buffer_type_t abt[2] = { ggml_backend_get_default_buffer_type(backend.value),
+                                                  ggml_backend_get_default_buffer_type(audio.cpu) };
+            audio.sched = ggml_backend_sched_new(ab, abt, 2, 8192, false, true);
+            if (!audio.sched) { fail(error, "audio-loss: decoder scheduler unavailable"); return 1; }
+            // Startup gate: decode the clean latents of one real clip and check
+            // them against the source audio. A misaligned reference (wrong gain,
+            // wrong file, wrong VAE) stops the run before any step is spent.
+            const int64_t W = audio.al.win();
+            int64_t gate_idx = -1, gate_s0 = 0;
+            for (size_t i = 0; i < dataset.items.size(); ++i) {
+                const int64_t frames = (int64_t) dataset.items[i].song.semantic_tokens.size();
+                if (frames >= W) { gate_idx = (int64_t) i; gate_s0 = (frames - W) / 2; break; }
+            }
+            if (gate_idx < 0) { fail(error, "audio-loss: no dataset item is long enough for one audio window"); return 1; }
+            const auto & gate_item = dataset.items[(size_t) gate_idx];
+            const auto sit = audio_sources.find(gate_item.id);
+            if (sit == audio_sources.end()) { fail(error, "audio-loss: gate item has no source audio"); return 1; }
+            std::string rerr;
+            const std::vector<float> * track = yue2_al_ref_track(&audio.refc, sit->second.path, sit->second.gain_db, &rerr);
+            if (!track) { fail(error, ("audio-loss: reference decode: " + rerr).c_str()); return 1; }
+            const int64_t win_start = gate_s0 * audio.al.ratio;
+            if (!yue2_aitk::audio::align(audio.sched, audio.al, gate_item.song.latents, audio.al.latent_dim, gate_s0, *track, win_start, error)) return 1;
+            std::fprintf(stderr, "[yue2-audio] --audio-loss %.4f: t <= %.2f, %lld scored frames + %lld margin each side, weight on x0_hat window (-t * weight * d aux/d x0)\n",
+                         (double) config.audio_loss, (double) config.audio_tmax, (long long) audio.al.frames, (long long) audio.al.margin);
+            if (config.audio_check) {
+                // Exercise the backward graph once on real data: x0_hat = the
+                // clean window, reference = the same window's scored span.
+                std::vector<float> ref, grad;
+                if (!yue2_al_ref_slice(*track, win_start + audio.al.margin * audio.al.ratio, audio.al.samples(), &ref)) {
+                    fail(error, "audio-loss: reference slice for the aux graph is out of range"); return 1;
+                }
+                std::vector<float> x0((size_t) (audio.al.win() * audio.al.latent_dim));
+                std::copy(gate_item.song.latents.begin() + (size_t) (gate_s0 * audio.al.latent_dim),
+                          gate_item.song.latents.begin() + (size_t) ((gate_s0 + audio.al.win()) * audio.al.latent_dim), x0.begin());
+                float aux = 0.0f;
+                if (!yue2_aitk::audio::aux_grad(audio.sched, audio.al, x0, ref, &grad, &aux, error)) return 1;
+                double g2 = 0.0; bool finite = std::isfinite(aux);
+                for (float v : grad) { g2 += (double) v * v; finite = finite && std::isfinite(v); }
+                const double gnorm = std::sqrt(g2);
+                std::fprintf(stderr, "[yue2-audio] aux graph check: aux %.6f, |d aux/d x0| %.4e, %zu values%s\n",
+                             (double) aux, gnorm, grad.size(), finite ? "" : " NONFINITE");
+                if (!finite || !(gnorm > 0.0)) { fail(error, "audio-loss: aux gradient check failed (nonfinite or zero)"); return 1; }
+                event("done"); return 0;
+            }
+        }
         if (gguf_base) {
             // A GGUF weight reaches the graph through mul_mat, whose activation
             // backward is otherwise an OUT_PROD that no GPU backend takes for a
@@ -1416,6 +1540,7 @@ static int run_impl(Config config, std::string * error) {
             std::fprintf(stderr, "[yue2-aitk] planner gate: every %d updates on %zu held-out songs; past %d epochs, %d readings not below best - %.3g freeze it, then %d decoder steps\n",
                          config.planner_gate_every, config.holdout_items.size(), config.planner_gate_min_epochs, config.planner_gate_patience,
                          (double) config.planner_gate_epsilon, config.nar_extra_steps);
+        bool audio_skip_warned = false;
         while (completed < end_step()) {
             if (yue2_aitk_cancel_requested()) {
                 if (completed > 0 && !save_checkpoint(completed)) { fail(error, "cancel checkpoint publication failed"); return 1; }
@@ -1443,6 +1568,7 @@ static int run_impl(Config config, std::string * error) {
             // micro-step draws its own song, crop, timestep and dropouts from
             // the same RNG stream, so N = 1 is the stream every run before had.
             yue2_aitk_joint::Metrics sum;
+            int audio_steps = 0;
             for (int micro = 0; micro < config.grad_accum; ++micro) {
             const std::vector<float> schedule = sampler.sigmoid_schedule(1000);
             const auto & item = dataset.items[order[cursor]];
@@ -1463,6 +1589,37 @@ static int run_impl(Config config, std::string * error) {
                                           config.text_dropout, config.lyric_dropout, config.uncond_dropout);
             input = yue2_aitk_joint::Input{}; input.batch = &sampled.batch; input.noisy_latents = sampled.noisy_bf16;
             input.flow_target = sampled.target_f32; input.timestep = sampled.timestep_bf16;
+            std::vector<float> audio_ref;
+            const bool audio_ready = [&]() {
+                if (!audio.al_ready || input.timestep > config.audio_tmax) return false;
+                const int64_t frames = (int64_t) sampled.batch.nar.semantic_tokens.size(), W = audio.al.win();
+                if (frames < W) {
+                    if (!audio_skip_warned) { audio_skip_warned = true; std::fprintf(stderr, "[yue2-audio] warning: crop has %lld frames, shorter than the %lld-frame audio window; the audio term is skipped on these steps\n", (long long) frames, (long long) W); }
+                    return false;
+                }
+                const auto sit = audio_sources.find(item.id);
+                if (sit == audio_sources.end() || !sit->second.has_gain) {
+                    if (!audio_skip_warned) { audio_skip_warned = true; std::fprintf(stderr, "[yue2-audio] warning: no source audio or loudness gain for item %s; the audio term is skipped\n", item.id.c_str()); }
+                    return false;
+                }
+                const int64_t s0 = (frames - W) / 2;
+                const int64_t fstart = (int64_t) sampled.crop.start + s0;
+                std::string rerr;
+                const std::vector<float> * track = yue2_al_ref_track(&audio.refc, sit->second.path, sit->second.gain_db, &rerr);
+                if (!track) {
+                    if (!audio_skip_warned) { audio_skip_warned = true; std::fprintf(stderr, "[yue2-audio] warning: cannot decode reference audio %s (%s); the audio term is skipped\n", sit->second.path.c_str(), rerr.c_str()); }
+                    return false;
+                }
+                if (!yue2_al_ref_slice(*track, (fstart + audio.al.margin) * audio.al.ratio, audio.al.samples(), &audio_ref)) {
+                    if (!audio_skip_warned) { audio_skip_warned = true; std::fprintf(stderr, "[yue2-audio] warning: reference slice is out of range for %s (item %s); the audio term is skipped\n", sit->second.path.c_str(), item.id.c_str()); }
+                    return false;
+                }
+                input.audio_s0 = s0; input.audio_win = W; input.audio_weight = config.audio_loss;
+                input.audio_aux_grad = [&](const std::vector<float> & x0_hat, std::vector<float> * g, float * aux, std::string * e) {
+                    return yue2_aitk::audio::aux_grad(audio.sched, audio.al, x0_hat, audio_ref, g, aux, e);
+                };
+                return true;
+            }();
             input.kl_weight = config.kl_weight;
             input.ar_loss_weight = config.ar_loss_weight; input.beta1 = config.beta1; input.beta2 = config.beta2;
             input.measure_kl = measure_kl;
@@ -1527,6 +1684,7 @@ static int run_impl(Config config, std::string * error) {
             finish_stage();
             if (++cursor == order.size()) { sampler.rng().shuffle(order); cursor=0; }
             sum.ar_ce += metrics.ar_ce; sum.ar_kl += metrics.ar_kl; sum.nar_mse += metrics.nar_mse;
+            if (audio_ready) { sum.nar_audio += metrics.nar_audio; audio_steps++; }
             sum.cursor_ce += metrics.cursor_ce; sum.cursor_frames += metrics.cursor_frames;
             input.batch = nullptr;  // `sampled` ends with this micro-step
             }
@@ -1535,7 +1693,10 @@ static int run_impl(Config config, std::string * error) {
                 // skip flag and step come from the finalizing micro-step.
                 const double n = (double) config.grad_accum;
                 metrics.ar_ce = sum.ar_ce / n; metrics.ar_kl = sum.ar_kl / n; metrics.nar_mse = sum.nar_mse / n;
+                metrics.nar_audio = audio_steps ? sum.nar_audio / audio_steps : 0.0;
                 metrics.cursor_ce = sum.cursor_ce / n; metrics.cursor_frames = sum.cursor_frames;
+            } else {
+                metrics.nar_audio = audio_steps ? sum.nar_audio / audio_steps : 0.0;
             }
             const double step_ms=std::chrono::duration<double,std::milli>(Clock::now()-step_start).count();
             ++completed;
@@ -1547,7 +1708,9 @@ static int run_impl(Config config, std::string * error) {
             // repeated or zero KL would read as a real measurement.
             if (planner_frozen_at >= 0) line << ",\"planner_frozen\":true";
             else line << ",\"ar_ce\":" << metrics.ar_ce << ",\"ar_kl\":" << metrics.ar_kl;
-            line << ",\"nar_mse\":" << metrics.nar_mse << ",\"gradient_norm\":" << metrics.gradient_norm;
+            line << ",\"nar_mse\":" << metrics.nar_mse;
+            if (audio_steps > 0) line << ",\"nar_audio\":" << metrics.nar_audio;
+            line << ",\"gradient_norm\":" << metrics.gradient_norm;
             if (use_lm) line << ",\"lr\":" << lm->opt.base_lr;
             if (in_tail()) line << ",\"lr_tail\":true";
             if (metrics.skipped) line << ",\"spike_skipped\":true";

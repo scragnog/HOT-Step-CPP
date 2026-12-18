@@ -571,7 +571,7 @@ static int dit_train_stage(const DitTrainArgs & a, DitTrainLog * log, DitTrainOu
     // is therefore paid for in audio window, silently, unless it is said out loud.
     // Threshold is the reference pipeline's own buffer (512 lyric + 1 + 256 text).
     if (enc_S > 769) {
-        char eb[224];
+        char eb[384];
         snprintf(eb, sizeof(eb),
                  "encoder sequence enc_S=%d exceeds the reference 769 (one song's lyrics/caption set this for the "
                  "WHOLE dataset). Cross-attention and the crop the auto-fit can afford both pay for it — lower "

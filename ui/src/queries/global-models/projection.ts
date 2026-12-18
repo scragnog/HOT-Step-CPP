@@ -6,8 +6,12 @@ export function projectQuery<T>(client: QueryClient, key: QueryKey, apply: (data
   const hash = hashKey(key);
   const current = client.getQueryData<T>(key);
   if (current !== undefined) apply(current);
-  return client.getQueryCache().subscribe(event => {
-    if (event.type === 'updated' && event.action.type === 'success' && hashKey(event.query.queryKey) === hash) {
+  return client.getQueryCache().subscribe((event) => {
+    if (
+      event.type === 'updated' &&
+      event.action.type === 'success' &&
+      hashKey(event.query.queryKey) === hash
+    ) {
       apply(event.query.state.data as T);
     }
   });

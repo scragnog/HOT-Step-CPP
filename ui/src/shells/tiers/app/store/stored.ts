@@ -9,7 +9,7 @@ import type { Msg, StoreWhy } from '../../derive.ts';
 /** What a key holds: its parsed value (null when empty), or `bad` when it is not JSON (copied aside already). */
 export interface Read { v: unknown; raw: string | null; bad?: true; off?: true }
 export function readStored(key: string): Read {
-  let raw: string | null = null;
+  let raw: string | null;
   try { raw = localStorage.getItem(key); } catch { return { v: null, raw: null, off: true }; }
   if (raw == null) return { v: null, raw };
   try { return { v: JSON.parse(raw) as unknown, raw }; } catch { keepAside(key, raw); return { v: null, raw, bad: true }; }

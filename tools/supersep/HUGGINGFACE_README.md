@@ -53,9 +53,9 @@ These were converted from PyTorch checkpoints using the [MSS_ONNX_TensorRT](http
 
 ### Training & Checkpoints
 
-- **BS-Roformer** checkpoint by [aufr33](https://github.com/jarredou/mss-oracle-list) — trained on the Music Source Separation framework
-- **Mel-Band RoFormer Karaoke** checkpoint by [aufr33 & viperx](https://github.com/jarredou/mss-oracle-list) — SDR 10.1956 on karaoke separation
-- **MDX23C DrumSep** checkpoint by [aufr33 & jarredou](https://github.com/jarredou/mss-oracle-list) — drum sub-component isolation
+- **BS-Roformer** checkpoint by aufr33 — trained on the Music Source Separation framework
+- **Mel-Band RoFormer Karaoke** checkpoint by aufr33 & viperx — SDR 10.1956 on karaoke separation
+- **MDX23C DrumSep** checkpoint by aufr33 & jarredou — drum sub-component isolation
 - **HTDemucs** by [Meta / Facebook AI Research](https://github.com/facebookresearch/demucs) — Hybrid Transformer architecture
 
 ### Frameworks & Tools

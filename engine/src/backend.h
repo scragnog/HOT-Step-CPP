@@ -323,7 +323,7 @@ static BackendPair backend_init(const char * label) {
             } else {
                 fprintf(stderr, "[Load]   All dependency DLLs loaded OK individually.\n");
                 fprintf(stderr, "[Load]   This may be a driver issue. Check: nvidia-smi\n");
-                fprintf(stderr, "[Load]   Minimum driver: 560.xx for CUDA 12.8, 570.xx for CUDA 13.x\n");
+                fprintf(stderr, "[Load]   Minimum driver: 570.xx for CUDA 12.8, 580.xx for CUDA 13.x\n");
             }
         } else if (vulkan_dll) {
             // Vulkan build but Vulkan didn't load — different diagnosis

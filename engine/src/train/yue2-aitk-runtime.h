@@ -292,6 +292,16 @@ struct Config {
     float text_dropout = 0.0f;
     float lyric_dropout = 0.0f;
     float uncond_dropout = 0.0f;
+    // --audio-loss (audit row 8): weight of the audio-domain term, scored on
+    // low-noise draws against the source recording decoded through the VAE
+    // decoder twin. Needs --vae (the standard VAE GGUF). 0 = off, byte-identical.
+    float audio_loss = 0.0f;
+    float audio_tmax = 0.4f;
+    std::int32_t audio_frames = 150;
+    std::int32_t audio_margin = 25;
+    std::string vae_path;
+    // --audio-check: run the audio-loss alignment gate on one clip and exit.
+    bool audio_check = false;
 };
 
 // The schedule's multiplier for the step about to run (`completed` steps
@@ -413,7 +423,9 @@ inline void usage(FILE * out) {
         "[--fixture-replay <dir> (one pinned step against a reference fixture, then exit)] "
         "[--ar-targets tuned|base (base: CE only on tokens the model generates at inference)] "
         "[--grad-accum 1 (songs per optimizer update; needs --cursor-weight 0 above 1)] "
-        "[--text-dropout 0] [--lyric-dropout 0] [--both-dropout 0 (condition dropout rates; need a dataset prepared with the variants, no --caption-dropout, --cursor-weight 0)]\n");
+        "[--text-dropout 0] [--lyric-dropout 0] [--both-dropout 0 (condition dropout rates; need a dataset prepared with the variants, no --caption-dropout, --cursor-weight 0)] "
+        "[--audio-loss F (audio-domain loss weight; 0 = off)] [--audio-tmax 0.4] [--audio-frames 150] [--audio-margin 25] "
+        "[--vae <yue2-vae-standard-*.gguf> (needed by --audio-loss)] [--audio-check (alignment gate on one clip, then exit)]\n");
 }
 
 namespace detail {
@@ -788,15 +800,40 @@ inline ParseResult parse(int argc, char ** argv, Config * config, std::string * 
         } else if (!std::strcmp(arg, "--both-dropout")) {
             std::string text; if (!detail::value(arg, argc, argv, &i, &text, error) ||
                 !detail::finite_float(text.c_str(), &parsed.uncond_dropout) || parsed.uncond_dropout < 0.0f || parsed.uncond_dropout > 1.0f) { if (error) *error = "--both-dropout must be in [0, 1]"; return ParseResult::error; }
+        } else if (!std::strcmp(arg, "--audio-loss")) {
+            std::string text; if (!detail::value(arg, argc, argv, &i, &text, error) ||
+                !detail::finite_float(text.c_str(), &parsed.audio_loss) || parsed.audio_loss < 0.0f) { if (error) *error = "--audio-loss must be a finite number >= 0"; return ParseResult::error; }
+        } else if (!std::strcmp(arg, "--audio-tmax")) {
+            std::string text; if (!detail::value(arg, argc, argv, &i, &text, error) ||
+                !detail::finite_float(text.c_str(), &parsed.audio_tmax) || parsed.audio_tmax < 0.0f || parsed.audio_tmax > 1.0f) { if (error) *error = "--audio-tmax must be in [0, 1]"; return ParseResult::error; }
+        } else if (!std::strcmp(arg, "--audio-frames")) {
+            std::string text; if (!detail::value(arg, argc, argv, &i, &text, error) ||
+                !detail::decimal_i32(text.c_str(), &parsed.audio_frames) || parsed.audio_frames < 1 || parsed.audio_frames > 1500) { if (error) *error = "--audio-frames must be in [1, 1500]"; return ParseResult::error; }
+        } else if (!std::strcmp(arg, "--audio-margin")) {
+            std::string text; if (!detail::value(arg, argc, argv, &i, &text, error) ||
+                !detail::decimal_i32(text.c_str(), &parsed.audio_margin) || parsed.audio_margin < 1 || parsed.audio_margin > 512) { if (error) *error = "--audio-margin must be in [1, 512] (at least 1: the VAE decoder is one sample short of ratio*frames)"; return ParseResult::error; }
+        } else if (!std::strcmp(arg, "--vae")) {
+            if (!detail::value(arg, argc, argv, &i, &parsed.vae_path, error)) return ParseResult::error;
+        } else if (!std::strcmp(arg, "--audio-check")) {
+            parsed.audio_check = true;
         } else {
             if (error) *error = std::string("unknown option: ") + arg;
             return ParseResult::error;
         }
     }
     if (parsed.eval_base_loss) { if (parsed.steps <= 0) parsed.steps = 1; if (parsed.save_every <= 0 || parsed.save_every > parsed.steps) parsed.save_every = parsed.steps; }
+    if (parsed.audio_check) { if (parsed.steps <= 0) parsed.steps = 1; if (parsed.save_every <= 0 || parsed.save_every > parsed.steps) parsed.save_every = parsed.steps; }
     if (parsed.checkpoint.empty() || parsed.dataset.empty() || parsed.output.empty() ||
         parsed.steps <= 0 || parsed.save_every <= 0 || parsed.pause_at > parsed.steps) {
         if (error) *error = "--checkpoint, --dataset, --output, --steps > 0, and --save-every > 0 are required";
+        return ParseResult::error;
+    }
+    if ((parsed.audio_loss > 0.0f || parsed.audio_check) && parsed.vae_path.empty()) {
+        if (error) *error = "--audio-loss/--audio-check needs --vae <yue2-vae-standard-*.gguf>";
+        return ParseResult::error;
+    }
+    if (parsed.audio_loss > 0.0f && (parsed.eval_base_loss || parsed.eval_adapted || parsed.meter_only || !parsed.fixture_replay.empty())) {
+        if (error) *error = "--audio-loss is a training term and cannot be combined with eval, meter-only or fixture replay";
         return ParseResult::error;
     }
     *config = std::move(parsed);

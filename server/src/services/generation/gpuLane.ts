@@ -20,7 +20,12 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { engineWorkerScope } from '../../config.js';
-import { engineWorkers, primaryWorker, runWithWorker, type EngineWorker } from '../engineWorkers.js';
+import {
+  engineWorkers,
+  primaryWorker,
+  runWithWorker,
+  type EngineWorker,
+} from '../engineWorkers.js';
 
 export interface LaneLease {
   readonly id: number;
@@ -73,25 +78,41 @@ const leaseScope = new AsyncLocalStorage<LaneLease>();
 let workerConcurrency = false;
 
 /** Multi-GPU switch. Off (the default) keeps every worker lease on the primary. */
-export function setWorkerConcurrency(on: boolean): void { workerConcurrency = on; pump(); }
-export function workerConcurrencyEnabled(): boolean { return workerConcurrency; }
+export function setWorkerConcurrency(on: boolean): void {
+  workerConcurrency = on;
+  pump();
+}
+export function workerConcurrencyEnabled(): boolean {
+  return workerConcurrency;
+}
 
-const held = (lease: LaneLease) => exclusive === lease || (!!lease.worker && slots.get(lease.worker.id) === lease);
+const held = (lease: LaneLease) =>
+  exclusive === lease || (!!lease.worker && slots.get(lease.worker.id) === lease);
 
-export function gpuLaneBusy(): boolean { return exclusive !== null || slots.size > 0 || released.size > 0; }
-export function gpuLaneDepth(): number { return pending.length + reacquire.length; }
+export function gpuLaneBusy(): boolean {
+  return exclusive !== null || slots.size > 0 || released.size > 0;
+}
+export function gpuLaneDepth(): number {
+  return pending.length + reacquire.length;
+}
 /** Jobs ahead of a labelled exclusive waiter, or null once it leaves the queue. */
 export function gpuLaneAhead(label: string): number | null {
-  const index = pending.findIndex(task => task.exclusive && task.label === label);
+  const index = pending.findIndex((task) => task.exclusive && task.label === label);
   if (index < 0) return null;
   return index + (exclusive ? 1 : 0) + slots.size + released.size;
 }
 /** The exclusive owner, or the oldest worker lease. */
-export function gpuLaneOwner(): LaneLease | null { return exclusive ?? slots.values().next().value ?? null; }
+export function gpuLaneOwner(): LaneLease | null {
+  return exclusive ?? slots.values().next().value ?? null;
+}
 /** Every worker lease held now, by worker id. */
-export function gpuLaneWorkerLeases(): ReadonlyMap<string, LaneLease> { return slots; }
+export function gpuLaneWorkerLeases(): ReadonlyMap<string, LaneLease> {
+  return slots;
+}
 /** The family of the task next in line, if any. */
-export function gpuLaneNextFamily(): string | undefined { return pending[0]?.family; }
+export function gpuLaneNextFamily(): string | undefined {
+  return pending[0]?.family;
+}
 
 /** Hand the lane (or this lease's worker) to the next task while this one
  *  carries on without it (a YuE2 job whose render the engine runs on its own
@@ -127,19 +148,28 @@ export function laneWorkers(): EngineWorker[] {
  *  of redispatching it forever). */
 function placeWorker(task: Pending): EngineWorker | null | Error {
   if (!workerConcurrency) return slots.size ? null : primaryWorker();
-  const eligible = laneWorkers().filter(w => !task.eligible || task.eligible(w));
+  const eligible = laneWorkers().filter((w) => !task.eligible || task.eligible(w));
   if (!eligible.length) return new Error(`No engine worker can run ${task.label}`);
-  const ready = eligible.filter(w => w.ready);
+  const ready = eligible.filter((w) => w.ready);
   // A leased worker that is no longer ready settles and pumps again; only give
   // up when nothing eligible is either ready or still working.
-  if (!ready.length) return eligible.some(w => slots.has(w.id)) ? null : new Error(`No engine worker is ready to run ${task.label}`);
-  return ready.find(w => !slots.has(w.id)) ?? null;
+  if (!ready.length)
+    return eligible.some((w) => slots.has(w.id))
+      ? null
+      : new Error(`No engine worker is ready to run ${task.label}`);
+  return ready.find((w) => !slots.has(w.id)) ?? null;
 }
 
 function grant(task: Pending, worker?: EngineWorker): void {
   const lease: LaneLease = {
-    id: nextLeaseId++, generation, label: task.label, family: task.family, worker,
-    get draining() { return lease.generation !== generation; },
+    id: nextLeaseId++,
+    generation,
+    label: task.label,
+    family: task.family,
+    worker,
+    get draining() {
+      return lease.generation !== generation;
+    },
     isCurrent: () => held(lease) && lease.generation === generation,
   };
   Object.freeze(lease);
@@ -166,7 +196,7 @@ function pump(): void {
       return;
     }
     const worker = placeWorker(task);
-    if (worker === null) continue;  // ponytail: later worker tasks may pass a blocked one; age-ordered placement if a card starves
+    if (worker === null) continue; // ponytail: later worker tasks may pass a blocked one; age-ordered placement if a card starves
     pending.splice(i--, 1);
     if (worker instanceof Error) task.reject(worker);
     else grant(task, worker);
@@ -182,7 +212,11 @@ function finish(lease: LaneLease, settle: () => void): void {
   pump();
 }
 
-function enqueue<T>(fn: (lease: LaneLease) => Promise<T>, task: Omit<Pending, 'start' | 'reject'>, signal?: AbortSignal): Promise<T> {
+function enqueue<T>(
+  fn: (lease: LaneLease) => Promise<T>,
+  task: Omit<Pending, 'start' | 'reject'>,
+  signal?: AbortSignal,
+): Promise<T> {
   if (signal?.aborted) return Promise.reject(signal.reason);
   const outer = leaseScope.getStore();
   if (outer && held(outer)) return fn(outer);
@@ -197,17 +231,21 @@ function enqueue<T>(fn: (lease: LaneLease) => Promise<T>, task: Omit<Pending, 's
       },
       start(lease) {
         stopListening();
-        Promise.resolve().then(() => {
-          // Reset may have invalidated the lease before its first callback.
-          if (!lease.isCurrent()) throw new LaneResetError();
-          // pump() runs in whichever lease just finished; start from no worker
-          // scope, so an exclusive task means the primary and a worker lease binds cleanly.
-          const run = () => leaseScope.run(lease, () => fn(lease));
-          return engineWorkerScope.exit(() => lease.worker ? runWithWorker(lease.worker, run) : run());
-        }).then(
-          value => finish(lease, () => resolve(value)),
-          error => finish(lease, () => reject(error)),
-        );
+        Promise.resolve()
+          .then(() => {
+            // Reset may have invalidated the lease before its first callback.
+            if (!lease.isCurrent()) throw new LaneResetError();
+            // pump() runs in whichever lease just finished; start from no worker
+            // scope, so an exclusive task means the primary and a worker lease binds cleanly.
+            const run = () => leaseScope.run(lease, () => fn(lease));
+            return engineWorkerScope.exit(() =>
+              lease.worker ? runWithWorker(lease.worker, run) : run(),
+            );
+          })
+          .then(
+            (value) => finish(lease, () => resolve(value)),
+            (error) => finish(lease, () => reject(error)),
+          );
       },
     };
     const abort = () => {
@@ -222,7 +260,7 @@ function enqueue<T>(fn: (lease: LaneLease) => Promise<T>, task: Omit<Pending, 's
     if (entry.worker) {
       reacquire.push(entry);
     } else if (entry.priority) {
-      const firstOrdinary = pending.findIndex(task => !task.priority);
+      const firstOrdinary = pending.findIndex((task) => !task.priority);
       pending.splice(firstOrdinary === -1 ? pending.length : firstOrdinary, 0, entry);
     } else {
       pending.push(entry);
@@ -234,7 +272,12 @@ function enqueue<T>(fn: (lease: LaneLease) => Promise<T>, task: Omit<Pending, 's
 /** Exclusive: every engine worker, the primary's client. */
 export function runOnGpuLane<T>(
   fn: (lease: LaneLease) => Promise<T>,
-  opts: { label?: string; family?: string; priority?: 'training-preview'; signal?: AbortSignal } = {},
+  opts: {
+    label?: string;
+    family?: string;
+    priority?: 'training-preview';
+    signal?: AbortSignal;
+  } = {},
 ): Promise<T> {
   // This signal only withdraws a pending request. The caller owns cancellation
   // after grant so the lane stays held until the work actually drains.
@@ -247,7 +290,12 @@ export function runOnWorkerLane<T>(
   fn: (lease: LaneLease) => Promise<T>,
   opts: WorkerLaneOptions = {},
 ): Promise<T> {
-  return enqueue(fn, { label: opts.label ?? 'gpu task', family: opts.family, exclusive: false, eligible: opts.eligible });
+  return enqueue(fn, {
+    label: opts.label ?? 'gpu task',
+    family: opts.family,
+    exclusive: false,
+    eligible: opts.eligible,
+  });
 }
 
 /** Exclusive like runOnGpuLane, held outside a callback until the returned
@@ -255,6 +303,6 @@ export function runOnWorkerLane<T>(
  *  Rejects with LaneResetError if a reset drops it while it waits. */
 export function holdGpuLane(label: string): Promise<() => void> {
   return new Promise((held, failed) => {
-    runOnGpuLane(() => new Promise<void>(release => held(release)), { label }).catch(failed);
+    runOnGpuLane(() => new Promise<void>((release) => held(release)), { label }).catch(failed);
   });
 }

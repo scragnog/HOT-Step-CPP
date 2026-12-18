@@ -67,13 +67,15 @@ is captured before intent resolution when dev capture is enabled.
 
 - The body is the UI's `GenerationParams` shape (`ui/src/types.ts:108-371`), camelCase, plus
   caller-specific extras. Two callers matter for the baseline:
-  - Create (`ui/src/App.tsx:651-670`) merges the global parameters, the Create form and
+  - Create (`ui/src/App.tsx:231-262`) merges the global parameters, the Create form and
     `source: "create"` plus a few settings (`coResident`, `cacheLmCodes`, `parallelWhisper`,
     `parallelQualityEval`, `parallelCoverArt`).
-  - A written song from Lyric Studio (`_executeItem`, `ui/src/stores/audioGenQueueStore.ts:1382-1613`) builds
+  - A written song from Lyric Studio (`captureWrittenSongIntent` in
+    `ui/src/stores/audioQueue/manualApi.ts` and `writtenSongIntentFor` in
+    `ui/src/stores/audioQueue/migrationRun.ts`) builds
     its body from the album preset and sets `taskType: "text2music"` and
     `source: "lyric-studio"`.
-- `withTimeout` in `ui/src/services/api.ts:208-211` adds `generationTimeoutMinutes` from Settings when the caller
+- `withTimeout` in `ui/src/services/api/generate.ts` adds `generationTimeoutMinutes` from Settings when the caller
   did not set it.
 - The server, not the body, chooses the backend: the active backend from `/api/backends`
   (`buildEnvelope` in `server/src/services/generation/envelope.ts`). `backend` in the body is
@@ -206,6 +208,15 @@ goes through the same checks and the same envelope (`preflightGeneration` in
 | `fits` | Runs as sent without unloading anything |
 | `passes` | Runs, but only after the engine unloads another backend's idle models, or (MM3) plans in a smaller shape: planner cache at Q8_0, fewer ending candidates. `detail` says which |
 | `refused` | The engine would refuse it now |
+
+ACE has no engine-side admission model, so its `fits`/`refused` answer is a
+**host-memory** dry run instead (`server/src/services/backends/ace/admission.ts`):
+the request's DiT/LM/VAE/embedding files, resolved against the models folder with
+the engine's defaults filling unnamed slots, are sized on disk and compared with
+`MemAvailable` minus a reserve (`ACESTEPCPP_HOST_RESERVE_MB`, default 1024). It is
+a report, not a gate: a warm engine already holds its models, so the file sizes
+over-count, and VRAM is not modelled at all. `unknown` means nothing was named or
+nothing could be measured — never a fit.
 | `unknown` | No admission model for this backend, no VRAM measurement on this device, the GPU is busy with another job, or the engine did not answer. `detail` says which |
 
 `estimateGb` is what the request needs at its largest stage and `freeGb` what it can use
@@ -404,7 +415,7 @@ inferred types from there. Two intents:
 | `kind` | Fields | Resolves like |
 |---|---|---|
 | `create` | `params` (the Create body, with `caption` and `lyrics` as typed), optional `engine`, `compose { autoExpand, loraTrigger, beatIntro, introBars }`, `captionSource` | `CreatePanel.tsx` Generate |
-| `written-song` | `generationId`, `lyricsSetId` (the album it renders as), optional `sourceLyricsSetId`, `artistName`, `params` (the queue item's parameter snapshot), `settings`, `mm3Selection`, `yue2Selection`, `yue2Pick`, `yue2Defaults` | `audioGenQueueStore.ts` `_executeItem` |
+| `written-song` | `generationId`, `lyricsSetId` (the album it renders as), optional `sourceLyricsSetId`, `artistName`, `params` (the queue item's parameter snapshot), `settings`, `mm3Selection`, `yue2Selection`, `yue2Pick`, `yue2Defaults` | `stores/audioQueue/manualApi.ts` `captureWrittenSongIntent` |
 
 The browser state those paths read from local storage arrives as explicit fields:
 - the caption source choice (`captionSource`, `mm3Selection`, `yue2Selection`)
@@ -792,15 +803,17 @@ browse error).
   `DeleteProfileResponse` (`{ ok, deleted }`) or `500 { error }` on an unlink failure.
 - **Mastering** (`contracts/mastering.ts`, bearer-token auth on every mutation — list is open).
   `POST /mastering/upload-reference` is multipart with a `file` field; no bearer token is
-  `401 { error }`, no file is `400 { error }`; non-WAV/MP3 formats are transcoded to WAV on
+  `401 { error }`, and no file or an extension outside WAV, MP3, FLAC, OGG, AAC and M4A is
+  `400 { error }`; non-WAV/MP3 formats are transcoded to WAV on
   upload (ffmpeg missing or conversion failure surfaces as `500 { error }`); on success it
   returns `UploadReferenceResponse` (`{ name, path, url }`). `GET /mastering/references` takes
   no input and no auth check, and always returns `200 { references: [] }` on a read failure
   rather than erroring. `DELETE /mastering/references/:name` needs a bearer token (`401` if
-  missing), `404 { error }`
-  if the file doesn't exist, `400 { error }` if path resolution would escape the references
-  directory, else `DeleteReferenceResponse` (`{ ok: true }`). `POST /mastering/run` needs a
-  bearer token (`401`) and body `{ songId: string, referenceName: string }` (missing either is
+  missing), `400 { error }` if the name is not one plain segment inside the references
+  directory, `404 { error }`
+  if the file doesn't exist, else `DeleteReferenceResponse` (`{ ok: true }`). `POST /mastering/run` needs a
+  bearer token (`401`) and body `{ songId: string, referenceName: string }` (missing either, or
+  a `referenceName` that is not one plain segment inside the references directory, is
   `400 { error }`); `404 { error }` for an unknown `songId`, a missing audio file on disk, or a
   missing reference file; a mastering-binary failure is `500 { error }`; on success it returns
   `RunMasteringResponse` (`{ ok, masteredUrl, songId }`) and writes `masteredUrl` to the song

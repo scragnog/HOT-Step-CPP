@@ -42,7 +42,13 @@ import { resolveYue2CaptionForGeneration, YUE2_BACKEND_ID } from './yue2CaptionS
 export const MM3_BACKEND_ID = 'minimax-m3';
 
 export function captionForBackend(
-  gen: { id?: number; bpm?: number; caption?: string | null; caption_mm3?: string | null; caption_yue2?: string | null },
+  gen: {
+    id?: number;
+    bpm?: number;
+    caption?: string | null;
+    caption_mm3?: string | null;
+    caption_yue2?: string | null;
+  },
   backendId: string | undefined,
   lyricsSetId?: number,
   /** YuE2: whether the render's own pick merges an adapter (a queued song's

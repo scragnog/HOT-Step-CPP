@@ -11,7 +11,7 @@
  * playbackStore/abCompareStore.
  */
 
-import { useSyncExternalStore } from 'react';
+import { createExternalStore, useStoreSnapshot } from './externalStore';
 import { QueryObserver } from '@tanstack/react-query';
 import type { Song } from '@/types';
 import { runSongPostProcessing, revertSongPostProcessing } from '@/services/api';
@@ -19,53 +19,45 @@ import { queryClient } from '@/queries/client';
 import { postProcessStatusOptions } from '@/queries/shell-queue/songs';
 import { useGlobalParamsStore } from './globalParamsStore';
 import { forgetPeaks } from '@/audio/peaksClient';
+import { errorMessage } from '@/utils/format/errorMessage';
+import { emit } from '@/utils/appEvents';
 
 export interface PostProcessRun {
   songId: string;
-  /** Kept on the run so the activity panel can name it without holding the
+  /** Kept on the run so the progress toast can name it without holding the
    *  whole song — the row the click came from may be unmounted by then. */
   title: string;
-  jobId?: string;
+  // A retry clears `jobId` and a poll writes each field from the status
+  // payload, so present-and-undefined is part of a run's lifecycle.
+  jobId?: string | undefined;
   status: 'starting' | 'pending' | 'running' | 'succeeded' | 'failed';
   stage: string;
-  error?: string;
-  masteredAudioUrl?: string;
-  /** The run was refused because a processed version already exists. The failure
-   *  toast offers the remedy inline, since that is where the refusal is seen. */
-  alreadyProcessed?: boolean;
+  error?: string | undefined;
+  masteredAudioUrl?: string | undefined;
+  /** The run was refused because a processed version already exists. The
+   *  failure toast offers the remedy inline, since that is where the refusal is seen. */
+  alreadyProcessed?: boolean | undefined;
 }
 
 // ── State ────────────────────────────────────────────────────────────────────
 
-let _runs: Record<string, PostProcessRun> = {};
-
-const _listeners = new Set<() => void>();
+const runs = createExternalStore<Record<string, PostProcessRun>>({});
 /** Per song, the unsubscribe of the Query observer polling its run. */
 const _pollers = new Map<string, () => void>();
 
-function notify(): void {
-  _listeners.forEach(cb => cb());
-}
-
 function setRun(songId: string, patch: Partial<PostProcessRun>): void {
-  const prev = _runs[songId] || { songId, title: '', status: 'starting' as const, stage: '' };
-  _runs = { ..._runs, [songId]: { ...prev, ...patch, songId } };
-  notify();
+  const prev = runs.get()[songId] || {
+    songId,
+    title: '',
+    status: 'starting' as const,
+    stage: '',
+  };
+  runs.set({ [songId]: { ...prev, ...patch, songId } });
 }
 
 function clearRun(songId: string): void {
-  const { [songId]: _drop, ...rest } = _runs;
-  _runs = rest;
-  notify();
-}
-
-function subscribe(cb: () => void): () => void {
-  _listeners.add(cb);
-  return () => { _listeners.delete(cb); };
-}
-
-function getSnapshot(): Record<string, PostProcessRun> {
-  return _runs;
+  const { [songId]: _drop, ...rest } = runs.get();
+  runs.replace(rest);
 }
 
 // ── Eligibility ──────────────────────────────────────────────────────────────
@@ -91,18 +83,21 @@ export interface PpAvailability {
 export function canPostProcess(song: Song | null | undefined): PpAvailability {
   if (!song) return { enabled: false, reason: 'No song selected' };
 
-  const mastered = song.masteredAudioUrl || (song as any).mastered_audio_url || '';
+  const mastered = song.masteredAudioUrl || song.mastered_audio_url || '';
   if (mastered) {
-    return { enabled: false, reason: 'Already post-processed — running the chain again would overcook it' };
+    return {
+      enabled: false,
+      reason: 'Already post-processed — running the chain again would overcook it',
+    };
   }
 
-  const audioUrl = song.audioUrl || (song as any).audio_url || '';
+  const audioUrl = song.audioUrl || song.audio_url || '';
   if (!audioUrl) return { enabled: false, reason: 'No audio file' };
   if (!audioUrl.toLowerCase().endsWith('.wav')) {
     return { enabled: false, reason: 'Needs the raw WAV render' };
   }
 
-  const run = _runs[song.id];
+  const run = runs.get()[song.id];
   if (run && (run.status === 'starting' || run.status === 'pending' || run.status === 'running')) {
     return { enabled: false, reason: 'Post-processing is already running' };
   }
@@ -112,13 +107,16 @@ export function canPostProcess(song: Song | null | undefined): PpAvailability {
 
 // ── Runner ───────────────────────────────────────────────────────────────────
 
-/** How long a completed run stays on screen before retiring itself. Long
+/** How long a completed run stays in the toast stack before retiring itself. Long
  *  enough to notice the tick, short enough that a batch drains on its own. */
 const SUCCESS_LINGER_MS = 4000;
 
 function stopPolling(songId: string): void {
   const unsubscribe = _pollers.get(songId);
-  if (unsubscribe) { unsubscribe(); _pollers.delete(songId); }
+  if (unsubscribe) {
+    unsubscribe();
+    _pollers.delete(songId);
+  }
 }
 
 function startPolling(songId: string, jobId: string): void {
@@ -127,45 +125,50 @@ function startPolling(songId: string, jobId: string): void {
   // the options stop polling once the run ends. Unsubscribing on the first
   // terminal answer keeps the completion event to one.
   const observer = new QueryObserver(queryClient, postProcessStatusOptions(songId, jobId));
-  _pollers.set(songId, observer.subscribe(result => {
-    if (result.status === 'error') {
-      stopPolling(songId);
-      setRun(songId, { status: 'failed', stage: 'Failed', error: result.error.message });
-      return;
-    }
-    const status = result.data;
-    if (!status) { stopPolling(songId); clearRun(songId); return; } // job pruned (404): nothing left to poll
-    setRun(songId, {
-      status: status.status,
-      stage: status.stage,
-      error: status.error,
-      masteredAudioUrl: status.masteredAudioUrl,
-    });
+  _pollers.set(
+    songId,
+    observer.subscribe((result) => {
+      if (result.status === 'error') {
+        stopPolling(songId);
+        setRun(songId, { status: 'failed', stage: 'Failed', error: errorMessage(result.error) });
+        return;
+      }
+      const status = result.data;
+      if (!status) {
+        stopPolling(songId);
+        clearRun(songId);
+        return;
+      } // job pruned (404): nothing left to poll
+      setRun(songId, {
+        status: status.status,
+        stage: status.stage,
+        error: status.error,
+        masteredAudioUrl: status.masteredAudioUrl,
+      });
 
-    if (status.status === 'succeeded') {
-      stopPolling(songId);
-      // Every pass writes the same <base>_mastered.wav URL, so the peaks
-      // cached for an earlier pass would otherwise draw over this one.
-      if (status.masteredAudioUrl) forgetPeaks(status.masteredAudioUrl);
-      // Let every list holding this song swap to the processed file.
-      window.dispatchEvent(new CustomEvent('song-postprocessed', {
-        detail: { songId, masteredAudioUrl: status.masteredAudioUrl },
-      }));
-      // Show the tick briefly, then retire the run so the toast closes
-      // itself. Safe: the run
-      // was visible for its whole duration, and the track itself carries the
-      // lasting evidence (a mastered version, and the M/O switch).
-      //
-      // FAILURES ARE NOT CLEARED HERE, deliberately. A success that
-      // disappears is tidy; an error that disappears is a bug you never find
-      // out about.
-      setTimeout(() => {
-        if (_runs[songId]?.status === 'succeeded') clearRun(songId);
-      }, SUCCESS_LINGER_MS);
-    } else if (status.status === 'failed') {
-      stopPolling(songId);
-    }
-  }));
+      if (status.status === 'succeeded') {
+        stopPolling(songId);
+        // Every pass writes the same <base>_mastered.wav URL, so the peaks
+        // cached for an earlier pass would otherwise draw over this one.
+        if (status.masteredAudioUrl) forgetPeaks(status.masteredAudioUrl);
+        // Let every list holding this song swap to the processed file.
+        emit('song-postprocessed', { songId, masteredAudioUrl: status.masteredAudioUrl });
+        // Show the tick briefly, then retire the run so its toast retires
+        // itself and disappears. Safe: the run
+        // was visible for its whole duration, and the track itself carries the
+        // lasting evidence (a mastered version, and the M/O switch).
+        //
+        // FAILURES ARE NOT CLEARED HERE, deliberately. A success that
+        // disappears is tidy; an error that disappears is a bug you never find
+        // out about.
+        setTimeout(() => {
+          if (runs.get()[songId]?.status === 'succeeded') clearRun(songId);
+        }, SUCCESS_LINGER_MS);
+      } else if (status.status === 'failed') {
+        stopPolling(songId);
+      }
+    }),
+  );
 }
 
 /**
@@ -182,19 +185,23 @@ function startPolling(songId: string, jobId: string): void {
 async function queuePostProcessingRun(songId: string, title: string): Promise<void> {
   // Clear the old job id: it belongs to the run that failed, and the toast
   // dedupe keys on it, so a failed retry must not reuse it.
-  setRun(songId, { title, jobId: undefined, status: 'starting', stage: 'Queueing...', error: undefined });
+  setRun(songId, {
+    title,
+    jobId: undefined,
+    status: 'starting',
+    stage: 'Queueing...',
+    error: undefined,
+  });
   try {
     const params = useGlobalParamsStore.getState().getGlobalParams({ postProcessingEnabled: true });
-    const { jobId, stage } = await runSongPostProcessing(songId, params as Record<string, any>);
+    const { jobId, stage } = await runSongPostProcessing(songId, params as Record<string, unknown>);
     setRun(songId, { jobId, status: 'pending', stage: stage || 'Queued' });
     startPolling(songId, jobId);
   } catch (err: unknown) {
     setRun(songId, {
       status: 'failed',
       stage: 'Failed',
-      error: err instanceof Error ? err.message : 'Post-processing failed',
-      // Set with the failure itself so the failure toast sees the Undo case on first render.
-      alreadyProcessed: !!(err as { alreadyProcessed?: boolean })?.alreadyProcessed,
+      error: err instanceof Error ? errorMessage(err) : 'Post-processing failed',
     });
     throw err;
   }
@@ -210,17 +217,17 @@ export async function startPostProcessing(song: Song): Promise<void> {
 
   try {
     await queuePostProcessingRun(song.id, song.title || 'Untitled');
-  } catch (err: any) {
+  } catch (err) {
     // A stale song object is the usual reason for this refusal — the list was
     // fetched before the pass finished. Correct every surface holding this
     // song, so "Remove Post-Processed Version" appears instead of staying
     // hidden behind the same stale flag that allowed the click.
-    if (err?.alreadyProcessed && err.masteredAudioUrl) {
-      window.dispatchEvent(new CustomEvent('song-postprocessed', {
-        detail: { songId: song.id, masteredAudioUrl: err.masteredAudioUrl },
-      }));
+    // The queue rejects this with the song's current state attached.
+    const refusal = err as Error & { alreadyProcessed?: boolean; masteredAudioUrl?: string };
+    if (refusal.alreadyProcessed && refusal.masteredAudioUrl) {
+      emit('song-postprocessed', { songId: song.id, masteredAudioUrl: refusal.masteredAudioUrl });
     }
-    setRun(song.id, { alreadyProcessed: !!err?.alreadyProcessed });
+    setRun(song.id, { alreadyProcessed: !!refusal.alreadyProcessed });
     throw err;
   }
 }
@@ -231,7 +238,7 @@ export async function startPostProcessing(song: Song): Promise<void> {
  * start a run it would refuse.
  */
 export async function retryPostProcessing(songId: string, title?: string): Promise<void> {
-  await queuePostProcessingRun(songId, title || _runs[songId]?.title || 'Untitled');
+  await queuePostProcessingRun(songId, title || runs.get()[songId]?.title || 'Untitled');
 }
 
 // ── Failure triage ───────────────────────────────────────────────────────────
@@ -244,8 +251,10 @@ export interface PpDependencyInfo {
   label: string;
 }
 
-const RESOURCE_RE = /out of memory|\boom\b|vram|gpu memory|cuda|allocation|alloc|insufficient memory|not enough memory|resources? (limit|exhaust)|memory (limit|exhaust)/i;
-const DEPENDENCY_RE = /not installed|missing model|model .*missing|missing .*model|pp-?vae|stable-?step|sa3|vst|plugin|no stage produced audio|dependency|weights|tokenizer/i;
+const RESOURCE_RE =
+  /out of memory|\boom\b|vram|gpu memory|cuda|allocation|alloc|insufficient memory|not enough memory|resources? (limit|exhaust)|memory (limit|exhaust)/i;
+const DEPENDENCY_RE =
+  /not installed|missing model|model .*missing|missing .*model|pp-?vae|stable-?step|sa3|vst|plugin|no stage produced audio|dependency|weights|tokenizer/i;
 
 /**
  * Why a failed pass failed, as far as its message can say.
@@ -282,11 +291,21 @@ export function ppDependency(message: string): PpDependencyInfo | null {
 export function enablePpDependency(dependency: PpDependencyInfo): void {
   const gp = useGlobalParamsStore.getState();
   switch (dependency.id) {
-    case 'ppVae': gp.setPpVaeReencode(true); break;
-    case 'stableStep': gp.setStableStepOn(true); break;
-    case 'spectral': gp.setSpectralLifterEnabled(true); break;
-    case 'naturalizer': gp.setVocalNaturalizerEnabled(true); break;
-    case 'plugin': gp.setPostprocessEnabled(true); break;
+    case 'ppVae':
+      gp.setPpVaeReencode(true);
+      break;
+    case 'stableStep':
+      gp.setStableStepOn(true);
+      break;
+    case 'spectral':
+      gp.setSpectralLifterEnabled(true);
+      break;
+    case 'naturalizer':
+      gp.setVocalNaturalizerEnabled(true);
+      break;
+    case 'plugin':
+      gp.setPostprocessEnabled(true);
+      break;
   }
 }
 
@@ -301,8 +320,8 @@ export async function revertPostProcessing(song: Song): Promise<boolean> {
 }
 
 /**
- * Same as revertPostProcessing but keyed by id — for callers that
- * hold a run record rather than a Song.
+ * Same as revertPostProcessing but keyed by id — for callers like the failure
+ * toast that hold a run record rather than a Song.
  */
 export async function revertPostProcessingById(songId: string, title?: string): Promise<boolean> {
   try {
@@ -312,26 +331,24 @@ export async function revertPostProcessingById(songId: string, title?: string): 
     // Announced even when the server had nothing left to remove. `removed:
     // false` means some other surface got there first, so this client is the
     // stale one — exactly the case that most needs correcting.
-    window.dispatchEvent(new CustomEvent('song-postprocess-reverted', {
-      detail: { songId },
-    }));
+    emit('song-postprocess-reverted', { songId });
     return removed;
-  } catch (err: any) {
+  } catch (err) {
     // A revert that fails silently is indistinguishable from one that worked
     // but did not redraw — which is precisely how a successful playlist revert
     // read as a dead button. Put it where runs report themselves.
     setRun(songId, {
-      title: title || _runs[songId]?.title || 'Untitled',
+      title: title || runs.get()[songId]?.title || 'Untitled',
       status: 'failed',
       stage: 'Failed',
-      error: `Could not remove the processed version: ${err.message}`,
+      error: `Could not remove the processed version: ${errorMessage(err)}`,
       alreadyProcessed: false,
     });
     throw err;
   }
 }
 
-/** Drop a finished run from the activity panel. */
+/** Drop a finished run from the toast stack. */
 export function dismissRun(songId: string): void {
   stopPolling(songId);
   clearRun(songId);
@@ -340,10 +357,10 @@ export function dismissRun(songId: string): void {
 // ── Hooks ────────────────────────────────────────────────────────────────────
 
 export function usePostProcessRuns(): Record<string, PostProcessRun> {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useStoreSnapshot(runs);
 }
 
-/** Runs worth showing in the activity panel, newest interaction first. */
+/** Runs worth showing in the toast stack, newest interaction first. */
 export function usePostProcessRunList(): PostProcessRun[] {
   const runs = usePostProcessRuns();
   return Object.values(runs);

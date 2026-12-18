@@ -39,6 +39,13 @@ export function getDb(): Database.Database {
   return db;
 }
 
+/** Whether `initDb()` has run in this process. For readers whose data is
+ *  optional (a saved setting), which must work before the DB is opened — a
+ *  unit test, a CLI. Anything that needs the schema still calls `getDb()`. */
+export function isDbInitialized(): boolean {
+  return Boolean(db);
+}
+
 export function initDb(): void {
   // Ensure data directory exists
   fs.mkdirSync(config.data.dir, { recursive: true });

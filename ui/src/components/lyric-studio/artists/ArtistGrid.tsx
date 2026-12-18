@@ -1,10 +1,21 @@
 import { artworkSrc } from '@/utils/artworkSrc';
 import React, { useState, useRef } from 'react';
-import { Music, Plus, RefreshCw, Trash2, MoreVertical, Link2, Search, PenLine, ChevronDown } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { Music, Plus, RefreshCw, Trash2, MoreVertical, Link2, Search, PenLine } from 'lucide-react';
 import type { Artist } from '@/services/lireekApi';
 import { useDisguiseMode } from '@/hooks/useDisguiseMode';
 import { useClickOutside } from '@/hooks/useClickOutside';
+import { EmptyState } from '@/components/shared/layout/EmptyState';
 import { plural } from '@/utils/format/plural';
+import { cardGradient } from '@/utils/coverGradient';
+import { AddMenuButton } from '@/components/lyric-studio/shared/gridChrome';
+import { askText } from '@/stores/confirmStore';
+import {
+  useGridMenuPosition,
+  useImageErrors,
+} from '@/components/lyric-studio/shared/useGridChrome';
+
+const LOADING_CARD_IDS = ['artist-1', 'artist-2', 'artist-3', 'artist-4', 'artist-5', 'artist-6', 'artist-7', 'artist-8'];
 
 interface ArtistGridProps {
   artists: Artist[];
@@ -18,31 +29,33 @@ interface ArtistGridProps {
 }
 
 export const ArtistGrid: React.FC<ArtistGridProps> = ({
-  artists, loading, onSelectArtist, onAddNew, onAddManual, onDelete, onRefreshImage, onSetImage,
+  artists,
+  loading,
+  onSelectArtist,
+  onAddNew,
+  onAddManual,
+  onDelete,
+  onRefreshImage,
+  onSetImage,
 }) => {
+  const { t } = useTranslation();
   const { disguiseArtist, disguiseImageUrl } = useDisguiseMode();
   const [menuOpenId, setMenuOpenId] = useState<number | null>(null);
-  const [imageErrors, setImageErrors] = useState<Set<number>>(new Set());
+  const { failed: imageErrors, markFailed } = useImageErrors();
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const gridRef = useRef<HTMLDivElement>(null);
-  const addBtnRef = useRef<HTMLDivElement>(null);
+  const menuPositionRef = useGridMenuPosition(gridRef);
 
   // Close context menus on click outside
   useClickOutside([gridRef], () => setMenuOpenId(null), menuOpenId !== null);
-  useClickOutside([addBtnRef], () => setAddMenuOpen(false), addMenuOpen);
 
-  const gradient = (name: string) => {
-    const hash = name.split('').reduce((a, c) => ((a << 5) - a + c.charCodeAt(0)) | 0, 0);
-    const h1 = Math.abs(hash) % 360;
-    const h2 = (h1 + 40) % 360;
-    return `linear-gradient(135deg, hsl(${h1}, 70%, 35%), hsl(${h2}, 60%, 25%))`;
-  };
+  const gradient = (name: string) => cardGradient(name, 'artist');
 
   if (loading) {
     return (
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(180px,calc(50%_-_8px)),1fr))] gap-4 p-3 sm:p-4 min-[1280px]:p-6">
-        {Array.from({ length: 8 }).map((_, i) => (
-          <div key={i} className="aspect-[3/4] rounded-2xl bg-white/5 animate-pulse" />
+        {LOADING_CARD_IDS.map((id) => (
+          <div key={id} className="aspect-[3/4] rounded-2xl bg-white/5 animate-pulse" />
         ))}
       </div>
     );
@@ -53,66 +66,49 @@ export const ArtistGrid: React.FC<ArtistGridProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6 min-w-0">
         <h1 className="text-2xl font-bold text-white flex min-w-0 items-center gap-3">
           <Music className="w-7 h-7 flex-shrink-0 text-pink-400" />
-          <span className="truncate">Lyric Studio</span>
+          <span className="truncate">{t('lyric.lyricStudio', 'Lyric Studio')}</span>
         </h1>
-        <div className="relative min-w-0 max-w-full" ref={addBtnRef}>
-          <button
-            onClick={() => setAddMenuOpen(!addMenuOpen)}
-            className="flex max-w-full min-w-0 items-center gap-2 px-4 py-2.5 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-sm font-semibold transition-all hover:scale-105 shadow-lg shadow-pink-600/20"
-          >
-            <Plus className="w-4 h-4 flex-shrink-0" />
-            <span className="truncate">Add Artist</span>
-            <ChevronDown className="w-3.5 h-3.5 flex-shrink-0 opacity-70" />
-          </button>
-          {addMenuOpen && (
-            <div className="absolute right-0 top-full mt-1 z-30 min-w-[180px] rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 shadow-2xl py-1 animate-in fade-in slide-in-from-top-1">
-              <button
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-white/5 hover:text-white transition-colors"
-                onClick={() => { setAddMenuOpen(false); onAddNew(); }}
-              >
-                <Search className="w-3.5 h-3.5" />
-                Fetch from Genius
-              </button>
-              <button
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-white/5 hover:text-white transition-colors"
-                onClick={() => { setAddMenuOpen(false); onAddManual(); }}
-              >
-                <PenLine className="w-3.5 h-3.5" />
-                Add Manually
-              </button>
-            </div>
-          )}
-        </div>
+        <AddMenuButton
+          label="Add Artist"
+          open={addMenuOpen}
+          onOpenChange={setAddMenuOpen}
+          onFetch={onAddNew}
+          onManual={onAddManual}
+          className="py-2.5"
+        />
       </div>
 
       {artists.length === 0 ? (
-        <div className="flex max-w-full min-w-0 flex-col items-center justify-center py-24 text-center">
-          <div className="w-20 h-20 rounded-full bg-white/5 flex items-center justify-center mb-4">
-            <Music className="w-10 h-10 text-zinc-600" />
-          </div>
-          <h2 className="text-lg font-semibold text-zinc-600 dark:text-zinc-400 mb-2 max-w-full">No artists yet</h2>
-          <p className="text-sm text-zinc-500 w-full max-w-sm mb-6">
-            Start by fetching lyrics from Genius or adding an artist manually.
-          </p>
-          <div className="flex max-w-full min-w-0 flex-wrap items-center justify-center gap-3">
-            <button
-              onClick={onAddNew}
-              className="flex max-w-full min-w-0 items-center gap-2 px-5 py-3 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-sm font-semibold transition-all"
-            >
-              <Search className="w-4 h-4 flex-shrink-0" />
-              <span className="truncate">Fetch from Genius</span>
-            </button>
-            <button
-              onClick={onAddManual}
-              className="flex max-w-full min-w-0 items-center gap-2 px-5 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-zinc-300 dark:border-white/10 text-zinc-700 dark:text-zinc-300 hover:text-white text-sm font-semibold transition-all"
-            >
-              <PenLine className="w-4 h-4 flex-shrink-0" />
-              <span className="truncate">Add Manually</span>
-            </button>
-          </div>
-        </div>
+        <EmptyState
+          icon={Music}
+          title="No artists yet"
+          hint="Start by fetching lyrics from Genius or adding an artist manually."
+          size="xl"
+          className="max-w-full min-w-0"
+          action={
+            <div className="flex max-w-full min-w-0 flex-wrap items-center justify-center gap-3">
+              <button
+                onClick={onAddNew}
+                className="flex max-w-full min-w-0 items-center gap-2 px-5 py-3 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-sm font-semibold transition-all"
+              >
+                <Search className="w-4 h-4 flex-shrink-0" />
+                <span className="truncate">{t('lyric.fetchFromGenius', 'Fetch from Genius')}</span>
+              </button>
+              <button
+                onClick={onAddManual}
+                className="flex max-w-full min-w-0 items-center gap-2 px-5 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-zinc-300 dark:border-white/10 text-zinc-700 dark:text-zinc-300 hover:text-white text-sm font-semibold transition-all"
+              >
+                <PenLine className="w-4 h-4 flex-shrink-0" />
+                <span className="truncate">{t('lyric.addManually', 'Add Manually')}</span>
+              </button>
+            </div>
+          }
+        />
       ) : (
-        <div ref={gridRef} className="grid grid-cols-[repeat(auto-fill,minmax(min(180px,calc(50%_-_8px)),1fr))] gap-4">
+        <div
+          ref={gridRef}
+          className="grid grid-cols-[repeat(auto-fill,minmax(min(180px,calc(50%_-_8px)),1fr))] gap-4"
+        >
           {artists.map((artist, idx) => (
             <div
               key={artist.id}
@@ -126,22 +122,22 @@ export const ArtistGrid: React.FC<ArtistGridProps> = ({
                   const dUrl = disguiseImageUrl(artist.image_url, artist.name);
                   const dName = disguiseArtist(artist.name);
                   return dUrl && !imageErrors.has(artist.id) ? (
-                  <img
-                    src={artworkSrc(dUrl)}
-                    alt={dName}
-                    className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                    onError={() => setImageErrors(prev => new Set(prev).add(artist.id))}
-                  />
-                ) : (
-                  <div
-                    className="absolute inset-0 flex items-center justify-center"
-                    style={{ background: gradient(dName) }}
-                  >
-                    <span className="text-5xl font-black text-white/20 select-none">
-                      {dName.charAt(0).toUpperCase()}
-                    </span>
-                  </div>
-                );
+                    <img
+                      src={artworkSrc(dUrl)}
+                      alt={dName}
+                      className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+                      onError={() => markFailed(artist.id)}
+                    />
+                  ) : (
+                    <div
+                      className="absolute inset-0 flex items-center justify-center"
+                      style={{ background: gradient(dName) }}
+                    >
+                      <span className="text-5xl font-black text-white/20 select-none">
+                        {dName.charAt(0).toUpperCase()}
+                      </span>
+                    </div>
+                  );
                 })()}
 
                 {/* Dark overlay gradient */}
@@ -154,7 +150,7 @@ export const ArtistGrid: React.FC<ArtistGridProps> = ({
                   {disguiseArtist(artist.name)}
                 </h3>
                 <p className="text-xs text-zinc-700 dark:text-zinc-300/80">
-                  {artist.lyrics_set_count ?? 0} {plural((artist.lyrics_set_count ?? 0), 'album')}
+                  {artist.lyrics_set_count ?? 0} {plural(artist.lyrics_set_count ?? 0, 'album')}
                 </p>
               </div>
 
@@ -175,32 +171,16 @@ export const ArtistGrid: React.FC<ArtistGridProps> = ({
               {/* Context menu */}
               {menuOpenId === artist.id && (
                 <div
-                  ref={(menu) => {
-                    const grid = gridRef.current;
-                    const card = menu?.parentElement;
-                    if (!menu || !grid || !card) return;
-                    const position = () => {
-                      const bounds = grid.getBoundingClientRect();
-                      const cardBounds = card.getBoundingClientRect();
-                      const scale = cardBounds.width / card.offsetWidth;
-                      const width = bounds.width / scale;
-                      menu.style.minWidth = `${Math.min(160, width)}px`;
-                      menu.style.maxWidth = `${width}px`;
-                      const left = (bounds.left - cardBounds.left) / scale;
-                      menu.style.left = `${Math.max(left, Math.min(card.offsetWidth - menu.offsetWidth - 8, left + width - menu.offsetWidth))}px`;
-                    };
-                    position();
-                    const observer = new ResizeObserver(position);
-                    observer.observe(grid);
-                    observer.observe(card);
-                    return () => observer.disconnect();
-                  }}
+                  ref={menuPositionRef}
                   className="absolute top-10 z-20 min-w-[160px] rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 shadow-2xl py-1 animate-in fade-in slide-in-from-top-1"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-white/5 hover:text-white transition-colors"
-                    onClick={() => { onRefreshImage(artist); setMenuOpenId(null); }}
+                    onClick={() => {
+                      onRefreshImage(artist);
+                      setMenuOpenId(null);
+                    }}
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     Re-fetch from Genius
@@ -208,9 +188,15 @@ export const ArtistGrid: React.FC<ArtistGridProps> = ({
                   {onSetImage && (
                     <button
                       className="w-full flex items-center gap-2 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-white/5 hover:text-white transition-colors"
-                      onClick={() => {
+                      onClick={async () => {
                         setMenuOpenId(null);
-                        const url = prompt(`Paste an image URL for ${artist.name}:`, artist.image_url || '');
+                        const url = await askText({
+                          title: `Set a custom image for ${artist.name}`,
+                          label: 'Image URL',
+                          defaultValue: artist.image_url || '',
+                          confirmLabel: 'Use image',
+                          allowEmpty: true,
+                        });
                         if (url && url.trim()) onSetImage(artist, url.trim());
                       }}
                     >
@@ -221,7 +207,10 @@ export const ArtistGrid: React.FC<ArtistGridProps> = ({
                   <div className="border-t border-zinc-200 dark:border-white/5 my-1" />
                   <button
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10 hover:text-red-300 transition-colors"
-                    onClick={() => { onDelete(artist); setMenuOpenId(null); }}
+                    onClick={() => {
+                      onDelete(artist);
+                      setMenuOpenId(null);
+                    }}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Delete Artist

@@ -50,14 +50,14 @@ use the canonical training-data job cache rather than a separate transport.
 | `Sa3TrainCard` | Worker-scoped `training-data/sa3-status` (built in the component, see tanstack-query.md F4#17) and `training-runs/sa3-previews` (`../sa3-previews/`); local `global-models/sa3-adapters`; audition renders follow `shell-queue/generation-status`; start, cancel, render and audition are `useMutation`s |
 | `TrainingPreviewPanel` | Shared checkpoint-preview view for the MM3, YuE2 and SA3 cards and the YuE2 ladder review; renders rows its caller has already read |
 | `MonitorPanel`, `Yue2BatchPanel` | Canonical training-data pipeline/batch/job queries; scoped store actions submit commands |
-| `Mm3RunsPanel`, `Yue2RunsList`, `Yue2ArRunsList` | Local Query run indexes, refreshed after job transitions |
-| `Yue2AitkTrainCard` | Query jobs, preparation defaults, local runs/previews, pipeline/job snapshots, GPU and worker lists |
+| `Mm3RunsPanel` | Local Query run indexes, refreshed after job transitions |
+| `Yue2AitkTrainCard` (`cards/aitk/useAitk*.ts` hooks) | Query jobs, preparation defaults, local runs/previews, pipeline/job snapshots, GPU and worker lists |
 | `Yue2SheetPreview` | Worker-scoped Query source list/detail; selection and score/audio rendering stay local |
 | `Yue2TrainStages` | Local Query preparation records, including the server-owned chain started through the store |
 | `RefinePanel`, `Yue2LadderReview`, `ReviewPanel` | Local Query run/preview/review/score/album indexes; captured mutation refresh |
 | `Yue2OptimisePanel` | Worker-scoped Query optimise snapshot and job |
 | `WorkersPanel` | Canonical local worker list and Query update status per worker |
-| `TrainLmForm`, `TrainDitForm`, `Mm3TrainCard`, `Mm3CodesCard`, `Yue2TrainCard`, `Yue2StageCard`, `Yue2ArTrainCard`, `Yue2AitkBatchWizard` | Forms, pure estimates, cached status hooks and scoped training-store actions |
+| `TrainLmForm`, `TrainDitForm`, `Mm3TrainCard`, `Mm3CodesCard`, `Yue2TrainCard`, `Yue2StageCard`, `CodesCard`, `SheetCard`, `StemsCard`, `Yue2AitkBatchWizard` | Forms, pure estimates, cached status hooks and scoped training-store actions |
 | `TrainingRunStats`, `TrainingChart`, `Mm3PreviewStrip` | Active job via `useActiveTrainingJob` (Query cache); charts, elapsed-time and audio UI stay client-owned |
 
 ## Endpoints and cadence for runtime acceptance

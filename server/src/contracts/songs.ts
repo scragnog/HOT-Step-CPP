@@ -55,8 +55,6 @@ export interface Song {
 
 /** GET /api/songs[?source=], newest first (created_at DESC), unpaginated. */
 export interface SongListResponse { songs: Song[] }
-/** GET /api/songs/ids. */
-export interface SongIdsResponse { ids: string[] }
 /** GET /api/songs/:id, POST /api/songs and PATCH /api/songs/:id. */
 export interface SongResponse { song: Song }
 

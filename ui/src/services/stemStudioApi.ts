@@ -1,5 +1,5 @@
 import { queryClient } from '@/queries/client';
-import { resourceKey } from '@/queries/keys';
+import { studioKeys } from '@/queries/studios/keys';
 import { extractProgressOptions, extractResultOptions } from '@/queries/studios/resources';
 import { queryManager } from '@/queries/invalidation';
 import { ACTIVE_POLL_MS } from '@/queries/contract';
@@ -15,12 +15,16 @@ const P = '/stem-studio';
 
 // ── Types ────────────────────────────────────────────────────────────────
 
-export interface ExtractStemInfo {
+interface ExtractStemInfo {
   trackName: string;
   audioUrl: string;
   durationSec: number;
   index: number;
   sizeBytes?: number;
+  /** Grouping metadata the server adds once a stem is classified. */
+  category?: 'vocals' | 'instruments' | 'drums' | 'other';
+  /** Separation stage index (SuperSep); absent for single-pass extraction. */
+  stage?: number;
 }
 
 export interface ExtractJobResult {
@@ -36,7 +40,7 @@ export interface ExtractProgress {
   totalTracks: number;
   warning?: string;
   error?: string;
-  sepMessage?: string;       // SuperSep status message from ace-server
+  sepMessage?: string; // SuperSep status message from ace-server
 }
 
 export interface ExtractJobSummary {
@@ -55,13 +59,13 @@ export interface ExtractParams {
   tracks: string[];
   style?: string;
   lyrics?: string;
-  ditSettings: Record<string, any>;
+  ditSettings: Record<string, unknown>;
 }
 
 export interface SupersepParams {
   sourceAudioUrl: string;
   sourceFileName: string;
-  level: number;   // 0=Basic, 1=Vocal Split, 2=Full, 3=Maximum
+  level: number; // 0=Basic, 1=Vocal Split, 2=Full, 3=Maximum
 }
 
 export interface StemStats {
@@ -73,11 +77,19 @@ export interface StemStats {
 // ── Constants ────────────────────────────────────────────────────────────
 
 export const EXTRACT_TRACKS = [
-  'vocals', 'backing_vocals', 'drums', 'bass', 'guitar', 'keyboard',
-  'percussion', 'strings', 'synth', 'fx', 'brass', 'woodwinds',
+  'vocals',
+  'backing_vocals',
+  'drums',
+  'bass',
+  'guitar',
+  'keyboard',
+  'percussion',
+  'strings',
+  'synth',
+  'fx',
+  'brass',
+  'woodwinds',
 ] as const;
-
-export type ExtractTrack = typeof EXTRACT_TRACKS[number];
 
 export const TRACK_CATEGORIES: Record<string, 'vocals' | 'instruments' | 'drums' | 'other'> = {
   vocals: 'vocals',
@@ -125,12 +137,18 @@ export async function submitSupersep(params: SupersepParams): Promise<string> {
 }
 
 /** Poll extraction job progress. */
-export async function getExtractProgress(jobId: string, opts?: ReadOptions): Promise<ExtractProgress> {
+export async function getExtractProgress(
+  jobId: string,
+  opts?: ReadOptions,
+): Promise<ExtractProgress> {
   return apiClient.get<ExtractProgress>(`${P}/${jobId}/progress`, opts);
 }
 
 /** Get completed extraction result with stem metadata. */
-export async function getExtractResult(jobId: string, opts?: ReadOptions): Promise<ExtractJobResult> {
+export async function getExtractResult(
+  jobId: string,
+  opts?: ReadOptions,
+): Promise<ExtractJobResult> {
   return apiClient.get<ExtractJobResult>(`${P}/${jobId}/result`, opts);
 }
 
@@ -175,13 +193,16 @@ export async function waitForExtraction(
   onProgress?: (p: ExtractProgress) => void,
   pollMs = ACTIVE_POLL_MS,
 ): Promise<ExtractJobResult> {
-  const p = await waitForQuery<ExtractProgress>(extractProgressOptions(jobId),
-    p => !['done', 'failed', 'cancelled'].includes(p.status), onProgress, { pollMs });
+  const p = await waitForQuery<ExtractProgress>(
+    extractProgressOptions(jobId),
+    (p) => !['done', 'failed', 'cancelled'].includes(p.status),
+    onProgress,
+    { pollMs },
+  );
   if (p.status !== 'done') throw new Error(p.error || `Extraction ${p.status}`);
   const result = await queryClient.query(extractResultOptions(jobId));
-  await queryManager.invalidate(queryClient, resourceKey('studios/extractions'));
+  await queryManager.invalidate(queryClient, studioKeys.extractions());
   return result;
 }
 
 /** Format bytes for display (the shared implementation). */
-export { formatBytes } from '@/utils/format/format';

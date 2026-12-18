@@ -15,7 +15,7 @@ import {
 } from '../../../../server/src/contracts/yue2Prepare';
 import { mergeScoreSections, moveSectionStart, parseScore, relabelScoreSection, splitScoreSection } from '@/utils/abc/abcSectionMove';
 
-export type { PrepareAssignment, PrepareLyricBlock, PrepareV2, PreparedPair };
+export type { PrepareV2, PreparedPair };
 export { structureHash };
 
 type Result = PrepareV2 | { error: string };
@@ -38,7 +38,7 @@ function pasteBlocks(paste: string, nextId: number): { blocks: Array<PrepareLyri
     const match = TAG_ONLY.exec(line);
     if (!match) { lines.push(line); continue; }
     close();
-    tag = match[1].trim();
+    tag = (match[1] ?? '').trim();
     tags.push(tag);
   }
   close();
@@ -70,12 +70,13 @@ export function migrateLegacyPrepare(sourceKey: string, sheetAbc: string, lyrics
   // The same parse createPrepare made, so block k here is p.blocks[k].
   const pasted = pasteBlocks(lyrics, 0);
   const matches = pasted.tags.length === labels.length && pasted.blocks.every(b => b.tagIndex >= 0) &&
-    labels.every((label, i) => label.toLowerCase() === pasted.tags[i].toLowerCase());
+    labels.every((label, i) => label.toLowerCase() === (pasted.tags[i] ?? '').toLowerCase());
   if (!matches) return p;
   const assignments: Record<string, PrepareAssignment> = {};
   p.sectionIds.forEach((id, i) => {
     const k = pasted.blocks.findIndex(b => b.tagIndex === i);
-    assignments[id] = k >= 0 ? { kind: 'words', blockIds: [p.blocks[k].id] } : { kind: 'instrumental' };
+    const block = k >= 0 ? p.blocks[k] : undefined;
+    assignments[id] = block ? { kind: 'words', blockIds: [block.id] } : { kind: 'instrumental' };
   });
   return { ...p, assignments };
 }
@@ -271,7 +272,10 @@ export function editLyrics(p: PrepareV2, edit: LyricEdit): Result {
       let nextId = p.nextId;
       const copies = edit.sectionIds.map(() => ({ id: `b${nextId++}`, text: block!.text, tag: block!.tag, copyOf: block!.copyOf ?? block!.id }));
       const map = { ...p.assignments };
-      edit.sectionIds.forEach((id, i) => { map[id] = { kind: 'words', blockIds: [copies[i].id] }; });
+      edit.sectionIds.forEach((id, i) => {
+        const copy = copies[i];
+        if (copy) map[id] = { kind: 'words', blockIds: [copy.id] };
+      });
       return done({ blocks: [...p.blocks, ...copies], assignments: map, nextId }, edit.sectionIds);
     }
     case 'paste': {

@@ -455,7 +455,11 @@ class CoverArtDownloader extends EventEmitter {
           if (found) return found;
         }
       }
-    } catch {}
+    } catch (err) {
+      // The caller reports "not found" for the whole extraction; name the
+      // folder that could not be read so the two are distinguishable.
+      console.warn('[CoverArt Download] could not scan', dir, err);
+    }
     return null;
   }
 
@@ -483,7 +487,9 @@ class CoverArtDownloader extends EventEmitter {
             try {
               const remaining = fs.readdirSync(full);
               if (remaining.length === 0) fs.rmdirSync(full);
-            } catch {}
+            } catch {
+              // A folder that still holds files (or cannot be removed) stays.
+            }
           } else if (entry.isFile() && LIB_EXTS.has(path.extname(entry.name).toLowerCase())) {
             if (dir !== rootDir) {
               const dst = path.join(rootDir, entry.name);
@@ -494,7 +500,11 @@ class CoverArtDownloader extends EventEmitter {
             }
           }
         }
-      } catch {}
+      } catch (err) {
+        // A library left in a subfolder is missing at load time, so this is
+        // worth naming rather than skipping quietly.
+        console.warn('[CoverArt Download] could not sweep', dir, err);
+      }
     };
     sweep(rootDir);
     if (moved > 0) {

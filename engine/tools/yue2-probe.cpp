@@ -121,6 +121,8 @@ static void usage() {
             "       yue2-probe --vae-parity <fixture-root-dir> --models <dir> [--variant standard|legacy]\n"
             "       yue2-probe --encode-parity <fixture-dir> --models <dir> [--vae standard|legacy]\n"
             "       yue2-probe --vae-roundtrip <in.f32> <out.f32> --models <dir> [--vae standard|legacy]\n"
+            "       yue2-probe --decode-latent <latents/<stem>.f32> <out.wav> --models <dir>\n"
+            "       [--vae standard|legacy] [--gain-file <stem>.gain] (default: the .gain beside the latent)\n"
             "       yue2-probe --tok-head-parity <stages-30s-dir> --models <dir> [--tok-gguf <file>] [--tf32]\n"
             "       (--tok-gguf pins one yue2-tok-*.gguf; discovery ranks f16 above f32, so name the\n"
             "        f32 file explicitly to bisect without storage rounding in the way)\n"
@@ -5420,7 +5422,7 @@ static int run_mmsfa_stages(const std::string & gguf_path, const std::string & f
         };
 
         for (size_t i = 0; i < st.conv.size(); i++) {
-            char label[16], file[32];
+            char label[32], file[32];
             snprintf(label, sizeof(label), "conv%zu", i);
             snprintf(file, sizeof(file), "ex_conv%zu.npy", i);
             row(label, st.conv[i], file, YUE2_MMSFA_CONV_GATE);
@@ -5602,7 +5604,7 @@ static int run_mmsfa_emit(const std::string & gguf_path, const std::string & inp
     }
     const double rate = T ? (double) agree / (double) T : 0.0;
     const bool   ok   = rate >= YUE2_MMSFA_ARGMAX_GATE && d.max_abs <= YUE2_MMSFA_DEEP_GATE;
-    printf("%s argmax_agree %lld/%lld = %.5f  (gate %.4f)\n", rate >= YUE2_MMSFA_ARGMAX_GATE ? "PASS" : "FAIL", agree,
+    printf("%s argmax_agree %lld/%lld = %.5f  (gate %.4f)\n", rate >= YUE2_MMSFA_ARGMAX_GATE ? "PASS" : "FAIL", (long long) agree,
            (long long) T, rate, YUE2_MMSFA_ARGMAX_GATE);
     printf("%s log_probs    max_abs=%.3e rel_l2=%.3e  (gate %.1e, vs %s)\n",
            d.max_abs <= YUE2_MMSFA_DEEP_GATE ? "PASS" : "FAIL", d.max_abs, d.rel_l2, YUE2_MMSFA_DEEP_GATE,
@@ -5665,6 +5667,132 @@ static int run_vae_roundtrip(const std::string & models_dir, const std::string &
     fclose(f);
     printf("vae-roundtrip (%s): S=%lld -> T=%lld -> %lld samples/ch, TF32 %s\n", YUE2_VAE_VARIANT_NAME[variant],
            (long long) S, (long long) T, (long long) samples, yue2_vae_enc_tf32_disabled() ? "off" : "on");
+    return 0;
+}
+
+// --decode-latent <latents/<stem>.f32> <out.wav>: decode one cached YuE2
+// latent to a 48 kHz stereo 16-bit WAV, so the cache can be listened to.
+// The cache is frame-major [T, latent_dim] f32 as yue2-preprocess writes it;
+// yue2_vae_decode_tiled expects channel-major, so the transpose happens here
+// (the reverse of the writer's). The .gain beside the latent records the
+// gain the preprocessor applied; it is undone so the WAV carries the source
+// level.
+static bool yue2_write_wav_s16_stereo(const std::string & path, const std::vector<float> & planar, int sr) {
+    if (planar.size() % 2 != 0) {
+        return false;
+    }
+    const size_t frames = planar.size() / 2;
+    std::string  wav    = "RIFF";
+    auto         u32    = [&](uint32_t v) { wav.append((const char *) &v, 4); };
+    auto         u16    = [&](uint16_t v) { wav.append((const char *) &v, 2); };
+    u32((uint32_t) (36 + frames * 4));
+    wav += "WAVEfmt ";
+    u32(16);
+    u16(1);
+    u16(2);
+    u32((uint32_t) sr);
+    u32((uint32_t) (sr * 4));
+    u16(4);
+    u16(16);
+    wav += "data";
+    u32((uint32_t) (frames * 4));
+    for (size_t t = 0; t < frames; t++) {
+        for (int ch = 0; ch < 2; ch++) {
+            float v = planar[ch * frames + t];
+            if (!(v == v)) {
+                v = 0.0f;
+            }
+            v = std::max(-1.0f, std::min(1.0f, v));
+            const int16_t s = (int16_t) std::lrint(v * 32767.0f);
+            u16((uint16_t) s);
+        }
+    }
+    FILE * f = fopen(path.c_str(), "wb");
+    if (!f || fwrite(wav.data(), 1, wav.size(), f) != wav.size()) {
+        if (f) {
+            fclose(f);
+        }
+        return false;
+    }
+    fclose(f);
+    return true;
+}
+
+static int run_decode_latent(const std::string & models_dir, const std::string & in_path, const std::string & out_path,
+                             const std::string & gain_path, Yue2VaeVariant variant) {
+    Yue2Model m;
+    yue2_discover(&m, models_dir.c_str(), nullptr);
+    std::string err;
+    if (!m.vae_file[variant].found ||
+        !yue2_load_parts(&m, /*want_lm=*/false, /*want_vae=*/true, variant, /*want_encoder=*/false, &err)) {
+        fprintf(stderr, "FATAL: VAE (%s) load failed: %s\n", YUE2_VAE_VARIANT_NAME[variant], err.c_str());
+        yue2_unload(&m);
+        return 1;
+    }
+    const int64_t      LD = (int64_t) m.vae_cfg.latent_dim;
+    std::vector<float> raw;
+    if (LD <= 0 || !yue2_read_f32_bin(in_path, &raw) || raw.empty() || raw.size() % (size_t) LD != 0) {
+        fprintf(stderr, "FATAL: cannot read a [T, %lld] f32 cache from %s\n", (long long) LD, in_path.c_str());
+        yue2_unload(&m);
+        return 1;
+    }
+    const int64_t      T = (int64_t) raw.size() / LD;
+    std::vector<float> latent_ct((size_t) (LD * T));
+    for (int64_t t = 0; t < T; t++) {
+        for (int64_t c = 0; c < LD; c++) {
+            latent_ct[(size_t) (c * T + t)] = raw[(size_t) (t * LD + c)];
+        }
+    }
+    std::string gain_file = gain_path;
+    if (gain_file.empty()) {
+        gain_file = in_path;
+        const std::string ext = ".f32";
+        if (gain_file.size() > ext.size()) {
+            std::string tail = gain_file.substr(gain_file.size() - ext.size());
+            for (char & ch : tail) ch = (char) std::tolower((unsigned char) ch);
+            if (tail == ext) gain_file.resize(gain_file.size() - ext.size());
+        }
+        gain_file += ".gain";
+    }
+    double gain_db = 0.0;
+    if (FILE * gf = fopen(gain_file.c_str(), "rb")) {
+        const bool ok = fscanf(gf, "%lf", &gain_db) == 1 && std::isfinite(gain_db);
+        fclose(gf);
+        if (!ok) {
+            if (!gain_path.empty()) {
+                fprintf(stderr, "FATAL: gain file %s does not contain a finite number\n", gain_file.c_str());
+                yue2_unload(&m);
+                return 1;
+            }
+            fprintf(stderr, "WARNING: ignoring invalid gain file %s\n", gain_file.c_str());
+            gain_db = 0.0;
+        }
+    } else if (!gain_path.empty()) {
+        fprintf(stderr, "FATAL: cannot read gain file %s\n", gain_file.c_str());
+        yue2_unload(&m);
+        return 1;
+    }
+    const int64_t      core = std::min<int64_t>((int64_t) m.vae_cfg.decode_core_frames, 512);
+    const int64_t      halo = (int64_t) m.vae_cfg.decode_halo_frames;
+    std::vector<float> audio;
+    int64_t            samples = 0;
+    if (!yue2_vae_decode_tiled(m, latent_ct.data(), T, core, halo, &audio, &samples, nullptr, &err)) {
+        fprintf(stderr, "FATAL: decode failed: %s\n", err.c_str());
+        yue2_unload(&m);
+        return 1;
+    }
+    const float inv = (float) std::pow(10.0, -gain_db / 20.0);
+    for (float & v : audio) {
+        v *= inv;
+    }
+    const int sr = (int) m.vae_cfg.sample_rate;
+    yue2_unload(&m);
+    if (!yue2_write_wav_s16_stereo(out_path, audio, sr)) {
+        fprintf(stderr, "FATAL: cannot write %s\n", out_path.c_str());
+        return 1;
+    }
+    printf("decode-latent (%s): T=%lld -> %lld samples/ch at %d Hz, gain %.3f dB undone -> %s\n",
+           YUE2_VAE_VARIANT_NAME[variant], (long long) T, (long long) samples, sr, gain_db, out_path.c_str());
     return 0;
 }
 
@@ -5746,6 +5874,7 @@ int main(int argc, char ** argv) {
     std::string     vae_parity_variant;
     std::string     encode_parity_dir;
     std::string     roundtrip_in, roundtrip_out;
+    std::string     decode_latent_in, decode_latent_out, decode_gain_file;
     std::string     tok_head_parity_dir;
     std::string     tok_head_gguf;
     bool            tok_head_keep_tf32 = false;
@@ -5813,6 +5942,11 @@ int main(int argc, char ** argv) {
         } else if (!strcmp(argv[i], "--vae-roundtrip") && i + 2 < argc) {
             roundtrip_in  = argv[++i];
             roundtrip_out = argv[++i];
+        } else if (!strcmp(argv[i], "--decode-latent") && i + 2 < argc) {
+            decode_latent_in  = argv[++i];
+            decode_latent_out = argv[++i];
+        } else if (!strcmp(argv[i], "--gain-file") && i + 1 < argc) {
+            decode_gain_file = argv[++i];
         } else if (!strcmp(argv[i], "--encode-parity") && i + 1 < argc) {
             encode_parity_dir = argv[++i];
         } else if (!strcmp(argv[i], "--tok-head-parity") && i + 1 < argc) {
@@ -6016,6 +6150,13 @@ int main(int argc, char ** argv) {
             return 2;
         }
         return run_vae_roundtrip(models_dir, roundtrip_in, roundtrip_out, variant);
+    }
+    if (!decode_latent_in.empty()) {
+        if (models_dir.empty()) {
+            fprintf(stderr, "--decode-latent requires --models <dir>\n");
+            return 2;
+        }
+        return run_decode_latent(models_dir, decode_latent_in, decode_latent_out, decode_gain_file, variant);
     }
     if (!encode_parity_dir.empty()) {
         if (models_dir.empty()) {

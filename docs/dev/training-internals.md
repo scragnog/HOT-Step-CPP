@@ -9,9 +9,8 @@ optimizer checkpoints after interruption. The prepared-data routes accept
 `target=heartmula` on GET and `target: heartmula` on DELETE to limit both
 inventory and deletion to `<dataset>/heartmula/prepare`.
 
-Resolve runtime paths first using the [data folder configuration](config.md#dev-checkouts).
-`<data root>/...` paths below describe the managed layout; environment overrides
-can place individual children elsewhere.
+`<data root>/...` paths below assume the managed layout; overrides are in the
+[data folder configuration](config.md#dev-checkouts).
 
 *The complete map of HOT-Step's native training system (Training Studio). Written as the handoff/continuation doc: everything an agent or contributor needs to keep working on this subsystem in a fresh session. Built 2026-07-27/28; measurements are from an RTX 5090 (32 GB, sm_120) unless a passage names another machine.*
 
@@ -281,7 +280,7 @@ take skipped, returned the GPU to its idle level and left the engine ready to ge
 
 ## YuE2 joint training
 
-The opt-in `fixed-recipe` method (the joint card's HOT-Approved button; `applyFixedRecipe` in `yue2JointTrainRunner.ts`) defaults to the bf16 LM base (the request's `base` is kept when set, and the standalone prepare route takes the same `base`), rank-64 LoRA (alpha 64) at the native four fused sites, 1,500 steps saved every 200 at seed 42, one song per update, whole-song AR, a 1,500-frame NAR crop, CE weight 0.5 and KL weight 0.2. It uses AdamW through LmOptim at LR 1e-4 with epsilon 1e-6, constant LR, an AR LR multiplier of 0.5, caption and lead-sheet dropout of 0.5 each, and no text or lyric dropout or lyric timing. Like every method it trains on a -14 LUFS cache, but nothing refuses another level. The server forces these values, apart from the base, even if a saved form contains other values. Its runner omits `--nar-drift` and retains the installed v9 companion decoder on the base model. On a fine-tune base (an `yue2-lm-<variant>-<quant>.gguf` name, read by `yue2TrainCompanion` in `yue2Train.ts` and by the trainer itself) it trains without the companion, because fine-tunes render without it. Those exports carry `decoder_companion=off`, and every joint export records its training LM in `base_sha`, so the renderer re-bases it only on another variant.
+The opt-in `fixed-recipe` method (the joint card's HOT-Approved button; `applyFixedRecipe` in `yue2JointTrainRunner.ts`) defaults to the bf16 LM base (the request's `base` is kept when set, and the standalone prepare route takes the same `base`), rank-64 LoRA (alpha 64) at the native four fused sites, 1,500 steps saved every 200 at seed 42, one song per update, whole-song AR, a 1,500-frame NAR crop, CE weight 0.5 and KL weight 0.2. It uses AdamW through LmOptim at LR 1e-4 with epsilon 1e-6, constant LR, an AR LR multiplier of 0.5, caption and lead-sheet dropout of 0.5 each, and no text or lyric dropout or lyric timing. Like every method it trains on a `YUE2_CACHE_LUFS` cache, which is 0 (off), and nothing refuses another level. The server forces these values, apart from the base, even if a saved form contains other values. Its runner omits `--nar-drift` and retains the installed v9 companion decoder on the base model. On a fine-tune base (an `yue2-lm-<variant>-<quant>.gguf` name, read by `yue2TrainCompanion` in `yue2Train.ts` and by the trainer itself) it trains without the companion, because fine-tunes render without it. Those exports carry `decoder_companion=off`, and every joint export records its training LM in `base_sha`, so the renderer re-bases it only on another variant.
 
 The method's preparation mode removes lyric cues, keeps unsupported section headings in Title case, then applies its caption parser and NFC normalization. The style starts with the bare trigger word, or the dataset slug when no trigger is set, without duplicating an existing prefix. Native trigger injection stays off to avoid its "in the style of" wrapper. Preparation writes an isolated prepared-dataset cache index and marks the output manifest with `caption_grammar: fixed-recipe-v2`; the start path rejects a manifest without it. Older prepared datasets are automatically re-prepared on the next automatic preparation. Caption cleanup uses a temporary copy of the legacy manifest, leaving the old method cache index alone.
 
@@ -463,8 +462,8 @@ request), text-dropped `[Tags]\n\n` (by symmetry, unpublished), unconditional = 
 instruction with no headers (`protocol.py` `negative_prefix`; its off form has no ABC bracket,
 so the suffix opens with MUSIC_START). `ace-train yue2-batch-check` is a CPU self-check of these
 layouts and of `--ar-targets base`. Loudness: `yue2-preprocess --loudness-lufs` (0 = off) is now
-passed by the server (`loudnessLufs` on the cache route, `YUE2_CACHE_LUFS` = -14 when the body omits it).
-Every method trains at -14 since 2026-10-16. The batch chain's cache stage, and the single-dataset
+passed by the server (`loudnessLufs` on the cache route; `YUE2_CACHE_LUFS` is 0, so a request that omits it cuts the cache as-is).
+Every method trains on a `YUE2_CACHE_LUFS` cache, and a dataset cut at another level is re-cut rather than trained on. The batch chain's cache stage, and the single-dataset
 preparation pipeline when it carries a joint stage (`cacheLufs` in `yue2PreparationPipeline.ts`),
 re-cut a dataset at any other level (the target is part of the latent key, so the manifest is
 rewritten and codes/sheet/align run again). No start path checks the cache's loudness; a direct Start trains on the cache as cut. The manifest always carries `loudness_target_lufs` now, 0 included, so an off cache
@@ -709,7 +708,7 @@ confounded: only albums whose cache was never cleaned up have them.
 
 ### Training workers and the mirror
 
-`ui/src/services/trainingApi.ts` splits every training call into two bases:
+`ui/src/services/training/client.ts` (behind the `services/trainingApi.ts` barrel) splits every training call into two bases:
 `request()` (job control — start/cancel/status, via the switchable `API_BASE`)
 and `localRequest()`
 (run records, ladder review, finished-run previews, rung/album scores, cleanup
@@ -990,7 +989,7 @@ current corpus and checkpoint files on disk.
   each at rank 32), the previews of other rungs (the base take stays), optionally this run's
   resume state and the dataset's other unfinished runs, then marks the run finished.
 
-## YuE2 NAR audio-domain loss
+## YuE2 audio-domain loss (NAR and joint)
 
 `yue2-nar-train` gained two flags on 2026-10-17. `--companion` merges the
 tokenizer's companion decoder adapter under the NAR before training, as every
@@ -1044,6 +1043,37 @@ side level, 16/20). It did not beat the flow-only step-3000 checkpoint, and its
 vocal envelope stayed at the companion-only baseline. Its checkpoints varied less
 from one to the next than the flow-only ones did. On the bench alone it does not earn
 a place in the full broad run at this weight; the listening test decides.
+
+### Joint trainer (2026-12-16)
+
+`ace-train yue2-joint-train --audio-loss <w> --vae <yue2-vae-standard-*.gguf>` reuses
+the same decoder twin and spectral loss. The flags are `--audio-loss <w>`,
+`--audio-tmax` (default 0.4), `--audio-frames` (150), `--audio-margin` (25), `--vae`
+and `--audio-check`. The audio term runs on steps whose `t <= --audio-tmax`:
+the joint step forms `x0_hat = x_t - t * v_pred` from its flow prediction over the
+centered window of the NAR crop, so the audio gradient enters the flow gradient as
+`-t * w * d aux/d x0` (`yue2-aitk-joint-step.h`, `yue2-aitk-audio.h`). A prepared
+dataset has no NAR manifest, so the source audio is joined by item id to
+`source-manifest.json` (`name`, `source`, `loudness_gain_db`); the reference is
+decoded from that source and scaled by the same loudness gain. Before training the
+runtime runs the alignment gate on one clean clip; `--audio-check` runs that gate
+and one aux-gradient graph pass on the clip, then exits. On the prepared 2026-12-14
+clip the gate passed (corr 0.8055, lag 0, SNR 4.0 dB), the aux graph returned
+`aux = 0.990645` and finite `|d aux/d x0| = 9.58e-2`. The base ConvRot CUDA op
+still aborts on this box (`convrot8.cu:404`): on the RTX 5090 the CUDA 12.4
+`cublasGemmEx` returns `CUBLAS_STATUS_NOT_SUPPORTED` for INT8 GEMM. The tiled
+`__dp4a` fallback and its failed-direction/shape/status message exist only in
+HOT-ggml commit `d10d3595f`, which is not on the remote and not part of the
+pinned `engine/ggml` commit `ce6acc1e`; with the pinned submodule those ConvRot
+paths on CUDA 12.4 still abort. The prepared 2026-12-14 eval and joint step
+below were measured with a local HOT-ggml build that included the unpushed
+fallback, not with the pinned submodule. On the prepared 2026-12-14
+dataset with the ConvRot base, `--eval-base-loss` completed all 40 songs
+(`ar_ce_mean` 3.7355, `nar_mse_mean` 1.4109), and one joint step completed with
+and without `--audio-loss 1` (`--vae models/yue2/yue2-vae-standard-f32.gguf`):
+ar_ce 3.8299, nar_mse 1.2814, nar_audio 1.3263, gradient_norm 0.2978, 5.26 s
+without 5.11 s. Runs longer than one step with the audio term are not recorded
+yet.
 
 ## MiniMax-Music3 (MM3) LM adapters
 
@@ -1545,7 +1575,7 @@ YuE2 chains use `POST /api/training/ops/preparation/`. The command carries the d
 
 For ACE, stored defaults are a separate partial layer used by the batch pipeline. The interactive request projects the resolved form once; it must not spread stored pipeline values underneath fields omitted by the interactive projection. Explicit zero and false overrides remain values, not missing fields. Engine-selected model, device and other deferred values are reported as deferred rather than guessed by the browser.
 
-Frozen contracts (types, routes, JSONL event schemas, CLI) are duplicated verbatim between `server/src/services/training/types.ts` and `ui/src/services/trainingApi.ts` — **kept in sync by hand, deliberately**. Newer shared shapes are imported by the UI instead of copied: `server/src/contracts/training.ts` (target ids, the SA3 asset block, recipe and preview shapes) and `server/src/contracts/trainingRecipes.ts` (the recipe seed values).
+Frozen contracts (types, routes, JSONL event schemas, CLI) are duplicated verbatim between `server/src/services/training/types.ts` and the `*-types.ts` modules under `ui/src/services/training/` — **kept in sync by hand, deliberately**. Newer shared shapes are imported by the UI instead of copied: `server/src/contracts/training.ts` (target ids, the SA3 asset block, recipe and preview shapes) and `server/src/contracts/trainingRecipes.ts` (the recipe seed values).
 
 Job model: two promise-chain queues in `labelingQueue.ts` (`laneFor`), a GPU lane for trainers, preprocess and other engine work and a network/CPU lane for labeling, each serial and both running at once (one global chain until 2026-07-30). SSE streams with replayable capped buffers, `_meta.json` persistence, `TrainingMetricEvent` for training numbers. GPU jobs stop the ace-server child first (`stopEngine`, default on) and restart it in a `finally`.
 
@@ -1602,7 +1632,7 @@ the state head + LM slices to the standard V4 GGUF).
 - CLI defaults (Side-Step parity, from real runs): target loss **4.0** (not 0.4!), GA 2, epochs 75, milestone step 1.0, lr 1e-4, LoRA r16/α32, AdamW. The app's own defaults (the form seed `ACE_LM_FORM_DEFAULTS` in `server/src/contracts/trainingRecipes.ts`, and the `train-lm` route fallbacks the batch pipeline's empty option bag lands on) keep target 4.0, GA 2 and lr 1e-4 but run up to 150 epochs with milestones off; the rest of the app recipe is in the next block.
 - **Staged target chain** (2026-08-29, route default): `targetLoss` is the final target, and the route prepends every rung of the 2.0 → 1.5 ladder that sits above it, one `ace-train` leg per rung chained with `--init-adapter`, so each rung restarts the optimizer state and LR schedule. At the default target 4.0 no rung applies and the run is one leg. `targetLossStages` pins the list; an explicit `initAdapter` (a resume) collapses it to the final target. The form sends `initAdapter: 'latest'` by default: the newest run of that adapter name with weights (never a `-calibrated` bake), or a fresh run when there is none.
 - Self-test: `ace-train train-lm --self-test` — T1–T13 (+T14–T17 bf16, report-not-gate; T18–T21 cover `--attn flash`, T22 anchors the graph sizes). T5/T4 finite differences run **TF32-off in a child process** (cuBLAS TF32 noise defeats central differences; gradients were always right). Known pre-existing 4B rough edges: T11e/T12 slightly over bars (BF16-dtype-resolution class).
-- **`--attn exact|flash` (2026-09-02).** Same fused flash-attention forward/backward as the DiT (the HOT-ggml `flash-attn-train` change), with the causal mask as one triangular −INF fill — the kernel skips all-−INF tiles, so causal training gets roughly half its attention compute free. **The CLI default is `exact`.** The Training Studio and the route have defaulted to `flash` since 2026-09-03, but the route turns it back to `exact` whenever the soft-prompt KV prefix is on, and that prefix has been on by default since 2026-09-04, so a default run trains exact attention (the engine has accepted flash with a prefix since 7070238e; see the next block). What it buys, measured on this box (4B, low-VRAM path, `albumF` substituted for the absent album I fixture, paired/interleaved): against the shipped arm (`exact --attn-head-block 8`) flash is **5.5% faster per micro-step** and **3.8% lower peak VRAM**; against an equal-shape reference (`exact --attn-head-block 0`) it is only **1.2% faster** — almost all of the win is the head-block copies going away, not the fused kernel, which is the opposite split from the DiT (there the fused kernel is the win and equal-shape flash is 8.5% *slower*). Attention-only bound from `fattn-train-test --bench-lm`: 0.74×/0.79×/0.80× of the blocked arm at S=1024/2113/3500. On the naive path (0.6B/1.7B, no per-layer checkpointing) flash's linear-in-S attention state roughly **doubles the auto-fit `maxLen`** on 0.6B (3136→6208 tokens) and clears a 600 s dataset's `skippedLong` count from 2 to 0; on 1.7B the same dataset only gets a 1.27× lift and still skips one long track. 50-epoch same-seed drift (flash vs exact) is the same class as the already-shipped `--weights bf16` deviation — smaller on two of three measures, ~20% larger on final CE from a single seed, no error bar yet. Not yet ear-validated. Full numbers, VRAM-model refit, and the pre-existing bugs it surfaced (an MM3 export assert, an exact-mode auto-fit OOM crash) are in `.claude/skills/flash-attn-training/SKILL.md` §3/§7.
+- **`--attn exact|flash` (2026-09-02).** Same fused flash-attention forward/backward as the DiT (the HOT-ggml `flash-attn-train` change), with the causal mask as one triangular −INF fill — the kernel skips all-−INF tiles, so causal training gets roughly half its attention compute free. **The CLI default is `exact`.** The Training Studio and the route have defaulted to `flash` since 2026-09-03. Until 2026-12-15 the route turned it back to `exact` whenever the soft-prompt KV prefix was on, and that prefix has been on by default since 2026-09-04, so default runs trained exact attention; the engine has accepted flash with a prefix since 7070238e, and the route and execution-body gate were removed on 2026-12-15 (the default recipe has not been re-measured since). What it buys, measured on this box (4B, low-VRAM path, `albumF` substituted for the absent album I fixture, paired/interleaved): against the shipped arm (`exact --attn-head-block 8`) flash is **5.5% faster per micro-step** and **3.8% lower peak VRAM**; against an equal-shape reference (`exact --attn-head-block 0`) it is only **1.2% faster** — almost all of the win is the head-block copies going away, not the fused kernel, which is the opposite split from the DiT (there the fused kernel is the win and equal-shape flash is 8.5% *slower*). Attention-only bound from `fattn-train-test --bench-lm`: 0.74×/0.79×/0.80× of the blocked arm at S=1024/2113/3500. On the naive path (0.6B/1.7B, no per-layer checkpointing) flash's linear-in-S attention state roughly **doubles the auto-fit `maxLen`** on 0.6B (3136→6208 tokens) and clears a 600 s dataset's `skippedLong` count from 2 to 0; on 1.7B the same dataset only gets a 1.27× lift and still skips one long track. 50-epoch same-seed drift (flash vs exact) is the same class as the already-shipped `--weights bf16` deviation — smaller on two of three measures, ~20% larger on final CE from a single seed, no error bar yet. Not yet ear-validated. Full numbers, VRAM-model refit, and the pre-existing bugs it surfaced (an MM3 export assert, an exact-mode auto-fit OOM crash) are in `.claude/skills/flash-attn-training/SKILL.md` §3/§7.
 
 **LM trainer — caption dropout and prior preservation** (2026-09-02, both DEFAULT OFF)
 
@@ -1868,6 +1898,8 @@ All are `train-dit --adapter-type lora` variants (rsLoRA and LoRA+ also in `trai
 
 ## Pending / open decisions
 
+The open ones are indexed in [backlog.md](backlog.md).
+
 1. ~~One `dev-rebuild` owed~~ — **done**: the 2026-07-28 17:05 rebuild (during the SuperSep work) postdates every one of those source edits; `ace-train train-dit --help` shows `--no-target-mlp` and `ace-server.exe` carries the audition fixes.
 1b. **Trigger stamper awaits approval**: `node server/scripts/stamp-adapter-triggers.mjs --datasets D:\Ace-Step-Latest\Datasets-LoRA-LoKR` prints the proposed table for 179 adapters (28 from real dataset.json ground truth, 151 from the filename). Nothing is written without `--apply`. Also outstanding: the per-adapter **manual trigger override** UI — the server already accepts `triggerSpecs` entries with `source:'override'` and a `path`, but no control emits them yet.
 2. **bf16 listen test**: train twin LM adapters (f32-window vs `--weights bf16`), A/B in Custom-Gen; ship-call by ear.
@@ -1876,7 +1908,7 @@ All are `train-dit --adapter-type lora` variants (rsLoRA and LoRA+ also in `trai
 5. ~~**BF16 `out_prod` vendor patch**~~: settled. `engine/ggml` is now the HOT-ggml fork, and its `bf16-out-prod` change (Hook 7) gives ggml-cuda's `OUT_PROD` a BF16 `src0`. Small cards were unlocked another way: flash attention plus the bf16 mirror train at full depth on 12 GB free (DiT trainer above).
 6. **Top-K DiT adapter quality** on small cards: runs, but musical usefulness unmeasured.
 7. Micro-batching: closed with measurements; revisit only if the graph-build overhead picture changes.
-8. UI `minVram` hint string may be optimistic at r128+MLP defaults.
+8. ~~UI `minVram` hint string may be optimistic at r128+MLP defaults.~~ **Settled (2026-12-16)**: the trainer's own per-run floor (`dit_vram_fit`: reserve 2,048 MB, 5% safety, LoRA r128/α256 + MLP, `--attn flash --mirror bf16-f32 --ckpt auto --crop-min 375 --crop-max 800`, batch 1, enc_S 769) was measured with a probe over the real DiT geometry on the RTX 5090 (30,930 MB free). Quantized bases cannot be trained (`dit_build_mirror` refuses them, D20), so every quantized weight was re-typed to BF16 in memory before the call; the method reproduces the documented `dit-xl-thirds` anchor exactly (r16 attn-only bf16 mirror **8,133 MB**, floor 8,301 MB ≈ 8.3 GB). `acestep-v15-xl` geometry (32 layers, hidden 2560) at r128+MLP: floor **9,070 MB** (2 layers, crop 374, 2 checkpoint segments, batch 1; mirror 8,133 MB), full-depth floor **13,685 MB** (crop 374, 32 segments) / 13,829 MB at crop 800. On the 5090 the auto-fit picks full depth at crop 800 (est 17,607 MB); a 24 GB card (24,000 MB free) keeps full depth at crop 800, a 16 GB card (15,000 MB free) drops to 16 layers at crop 438, and a 12 GB card (12,000 MB free) drops to 4 layers at crop 420 with 2 segments. `acestep-v15-turbo` (24 layers, hidden 2048): floor **3,708 MB** (mirror 3,121 MB), full-depth floor 6,029 MB, full-depth crop-800 est 8,805 MB. A floor quote taken from the MXFP4/Q8_0 files as the base understates this: it prices a quantized mirror that the trainer then refuses. A full preflight run was not possible here (no BF16 DiT base and no preprocessed dataset are installed), so the numbers come from `dit_vram_fit` itself. The hint (`trainingStudio.train.dit.minVram` in `ui/src/i18n/locales/en.json`) now names these per-run floors and the refusal instead of the flat 16/24 GB card rule.
 
 ## Where the deep documents live
 

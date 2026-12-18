@@ -8,7 +8,7 @@ from the definitions by `npm run docs`, and the validator fails when they are ou
 ## Where the names come from
 
 | Channel | Where the real app keeps it | How it travels |
-| --- | --- | --- |
+|---|---|---|
 | `param:` | `GENERATION_DEFAULTS` (`server/src/contracts/generationControls.ts`), held by the existing UI in `ui/src/stores/globalParamsStore.ts` | The input of `resolveGenerationParams()`, which makes the request's engine fields |
 | `ext:` | Each backend's `capabilities().extensions` (`server/src/services/backends/<engine>/index.ts`), with key, type, range, default and options; or a field the backend's code reads without declaring it | `backendParams`, flattened into the request |
 | `content:` | `CreateContent` in `ui/src/components/create/createContent.ts` (caption, lyrics, bpm, keyScale, duration...) | The input of `createContentParams()` |
@@ -38,7 +38,7 @@ UI's slider for each `GENERATION_DEFAULTS` field. The validator checks every wir
 
 <!-- generated: none (npm run docs) -->
 | Key | Engines | What the real app does instead |
-| --- | --- | --- |
+|---|---|---|
 | `ad.trigger` | yue2, hm | YuE2 composes its adapter's own trigger (yue2LmAdapterTrigger); the server drops a typed trigger word there. |
 | `cap.ds` | mm3 | MiniMax-Music3 takes its caption tracks from a Lyric Studio handoff, not from a dataset dropdown. |
 | `s0` | yue2 | On YuE2 the AR slot's strength is its two dials, Plan and Compose (ad.arp, ad.arc). |
@@ -122,7 +122,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Prompt (`prompt`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `prompt.text` | text | all | ace: `content:caption`<br>mm3: `content:caption` + `intent:captionSource` (via mm3CaptionSource)<br>yue2: `content:caption`<br>sa3: `content:caption`<br>hm: `content:caption` |
 | `wild.auto` | boolean | ace, mm3, yue2, sa3 | `intent:compose.autoExpand` |
 | `song.artist` | text | all | `content:artist` |
@@ -135,7 +135,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Lyrics (`lyrics`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `lyrics.text` | text | ace, mm3, yue2, hm | `content:lyrics` |
 | `lyrics.instr` | boolean | ace, mm3, yue2, hm | `content:instrumental` |
 | `lyrics.lang` | choice | ace, mm3 | ace: `content:vocalLanguage`<br>mm3: `content:vocalLanguage`. createContentParams sends it on every engine; only ACE-Step reads it. Compose caption writes it into Vocal Details on MiniMax-Music3. |
@@ -144,7 +144,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Models (`models`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `model.var` | choice | hm | `model:heartmula.variant` + `body:heartmulaVariant`. Sent with the request so a queued job keeps the models it was queued with. |
 | `model.dit` | choice | all | ace: `param:ditModel`<br>mm3: `model:minimax-m3.dit`<br>yue2: `model:yue2.lm`<br>sa3: `model:sa3.dit`<br>hm: `model:heartmula.global` + `body:heartmulaGlobalModel`. Sent with the request so a queued job keeps the models it was queued with. |
 | `model.lm` | choice | ace, mm3, hm | ace: `param:lmModel`<br>mm3: `model:minimax-m3.lm`<br>hm: `model:heartmula.local` + `body:heartmulaLocalModel`. Sent with the request so a queued job keeps the models it was queued with. |
@@ -154,7 +154,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Repaint (`repaint`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `rp.mode` | choice | ace | `ui:repaint.mode`. A field of the Repaint studio (studioWorkflows), not of the Create form. |
 | `rp.xfade` | number | ace | `ui:repaint.crossfadeFrames`. A field of the Repaint studio (studioWorkflows), not of the Create form. |
 | `rp.lyrics` | text | ace | `ui:repaint.lyrics`. The Repaint studio's own lyrics field (studioWorkflows). |
@@ -162,7 +162,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Tempo, key & length (`tempo`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `tempo.bpm` | number | ace, mm3, yue2 | `content:bpm` (auto: 0). Auto is 0. createContentParams sends it on every engine: MiniMax-Music3 reads it only through Compose caption, YuE2 composes it into the caption tail unless yue2CaptionBpmKey is false. |
 | `tempo.key` | choice | ace, mm3, yue2 | `content:keyScale`. Auto is the option "". Real values are "C major" style. Sent on every engine, as tempo.bpm. |
 | `tempo.sig` | choice | ace | `content:timeSignature`. Auto is the option "". Only the numerator reaches the engine. |
@@ -178,19 +178,19 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Avoid (`avoid`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `avoid.text` | text | ace | `content:negativePrompt`. Sent as negative_prompt, only when not empty. |
 
 ### Timbre reference (`timbre`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `timbre.str` | number | ace | `param:timbreReferenceStrength` |
 
 ### Adapters (`adapters`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `s0` | number | ace, mm3, yue2, hm | ace: `param:adapterScale` + `param:adapterStack[0].scale`<br>mm3: `ext:mm3LmAdapterScale`. Read by backends/minimax/generate.ts; not declared as an extension.<br>yue2: none: On YuE2 the AR slot's strength is its two dials, Plan and Compose (ad.arp, ad.arc).<br>hm: `ext:heartmulaAdapterStrength` |
 | `s1` | number | ace, yue2 | ace: `param:adapterStack[1].scale`<br>yue2: `model:yue2.nar.scales.global` |
 | `s2` | number | ace | `param:adapterStack[2].scale` |
@@ -226,7 +226,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Planner (`planner`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `lm.on` | boolean | ace | `param:skipLm` (inverted). skipLm is the opposite of Plan the song first. |
 | `lm.cot` | boolean | ace | `param:useCotCaption` |
 | `lm.cotmode` | choice | yue2 | `ext:yue2Cot` |
@@ -263,7 +263,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Repetition guard (`repetition`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `lm.rep` | number | ace | `param:lmRepPenalty` |
 | `lm.repmode` | choice | ace | `param:lmRepMode` |
 | `lm.win` | number | ace | `param:lmRepWindow` |
@@ -280,7 +280,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Sampler (`sampler`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `samp.steps` | number | all | ace: `param:inferenceSteps`<br>mm3: `ext:mm3Steps`<br>yue2: `ext:yue2OdeSteps`<br>sa3: `ext:sa3Steps`<br>hm: `ext:heartmulaCodecSteps` |
 | `samp.cfg` | number | ace, mm3, sa3, hm | ace: `param:guidanceScale`<br>mm3: `ext:mm3CfgFlow`<br>sa3: `param:guidanceScale`. Read only with samplerPluginsEnabled and above 1: the default 1 adds no guidance, where the existing page carries ACE-Step's 9 here.<br>hm: `ext:heartmulaCodecGuidance` |
 | `samp.shift` | number | ace, mm3, hm | ace: `param:shift` (auto: -1). Auto is -1, as the existing slider's Auto button sets it: the engine then works out a shift from the song's length and the step count (hot-step-server.cpp: 3 times a length factor and a steps factor, each 0.8 to 1.4, so about 1.9 to 5.9; 3.18 at 12 steps and 60 s). The concept starts on Auto; the existing page starts at 3.0 (docs/08, question 10).<br>mm3: `ext:mm3FlowShift`<br>hm: `ext:heartmulaFlowShift` |
@@ -341,14 +341,14 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Guidance plugin (`guidance`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `apg.mom` | number | ace, sa3, hm | ace: `param:apgMomentum`<br>sa3: `param:apgMomentum`. The concept has it here; nothing this engine runs reads it today, so it changes nothing until the server does (docs/08, question 3).<br>hm: `param:apgMomentum`. The concept has it here; nothing this engine runs reads it today, so it changes nothing until the server does (docs/08, question 3). |
 | `apg.norm` | number | ace, mm3, sa3, hm | ace: `param:apgNormThreshold`<br>mm3: `param:apgNormThreshold`<br>sa3: `param:apgNormThreshold`. The concept has it here; nothing this engine runs reads it today, so it changes nothing until the server does (docs/08, question 3).<br>hm: `param:apgNormThreshold` |
 
 ### Performance trades (`perf`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `perf.cfgcut` | number | ace | `param:cfgCutoffRatio` |
 | `perf.lmcut` | number | ace | `param:lmCfgCutoffRatio` |
 | `perf.cache` | number | ace | `param:cacheRatio` |
@@ -356,7 +356,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Latent & correction (`latent`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `lat.ts` | text | ace | `param:customTimesteps` |
 | `lat.shift` | number | ace | `param:latentShift`. The existing UI steps by 0.01; the concept by 0.05. |
 | `lat.rescale` | number | ace | `param:latentRescale`. The existing UI steps by 0.01; the concept by 0.05. |
@@ -376,14 +376,14 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Lead sheet (`score`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `yue.abc` | text | yue2 | `ext:yue2Abc`. Declared by the YuE2 backend and read by backends/yue2/generate.ts as a lead sheet marker. |
 | `yue.timing` | choice | yue2 | `ext:yue2LyricSchedule` |
 
 ### Build by section (`build`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `yue.btakes` | number | yue2 | none: The real Build by section (Yue2Build) has no takes-per-section setting; takes come one at a time from the build session. |
 | `yue.bmode` | choice | yue2 | none: No section mode in the real Build by section. |
 | `yue.bcond` | number | yue2 | `ui:Yue2Build.cfgScale`. BuildSettings.cfgScale, "Condition strength", 0.1 to 2. |
@@ -392,7 +392,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Flow renderer (`flow`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `mm.hop` | number | mm3 | `ext:mm3FlowHop`. The concept stepped by 5; the server declares 10, which this follows. |
 | `mm.dcache` | number | mm3 | `ext:mm3FlowUncondInterval` |
 | `mm.lowstep` | boolean | mm3 | `ext:mm3AutoLowStep` |
@@ -404,7 +404,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Plans & endings (`plans`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `mm.reuse` | boolean | mm3 | `ext:mm3ReuseAr` |
 | `mm.savear` | boolean | mm3 | `ext:mm3SaveArCodes` |
 | `mm.plank` | choice | mm3 | `ext:mm3PlankPath` |
@@ -419,7 +419,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Re-planning (`replan`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `yue.replan` | boolean | yue2 | `ext:yue2AutoReplan` |
 | `yue.replanflag` | boolean | yue2 | `ext:yue2ReplanFlags` |
 | `yue.tries` | number | yue2 | `ext:yue2ReplanAttempts` |
@@ -428,7 +428,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Plan adherence (`adhere`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `yue.pws` | number | yue2 | `ext:yue2PlanWStart` |
 | `yue.pwe` | number | yue2 | `ext:yue2PlanWEnd` |
 | `yue.pwc` | choice | yue2 | `ext:yue2PlanWCurve` |
@@ -445,7 +445,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Throughput (`yuebatch`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `yue.coalesce` | boolean | yue2 | `ext:yue2Coalesce` |
 | `yue.noisevar` | number | yue2 | `ext:yue2Variations`. Declared with max 1 in the static manifest; the engine raises it. |
 | `yue.narcache` | number | yue2 | `ext:yue2NarCacheRatio` |
@@ -454,32 +454,32 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Seed (`seed`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `seed.lock` | boolean | all | `param:randomSeed` (inverted). randomSeed is the opposite of Keep this seed. |
 
 ### Takes (`takes`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `takes.n` | number | all | ace: `param:batchSize`. The server takes 8 at most (batch.max); the existing slider goes to 9 and sends 8.<br>mm3: `ext:mm3Takes`<br>yue2: `ext:yue2BatchSize`. Declared with a maximum of 1 in the static manifest; the engine raises it to its batch limit.<br>sa3: none: One song per run.<br>hm: none: One song per run. |
 
 ### Pedalboard (`post`, module)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.on` | boolean | all | `param:postProcessingEnabled` |
 
 ### Tiled decoder (`tile`, pedal)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.tile.on` | boolean | ace, sa3 | `param:postprocessEnabled` |
 | `pp.tile.plugin` | choice | ace, sa3 | `param:postprocessPlugin`. The concept starts on V2.1, so turning the decoder on uses it; the real app starts with none chosen. |
 
 ### MM3 latent refiner (`refiner`, pedal)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.refiner.on` | boolean | all | `param:mm3RefinerEnabled` |
 | `pp.refiner.steps` | number | all | `param:mm3RefinerSteps` |
 | `pp.refiner.win` | number | all | `param:mm3RefinerWindowSeconds`. The existing UI takes any length from 0, by 0.1; the concept 0 to 60 by 1. |
@@ -489,7 +489,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### StableStep (`ss`, pedal)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.ss.on` | boolean | ace, mm3, yue2, hm | `param:stableStepOn` |
 | `pp.ss.str` | number | ace, mm3, yue2, hm | `param:stableStepStrength` (÷ 100). Real is 0..1, so the knob divides by 100; the existing UI steps by 5%, the concept by 1%. |
 | `pp.ss.vox` | number | ace, mm3, yue2, hm | `param:stableStepVocalTrimDb` |
@@ -506,14 +506,14 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### PP-VAE (`ppvae`, pedal)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.ppvae.on` | boolean | ace | `param:ppVaeReencode` |
 | `pp.ppvae.blend` | number | ace | `param:ppVaeBlend`. The existing UI steps by 0.01; the concept by 0.05. |
 
 ### Spectral lifter (`lift`, pedal)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.lift.on` | boolean | ace | `param:spectralLifterEnabled` |
 | `pp.lift.den` | number | ace | `param:slDenoiseStrength`. The existing UI steps by 0.01; the concept by 0.05. |
 | `pp.lift.floor` | number | ace | `param:slNoiseFloor` |
@@ -524,7 +524,7 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Vocal naturalizer (`nat`, pedal)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.nat.on` | boolean | ace, mm3, yue2 | `param:vocalNaturalizerEnabled` |
 | `pp.nat.amt` | number | ace, mm3, yue2 | `param:naturalizeAmount`. The existing UI steps by 0.01; the concept by 0.05. |
 | `pp.nat.vr` | number | ace, mm3, yue2 | `param:natVibratoRate` |
@@ -537,26 +537,26 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Pre-VST gain (`gain`, pedal)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.gain` | number | all | `param:gainOffsetDb` |
 
 ### VST3 chain (`vst`, pedal)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.vst.on` | boolean | all | none: No chain switch in the real app: the VST3 chain runs while any plugin in it is enabled (vstChainStore chainEnabled). |
 
 ### Mastering (`master`, pedal)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.master.on` | boolean | all | `param:masteringEnabled` |
 | `pp.master.timbre` | boolean | ace | `param:timbreReference` |
 
 ### Final normalizer (`norm`, pedal)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.norm.on` | boolean | all | `param:lufsEnabled` |
 | `pp.norm.target` | choice | all | `ui:hs-lufsPreset`. Form state: the real app keeps the preset to show it and sends only the target. + `param:lufsTarget` (map spotify → -14, apple → -16, ebu → -23, club → -8). Custom sends the Custom knob's value instead. |
 | `pp.norm.custom` | number | all | `param:lufsTarget` |
@@ -565,19 +565,19 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Lyric timestamps (`lrc`, unit)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.lrc.on` | boolean | ace, mm3 | `param:skipLrc` (inverted). skipLrc is the opposite. |
 
 ### Forced alignment (`fa`, unit)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.fa.on` | boolean | yue2 | `param:yue2AlignLyrics` |
 
 ### Whisper lyrics (`wh`, unit)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.wh.on` | boolean | ace, mm3, yue2 | `param:whisperLyricsEnabled` |
 | `pp.wh.model` | choice | ace, mm3, yue2 | `param:whisperModel` |
 | `pp.wh.beam` | number | ace, mm3, yue2 | `param:whisperBeamSize` |
@@ -587,14 +587,14 @@ A real name is shown once when it is the same on every engine the parameter is o
 ### Cover art (`art`, unit)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.art.on` | boolean | ace, mm3, yue2 | `param:coverArtEnabled` |
 | `pp.art.subject` | text | ace, mm3, yue2 | `param:coverArtSubject` |
 
 ### Quality evaluator (`q`, unit)
 
 | Concept key | Type | Engines | Real name |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | `pp.q.on` | boolean | ace, mm3, yue2, sa3 | `param:qualityEvalEnabled` |
 | `pp.q.eval` | choice | ace, mm3, yue2, sa3 | `param:qualityEvalTarget` |
 <!-- end generated -->

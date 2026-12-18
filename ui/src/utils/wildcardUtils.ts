@@ -38,7 +38,7 @@ function mulberry32(seed: number): () => number {
 function mixSeed(seed: number, slot = 0): number {
   const combined = seed ^ slot;
   // XOR high 21 bits into low 32
-  return ((combined ^ (combined / 0x100000000)) >>> 0);
+  return (combined ^ (combined / 0x100000000)) >>> 0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -46,19 +46,14 @@ function mixSeed(seed: number, slot = 0): number {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const INNER_BRACES = /\{([^{}]+)\}/g;
-const MAX_PASSES   = 64; // safety ceiling for deeply nested templates
+const MAX_PASSES = 64; // safety ceiling for deeply nested templates
 
 /**
  * Expand all {A|B|C} wildcards in `text` using the given seed.
  * Nested wildcards are resolved innermost-first.
  * delimiter defaults to '|' — matches ComfyUI behaviour.
  */
-export function expandWildcards(
-  text: string,
-  seed: number,
-  slot     = 0,
-  delimiter = '|',
-): string {
+export function expandWildcards(text: string, seed: number, slot = 0, delimiter = '|'): string {
   if (!text || !hasWildcards(text)) return text;
 
   const rng = mulberry32(mixSeed(seed, slot));
@@ -72,11 +67,14 @@ export function expandWildcards(
     let matched = false;
     current = current.replace(INNER_BRACES, (_full, content: string) => {
       matched = true;
-      const options = content.split(delimiter).map(o => o.trim()).filter(o => o.length > 0);
+      const options = content
+        .split(delimiter)
+        .map((o) => o.trim())
+        .filter((o) => o.length > 0);
       if (options.length === 0) return '';
-      if (options.length === 1) return options[0];
+      if (options.length === 1) return options[0] ?? '';
       const idx = Math.floor(rng() * options.length);
-      return options[idx];
+      return options[idx] ?? '';
     });
 
     // Reset regex lastIndex (global flag state)
@@ -102,10 +100,10 @@ export function hasWildcards(text: string): boolean {
  * Returns { value, selectionStart, selectionEnd } — apply to the textarea element.
  */
 export function expandInPlace(
-  el:    HTMLTextAreaElement,
-  seed:  number,
-  slot   = 0,
-  delim  = '|',
+  el: HTMLTextAreaElement,
+  seed: number,
+  slot = 0,
+  delim = '|',
 ): { value: string; selectionStart: number; selectionEnd: number } {
   const { value, selectionStart: ss, selectionEnd: se } = el;
 
@@ -116,15 +114,15 @@ export function expandInPlace(
   }
 
   // Selection only
-  const before   = value.slice(0, ss);
+  const before = value.slice(0, ss);
   const selected = value.slice(ss, se);
-  const after    = value.slice(se);
+  const after = value.slice(se);
   const expanded = expandWildcards(selected, seed, slot, delim);
   const newValue = before + expanded + after;
   return {
-    value:          newValue,
+    value: newValue,
     selectionStart: ss,
-    selectionEnd:   ss + expanded.length,
+    selectionEnd: ss + expanded.length,
   };
 }
 
@@ -139,8 +137,8 @@ export function randomWildcardSeed(): number {
     const buf = new Uint32Array(2);
     crypto.getRandomValues(buf);
     // Combine two uint32s into a safe integer
-    const hi = buf[0] & 0x1fffff; // top 21 bits
-    const lo = buf[1] >>> 0;      // bottom 32 bits
+    const hi = (buf[0] ?? 0) & 0x1fffff; // top 21 bits
+    const lo = (buf[1] ?? 0) >>> 0; // bottom 32 bits
     return Math.min(hi * 0x100000000 + lo, JS_MAX_SAFE);
   }
   return Math.floor(Math.random() * JS_MAX_SAFE);

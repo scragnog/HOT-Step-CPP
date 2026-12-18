@@ -492,7 +492,7 @@ and its presets are both stored by the server, so they are the same in every bro
 Presets an older version saved in this browser move to the server the first time the
 panel loads them; one whose name matches a preset already on the server waits for you to
 pick Keep both or Replace saved.
-<!-- TODO(verify): VST3 scanning and the monitor on Linux and macOS builds. The route and host binary exist, but only the Windows path has been confirmed here. -->
+VST3 scanning and the editor window are confirmed on Windows. The route spawns `vst-host` through the platform binary extension, and the macOS and Linux release jobs build it, but live scanning and the editor window have not been checked on those systems.
 
 ### Cover art
 

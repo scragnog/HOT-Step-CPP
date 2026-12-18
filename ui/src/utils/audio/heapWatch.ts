@@ -1,3 +1,4 @@
+import { logDebug } from '@/utils/log';
 // heapWatch.ts — a heap sampler, for finding out why the tab runs out of memory.
 //
 // Two different crashes get reported as "Out of Memory". One follows clicking
@@ -39,10 +40,10 @@ const delta = (bytes: number) => `${bytes >= 0 ? '+' : ''}${mb(bytes)}`;
 
 /** One sample, logged. Returns the reading so `window.__heap()` is useful at
  *  the console as well as in the log. */
-export function sampleHeap(label = 'tick'): Record<string, unknown> | null {
+function sampleHeap(label = 'tick'): Record<string, unknown> | null {
   const m = memory();
   if (!m) {
-    console.log('[Heap] performance.memory unavailable (not Chrome?) — no reading');
+    logDebug('heapWatch', 'performance.memory unavailable (not Chrome?) — no reading');
     return null;
   }
 
@@ -68,37 +69,41 @@ export function sampleHeap(label = 'tick'): Record<string, unknown> | null {
     canvases,
   };
 
-  console.log(
-    `[Heap] ${mb(m.usedJSHeapSize)}/${mb(m.jsHeapSizeLimit)} MB used`
-    + ` | 30s ${delta(m.usedJSHeapSize - (lastUsed || m.usedJSHeapSize))}`
-    + ` | total ${delta(m.usedJSHeapSize - firstUsed)}`
-    + ` | peak ${mb(peakUsed)}`
-    + ` | domAudio ${media} canvas ${canvases}`
-    + (label !== 'tick' ? ` | ${label}` : '')
+  logDebug(
+    'heapWatch',
+    `${mb(m.usedJSHeapSize)}/${mb(m.jsHeapSizeLimit)} MB used` +
+      ` | 30s ${delta(m.usedJSHeapSize - (lastUsed || m.usedJSHeapSize))}` +
+      ` | total ${delta(m.usedJSHeapSize - firstUsed)}` +
+      ` | peak ${mb(peakUsed)}` +
+      ` | domAudio ${media} canvas ${canvases}` +
+      (label !== 'tick' ? ` | ${label}` : ''),
   );
 
   lastUsed = m.usedJSHeapSize;
   return reading;
 }
 
-/** Start sampling. Safe to call twice — the second call is ignored. */
+/** Start sampling. Safe to call twice — the second call is ignored. The
+ *  sampler runs for the life of the tab, so there is nothing to stop: a tab
+ *  that is going away takes the interval with it. */
 export function startHeapWatch(): void {
   if (timer) return;
   if (!memory()) {
-    console.log('[Heap] sampler not started: performance.memory unavailable');
+    logDebug('heapWatch', 'sampler not started: performance.memory unavailable');
     return;
   }
   sampleHeap('start');
   timer = setInterval(() => sampleHeap('tick'), SAMPLE_MS);
   (window as Window & { __heap?: typeof sampleHeap }).__heap = sampleHeap;
-  console.log(`[Heap] sampling every ${SAMPLE_MS / 1000}s — call __heap() for a reading on demand`);
-  console.log(
-    '[Heap] note: this is the JS heap only. Decoded audio, canvas backing stores'
-    + ' and image bitmaps are not in it. For the number that includes them, watch'
-    + " this tab's row in Chrome's task manager (Shift+Esc)."
+  logDebug(
+    'heapWatch',
+    `sampling every ${SAMPLE_MS / 1000}s — call __heap() for a reading on demand`,
+  );
+  logDebug(
+    'heapWatch',
+    'note: this is the JS heap only. Decoded audio, canvas backing stores' +
+      ' and image bitmaps are not in it. For the number that includes them, watch' +
+      " this tab's row in Chrome's task manager (Shift+Esc).",
   );
 }
 
-export function stopHeapWatch(): void {
-  if (timer) { clearInterval(timer); timer = null; }
-}

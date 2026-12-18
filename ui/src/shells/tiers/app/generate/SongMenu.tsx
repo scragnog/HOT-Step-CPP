@@ -7,7 +7,7 @@ import { tiersPage } from '../../host/page.ts';
 import { Fragment, useEffect, useLayoutEffect, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { songCard, songMenu, type SongAction } from '../../derive.ts';
-import { ui, useSay } from '../i18n/index.ts';
+import { ui, useSay, sayNow } from '../i18n/index.ts';
 import { useDesk } from '../store/desk.ts';
 import { setMenu, useGen, type Card } from '../store/generate.ts';
 import { repaint, reuse, sendTo } from './actions.ts';
@@ -58,17 +58,20 @@ function Items({ c }: { c: Card }) {
 }
 
 export function SongMenu() {
-  const say = useSay(), id = useGen(s => s.menuFor), c = useGen(s => s.cards.find(x => x.id === s.menuFor && !x.pending && !x.error));
+  const id = useGen(s => s.menuFor), c = useGen(s => s.cards.find(x => x.id === s.menuFor && !x.pending && !x.error));
+  const cardId = c?.id;
   useLayoutEffect(() => {
+    const s = useGen.getState();
+    const card = s.cards.find(x => x.id === s.menuFor && !x.pending && !x.error);
     const m = document.getElementById('menu'); if (!m) return;
-    m.hidden = !c;
-    if (!c) { m.removeAttribute('aria-label'); m.style.maxHeight = ''; layerClosed(m, false); return; }
-    m.setAttribute('aria-label', say(ui('gen.actions', { name: songCard(c).name })));
-    const b = trigger(c.id); if (b) place(m, b);
+    m.hidden = !card;
+    if (!card) { m.removeAttribute('aria-label'); m.style.maxHeight = ''; layerClosed(m, false); return; }
+    m.setAttribute('aria-label', sayNow(ui('gen.actions', { name: songCard(card).name })));
+    const b = trigger(card.id); if (b) place(m, b);
     /* one of the page's layers (features/layers.ts): Escape closes it and focus goes back to its button */
     layerOpen(m, { trigger: b, close: () => close(true) });
     m.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
-  }, [c?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- placed and focused when it opens
+  }, [cardId]);
   /* a click outside closes it (its own button toggles it); focus goes back to its button unless the click put it on
      something else (layers.ts layerClosed: RC-05) */
   useEffect(() => {

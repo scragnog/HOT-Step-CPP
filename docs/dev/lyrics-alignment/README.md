@@ -232,6 +232,14 @@ occurrence of the line. Teaching the needleman-Wunsch pass to re-enter a line
 would change which transcript the path prefers; copying offsets changes only the
 timings, which is the failure that was observed.
 
+A second statistics rule covers repeated words outside repeated lines:
+`reuseWordStatistics` looks for the same normalised word in other sections,
+keeps the confident occurrences whose mean energy profile is within a small
+tolerance of the doubtful word's, and re-places the doubtful word from their
+median gap-after-previous-word and median duration — only onto a voiced onset
+the envelope confirms. It records `stats` repairs and leaves hand-ticked words
+alone.
+
 ### R8. Granularity
 
 | Option | Unit | Trade-off |
@@ -376,9 +384,12 @@ would hide a whole line landing somewhere else.
 
 ## Risks and open questions
 
+The one that needs something this checkout does not have — a labelled corpus for
+an accuracy figure — is a row in [backlog.md](../backlog.md) § Blocked.
+
 The MMS_FA weights are CC BY-NC-4.0 upstream, and `server/src/data/model-registry.json`
-records that. That question is answered above: the aligner stays available, the
-editor names the licence, and what a run writes is a timing.
+records that. The decision above keeps the aligner available and has the editor
+name the licence beside Re-align; what a run writes is a timing.
 
 The port's CTC labels are a 28-symbol romanised set. Latin-script lyrics are
 fine; a word with no mappable character inside an otherwise Latin sheet is

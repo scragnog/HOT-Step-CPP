@@ -6,10 +6,20 @@
 import type { GenerationPreflight } from '../../../server/src/contracts/generation';
 import { apiClient, type ReadOptions } from './httpClient';
 
-export type { GenerationPreflight, GenerationPreflightVerdict } from '../../../server/src/contracts/generation';
+export type {
+  GenerationPreflight,
+  GenerationPreflightVerdict,
+} from '../../../server/src/contracts/generation';
 
 /** Silent: a failed check is no reason for an error toast. MM3 may read its
  *  tokenizer cold, so the timeout allows for that. */
-export function preflightGeneration(body: unknown, opts: ReadOptions = {}): Promise<GenerationPreflight> {
-  return apiClient.post<GenerationPreflight>('/generate/preflight', body, { signal: opts.signal, silent: true, timeout: 35_000 });
+export function preflightGeneration(
+  body: unknown,
+  opts: ReadOptions = {},
+): Promise<GenerationPreflight> {
+  return apiClient.post<GenerationPreflight>('/generate/preflight', body, {
+    signal: opts.signal,
+    silent: true,
+    timeout: 35_000,
+  });
 }

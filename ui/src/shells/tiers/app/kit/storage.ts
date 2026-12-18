@@ -6,7 +6,7 @@
 /** What `key` holds, as `take` reads it (undefined: not usable), else `fallback`. A value that is not JSON is given as
  *  its text. */
 export function readPref<T>(key: string, fallback: T, take: (v: unknown) => T | undefined): T {
-  let raw: string | null = null;
+  let raw: string | null;
   try { raw = localStorage.getItem(key); } catch { return fallback; }
   if (raw == null) return fallback;
   let v: unknown = raw;

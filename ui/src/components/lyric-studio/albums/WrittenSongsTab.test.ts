@@ -7,7 +7,7 @@
 //   (cd server && node --import tsx --test ../ui/src/components/lyric-studio/WrittenSongsTab.test.ts)
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveGenerationProvider } from './WrittenSongsTab.tsx';
+import { resolveGenerationProvider } from './generationProvider';
 
 const providers = [
   { id: 'gemini', default_model: 'gemini-2.5-flash' },

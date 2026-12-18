@@ -18,6 +18,9 @@ export function abcToMidi(abc: string): Uint8Array | null {
 export function downloadAbcMidi(abc: string, name: string): boolean {
   const midi = abcToMidi(abc);
   if (!midi) return false;
-  saveBlob(new Blob([midi as BlobPart], { type: 'audio/midi' }), `${safeFileStem(name, 'score')}.mid`);
+  saveBlob(
+    new Blob([midi as BlobPart], { type: 'audio/midi' }),
+    `${safeFileStem(name, 'score')}.mid`,
+  );
   return true;
 }

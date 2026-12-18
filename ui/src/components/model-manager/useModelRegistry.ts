@@ -1,3 +1,4 @@
+import { logWarn } from '@/utils/log';
 // useModelRegistry.ts — Hook for fetching and querying the model registry
 
 import { useMemo } from 'react';
@@ -12,21 +13,29 @@ export function useModelRegistry() {
 
   const installedFiles = useMemo(() => {
     if (!registry) return new Set<string>();
-    return new Set(registry.files.filter(f => f.installed).map(f => f.id));
+    return new Set(registry.files.filter((f) => f.installed).map((f) => f.id));
   }, [registry]);
 
   /** fileIds is data from model-registry.json, so a hand-edited catalogue can
    *  ship a pack without it. One empty pack is a better failure than a blank
    *  page (issue #120). */
   const getPackFiles = (packId: string): RegistryFile[] => {
-    const pack = registry?.packs.find(p => p.id === packId);
+    const pack = registry?.packs.find((p) => p.id === packId);
     if (!pack || !registry) return [];
     if (!Array.isArray(pack.fileIds)) {
-      console.warn(`[ModelRegistry] Pack "${packId}" has no fileIds array — nothing to download.`);
+      logWarn('useModelRegistry', `Pack "${packId}" has no fileIds array — nothing to download.`);
       return [];
     }
-    return pack.fileIds.map(id => registry.files.find(f => f.id === id)).filter(isPresent) as RegistryFile[];
+    return pack.fileIds
+      .map((id) => registry.files.find((f) => f.id === id))
+      .filter(isPresent) as RegistryFile[];
   };
 
-  return { registry, loading: query.isPending, error: query.error?.message ?? null, installedFiles, getPackFiles };
+  return {
+    registry,
+    loading: query.isPending,
+    error: query.error?.message ?? null,
+    installedFiles,
+    getPackFiles,
+  };
 }
