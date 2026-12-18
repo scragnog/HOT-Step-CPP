@@ -849,7 +849,7 @@ export interface Yue2PreparedJob {
  *  render reads them. */
 function yue2JobParams(job: GenerationJob): any {
   const captured = jobCover(job);
-  return captured ? { ...job.params, yue2Abc: captured.abc,
+  return captured ? { ...job.params, yue2Abc: captured.abc, yue2Cover: captured.cover,
     ...(captured.cover.cfgScale !== undefined ? { yue2CfgScale: captured.cover.cfgScale } : {}) } : job.params;
 }
 

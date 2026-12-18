@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { releaseYue2RenderLane, coverScoreHealth, jobCover, mapYue2Params, planYue2Jobs, waitYue2PlanJob, Yue2PlanStuckError, yue2MovesMelody, yue2PlanMode, yue2TrackReplayParams, type Yue2PreparedJob } from './generate.js';
+import { releaseYue2RenderLane, coverScoreHealth, jobCover, mapYue2Params, planYue2Jobs, yue2RequestForJob, waitYue2PlanJob, Yue2PlanStuckError, yue2MovesMelody, yue2PlanMode, yue2TrackReplayParams, type Yue2PreparedJob } from './generate.js';
 import { classifyYue2Score } from './scoreHealth.js';
 import { buildYue2LyricSchedule } from './lyricSchedule.js';
 import { yue2Seed, yue2SeedPlus } from './client.js';
@@ -217,6 +217,18 @@ test('yue2LyricSchedule defaults to off when a score and lyrics are supplied', (
   const { req, notes } = mapYue2Params({ caption: 'folk', lyrics, yue2Abc: abc }, pick);
   assert.equal(req.lyric_schedule, undefined);
   assert.ok(!notes.some(n => n.startsWith('Lyric schedule')));
+});
+
+test('a Free-tempo cover job still schedules lyrics from the captured lead sheet', () => {
+  const full = ['X:1', 'M:4/4', 'L:1/4', 'Q:1/4=120', 'K:C', 'V:Vocal',
+    '% verse', 'C4|C4|', '% chorus', 'Q:1/4=60', 'D4|D4|'].join('\n');
+  const sent = full.replace(/^Q:.*\n/gm, '');
+  const job = fakeJob({ yue2Cover: { sourceId: 's', tempo: 'free', fullScore: full }, yue2Abc: sent },
+    { caption: 'piano', lyrics: '[Verse]\none\n[Chorus]\ntwo', yue2LyricSchedule: 'mask', models: {} });
+  (job.envelope as any).models = {};
+  const req = yue2RequestForJob(job);
+  assert.equal(req.abc, sent);
+  assert.deepEqual(req.lyric_schedule?.sections.map(x => x.start_sec), [0, 4]);
 });
 
 test('tempo source sets caption and lyric clock without changing score spans', () => {

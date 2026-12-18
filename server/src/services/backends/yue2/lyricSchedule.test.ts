@@ -60,6 +60,14 @@ test('a free-tempo score borrows the lead sheet Q: for its clock', () => {
   assert.deepEqual(built.wire.sections.map(x => x.start_sec), buildYue2LyricSchedule(abc, lyrics, options).wire.sections.map(x => x.start_sec));
 });
 
+test('a free-tempo score keeps the lead sheet tempo changes at their bars', () => {
+  const changing = abc.replace('% break\nV: Vocal', '% break\nQ:1/4=30\nV: Vocal');
+  const free = changing.replace(/^Q:.*\n/gm, '');
+  const want = buildYue2LyricSchedule(changing, lyrics, options).wire.sections.map(x => x.start_sec);
+  assert.deepEqual(buildYue2LyricSchedule(free, lyrics, { ...options, tempoFrom: changing }).wire.sections.map(x => x.start_sec), want);
+  assert.notDeepEqual(want, buildYue2LyricSchedule(abc, lyrics, options).wire.sections.map(x => x.start_sec));
+});
+
 test('hand-written score with blank lines and final barline builds a mask', () => {
   const score = "X:1\nT:Twinkle Twinkle Little Star (Test)\nM:4/4\nL:1/8\nQ:1/4=120\nK:C\nV:1 name=\"Vocal\" clef=treble\n\n%% Intro\n\"C\" C2 G2 E2 G2 | \"F\" A2 F2 \"C\" E4 ||\n\n%% Verse 1\n\"C\" C2 C2 G2 G2 | \"F\" A2 A2 \"C\" G4 |\nw: Twin-kle, twin-kle, lit-tle star,\n\"F\" F2 F2 \"C\" E2 E2 | \"G7\" D2 D2 \"C\" C4 ||\nw: How I won-der what you are!\n\n%% Verse 2\n\"C\" G2 G2 \"F\" F2 F2 | \"C\" E2 E2 \"G7\" D4 |\nw: Up a-bove the world so high,\n\"C\" G2 G2 \"F\" F2 F2 | \"C\" E2 E2 \"G7\" D4 ||\nw: Like a dia-mond in the sky.\n\n%% Verse 3\n\"C\" C2 C2 G2 G2 | \"F\" A2 A2 \"C\" G4 |\nw: Twin-kle, twin-kle, lit-tle star,\n\"F\" F2 F2 \"C\" E2 E2 | \"G7\" D2 D2 \"C\" C4 |]\nw: How I won-der what you are!\n";
   const words = "[Intro]\n\n[Verse 1]\nTwinkle, twinkle, little star,\nHow I wonder what you are!\n\n[Verse 2]\nUp above the world so high,\nLike a diamond in the sky.\n\n[Verse 3]\nTwinkle, twinkle, little star,\nHow I wonder what you are!\n";
