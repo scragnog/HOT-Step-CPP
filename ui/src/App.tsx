@@ -17,6 +17,8 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from './context/AuthContext';
 import { GlobalParamsProvider } from './context/GlobalParamsContext';
 import { useGlobalParamsStore } from './stores/globalParamsStore';
+import { useBackendStore } from './stores/backendStore';
+import { YUE2_BACKEND_ID } from './utils/lyrics/yue2CaptionSource';
 import { usePersistedState } from './hooks/usePersistedState';
 import { useTheme } from './hooks/useTheme';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -577,7 +579,7 @@ const AppContent: React.FC = () => {
   }, [token, selectedSong, queryClient, t]);
 
   // Reuse handler
-  const [reuseData, setReuseData] = useState<{ song: Song; timestamp: number; scoreOnly?: boolean } | null>(null);
+  const [reuseData, setReuseData] = useState<{ song: Song; timestamp: number; scoreOnly?: boolean; flashAbc?: string } | null>(null);
   const handleReuse = useCallback((song: Song, scoreOnly?: boolean) => {
     setReuseData({ song, timestamp: Date.now(), scoreOnly });
     navigateTo('create');
@@ -588,6 +590,24 @@ const AppContent: React.FC = () => {
     window.addEventListener('song-reuse-score', handler);
     return () => window.removeEventListener('song-reuse-score', handler);
   }, [handleReuse]);
+  useEffect(() => {
+    let current = true;
+    const handler = async (e: Event) => {
+      const { song, abc } = (e as CustomEvent<{ song: Song; abc: string }>).detail;
+      const backend = useBackendStore.getState();
+      if (backend.activeBackendId !== YUE2_BACKEND_ID) await backend.switchBackend(YUE2_BACKEND_ID);
+      if (!current || useBackendStore.getState().activeBackendId !== YUE2_BACKEND_ID) return;
+      setReuseData({ song, timestamp: Date.now(), flashAbc: abc });
+      setShowRightSidebar(false);
+      setCreateTab('oneshot');
+      navigateTo('create');
+    };
+    window.addEventListener('song-render-with-yue2', handler);
+    return () => {
+      current = false;
+      window.removeEventListener('song-render-with-yue2', handler);
+    };
+  }, [navigateTo, setCreateTab]);
 
   // Send-to-Cover handler — loads a library track into Cover Studio (#61)
   const [coverSource, setCoverSource] = useState<{ song: Song; timestamp: number } | null>(null);

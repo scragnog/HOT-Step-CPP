@@ -63,7 +63,7 @@ const NO_DATASETS: TrainingDatasetSummary[] = [];
 interface CreatePanelProps {
   onGenerate: (params: Partial<GenerationParams>, intent?: CreateIntent) => void;
   activeJobCount: number;
-  reuseData?: { song: Song; timestamp: number; scoreOnly?: boolean } | null;
+  reuseData?: { song: Song; timestamp: number; scoreOnly?: boolean; flashAbc?: string } | null;
   /** Filled with a function returning the content params Generate would send, for the Build by section tab. */
   paramsRef?: React.MutableRefObject<(() => Partial<GenerationParams>) | null>;
 }
@@ -179,6 +179,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   const yue2DatasetsQuery = useQuery({ ...trainingQueries.datasets(trainingWorker), enabled: yue2Mode });
   const yue2DatasetOptions: TrainingDatasetSummary[] = yue2DatasetsQuery.data ?? NO_DATASETS;
   const [yue2Selection, setYue2Selection] = useState<Yue2CaptionSelection>({ mode: 'custom' });
+  const pendingFlashCaption = useRef<string | null>(null);
   const yue2ResolveSeq = useRef(0);
   // The caption as it stands right now, for the effect below — which must not
   // re-run on every keystroke, and so cannot have it as a dependency. Synced in
@@ -248,6 +249,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     const datasetId = yue2Ds.datasetId;
     if (!yue2Mode || !datasetId) {
       setYue2Selection({ mode: 'custom' });
+      return;
+    }
+    if (pendingFlashCaption.current !== null) {
+      const selection = { mode: 'custom' as const, customCaption: pendingFlashCaption.current };
+      pendingFlashCaption.current = null;
+      writeYue2CaptionSelection(datasetId, selection);
+      setYue2Selection(selection);
       return;
     }
     // Automatic is the default, so resolving a captioned dataset can take over
@@ -405,6 +413,28 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   // ── Reuse data (Edit) — restores ALL generation params for full reproducibility ──
   useEffect(() => {
     if (!reuseData) return;
+    pendingFlashCaption.current = null;
+    if (reuseData.flashAbc) {
+      const { song, flashAbc } = reuseData;
+      const saved = song.generationParams ?? song.generation_params;
+      const style = song.style || song.caption || (typeof saved?.caption === 'string' ? saved.caption : '');
+      const words = song.lyrics ?? (typeof saved?.lyrics === 'string' ? saved.lyrics : '');
+      const selection = { mode: 'custom' as const, customCaption: style };
+      if (yue2Ds.datasetId) writeYue2CaptionSelection(yue2Ds.datasetId, selection);
+      else pendingFlashCaption.current = style;
+      setYue2Selection(selection);
+      setCaption(style);
+      setLyrics(words);
+      setInstrumental(!words.trim());
+      setTitle(song.title);
+      setContinuation(undefined);
+      if (useGlobalParamsStore.getState().backendParams.yue2Cot === 'off') {
+        setBackendParamFor(YUE2_BACKEND_ID, 'yue2Cot', 'full');
+      }
+      setBackendParamFor(YUE2_BACKEND_ID, 'yue2ScoreOrigin', 'supplied');
+      setBackendParamFor(YUE2_BACKEND_ID, 'yue2Abc', flashAbc);
+      return;
+    }
     const gpData = reuseData.song.generationParams;
     if (!gpData) return;
     const reuseBackend = reuseData.song.backend ?? gpData.backend;
@@ -470,6 +500,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
         ?? (gpData.yue2?.abc_supplied || gpData.yue2?.abc_planned ? 'supplied' : 'engine');
       setBackendParamFor(YUE2_BACKEND_ID, 'yue2ScoreOrigin', scoreOrigin);
       setBackendParamFor(YUE2_BACKEND_ID, 'yue2AutoReplan', gpData.yue2AutoReplan !== false);
+      // The saved choice, else what the planner did: songs from before the
+      // toggle planned freely.
+      setBackendParamFor(YUE2_BACKEND_ID, 'yue2FollowLyricTags',
+        gpData.yue2FollowLyricTags ?? gpData.yue2Request?.plan_follow_tags === true);
       setBackendParamFor(YUE2_BACKEND_ID, 'yue2Abc', scoreOrigin === 'supplied'
         ? gpData.yue2Abc ?? gpData.yue2Request?.abc ?? '' : '');
       setBackendParamFor(YUE2_BACKEND_ID, 'yue2NoiseSeed', gpData.yue2NoiseSeed ?? gpData.yue2Request?.noise_seed ?? gpData.seed);

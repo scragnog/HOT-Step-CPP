@@ -245,6 +245,9 @@ What sets it apart:
   (estimate) adds editable `w:` lines to Vocal notes using the section lyrics;
   check the syllables and placement before continuing. Remove existing `w:` lines
   first; syllables that do not fit are reported.
+- To start from a Flash song's score, choose **Render with YuE2** from its song
+  menu. Create opens with the ABC, lyrics and style filled in. Review or edit them
+  before you click **Generate**.
 - Tempo source defaults to the UI or preset BPM for the caption; lyric timing uses the
   score's Q: lines and ignores inline changes. Choose Score Q: to use its opening tempo
   in the caption and inline changes for lyric timing. This moves the bar grid and lyric
@@ -650,7 +653,8 @@ The **LM** dropdown:
 
 The finished song's details show the plan, the settings above, the LM, DiT and
 decoder files that rendered it and, when the planner wrote playable bars, the ABC
-score.
+score. Songs with a saved score offer **Render with YuE2** in the song menu.
+This opens YuE2 in Create with the score, lyrics and style ready for review.
 
 The [Post-Processing dropdown](generation.md#post-processing) applies to both
 Flash generations and covers. Play While Rendering previews the raw audio. If
