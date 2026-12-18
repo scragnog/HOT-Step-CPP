@@ -510,8 +510,16 @@ static bool registry_scan(ModelRegistry * reg, const char * models_dir) {
     // default whenever the stock file is a safetensors (GGUFs scan first), so
     // put the stock VAE first. Behaviour change: an implicit default is now
     // always stock when present.
-    std::stable_partition(reg->vae.begin(), reg->vae.end(),
-                          [](const ModelEntry & e) { return registry_is_stock_vae(e.name); });
+    // Rank: stock, then other variants, then DreamVAE (optional, never an
+    // implicit default unless it is the only VAE installed).
+    auto vae_rank = [](const ModelEntry & e) {
+        if (registry_is_stock_vae(e.name)) return 0;
+        std::string l = e.name;
+        std::transform(l.begin(), l.end(), l.begin(), ::tolower);
+        return l.find("dreamvae") != std::string::npos ? 2 : 1;
+    };
+    std::stable_sort(reg->vae.begin(), reg->vae.end(),
+                     [&](const ModelEntry & a, const ModelEntry & b) { return vae_rank(a) < vae_rank(b); });
     if (!reg->vae.empty()) {
         fprintf(stderr, "[Registry] Default VAE: %s\n", reg->vae[0].name.c_str());
     }
