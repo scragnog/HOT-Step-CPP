@@ -95,3 +95,44 @@ test('refiner processes only a copy, ahead of the existing chain; bypasses are b
   assert.equal(reprocess.masteredAudioUrl, undefined);
   assert.deepEqual(fs.readFileSync(path.join(dir, 'raw.wav')), source);
 });
+
+test('Hissyfilter runs first, strength 0 skips it, missing weights only warn', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hissy-chain-'));
+  t.mock.getter(config.data, 'audioDir', () => dir);
+  t.mock.getter(config.vst, 'chainFile', () => path.join(dir, 'empty-vst-chain.json'));
+  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+  const source = encodeWav({ channels: [new Float32Array(129).fill(0.1)], sampleRate: 48000,
+    numChannels: 1, sourceFormat: 's16' }, 's16');
+  const filtered = encodeWav({ channels: [new Float32Array(129).fill(0.05)], sampleRate: 48000,
+    numChannels: 1, sourceFormat: 'f32' }, 'f32');
+  fs.writeFileSync(path.join(dir, 'raw.wav'), source);
+  const strengths: number[] = [];
+  const hissy = t.mock.method(aceClient, 'submitHissyfilter', async (input: Buffer, strength: number) => {
+    assert.deepEqual(input, source, 'Hissyfilter must see the raw render');
+    strengths.push(strength);
+    return { status: 200, body: filtered };
+  });
+  const lifter = t.mock.method(aceClient, 'submitSpectralLifter', async (input: Buffer) => {
+    assert.deepEqual(input, filtered, 'the next stage must consume the filtered copy');
+    return input;
+  });
+  const params = { hissyEnabled: true, hissyStrength: 2, spectralLifterEnabled: true };
+  assert.deepEqual(requestedPpStages(params).slice(0, 2), ['Hissyfilter', 'Spectral Lifter']);
+  const result = await runPostProcessingChain(['/audio/raw.wav'], params, 1, 'test', () => {}, () => {});
+  assert.deepEqual(result.masteredUrls, ['/audio/raw_mastered.wav']);
+  assert.deepEqual(strengths, [1.5], 'strength is clamped to 1.5');
+  assert.equal(lifter.mock.callCount(), 1);
+
+  const off = await runPostProcessingChain(['/audio/raw.wav'], { hissyEnabled: true, hissyStrength: 0 },
+    1, 'test', () => {}, () => {});
+  assert.deepEqual(off.masteredUrls, ['']);
+  assert.deepEqual(requestedPpStages({ hissyEnabled: true, hissyStrength: 0 }), []);
+  assert.equal(hissy.mock.callCount(), 1);
+
+  t.mock.method(aceClient, 'submitHissyfilter', async () => ({ status: 501, body: 'not installed' }));
+  const missing = await runPostProcessingChain(['/audio/raw.wav'], { hissyEnabled: true },
+    1, 'test', () => {}, () => {});
+  assert.deepEqual(missing.masteredUrls, ['']);
+  assert.match(missing.warnings?.[0] ?? '', /weights are not installed/);
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'raw.wav')), source);
+});

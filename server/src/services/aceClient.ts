@@ -777,6 +777,22 @@ export const aceClient = {
   /** POST /pp-vae-reencode — synchronous PP-VAE re-encode processing.
    *  Sends WAV audio body. Returns processed WAV buffer with RMS-matched gain.
    *  blend: 0.0 = fully PP-VAE, 1.0 = fully original (wet/dry mix). */
+  /** POST /hissyfilter — Hissyfilter post-filter (engine/src/post/hissyfilter.h).
+   *  Returns the filtered WAV at the input's rate and length. 501 means the
+   *  weights file is not installed. */
+  async submitHissyfilter(wavBuffer: Buffer, strength: number, outFmt?: WavOutFormat): Promise<{ status: number; body: Buffer | string }> {
+    const params = new URLSearchParams({ strength: strength.toFixed(3) });
+    if (outFmt) params.set('out_fmt', outFmt);
+    const res = await aceFetch(`${base()}/hissyfilter?${params}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/wav' },
+      body: wavBuffer,
+      signal: AbortSignal.timeout(TIMEOUT_RESULT),
+    });
+    if (!res.ok) return { status: res.status, body: await res.text().catch(() => 'Unknown error') };
+    return { status: res.status, body: Buffer.from(await res.arrayBuffer()) };
+  },
+
   async submitPpVaeReencode(wavBuffer: Buffer, blend = 0.0,
                             outFmt?: WavOutFormat): Promise<Buffer> {
     const params = new URLSearchParams();

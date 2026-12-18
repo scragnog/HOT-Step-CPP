@@ -571,7 +571,8 @@
       "fileIds": [
         "flash-lm-bf16",
         "flash-dit-bf16",
-        "flash-decoder-f16"
+        "flash-decoder-f16",
+        "flash-hissyfilter-f16"
       ]
     },
     {
@@ -582,7 +583,8 @@
       "fileIds": [
         "flash-lm-q8_0",
         "flash-dit-q8_0",
-        "flash-decoder-f16"
+        "flash-decoder-f16",
+        "flash-hissyfilter-f16"
       ]
     },
     {
@@ -593,7 +595,8 @@
       "fileIds": [
         "flash-lm-q4_k_m",
         "flash-dit-q4_k_m",
-        "flash-decoder-f16"
+        "flash-decoder-f16",
+        "flash-hissyfilter-f16"
       ]
     },
     {
@@ -11160,6 +11163,29 @@
       "companions": [
         {
           "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-hissyfilter-f16",
+      "filename": "flash-hissyfilter-f16.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "Hissyfilter post-filter (F16)",
+      "variant": "hissyfilter",
+      "quant": "F16",
+      "sizeBytes": 481600,
+      "sha256": "af4bc93c47ea495aacd05de524ccb79e578fb3e6bd4ab3ac640a2ed7cf8a9705",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "Hissyfilter by mcnameface: a 237k-parameter post-filter that removes the Flash decoder's high-frequency hiss. Used by the Hissyfilter post-processing stage on any backend; trained on Flash decoder output. Code Apache License 2.0; weights: ACE Music v1 Flash Community License.",
+      "tags": [],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        },
+        {
+          "filename": "flash-hissyfilter-NOTICE"
         }
       ]
     },

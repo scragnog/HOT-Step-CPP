@@ -418,6 +418,31 @@ export const PostProcessingDropdown: React.FC = () => {
         </Accordion>
       )}
 
+      {/* Hissyfilter — runs first in the chain, on every backend. */}
+      <Accordion
+        icon={<AudioWaveform size={14} />}
+        label={t('pp.hissyfilter', 'Hissyfilter')}
+        info={t('pp.hissyfilterInfo', 'Removes the crunchy high-frequency hiss of the ACE Music v1 Flash decoder (raspy vocals, crackling reverb tails). Runs first, on the raw render. The shipped weights were trained on Flash decoder output; on other models the effect is untested. Needs the Hissyfilter weights from the Model Manager (Flash).')}
+        accentColor="cyan"
+        persistKey="hs-ppAccordion-hissy"
+        toggle={{ checked: gp.hissyEnabled, onChange: gp.setHissyEnabled }}
+        onReset={gp.hissyEnabled !== GLOBAL_PARAM_DEFAULTS.hissyEnabled ? () => gp.setHissyEnabled(GLOBAL_PARAM_DEFAULTS.hissyEnabled) : undefined}
+      >
+        <div className="space-y-2 mt-2">
+          {gp.hissyEnabled && (
+            <EditableSlider
+              label={t('pp.hissyStrength', 'Strength')}
+              value={gp.hissyStrength}
+              min={0} max={1.5} step={0.05}
+              onChange={gp.setHissyStrength}
+              defaultValue={GLOBAL_PARAM_DEFAULTS.hissyStrength}
+              formatDisplay={v => v === 0 ? 'Off' : v.toFixed(2)}
+              tooltip={t('pp.hissyStrengthInfo', '1.0 is the filter as trained. The gain scales as a power, so 0.5 is a true half-strength filter; above 1.0 it removes more and widens the stereo image. 0 skips the stage.')}
+            />
+          )}
+        </div>
+      </Accordion>
+
       <Accordion
         icon={<Sparkles size={14} />}
         label={t('pp.mm3Refiner', 'MM3 Latent Refiner')}
@@ -1205,12 +1230,13 @@ export const PostProcessingDropdown: React.FC = () => {
 export const PostProcessingBadge: React.FC = () => {
   const { t } = useTranslation();
   const { refinerAvailable } = useMm3RefinerAvailability();
-  const { masteringEnabled, masteringReference, spectralLifterEnabled, ppVaeReencode, mm3RefinerEnabled, stableStepOn, coverArtEnabled, vocalNaturalizerEnabled, gainOffsetDb, qualityEvalEnabled, postprocessEnabled, postprocessPlugin, whisperLyricsEnabled, yue2AlignLyrics, lufsEnabled, lufsTarget } = useGlobalParams();
+  const { masteringEnabled, masteringReference, hissyEnabled, hissyStrength, spectralLifterEnabled, ppVaeReencode, mm3RefinerEnabled, stableStepOn, coverArtEnabled, vocalNaturalizerEnabled, gainOffsetDb, qualityEvalEnabled, postprocessEnabled, postprocessPlugin, whisperLyricsEnabled, yue2AlignLyrics, lufsEnabled, lufsTarget } = useGlobalParams();
   const { chain } = useVstChainStore();
   const vstEnabled = chain.filter(p => p.enabled).length;
 
   const parts: string[] = [];
   if (postprocessEnabled && postprocessPlugin) parts.push('TD');
+  if (hissyEnabled && hissyStrength > 0) parts.push('Hissy');
   if (ppVaeReencode) parts.push('PP-VAE');
   if (mm3RefinerEnabled && refinerAvailable) parts.push(t('pp.mm3RefinerBadge', 'MM3 Refiner'));
   if (stableStepOn) parts.push('StableStep');

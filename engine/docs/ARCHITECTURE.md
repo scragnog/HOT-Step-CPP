@@ -1054,7 +1054,7 @@ POST /models/restore-policy      Undo ?keep_loaded=1. 409 when --keep-loaded was
 GET  /                           Embedded web UI (gzip).
 ```
 
-Post-processing and Stable Audio 3 endpoints. `/pp-vae-reencode`, `/sa3-refine` and
+Post-processing and Stable Audio 3 endpoints. `/hissyfilter`, `/pp-vae-reencode`, `/sa3-refine` and
 `/sa3-synth` answer synchronously, but their work runs on the GPU worker queue
 behind any job already queued. `/spectral-lifter` runs on the HTTP thread. SuperSep
 queues on the same worker and keeps its own job table, which has no eviction:
@@ -1062,6 +1062,13 @@ release a job when you are done with it. The `/sa3-synth` parameters are in
 [Stable Audio 3 request](#stable-audio-3-request-post-sa3-synth).
 
 ```
+POST /hissyfilter[?strength=0..1.5][&model=FILE][&out_fmt=s16|s24|f32]
+                                 Body: WAV or MP3. Hissyfilter post-filter, output
+                                 at the input's rate and length. strength defaults
+                                 to 1; model is a file name looked up in
+                                 <models>/flash and <models> on each request
+                                 (default flash-hissyfilter-f16.gguf). 501 when it
+                                 is not installed.
 POST /pp-vae-reencode[?blend=0..1][&backend=gguf][&out_fmt=s16|s24|f32]
                                  Body: WAV. PP-VAE round trip on GGML. blend 0 is
                                  fully re-encoded, 1 is the original.
@@ -1094,7 +1101,7 @@ POST /spectral-lifter?...        Body: WAV. Query: denoise_strength, noise_floor
                                  hf_mix, transient_boost, shimmer_reduction.
 ```
 
-`/pp-vae-reencode`, `/sa3-refine`, `/sa3-synth`, `/supersep/serve`,
+`/hissyfilter`, `/pp-vae-reencode`, `/sa3-refine`, `/sa3-synth`, `/supersep/serve`,
 `/supersep/recombine` and `/spectral-lifter` take `?out_fmt=s16|s24|f32` for the
 returned WAV; the default is `s16`.
 

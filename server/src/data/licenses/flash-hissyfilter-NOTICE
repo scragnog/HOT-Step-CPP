@@ -1,0 +1,11 @@
+Hissyfilter
+
+The Hissyfilter post-process stage is a C++/ggml port of Hissyfilter by
+mcnameface, a post-filter for the ACE Music v1 Flash audio decoder. The
+converted GGUF holds the released weights, with the convolution kernels in
+float16. The source code is available under the Apache License, Version 2.0.
+The weights are under the ACE Music v1 Flash Community License Agreement
+(LICENSE), Copyright (c) 2026 TimeDomain, Inc. All Rights Reserved.
+ACE Music: https://acemusic.ai
+
+Source: https://huggingface.co/mcnameface/ACE-Music-v1-Flash-hissyfilter/tree/514702c059ac71b1518a768dda3e0cf0bf7fe771

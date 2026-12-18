@@ -262,6 +262,7 @@ static bool registry_scan(ModelRegistry * reg, const char * models_dir) {
             if (lower.find("sa3-") == 0)       owner = "StableStep";
             else if (lower.find("mm3-") == 0)  owner = "MiniMax-Music3";
             else if (lower.find("yue2-") == 0) owner = "YuE2";
+            else if (lower.find("flash-hissyfilter") == 0) owner = "the Hissyfilter post-process stage";
             if (owner) {
                 fprintf(stderr, "[Registry] %s -> %s (loaded by its own backend, not an ACE-Step model)\n",
                         fname.c_str(), owner);

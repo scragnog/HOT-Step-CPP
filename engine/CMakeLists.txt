@@ -820,6 +820,10 @@ link_ggml_backends(flash-dit-base-loss)
 add_executable(flash-roundtrip tools/flash-roundtrip.cpp)
 target_link_libraries(flash-roundtrip PRIVATE acestep-core yyjson)
 link_ggml_backends(flash-roundtrip)
+# Hissyfilter post-filter on one file: the parity tool for engine/src/post/hissyfilter.h.
+add_executable(hissy-filter tools/hissy-filter.cpp)
+target_link_libraries(hissy-filter PRIVATE acestep-core)
+link_ggml_backends(hissy-filter)
 # Flash LM LoRA: parity gates 2 and 3 against the PyTorch oracle, gate 4 inference vs training (HOTSTEP-1516/1517).
 add_executable(flash-lm-train-gate tools/flash-lm-train-gate.cpp)
 target_link_libraries(flash-lm-train-gate PRIVATE yyjson)

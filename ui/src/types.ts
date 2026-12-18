@@ -255,6 +255,10 @@ export interface GenerationParams {
   // Post-processing master toggle
   postProcessingEnabled?: boolean;
 
+  // Post-processing — Hissyfilter (native C++ in engine), strength 0–1.5
+  hissyEnabled?: boolean;
+  hissyStrength?: number;
+
   // Post-processing — Spectral Lifter (native C++ in engine)
   spectralLifterEnabled?: boolean;
   slDenoiseStrength?: number;    // 0.0–1.0, gate aggressiveness

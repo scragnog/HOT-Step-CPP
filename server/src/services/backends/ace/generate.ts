@@ -552,6 +552,7 @@ export async function runAceGeneration(
     const anyPpActive = ppEnabled && (
       (!!job.params.mm3RefinerEnabled && job.params.mm3RefinerMix !== 0) ||
       !!job.params.ppVaeReencode ||
+      (!!job.params.hissyEnabled && job.params.hissyStrength !== 0) ||
       !!(job.params.stableStepOn ?? job.params.stableStep) ||
       !!job.params.spectralLifterEnabled ||
       !!job.params.masteringEnabled

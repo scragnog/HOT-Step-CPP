@@ -174,6 +174,8 @@ export function resolveGenerationParams(
       mm3RefinerWindowSeconds: (s.postProcessingEnabled && s.mm3RefinerEnabled) ? s.mm3RefinerWindowSeconds : undefined,
       mm3RefinerOverlapSeconds: (s.postProcessingEnabled && s.mm3RefinerEnabled) ? s.mm3RefinerOverlapSeconds : undefined,
       mm3RefinerMix: (s.postProcessingEnabled && s.mm3RefinerEnabled) ? s.mm3RefinerMix : undefined,
+      hissyEnabled: s.postProcessingEnabled ? s.hissyEnabled : false,
+      hissyStrength: (s.postProcessingEnabled && s.hissyEnabled) ? s.hissyStrength : undefined,
       spectralLifterEnabled: s.postProcessingEnabled ? s.spectralLifterEnabled : false,
       slDenoiseStrength: (s.postProcessingEnabled && s.spectralLifterEnabled) ? s.slDenoiseStrength : undefined,
       slNoiseFloor: (s.postProcessingEnabled && s.spectralLifterEnabled) ? s.slNoiseFloor : undefined,

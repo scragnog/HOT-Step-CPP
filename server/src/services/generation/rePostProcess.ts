@@ -88,6 +88,7 @@ export function findRePostProcessJobBySong(songId: string): RePostProcessJob | u
  */
 export function requestedPpStages(params: PostProcessParams): string[] {
   const stages: string[] = [];
+  if (params.hissyEnabled && (params.hissyStrength ?? 1) > 0) stages.push('Hissyfilter');
   if (params.mm3RefinerEnabled && params.mm3RefinerMix !== 0) stages.push('MM3 refiner');
   if (params.stableStepOn ?? params.stableStep) stages.push('StableStep');
   if (params.ppVaeReencode) stages.push('PP-VAE re-encode');

@@ -100,6 +100,11 @@ const FINAL_CEILING_DB = -0.3;
 
 export interface PostProcessParams extends Mm3RefinerParams {
   postProcessingEnabled?: boolean;
+  /** Hissyfilter: removes the decoder hiss the ACE Music v1 Flash decoder puts
+   *  on high frequencies. Runs first, on the raw render, because the filter
+   *  works on the decoder's 480-sample STFT grid. Strength 0..1.5, default 1. */
+  hissyEnabled?: boolean;
+  hissyStrength?: number;
   ppVaeReencode?: boolean;
   ppVaeBlend?: number;
   // StableStep — SA3 (Stable Audio 3) SDEdit refine of the instrumental
@@ -456,6 +461,31 @@ export async function runPostProcessingChain(
       qePrePromise = runQePre();
     } else {
       await runQePre();
+    }
+
+    // ── Hissyfilter (first: it needs the raw render's 480-sample grid) ──
+    const hissyStrength = Math.min(1.5, Math.max(0, params.hissyStrength ?? 1));
+    if (ppMasterOn && params.hissyEnabled && hissyStrength > 0) {
+      const started = performance.now();
+      setStage(`Hissyfilter${totalTracks > 1 ? ` (${i+1}/${totalTracks})` : ''}...`);
+      try {
+        const res = await aceClient.submitHissyfilter(fs.readFileSync(processedPath), hissyStrength, 'f32');
+        if (Buffer.isBuffer(res.body)) {
+          fs.writeFileSync(processedPath, res.body);
+          anyStageRan = true;
+          log('INFO', `[Hissyfilter] Strength ${hissyStrength} applied to ${audioFilename}`);
+        } else {
+          const message = res.status === 501
+            ? `[Hissyfilter] Skipped: the weights are not installed (Model Manager, Flash)`
+            : `[Hissyfilter] Failed (non-fatal): ${res.body}`;
+          warnings.push(message);
+          log('WARNING', message);
+        }
+      } catch (err: any) {
+        warnings.push(`[Hissyfilter] Failed (non-fatal): ${err.message}`);
+        log('WARNING', `[Hissyfilter] Failed (non-fatal): ${err.message}`);
+      }
+      timing.push({ name: 'Hissyfilter', ms: Math.round(performance.now() - started) });
     }
 
     if (ppMasterOn && params.mm3RefinerEnabled && params.mm3RefinerMix !== 0) {

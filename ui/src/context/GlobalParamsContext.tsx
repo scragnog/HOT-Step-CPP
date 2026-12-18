@@ -137,6 +137,8 @@ export interface GlobalParams {
   lmCodesSteps: number; setLmCodesSteps: (v: number) => void;
   // Post-processing
   postProcessingEnabled: boolean; setPostProcessingEnabled: (v: boolean) => void;
+  hissyEnabled: boolean; setHissyEnabled: (v: boolean) => void;
+  hissyStrength: number; setHissyStrength: (v: number) => void;
   spectralLifterEnabled: boolean; setSpectralLifterEnabled: (v: boolean) => void;
   slDenoiseStrength: number; setSlDenoiseStrength: (v: number) => void;
   slNoiseFloor: number; setSlNoiseFloor: (v: number) => void;

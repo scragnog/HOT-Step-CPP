@@ -120,6 +120,8 @@ const metadata = {
 
   // Post-processing
   postProcessingEnabled: toggle('Post-processing'),
+  hissyEnabled: toggle('Hissyfilter'),
+  hissyStrength: slider('Hissyfilter strength', 0, 1.5, 0.05, 'The shipped weights were trained on ACE Music v1 Flash decoder output; on other models the effect is untested.'),
   spectralLifterEnabled: toggle('Spectral Lifter'),
   slDenoiseStrength: slider('Spectral Lifter denoise strength', 0, 1, 0.01),
   slNoiseFloor: slider('Spectral Lifter noise floor', 0.01, 0.5, 0.01),

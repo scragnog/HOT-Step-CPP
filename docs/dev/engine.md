@@ -331,6 +331,34 @@ The experiment trains a PyTorch encoder on the audio and latents from
 from encoder and refined latents. See the [encoder runbook](../../engine/tools/flash-encoder/README.md)
 for training, refinement and the blind listening test.
 
+### Hissyfilter
+
+`engine/src/post/hissyfilter.h` ports the Hissyfilter post-filter
+(mcnameface/ACE-Music-v1-Flash-hissyfilter: code Apache-2.0, weights under the
+Flash Community License). It removes the high-frequency hiss of the Flash
+decoder. It is a generic post-processing stage: `POST /hissyfilter` takes any
+WAV, and the server chain runs it first, on any backend. The weights GGUF
+declares its sample rate (48 kHz), FFT size (4096), hop (480) and dilations;
+other rates are resampled to 48 kHz and back. The STFT pair (pocketfft,
+matching `torch.stft`/`torch.istft` with reflect padding and the Nyquist bin),
+the features, the complex gain with polar strength and the 10 s chunk loop
+run on the CPU in f32. Only the dilated conv stack runs in ggml, with F16
+kernels, and the graph fails if a convolution, norm or GELU lands on the CPU.
+One deliberate difference from the reference: when the last chunk is
+extended backwards, its start is rounded down to the 480-sample grid, so
+chunked output equals a single pass.
+
+```powershell
+python engine/tools/convert-flash-hissy.py --weights hissyfilter.safetensors --out flash-hissyfilter-f16.gguf
+engine/build/Release/hissy-filter IN.wav OUT.wav --model flash-hissyfilter-f16.gguf [--strength 1.0] [--chunk 10]
+python engine/tools/hissy-parity.py --ref HISSY_REPO --tool engine/build/Release/hissy-filter --model flash-hissyfilter-f16.gguf --work OUT_DIR clip.wav clip.wav@0.5 --seam long.wav --offset clip.wav
+```
+
+`hissy-filter` and the route share `hissy_run()`. The parity script needs
+PyTorch and soundfile; it gates on residual SNR, energy(reference minus
+input) over energy(ours minus reference), against the reference on the CPU in
+f32, and prints the reference's own CUDA bf16 figure beside it.
+
 ### Flash quant ladder
 
 `quantize` has a Flash policy: only the layers' big matmuls are quantized. The LM
@@ -2332,6 +2360,7 @@ response details are in [the endpoint reference](../../engine/docs/ARCHITECTURE.
 | `GET /models/loaded` | Modules resident in the model store |
 | `POST /models/unload` | Evict one module by label |
 | `POST /models/restore-policy` | Undo a `?keep_loaded=1` switch |
+| `POST /hissyfilter` | Hissyfilter post-filter (see [Hissyfilter](#hissyfilter)) |
 | `POST /pp-vae-reencode` | Round-trip audio through the post-processing VAE |
 | `POST /sa3-refine` | Stable Audio 3 SDEdit refine of a finished track |
 | `POST /sa3-synth` | Stable Audio 3 generation from noise (see [Stable Audio 3 sampling](#stable-audio-3-sampling)) |

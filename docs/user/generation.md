@@ -372,20 +372,21 @@ processed copy. See [Library](studios/library.md).
 The stages always run in this order, per track:
 
 1. Quality Evaluator on the unprocessed audio (if its target includes Unmastered).
-2. MM3 Latent Refiner, when enabled and its dependencies are installed.
-3. Vocal separation, when StableStep or Whisper's "Isolate vocals first" needs it. Runs once
+2. Hissyfilter. It runs first because it works on the decoder's own time grid.
+3. MM3 Latent Refiner, when enabled and its dependencies are installed.
+4. Vocal separation, when StableStep or Whisper's "Isolate vocals first" needs it. Runs once
    and is shared.
-4. StableStep.
-5. PP-VAE Re-encode.
-6. Spectral Lifter.
-7. Vocal Naturalizer (skipped on instrumentals).
-8. Pre-VST Gain Offset.
-9. VST Chain.
-10. Mastering.
-11. Final Normalizer.
-12. A peak guard that limits the file to just under full scale if a stage that was meant
-    to control peaks failed.
-13. Quality Evaluator on the processed audio (if its target includes Mastered).
+5. StableStep.
+6. PP-VAE Re-encode.
+7. Spectral Lifter.
+8. Vocal Naturalizer (skipped on instrumentals).
+9. Pre-VST Gain Offset.
+10. VST Chain.
+11. Mastering.
+12. Final Normalizer.
+13. A peak guard that limits the file to just under full scale if a stage that was meant
+    to control peaks failed, or if nothing after Hissyfilter brings its peaks back under it.
+14. Quality Evaluator on the processed audio (if its target includes Mastered).
 
 A stage that fails is logged and skipped; the song is still saved. Cover art runs after
 the chain, or alongside it when Parallel Cover Art is on in Settings.
@@ -402,6 +403,7 @@ chain. Your own post-processing settings are left as they are. See
 | Lyric Timestamps (LRC) | on | Synchronised lyric timing for karaoke-style playback, taken from the model's lyric attention during the render: the DiT on ACE-Step, the planner LM on MiniMax-Music3. Hidden on backends that cannot provide it. |
 | Lyric Timestamps (Forced Alignment) | off | YuE2 only. Aligns the finished render against your lyrics for karaoke playback and section markers. Adds a pass per track and needs the YuE2 Lyric Aligner from the Model Manager. |
 | Whisper Lyrics | off | Transcribes the sung lyrics with word-level timestamps, using your lyrics as a spelling guide. Model (Auto-detect, Large v3 Turbo, Large v3, Medium, Base), Language, Beam Size (1 to 10, default 5) and "Isolate vocals first". Needs a Whisper model from the Model Manager and the `whisper-cli` executable ([Whisper lyrics finds no executable](troubleshooting.md#whisper-lyrics-finds-no-executable)). |
+| Hissyfilter | off | Removes the crunchy high-frequency hiss of the ACE Music v1 Flash decoder (raspy vocals, crackling reverb tails). Strength 0 to 1.5, default 1.0: 1.0 is the filter as trained, 0.5 is a true half-strength filter, and above 1.0 it removes more and widens the stereo image. Shown on every backend, but the weights were trained on Flash decoder output and their effect on other models is untested. Adds about 1.5 s per 30 s of audio on a fast GPU. Needs the Hissyfilter weights, which come with the Flash packs in the Model Manager; without them the stage is skipped with a warning. |
 | Tiled Decoder | off | Replaces the built-in VAE decode with a tiled decode plugin (overlap crossfading, optional dual-pass merge, channel suppression and a small DSP chain). Only shown when a postprocess plugin is installed; its settings come from the plugin. With none picked yet, it picks MD Audio Tiled Decoder V2.1 when that is installed. |
 | PP-VAE Re-encode | off | Runs the decoded audio through a second, higher-fidelity autoencoder to clean up fizz and high-frequency noise. Adds roughly 1 to 2 seconds. Original Blend (0 to 1, default 0) mixes the unprocessed audio back in. It runs on GGML and is shown when the PP-VAE model is installed. |
 | StableStep | off | Re-renders the instrumental through Stable Audio 3 to replace VAE fizz with real detail. See [StableStep](#stablestep). |
@@ -417,7 +419,7 @@ chain. Your own post-processing settings are left as they are. See
 
 When the active backend is not ACE-Step, the Tiled Decoder, PP-VAE and Spectral Lifter
 panels are hidden because they depend on ACE-Step's VAE. The VST chain, Mastering and the
-Final Normalizer work with any backend, including ACE Music Flash. Flash plays
+Final Normalizer work with any backend, including ACE Music Flash, and so does Hissyfilter. Flash plays
 the raw audio during rendering and saves the processed version when it finishes.
 StableStep is available on ACE-Step, MiniMax-Music3, YuE2 and HeartMuLa.
 
