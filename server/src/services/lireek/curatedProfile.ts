@@ -53,8 +53,13 @@ export function curatedSongs(artistId: number, selections: unknown): Record<stri
   const songs: Record<string, any>[] = [];
   const seen = new Set<string>();
   for (const raw of selections as CuratedSelection[]) {
-    const setId = Number(raw?.lyrics_set_id);
-    if (!Number.isFinite(setId)) throw new CuratedSelectionError('lyrics_set_id is required for each album');
+    const rawId: unknown = (raw as any)?.lyrics_set_id;
+    const setId = typeof rawId === 'number'
+      ? rawId
+      : typeof rawId === 'string' && rawId.trim() !== '' ? Number(rawId) : NaN;
+    if (!Number.isInteger(setId) || setId <= 0) {
+      throw new CuratedSelectionError('lyrics_set_id is required for each album');
+    }
     const set = db.getLyricsSet(setId);
     if (!set) throw new CuratedSelectionError(`Album ${setId} not found`, 404);
     if (set.artist_id !== artistId) {
@@ -63,7 +68,10 @@ export function curatedSongs(artistId: number, selections: unknown): Record<stri
     const albumSongs: any[] = Array.isArray(set.songs) ? set.songs : [];
     const indices = Array.isArray(raw?.song_indices) ? raw.song_indices : [];
     for (const rawIndex of indices) {
-      const index = Number(rawIndex);
+      const rawIndexValue: unknown = rawIndex;
+      const index = typeof rawIndexValue === 'number'
+        ? rawIndexValue
+        : typeof rawIndexValue === 'string' && rawIndexValue.trim() !== '' ? Number(rawIndexValue) : NaN;
       if (!Number.isInteger(index) || index < 0 || index >= albumSongs.length) continue;
       const song = albumSongs[index];
       if (!song || song.instrumental || !String(song.lyrics ?? '').trim()) continue;
@@ -84,19 +92,16 @@ export function curatedSongs(artistId: number, selections: unknown): Record<stri
   return songs;
 }
 
-/** Where a rebuild should write: the set this builder owns, or a new one. */
-function curatedSetId(artistId: number, songs: Record<string, any>[]): number {
+/** The set this builder owns, or null when the name belongs to the user. */
+function ownedCuratedSetId(artistId: number): number | null {
   const existing = db.findLyricsSetByAlbum(artistId, CURATED_ALBUM);
-  if (existing) {
-    const full = db.getLyricsSet(existing.id);
-    const ours = Array.isArray(full?.songs) && full.songs.every((song: any) => song?.curated === true);
-    if (ours) {
-      db.replaceLyricsSetSongs(existing.id, CURATED_ALBUM, songs);
-      return existing.id;
-    }
-  }
-  const created = db.saveLyricsSet(artistId, CURATED_ALBUM, songs.length, songs);
-  return Number(created.id);
+  if (!existing) return null;
+  const full = db.getLyricsSet(existing.id);
+  // An empty album cannot carry the curated marker, so `every` would accept a
+  // user-created empty album with the same name and overwrite it.
+  const ours = Array.isArray(full?.songs) && full.songs.length > 0 &&
+    full.songs.every((song: any) => song?.curated === true);
+  return ours ? existing.id : null;
 }
 
 /** The route's request body, read once so the wire keys live beside the build:
@@ -107,9 +112,12 @@ export function curatedProfileRequest(body: any): {
   provider: string;
   model?: string;
 } {
+  const provider = typeof body?.provider === 'string'
+    ? body.provider
+    : typeof body?.provider_name === 'string' ? body.provider_name : undefined;
   return {
     selections: body?.selections,
-    provider: body?.provider ?? body?.provider_name,
+    provider: provider as string,
     model: body?.model ?? undefined,
   };
 }
@@ -137,8 +145,18 @@ export async function buildCuratedProfile(
   if (!provider || !String(provider).trim()) throw new CuratedSelectionError('provider is required');
 
   const songs = curatedSongs(artistId, selections);
-  const setId = curatedSetId(artistId, songs);
+  const reusableId = ownedCuratedSetId(artistId);
+  // Build before touching the album: a failed LLM build must leave the
+  // previous curated album and its songs exactly as they were.
   const profileData = await build(artist.name, CURATED_ALBUM, songs, provider, model);
+  let setId: number;
+  if (reusableId !== null) {
+    db.replaceLyricsSetSongs(reusableId, CURATED_ALBUM, songs);
+    setId = reusableId;
+  } else {
+    const created = db.saveLyricsSet(artistId, CURATED_ALBUM, songs.length, songs);
+    setId = Number(created.id);
+  }
   const profile = db.saveProfile(setId, provider, model || '', profileData);
   const lyricsSet = db.getLyricsSet(setId);
   if (!lyricsSet) throw new Error('Curated album vanished after the build');

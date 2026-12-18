@@ -51,6 +51,7 @@
 // kernel gives each output element one source element.
 
 #include "train/yue2-preprocess-run.h"  // yp_read_ffmpeg / yp_read_native_48k, yue2-loudness.h
+#include <cstdio>
 
 #include "yue2/yue2-model.h"
 #include "yue2/yue2-vae-graph.h"  // yue2_vae_readback, yue2_vae_stage2d
@@ -569,20 +570,34 @@ static double yue2_al_spec_loss_host(const std::vector<float> & pred, const std:
 // decode route (WAV/MP3 native, anything else through ffmpeg, as preprocess
 // and tokenize choose it), same gain. Whole tracks are cached LRU, since the
 // clip working set revisits a handful of sources for a block of steps.
+struct Yue2AlRefKey {
+    std::string path;
+    double      gain_db = 0.0;
+    bool operator==(const Yue2AlRefKey & other) const {
+        return gain_db == other.gain_db && path == other.path;
+    }
+};
+
+struct Yue2AlRefEntry {
+    Yue2AlRefKey       key;
+    std::vector<float> audio;
+};
+
 struct Yue2AlRefCache {
     std::string ffmpeg = "ffmpeg";
     std::string tmp_wav;
     size_t      cap = 8;
-    std::list<std::pair<std::string, std::vector<float>>> lru;  // planar [ch0 S][ch1 S], front = newest
+    std::list<Yue2AlRefEntry> lru;  // planar [ch0 S][ch1 S], front = newest
     int64_t     loads = 0;
 };
 
 static const std::vector<float> * yue2_al_ref_track(Yue2AlRefCache * C, const std::string & path, double gain_db,
                                                     std::string * err) {
+    const Yue2AlRefKey key{path, gain_db};
     for (auto it = C->lru.begin(); it != C->lru.end(); ++it) {
-        if (it->first == path) {
+        if (it->key == key) {
             C->lru.splice(C->lru.begin(), C->lru, it);
-            return &C->lru.front().second;
+            return &C->lru.front().audio;
         }
     }
     std::string ext = path.size() > 4 ? path.substr(path.size() - 4) : std::string();
@@ -595,6 +610,9 @@ static const std::vector<float> * yue2_al_ref_track(Yue2AlRefCache * C, const st
         planar = yp_read_native_48k(path, &T);
     } else {
         planar = yp_read_ffmpeg(C->ffmpeg, path, C->tmp_wav, 48000, &T, err);
+        // yp_read_ffmpeg writes a decoded WAV to tmp_wav; it is only an input
+        // to the transcode, so do not leave it in the output directory.
+        if (!C->tmp_wav.empty()) std::remove(C->tmp_wav.c_str());
     }
     if (!planar || T <= 0) {
         free(planar);
@@ -607,11 +625,11 @@ static const std::vector<float> * yue2_al_ref_track(Yue2AlRefCache * C, const st
     std::vector<float> v(planar, planar + (size_t) T * 2);
     free(planar);
     C->loads++;
-    C->lru.emplace_front(path, std::move(v));
+    C->lru.emplace_front(Yue2AlRefEntry{key, std::move(v)});
     while (C->lru.size() > C->cap) {
         C->lru.pop_back();
     }
-    return &C->lru.front().second;
+    return &C->lru.front().audio;
 }
 
 // Samples [start, start+n) of both channels into [n, 2]. False when the span

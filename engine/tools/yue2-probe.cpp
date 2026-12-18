@@ -5747,17 +5747,26 @@ static int run_decode_latent(const std::string & models_dir, const std::string &
     if (gain_file.empty()) {
         gain_file = in_path;
         const std::string ext = ".f32";
-        if (gain_file.size() > ext.size() && gain_file.compare(gain_file.size() - ext.size(), ext.size(), ext) == 0) {
-            gain_file.resize(gain_file.size() - ext.size());
+        if (gain_file.size() > ext.size()) {
+            std::string tail = gain_file.substr(gain_file.size() - ext.size());
+            for (char & ch : tail) ch = (char) std::tolower((unsigned char) ch);
+            if (tail == ext) gain_file.resize(gain_file.size() - ext.size());
         }
         gain_file += ".gain";
     }
     double gain_db = 0.0;
     if (FILE * gf = fopen(gain_file.c_str(), "rb")) {
-        if (fscanf(gf, "%lf", &gain_db) != 1) {
+        const bool ok = fscanf(gf, "%lf", &gain_db) == 1 && std::isfinite(gain_db);
+        fclose(gf);
+        if (!ok) {
+            if (!gain_path.empty()) {
+                fprintf(stderr, "FATAL: gain file %s does not contain a finite number\n", gain_file.c_str());
+                yue2_unload(&m);
+                return 1;
+            }
+            fprintf(stderr, "WARNING: ignoring invalid gain file %s\n", gain_file.c_str());
             gain_db = 0.0;
         }
-        fclose(gf);
     } else if (!gain_path.empty()) {
         fprintf(stderr, "FATAL: cannot read gain file %s\n", gain_file.c_str());
         yue2_unload(&m);

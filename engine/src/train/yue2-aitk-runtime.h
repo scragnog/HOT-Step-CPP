@@ -808,10 +808,10 @@ inline ParseResult parse(int argc, char ** argv, Config * config, std::string * 
                 !detail::finite_float(text.c_str(), &parsed.audio_tmax) || parsed.audio_tmax < 0.0f || parsed.audio_tmax > 1.0f) { if (error) *error = "--audio-tmax must be in [0, 1]"; return ParseResult::error; }
         } else if (!std::strcmp(arg, "--audio-frames")) {
             std::string text; if (!detail::value(arg, argc, argv, &i, &text, error) ||
-                !detail::decimal_i32(text.c_str(), &parsed.audio_frames) || parsed.audio_frames < 1) { if (error) *error = "--audio-frames must be a positive integer"; return ParseResult::error; }
+                !detail::decimal_i32(text.c_str(), &parsed.audio_frames) || parsed.audio_frames < 1 || parsed.audio_frames > 1500) { if (error) *error = "--audio-frames must be in [1, 1500]"; return ParseResult::error; }
         } else if (!std::strcmp(arg, "--audio-margin")) {
             std::string text; if (!detail::value(arg, argc, argv, &i, &text, error) ||
-                !detail::decimal_i32(text.c_str(), &parsed.audio_margin) || parsed.audio_margin < 1) { if (error) *error = "--audio-margin must be a positive integer (at least 1: the VAE decoder is one sample short of ratio*frames)"; return ParseResult::error; }
+                !detail::decimal_i32(text.c_str(), &parsed.audio_margin) || parsed.audio_margin < 1 || parsed.audio_margin > 512) { if (error) *error = "--audio-margin must be in [1, 512] (at least 1: the VAE decoder is one sample short of ratio*frames)"; return ParseResult::error; }
         } else if (!std::strcmp(arg, "--vae")) {
             if (!detail::value(arg, argc, argv, &i, &parsed.vae_path, error)) return ParseResult::error;
         } else if (!std::strcmp(arg, "--audio-check")) {

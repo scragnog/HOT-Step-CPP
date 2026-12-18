@@ -223,12 +223,12 @@ async function modelPick(
   selection: Readonly<Record<string, string>>,
 ): Promise<Record<'dit' | 'lm' | 'vae' | 'embedding', string>> {
   const pick = {
-    dit: selection.dit ?? '',
-    lm: selection.lm ?? '',
-    vae: selection.vae ?? '',
-    embedding: selection.embedding ?? '',
+    dit: typeof selection.dit === 'string' ? selection.dit : '',
+    lm: typeof selection.lm === 'string' ? selection.lm : '',
+    vae: typeof selection.vae === 'string' ? selection.vae : '',
+    embedding: typeof selection.embedding === 'string' ? selection.embedding : '',
   };
-  if (pick.dit && pick.lm && pick.vae) return pick;
+  if (pick.dit && pick.lm && pick.vae && pick.embedding) return pick;
   try {
     const { default: defaults } = await aceClient.props();
     // The engine's /props `default` object is not documented in this repo, so a
@@ -280,10 +280,11 @@ function trtIoDtypeOnDisk(dit: string | undefined): string | undefined {
         const found = sidecar(candidate);
         if (found) return found;
       } else if (st.isDirectory()) {
-        for (const name of readdirSync(candidate)) {
-          if (!name.toLowerCase().endsWith('.onnx')) continue;
-          const found = sidecar(resolve(candidate, name));
-          if (found) return found;
+        // Match the engine's choice: deterministic order, first dit*.onnx.
+        for (const name of readdirSync(candidate).sort()) {
+          const lower = name.toLowerCase();
+          if (!lower.endsWith('.onnx') || !lower.includes('dit')) continue;
+          return sidecar(resolve(candidate, name));
         }
       }
     } catch { /* try the next location */ }

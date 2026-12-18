@@ -494,12 +494,14 @@ export function carryChecked(
       if (candidate < distance) { distance = candidate; from = index; }
     }
     if (from < 0) return line;
-    candidates.splice(candidates.indexOf(from), 1);
     const old = oldLines[from];
     if (old.words.length !== line.words.length || distance > CHECKED_MOVE_SEC) {
       skipped++;
       return line;
     }
+    // Consume the old placement only when it was actually carried, so a later
+    // occurrence of the same line can still match it.
+    candidates.splice(candidates.indexOf(from), 1);
     kept++;
     // Restored in the same clock as `newLines`. A selection's words are relative
     // to their crop and the caller shifts the block back afterwards, so keeping
@@ -1475,7 +1477,7 @@ export function polishLines(
   out.forEach((line, li) => line.words.forEach((word, wi) => {
     const at = { line: li, word: wi };
     order.push(at);
-    const layer = word.layer ?? line.layer ?? 'lead';
+    const layer = wordLayer(line, word);
     const stream = streams.get(layer);
     if (stream) stream.push(at);
     else streams.set(layer, [at]);

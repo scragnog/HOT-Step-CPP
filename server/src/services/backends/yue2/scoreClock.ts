@@ -15,7 +15,7 @@ export interface ScoreClockBar extends Tempo {
 
 function parseTempo(value: string): Tempo {
   const match = /^\s*(?:(\d+)\s*\/\s*(\d+)\s*=\s*)?(\d+(?:\.\d+)?)\s*$/.exec(value);
-  if (!match || (match[2] && Number(match[2]) === 0) || Number(match[3]) <= 0) {
+  if (!match || (match[1] && (Number(match[1]) <= 0 || Number(match[2]) <= 0)) || Number(match[3]) <= 0) {
     throw new Error('Unsupported score Q: tempo.');
   }
   return { bpm: Number(match[3]), beatWholeNotes: match[1] ? Number(match[1]) / Number(match[2]) : 1 / 4 };

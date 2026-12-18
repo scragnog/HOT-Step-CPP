@@ -719,6 +719,7 @@ int main(int argc, char ** argv) {
     };
 
     std::vector<TensorPlan> plans((size_t) n_tensors);
+    int n_flat_unaligned = 0;
 
     for (int i = 0; i < n_tensors; i++) {
         const char *         name   = gguf_get_tensor_name(inp, i);
@@ -805,6 +806,12 @@ int main(int argc, char ** argv) {
                 plans[(size_t) i] = { target, true, false, false };
             }
         } else {
+            if (flat_conv && can_convert && !aligned) {
+                fprintf(stderr, "[Quantize] note: '%s' stays %s: flattened width %lld is not a multiple of %lld (%s block)\n",
+                        name, ggml_type_name(t->type), (long long) row_elems,
+                        (long long) ggml_blck_size(target), ggml_type_name(target));
+                n_flat_unaligned++;
+            }
             gguf_add_tensor(out, t);
         }
     }
@@ -843,7 +850,12 @@ int main(int argc, char ** argv) {
         size_t pad = (alignment - (data_pos % alignment)) % alignment;
         if (pad > 0) {
             uint8_t zeros[64] = {};
-            fwrite(zeros, 1, pad, fout);
+            if (fwrite(zeros, 1, pad, fout) != pad) {
+                fprintf(stderr, "[Quantize] FATAL: write failed while padding before '%s'\n", name);
+                fclose(fout);
+                remove(out_path);
+                return 1;
+            }
             data_pos += pad;
         }
 
@@ -854,7 +866,12 @@ int main(int argc, char ** argv) {
             std::vector<float> f32((size_t) nel);
             to_f32(src, f32.data(), nel, t->type);
             size_t out_size = (size_t) nel * sizeof(float);
-            fwrite(f32.data(), 1, out_size, fout);
+            if (fwrite(f32.data(), 1, out_size, fout) != out_size) {
+                fprintf(stderr, "[Quantize] FATAL: write failed for promoted tensor '%s'\n", name);
+                fclose(fout);
+                remove(out_path);
+                return 1;
+            }
             data_pos += out_size;
             bytes_out += (int64_t) out_size;
             n_promoted++;
@@ -870,14 +887,25 @@ int main(int argc, char ** argv) {
             // Column importances for THIS tensor, or null to fall back to
             // round-to-nearest. A mismatched length means the imatrix was
             // collected against a different checkpoint; using it would silently
-            // weight the wrong columns, so drop it and say so.
+            // weight the wrong columns, so drop it and say so. For a flattened
+            // scalar-encoder conv, a per-tap imatrix (width k) is expanded across
+            // the input channels to the flattened row width k*in.
             const float * iw = nullptr;
+            std::vector<float> expanded_iw;
             if (!imat.col.empty()) {
                 auto it = imat.col.find(name);
                 if (it != imat.col.end()) {
                     if ((int64_t) it->second.size() == n_per_row) {
                         iw = it->second.data();
                         n_with_imatrix++;
+                    } else if (plan.flat && (int64_t) it->second.size() == t->ne[0] && t->ne[0] > 0) {
+                        const size_t taps = (size_t) t->ne[0];
+                        expanded_iw.resize((size_t) n_per_row);
+                        for (size_t j = 0; j < expanded_iw.size(); j++) expanded_iw[j] = it->second[j % taps];
+                        iw = expanded_iw.data();
+                        n_with_imatrix++;
+                        fprintf(stderr, "[Quantize] expanded per-tap imatrix for '%s' from %zu to %lld columns\n",
+                                name, it->second.size(), (long long) n_per_row);
                     } else {
                         fprintf(stderr, "[Quantize] imatrix entry for '%s' is %zu wide, tensor is %lld -- ignored\n",
                                 name, it->second.size(), (long long) n_per_row);
@@ -889,21 +917,39 @@ int main(int argc, char ** argv) {
             std::vector<uint8_t> qbuf(qsize);
             ggml_quantize_chunk(plan.target, f32.data(), qbuf.data(), 0, nrows, n_per_row, iw);
 
-            fwrite(qbuf.data(), 1, qsize, fout);
+            if (fwrite(qbuf.data(), 1, qsize, fout) != qsize) {
+                fprintf(stderr, "[Quantize] FATAL: write failed for quantized tensor '%s'\n", name);
+                fclose(fout);
+                remove(out_path);
+                return 1;
+            }
             data_pos += qsize;
             bytes_out += (int64_t) qsize;
             n_quantized++;
         } else {
             // Keep as-is
-            fwrite(src, 1, src_size, fout);
+            if (fwrite(src, 1, src_size, fout) != src_size) {
+                fprintf(stderr, "[Quantize] FATAL: write failed for tensor '%s'\n", name);
+                fclose(fout);
+                remove(out_path);
+                return 1;
+            }
             data_pos += src_size;
             bytes_out += (int64_t) src_size;
         }
     }
 
-    fclose(fout);
+    if (fclose(fout) != 0) {
+        fprintf(stderr, "[Quantize] FATAL: close failed for %s\n", out_path);
+        remove(out_path);
+        return 1;
+    }
 
     fprintf(stderr, "[Quantize] Quantized %d/%d tensors, promoted %d to F32\n", n_quantized, n_tensors, n_promoted);
+    if (n_flat_unaligned) {
+        fprintf(stderr, "[Quantize] WARNING: %d scalar-encoder conv kernel(s) left in their source type "
+                        "(flattened width is not block-aligned for the target)\n", n_flat_unaligned);
+    }
     if (imat_path) {
         // The interesting number is the SHORTFALL. A tensor quantized without an
         // imatrix is not an error, it just did not get the benefit -- and that is

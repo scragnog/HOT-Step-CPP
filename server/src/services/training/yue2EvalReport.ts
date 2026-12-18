@@ -283,14 +283,19 @@ export function wavStats(buf: Uint8Array): WavStats {
     const id = tag(off);
     const size = view.getUint32(off + 4, true);
     const body = off + 8;
-    if (id === 'fmt ' && size >= 16) {
+    if (id === 'fmt ' && size >= 16 && body + 16 <= buf.byteLength) {
       format = view.getUint16(body, true);
       channels = view.getUint16(body + 2, true);
       sampleRate = view.getUint32(body + 4, true);
       bitsPerSample = view.getUint16(body + 14, true);
-    } else if (id === 'data') {
+      // WAVE_FORMAT_EXTENSIBLE carries the real format tag in the first two
+      // bytes of the SubFormat GUID at offset 24.
+      if (format === 0xfffe && size >= 40 && body + 40 <= buf.byteLength) {
+        format = view.getUint16(body + 24, true);
+      }
+    } else if (id === 'data' && body <= buf.byteLength) {
       dataStart = body;
-      dataBytes = Math.min(size, buf.byteLength - body);
+      dataBytes = Math.max(0, Math.min(size, buf.byteLength - body));
       break;
     }
     off = body + size + (size & 1);
@@ -434,7 +439,7 @@ export interface MemorizationSummary {
   checkedRenders: number;
   warnSec: number;
   flagSec: number;
-  arms: Array<{ id: string; maxSec: number | null; meanSec: number | null; flagged: number }>;
+  arms: Array<{ id: string; checked: number; maxSec: number | null; meanSec: number | null; flagged: number }>;
   hits: MemoHit[];
   flag: 'unchecked' | 'ok' | 'warn' | 'critical';
 }
@@ -567,9 +572,11 @@ export function analyzeEval(input: {
     warnSec: MEMORIZATION_WARN_SEC,
     flagSec: MEMORIZATION_FLAG_SEC,
     arms: manifest.arms.map(arm => {
-      const secs = memHits.filter(h => h.arm === arm.id).map(h => h.seconds);
+      const armHits = memHits.filter(h => h.arm === arm.id);
+      const secs = armHits.map(h => h.seconds);
       return {
         id: arm.id,
+        checked: armHits.length,
         maxSec: secs.length ? Math.max(...secs) : null,
         meanSec: finiteMean(secs),
         flagged: secs.filter(s => s > MEMORIZATION_FLAG_SEC).length,
@@ -801,7 +808,7 @@ export function renderMarkdown(analysis: EvalAnalysis, manifest: EvalManifest): 
     lines.push(`Longest common contiguous code run between each render and any training song (${CODEC_FRAME_HZ} Hz codec frames). Warn above ${mem.warnSec}s, fail above ${mem.flagSec}s.`, '');
     lines.push('| Arm | Checked | Max replay (s) | Mean replay (s) | Flagged |', '|---|---|---|---|---|');
     for (const a of mem.arms) {
-      lines.push(`| ${a.id} | ${mem.checkedRenders} | ${fmt(a.maxSec)} | ${fmt(a.meanSec)} | ${a.flagged} |`);
+      lines.push(`| ${a.id} | ${a.checked} | ${fmt(a.maxSec)} | ${fmt(a.meanSec)} | ${a.flagged} |`);
     }
     lines.push('');
     if (mem.hits.length) {

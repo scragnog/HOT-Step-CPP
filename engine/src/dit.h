@@ -237,9 +237,17 @@ static bool dit_ends_with_gguf(const char * path) {
 }
 
 // Helper: check if path ends with .onnx OR is a directory containing .onnx files
+static bool dit_path_has_onnx_ext(const char * name) {
+    const size_t len = strlen(name);
+    if (len < 5) return false;
+    const char * ext = name + len - 5;
+    return tolower((unsigned char) ext[0]) == '.' && tolower((unsigned char) ext[1]) == 'o' &&
+           tolower((unsigned char) ext[2]) == 'n' && tolower((unsigned char) ext[3]) == 'n' &&
+           tolower((unsigned char) ext[4]) == 'x';
+}
+
 static bool dit_ends_with_onnx(const char * path) {
-    size_t len = strlen(path);
-    if (len >= 5 && strcmp(path + len - 5, ".onnx") == 0) {
+    if (dit_path_has_onnx_ext(path)) {
         return true;
     }
     // Check if path is a directory containing any .onnx file
@@ -247,21 +255,24 @@ static bool dit_ends_with_onnx(const char * path) {
     struct stat st;
     if (stat(path, &st) == 0 && (st.st_mode & S_IFDIR)) {
 #ifdef _WIN32
-        std::string pattern = std::string(path) + "\\*.onnx";
+        std::string pattern = std::string(path) + "\\*";
         WIN32_FIND_DATAA fd;
         HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
         if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (dit_path_has_onnx_ext(fd.cFileName)) {
+                    FindClose(h);
+                    return true;
+                }
+            } while (FindNextFileA(h, &fd));
             FindClose(h);
-            return true;
         }
 #else
         DIR * d = opendir(path);
         if (d) {
             struct dirent * ent;
             while ((ent = readdir(d)) != nullptr) {
-                const char * name = ent->d_name;
-                size_t nlen = strlen(name);
-                if (nlen >= 5 && strcmp(name + nlen - 5, ".onnx") == 0) {
+                if (dit_path_has_onnx_ext(ent->d_name)) {
                     closedir(d);
                     return true;
                 }

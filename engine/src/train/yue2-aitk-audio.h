@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace yue2_aitk {
@@ -42,6 +43,7 @@ inline bool parse_sources(yyjson_val * root, const std::filesystem::path & base,
         return false;
     }
     size_t i = 0, max = 0;
+    std::unordered_set<std::string> ambiguous;
     yyjson_val * s = nullptr;
     yyjson_arr_foreach(arr, i, max, s) {
         if (!yyjson_is_obj(s)) {
@@ -75,8 +77,17 @@ inline bool parse_sources(yyjson_val * root, const std::filesystem::path & base,
             (*out)[name] = src;
         }
         const std::string base_name = std::filesystem::u8path(path).filename().u8string();
-        if (!base_name.empty() && out->find(base_name) == out->end()) {
-            (*out)[base_name] = src;
+        if (!base_name.empty() && base_name != name && ambiguous.find(base_name) == ambiguous.end()) {
+            auto it = out->find(base_name);
+            if (it == out->end()) {
+                (*out)[base_name] = src;
+            } else if (it->second.path != src.path || it->second.has_gain != src.has_gain ||
+                       it->second.gain_db != src.gain_db) {
+                // Two sources with the same basename must not resolve a bare
+                // basename lookup to whichever happened to be listed first.
+                out->erase(it);
+                ambiguous.insert(base_name);
+            }
         }
     }
     return !out->empty();

@@ -517,19 +517,26 @@ export function readYue2PreprocessSummary(manifestPath: string): Yue2CacheSummar
     // format it does not recognise and reads the file anyway
     // (yue2-nar-train-run.h:1279), so refusing here on a future
     // `yue2-preprocess-v2` would block a run the engine would have accepted.
-    if (!Number.isFinite(Number(j.n_clips))) return null;
+    const num = (value: unknown): number | null => {
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+      if (typeof value === 'string' && value.trim() !== '') {
+        const n = Number(value);
+        if (Number.isFinite(n)) return n;
+      }
+      return null;
+    };
+    const clips = num(j.n_clips);
+    if (clips === null) return null;
     return {
-      sources: Number(j.n_sources) || 0,
-      clips: Number(j.n_clips) || 0,
-      clipFrames: Number(j.clip_frames) || 0,
+      sources: num(j.n_sources) ?? 0,
+      clips,
+      clipFrames: num(j.clip_frames) ?? 0,
       captionMode: typeof j.caption_mode === 'string' ? j.caption_mode : '',
-      totalAudioSec: Number(j.total_audio_sec) || 0,
-      skipped: Number(j.n_skipped) || 0,
-      failed: Number(j.n_failed) || 0,
-      loudnessLufs:
-        Number.isFinite(Number(j.loudness_target_lufs)) && j.loudness_target_lufs !== undefined
-          ? Number(j.loudness_target_lufs)
-          : null,
+      totalAudioSec: num(j.total_audio_sec) ?? 0,
+      skipped: num(j.n_skipped) ?? 0,
+      failed: num(j.n_failed) ?? 0,
+      // null/'' used to coerce to 0 LUFS instead of "pre-normalization cache".
+      loudnessLufs: num(j.loudness_target_lufs),
     };
   } catch {
     return null;

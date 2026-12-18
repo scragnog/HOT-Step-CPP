@@ -26,7 +26,11 @@ const mib = (bytes: number) => Math.round(bytes / 2 ** 20);
 /** Host memory to leave untouched by a load: the engine's own buffers, the
  *  allocator's headroom, and everything else the desktop is doing. Override with
  *  ACESTEPCPP_HOST_RESERVE_MB when a machine is tight on purpose. */
-export const ACE_HOST_RESERVE_BYTES = Number(process.env.ACESTEPCPP_HOST_RESERVE_MB ?? 1024) * 2 ** 20;
+export const ACE_HOST_RESERVE_BYTES = (() => {
+  const raw = process.env.ACESTEPCPP_HOST_RESERVE_MB;
+  const mb = raw === undefined || raw.trim() === '' ? 1024 : Number(raw);
+  return (Number.isFinite(mb) && mb >= 0 ? mb : 1024) * 2 ** 20;
+})();
 
 /** The model files a request will load, as the names the engine resolves. */
 export interface AceModelPick {
@@ -111,12 +115,29 @@ export function aceAdmission(pick: AceModelPick, deps: AceAdmissionDeps): Genera
     return orUnknown(`no ACE model file could be measured on disk (${missing.join(', ')})`);
   }
 
-  const reserve = deps.reserveBytes ?? ACE_HOST_RESERVE_BYTES;
-  const free = deps.availableBytes() - reserve;
+  const available = deps.availableBytes();
+  if (!Number.isFinite(available)) {
+    return orUnknown('the host memory reading is unavailable');
+  }
+  const reserveRaw = deps.reserveBytes ?? ACE_HOST_RESERVE_BYTES;
+  const reserve = Number.isFinite(reserveRaw) ? Math.max(0, reserveRaw) : ACE_HOST_RESERVE_BYTES;
+  const free = available - reserve;
   const shared = { estimateGb: gib(need), freeGb: gib(Math.max(0, free)) };
 
   const warning = deps.warning ? { warning: deps.warning } : {};
   if (need <= free) {
+    if (missing.length > 0) {
+      // The measured files fit, but the whole named set was not measured: a
+      // missing model could still push the load over the limit.
+      return {
+        ...shared,
+        ...warning,
+        verdict: 'unknown',
+        detail:
+          `measured ${names.length - missing.length} of ${names.length} ACE model file(s) at ${gib(need)} GiB, ` +
+          `but could not measure ${missing.join(', ')} on disk`,
+      };
+    }
     return {
       ...shared,
       ...warning,

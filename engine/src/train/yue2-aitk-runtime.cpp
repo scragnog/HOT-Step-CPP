@@ -1684,7 +1684,7 @@ static int run_impl(Config config, std::string * error) {
             finish_stage();
             if (++cursor == order.size()) { sampler.rng().shuffle(order); cursor=0; }
             sum.ar_ce += metrics.ar_ce; sum.ar_kl += metrics.ar_kl; sum.nar_mse += metrics.nar_mse;
-            sum.nar_audio += metrics.nar_audio; if (audio_ready) audio_steps++;
+            if (audio_ready) { sum.nar_audio += metrics.nar_audio; audio_steps++; }
             sum.cursor_ce += metrics.cursor_ce; sum.cursor_frames += metrics.cursor_frames;
             input.batch = nullptr;  // `sampled` ends with this micro-step
             }
@@ -1709,7 +1709,7 @@ static int run_impl(Config config, std::string * error) {
             if (planner_frozen_at >= 0) line << ",\"planner_frozen\":true";
             else line << ",\"ar_ce\":" << metrics.ar_ce << ",\"ar_kl\":" << metrics.ar_kl;
             line << ",\"nar_mse\":" << metrics.nar_mse;
-            if (audio.al_ready) line << ",\"nar_audio\":" << metrics.nar_audio;
+            if (audio_steps > 0) line << ",\"nar_audio\":" << metrics.nar_audio;
             line << ",\"gradient_norm\":" << metrics.gradient_norm;
             if (use_lm) line << ",\"lr\":" << lm->opt.base_lr;
             if (in_tail()) line << ",\"lr_tail\":true";

@@ -105,7 +105,13 @@ for (const file of [...tracked, ...untrackedNew]) {
   for (const m of text.matchAll(linkRe)) {
     let target = m[1];
     if (/^(https?:|mailto:|#|data:)/.test(target)) continue;
-    target = decodeURIComponent(target.split('#')[0]);
+    const encoded = target.split('#')[0];
+    try {
+      target = decodeURIComponent(encoded);
+    } catch {
+      fail.push(`${file}: malformed percent-encoding in link ${m[1]}`);
+      continue;
+    }
     if (!target) continue;
     const resolved = path.resolve(path.dirname(path.join(ROOT, file)), target);
     if (fs.existsSync(resolved)) continue;
@@ -149,7 +155,11 @@ if (exists('FEATURES.md')) {
   walk(path.join(ROOT, 'ui/src'));
   const baseline = exists(BASELINE) ? JSON.parse(fs.readFileSync(path.join(ROOT, BASELINE), 'utf8')) : {};
   if (process.argv.includes('--update-ui-baseline')) {
-    const next = Object.fromEntries(Object.keys(counts).sort().map((k) => [k, Math.min(counts[k], baseline[k] ?? counts[k])]));
+    // Only shrink: a file that is not in the baseline is never added here.
+    const next = Object.fromEntries(Object.keys(baseline).sort().flatMap((k) => {
+      const n = Math.min(counts[k] ?? 0, baseline[k]);
+      return n > 0 ? [[k, n]] : [];
+    }));
     fs.writeFileSync(path.join(ROOT, BASELINE), JSON.stringify(next, null, 2) + '\n');
     console.log(`[check-docs] ${BASELINE}: ${Object.keys(next).length} file(s), ${Object.values(next).reduce((a, b) => a + b, 0)} native control(s) still allowed`);
   } else {
@@ -198,7 +208,7 @@ if (exists('FEATURES.md')) {
       if (cols === null) cols = n;
       else if (n !== cols) fail.push(`${file}:${i + 1}: table row has ${n} cells, the header has ${cols}`);
       if (/^\|\s+-{3,}/.test(line)) fail.push(`${file}:${i + 1}: padded table separator, use |---|---|`);
-      const cells = line.replace(/`[^`]*`/g, 'CODE').split('|').slice(1, -1);
+      const cells = line.replace(/\\\|/g, 'ESC').replace(/`[^`]*`/g, 'CODE').split('|').slice(1, -1);
       if (cells.some((cell) => /\S {2,}\S/.test(cell.trim()))) fail.push(`${file}:${i + 1}: table cell padded for alignment, cells are single-spaced`);
     }
   }

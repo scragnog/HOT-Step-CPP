@@ -19,6 +19,9 @@ let sessionDir: string | null = null;
 let generationsDir: string | null = null;
 let consoleLogStream: fs.WriteStream | null = null;
 let engineLogStream: fs.WriteStream | null = null;
+/** stdout/stderr are wrapped once per process; a later initLogger reuses the
+ *  wrapper instead of stacking a second one that writes every line twice. */
+let stdioHooked = false;
 
 /** Per-generation log buffers: jobId → lines[] */
 const generationBuffers = new Map<string, string[]>();
@@ -92,24 +95,29 @@ export function initLogger(): string {
   // Open console log stream
   const consoleLogPath = path.join(sessionDir, 'node_console.log');
   consoleLogStream = fs.createWriteStream(consoleLogPath, { flags: 'a' });
+  consoleLogStream.on('error', () => { /* logging must not crash the server */ });
 
   // Open engine log stream
   const engineLogPath = path.join(sessionDir, 'ace_engine.log');
   engineLogStream = fs.createWriteStream(engineLogPath, { flags: 'a' });
+  engineLogStream.on('error', () => { /* logging must not crash the server */ });
 
   // Hook stdout/stderr to mirror transparently (same pattern as hot-step-9000)
-  const originalStdoutWrite = process.stdout.write.bind(process.stdout);
-  const originalStderrWrite = process.stderr.write.bind(process.stderr);
+  if (!stdioHooked) {
+    stdioHooked = true;
+    const originalStdoutWrite = process.stdout.write.bind(process.stdout);
+    const originalStderrWrite = process.stderr.write.bind(process.stderr);
 
-  (process.stdout as any).write = (chunk: any, encoding?: any, callback?: any) => {
-    try { consoleLogStream?.write(chunk); } catch { /* ignore */ }
-    return originalStdoutWrite(chunk, encoding, callback);
-  };
+    (process.stdout as any).write = (chunk: any, encoding?: any, callback?: any) => {
+      try { consoleLogStream?.write(chunk); } catch { /* ignore */ }
+      return originalStdoutWrite(chunk, encoding, callback);
+    };
 
-  (process.stderr as any).write = (chunk: any, encoding?: any, callback?: any) => {
-    try { consoleLogStream?.write(chunk); } catch { /* ignore */ }
-    return originalStderrWrite(chunk, encoding, callback);
-  };
+    (process.stderr as any).write = (chunk: any, encoding?: any, callback?: any) => {
+      try { consoleLogStream?.write(chunk); } catch { /* ignore */ }
+      return originalStderrWrite(chunk, encoding, callback);
+    };
+  }
 
   consoleLogStream.write(`[Logger] Session started at ${isoTimestamp()}\n`);
   consoleLogStream.write(`[Logger] Log directory: ${sessionDir}\n`);
@@ -271,8 +279,18 @@ export function getSessionDir(): string | null {
  * Close all log streams. Call during shutdown.
  */
 export function closeLogger(): void {
-  try { consoleLogStream?.end(); } catch { /* ignore */ }
-  try { engineLogStream?.end(); } catch { /* ignore */ }
+  const end = (stream: fs.WriteStream | null | undefined) => {
+    try { stream?.end(); } catch { /* ignore */ }
+  };
+  end(consoleLogStream);
+  end(engineLogStream);
+  for (const stream of workerLogStreams.values()) end(stream);
+  for (const stream of trainingStreams.values()) end(stream);
+  workerLogStreams.clear();
+  trainingStreams.clear();
+  generationBuffers.clear();
   consoleLogStream = null;
   engineLogStream = null;
+  sessionDir = null;
+  generationsDir = null;
 }

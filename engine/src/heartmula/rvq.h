@@ -133,8 +133,8 @@ struct Weights {
                 long long    p0 = 0, p1 = 0, p2 = 0;
                 int          used = 0;
                 require(sscanf(shape, "%lld,%lld,%lld%n", &p0, &p1, &p2, &used) == 3 && shape[used] == '\0' &&
-                        p0 > 0 && p1 > 0 && p2 > 0 && p0 <= src->ne[0] && p2 == src->ne[1] &&
-                        p0 * p1 == src->ne[0],
+                        p0 > 0 && p1 > 0 && p2 > 0 && p2 == src->ne[1] &&
+                        p1 <= src->ne[0] && src->ne[0] % p1 == 0 && p0 == src->ne[0] / p1,
                         std::string(path) + ": invalid original shape for " + name);
                 const int64_t o0 = (int64_t) p0, o1 = (int64_t) p1, o2 = (int64_t) p2;
                 auto dst = ggml_new_tensor_3d(storage.ctx, GGML_TYPE_F32, o0, o1, o2);

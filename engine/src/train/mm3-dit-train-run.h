@@ -604,12 +604,19 @@ static bool mm3_attn_selftest_cpu(int64_t D, int64_t Nh, int64_t S, std::string 
                                 nullptr, true };
         ggml_context * ctx = ggml_init(ip);
         if (!ctx) { if (err) *err = "selftest ctx init failed"; return false; }
-        ggml_tensor * q = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, S, Nh, 1);
-        ggml_tensor * k = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, S, Nh, 1);
-        ggml_tensor * v = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, S, Nh, 1);
+        // Match mm3_dt_block: the tensors are contiguous [D, Nh, S] after RoPE
+        // and attention receives the permuted, non-contiguous [D, S, Nh] view.
+        // Building contiguous [D, S, Nh] inputs instead would hide any stride
+        // bug in the attention kernels.
+        ggml_tensor * qb = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, Nh, S, 1);
+        ggml_tensor * kb = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, Nh, S, 1);
+        ggml_tensor * vb = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, Nh, S, 1);
         ggml_tensor * d = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, (int64_t) N);
-        ggml_set_input(q); ggml_set_input(k); ggml_set_input(v); ggml_set_input(d);
-        ggml_set_param(q); ggml_set_param(k); ggml_set_param(v);
+        ggml_set_input(qb); ggml_set_input(kb); ggml_set_input(vb); ggml_set_input(d);
+        ggml_set_param(qb); ggml_set_param(kb); ggml_set_param(vb);
+        ggml_tensor * q = ggml_permute(ctx, qb, 0, 2, 1, 3);
+        ggml_tensor * k = ggml_permute(ctx, kb, 0, 2, 1, 3);
+        ggml_tensor * v = ggml_permute(ctx, vb, 0, 2, 1, 3);
         ggml_tensor * o = flash ? mm3_dt_attn_flash(ctx, q, k, v, scale, GGML_PREC_F32)
                                 : mm3_dit_attn_f32(ctx, q, k, v, scale);
         o = ggml_cont(ctx, o);
@@ -620,9 +627,9 @@ static bool mm3_attn_selftest_cpu(int64_t D, int64_t Nh, int64_t S, std::string 
         if (!gf) { ggml_free(ctx); if (err) *err = "selftest graph build failed"; return false; }
         ggml_build_forward_expand(gf, loss);
         ggml_build_backward_expand(ctx, gf, nullptr);
-        ggml_tensor * gq = ggml_graph_get_grad(gf, q);
-        ggml_tensor * gk = ggml_graph_get_grad(gf, k);
-        ggml_tensor * gv = ggml_graph_get_grad(gf, v);
+        ggml_tensor * gq = ggml_graph_get_grad(gf, qb);
+        ggml_tensor * gk = ggml_graph_get_grad(gf, kb);
+        ggml_tensor * gv = ggml_graph_get_grad(gf, vb);
         if (!gq || !gk || !gv) { ggml_free(ctx); if (err) *err = "selftest missing gradient"; return false; }
         for (ggml_tensor * t = gq; t; t = t->view_src) ggml_set_output(t);
         for (ggml_tensor * t = gk; t; t = t->view_src) ggml_set_output(t);
@@ -638,15 +645,17 @@ static bool mm3_attn_selftest_cpu(int64_t D, int64_t Nh, int64_t S, std::string 
         ggml_build_forward_expand(gf, gkc);
         ggml_build_forward_expand(gf, gvc);
         ggml_backend_sched_reset(sc);
-        bool ok = ggml_backend_sched_alloc_graph(sc, gf);
-        if (ok) {
-            ggml_backend_tensor_set(q, q0.data(), 0, N * sizeof(float));
-            ggml_backend_tensor_set(k, k0.data(), 0, N * sizeof(float));
-            ggml_backend_tensor_set(v, v0.data(), 0, N * sizeof(float));
-            ggml_backend_tensor_set(d, do0.data(), 0, N * sizeof(float));
-            ggml_graph_reset(gf);
-            ok = ggml_backend_sched_graph_compute(sc, gf) == GGML_STATUS_SUCCESS;
+        if (!ggml_backend_sched_alloc_graph(sc, gf)) {
+            if (err) *err = "selftest graph alloc failed";
+            ggml_free(ctx);
+            return false;
         }
+        ggml_backend_tensor_set(qb, q0.data(), 0, N * sizeof(float));
+        ggml_backend_tensor_set(kb, k0.data(), 0, N * sizeof(float));
+        ggml_backend_tensor_set(vb, v0.data(), 0, N * sizeof(float));
+        ggml_backend_tensor_set(d, do0.data(), 0, N * sizeof(float));
+        ggml_graph_reset(gf);
+        const bool ok = ggml_backend_sched_graph_compute(sc, gf) == GGML_STATUS_SUCCESS;
         if (ok) {
             arm->o.resize(N); arm->dq.resize(N); arm->dk.resize(N); arm->dv.resize(N);
             ggml_backend_tensor_get(o, arm->o.data(), 0, N * sizeof(float));
@@ -723,19 +732,35 @@ static int mm3_train_dit_run(const MM3TrainArgs & a) {
                         (int) (a.crop + 1), (int) (a.crop + 1), /*B=*/1, 1.0f / sqrtf((float) c.head_dim),
                         &pf, &pb, (a.attn == "flash-f32") ? GGML_PREC_F32 : GGML_PREC_DEFAULT,
                         /*has_mask=*/false);
+        const bool verify_only = a.attn_verify && !flash_attn;
         if (!(pf && pb)) {
-            fprintf(stderr, "[mm3-train] --attn %s: backend %s does not support the fused attention ops at "
-                            "D %d Nh %d S %lld (fwd %s bwd %s); refusing rather than letting the scheduler split "
-                            "attention onto the CPU. Use --attn exact.\n",
-                    a.attn.c_str(), ggml_backend_name(m.backend), (int) c.head_dim, (int) c.head_count,
-                    (long long) (a.crop + 1), pf ? "yes" : "NO", pb ? "yes" : "NO");
+            if (verify_only) {
+                fprintf(stderr, "[mm3-train] --attn-verify: backend %s does not support the fused attention ops at "
+                                "D %d Nh %d S %lld (fwd %s bwd %s); --attn exact itself does not need them, "
+                                "but --attn-verify's flash arm does.\n",
+                        ggml_backend_name(m.backend), (int) c.head_dim, (int) c.head_count,
+                        (long long) (a.crop + 1), pf ? "yes" : "NO", pb ? "yes" : "NO");
+            } else {
+                fprintf(stderr, "[mm3-train] --attn %s: backend %s does not support the fused attention ops at "
+                                "D %d Nh %d S %lld (fwd %s bwd %s); refusing rather than letting the scheduler split "
+                                "attention onto the CPU. Use --attn exact.\n",
+                        a.attn.c_str(), ggml_backend_name(m.backend), (int) c.head_dim, (int) c.head_count,
+                        (long long) (a.crop + 1), pf ? "yes" : "NO", pb ? "yes" : "NO");
+            }
             return 1;
         }
-        fprintf(stderr, "[mm3-train] --attn %s: %s supports FLASH_ATTN_TRAIN and _BACK at D %d Nh %d S %lld; "
-                        "requested precision %s\n",
-                a.attn.c_str(), ggml_backend_name(m.backend), (int) c.head_dim, (int) c.head_count,
-                (long long) (a.crop + 1),
-                attn_prec_req == GGML_PREC_F32 ? "f32 (strict scalar kernels)" : "tf32-where-available");
+        if (verify_only) {
+            fprintf(stderr, "[mm3-train] --attn-verify: %s supports FLASH_ATTN_TRAIN and _BACK at D %d Nh %d S %lld "
+                            "(flash verify arm; training itself uses --attn exact)\n",
+                    ggml_backend_name(m.backend), (int) c.head_dim, (int) c.head_count,
+                    (long long) (a.crop + 1));
+        } else {
+            fprintf(stderr, "[mm3-train] --attn %s: %s supports FLASH_ATTN_TRAIN and _BACK at D %d Nh %d S %lld; "
+                            "requested precision %s\n",
+                    a.attn.c_str(), ggml_backend_name(m.backend), (int) c.head_dim, (int) c.head_count,
+                    (long long) (a.crop + 1),
+                    attn_prec_req == GGML_PREC_F32 ? "f32 (strict scalar kernels)" : "tf32-where-available");
+        }
     }
 
     // The trainer gets its OWN scheduler. g_mm3_dit.sched is sized

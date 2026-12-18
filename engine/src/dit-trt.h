@@ -581,11 +581,17 @@ inline bool dit_trt_load(
         // warn about skipped adapters before the next render loads anything.
         if (engine_path && engine_path[0]) {
             const std::string sidecar = std::string(engine_path) + ".io_dtype";
-            if (FILE * f = fopen(sidecar.c_str(), "wb")) {
+            FILE * f = fopen(sidecar.c_str(), "wb");
+            if (!f) {
+                fprintf(stderr, "[DiT-TRT] warning: could not write %s\n", sidecar.c_str());
+            } else {
                 const char * name = dit_trt_caps::io_dtype_name(ctx->io_dtype);
-                fwrite(name, 1, strlen(name), f);
-                fputc('\n', f);
-                fclose(f);
+                const size_t n = strlen(name);
+                const bool wrote = fwrite(name, 1, n, f) == n && fputc('\n', f) != EOF;
+                const bool closed = fclose(f) == 0;
+                if (!wrote || !closed) {
+                    fprintf(stderr, "[DiT-TRT] warning: incomplete write to %s\n", sidecar.c_str());
+                }
             }
         }
     }

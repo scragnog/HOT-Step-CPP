@@ -1305,71 +1305,72 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
 
         fprintf(stderr, "[DiT-Generate] Using TRT path: %s\n", ctx->dit_key.path.c_str());
 
-        // Static TRT context — built once, reused across requests
+        // Static TRT context — built once, reused across requests. The cache
+        // key is the resolved .onnx file, not the request's directory: a
+        // directory can hold a different dit*.onnx between requests, and
+        // readdir order alone must not select the model.
         static DitTrt s_trt;
         static bool   s_trt_ready = false;
         static std::string s_trt_onnx_path;
-        // The model key the static context was built for. `ctx->dit_key.path`
-        // may be a directory while `s_trt_onnx_path` holds the .onnx file inside
-        // it, so comparing the two would rebuild (or reload) on every request.
-        static std::string s_trt_key;
 
-        if (!s_trt_ready || s_trt_key != ctx->dit_key.path) {
+        // Resolve actual ONNX file: dit_key.path may be a directory or .onnx file
+        std::string onnx_path;
+        {
+            const std::string & p = ctx->dit_key.path;
+            auto ends_onnx = [](const std::string & s) {
+                if (s.size() < 5) return false;
+                std::string tail = s.substr(s.size() - 5);
+                for (char & ch : tail) ch = (char) std::tolower((unsigned char) ch);
+                return tail == ".onnx";
+            };
+            if (ends_onnx(p)) {
+                onnx_path = p;
+            } else {
+                // Directory: find the dit*.onnx file inside, deterministically.
+                std::vector<std::string> names;
+#ifdef _WIN32
+                std::string pattern = p + "\\*";
+                WIN32_FIND_DATAA fd;
+                HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
+                if (h != INVALID_HANDLE_VALUE) {
+                    do { names.emplace_back(fd.cFileName); } while (FindNextFileA(h, &fd));
+                    FindClose(h);
+                }
+#else
+                DIR * d = opendir(p.c_str());
+                if (d) {
+                    while (struct dirent * ent = readdir(d)) names.emplace_back(ent->d_name);
+                    closedir(d);
+                }
+#endif
+                std::sort(names.begin(), names.end());
+                for (const auto & fname : names) {
+                    std::string lower = fname;
+                    for (char & ch : lower) ch = (char) std::tolower((unsigned char) ch);
+                    if (lower.find("dit") != std::string::npos &&
+                        lower.size() >= 5 && lower.compare(lower.size() - 5, 5, ".onnx") == 0) {
+#ifdef _WIN32
+                        onnx_path = p + "\\" + fname;
+#else
+                        onnx_path = p + "/" + fname;
+#endif
+                        break;
+                    }
+                }
+                if (onnx_path.empty()) {
+                    fprintf(stderr, "[DiT-Generate] FATAL: no dit*.onnx found in %s\n", p.c_str());
+                    return -1;
+                }
+            }
+        }
+
+        if (!s_trt_ready || s_trt_onnx_path != onnx_path) {
             // Need to build or load the TRT engine
             if (s_trt_ready) {
                 dit_trt_free(&s_trt);
                 // dit_trt_free already nulls pointers and clears base_weights
                 s_trt.current_adapter.clear();
                 s_trt_ready = false;
-            }
-
-            // Resolve actual ONNX file: dit_key.path may be a directory or .onnx file
-            std::string onnx_path;
-            {
-                const std::string & p = ctx->dit_key.path;
-                size_t plen = p.size();
-                if (plen >= 5 && p.compare(plen - 5, 5, ".onnx") == 0) {
-                    onnx_path = p;  // already a .onnx file path
-                } else {
-                    // Directory: find the dit*.onnx file inside
-#ifdef _WIN32
-                    std::string pattern = p + "\\*.onnx";
-                    WIN32_FIND_DATAA fd;
-                    HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
-                    if (h != INVALID_HANDLE_VALUE) {
-                        do {
-                            std::string fname(fd.cFileName);
-                            std::string lower = fname;
-                            for (auto & c : lower) c = (char)tolower((unsigned char)c);
-                            if (lower.find("dit") != std::string::npos) {
-                                onnx_path = p + "\\" + fname;
-                                break;
-                            }
-                        } while (FindNextFileA(h, &fd));
-                        FindClose(h);
-                    }
-#else
-                    DIR * d = opendir(p.c_str());
-                    if (d) {
-                        struct dirent * ent;
-                        while ((ent = readdir(d)) != nullptr) {
-                            std::string fname(ent->d_name);
-                            std::string lower = fname;
-                            for (auto & c : lower) c = (char)tolower((unsigned char)c);
-                            if (lower.find("dit") != std::string::npos &&
-                                lower.size() >= 5 && lower.compare(lower.size() - 5, 5, ".onnx") == 0) {
-                                onnx_path = p + "/" + fname;
-                                break;
-                            }
-                        }
-                        closedir(d);
-                    }
-#endif
-                    if (onnx_path.empty()) {
-                        fprintf(stderr, "[DiT-Generate] FATAL: no dit*.onnx found in %s\n", p.c_str());
-                        return -1;
-                    }
-                }
             }
 
             // Engine path: same directory, same name but .engine extension
@@ -1401,7 +1402,6 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
                 return -1;
             }
             s_trt_onnx_path = onnx_path;
-            s_trt_key = ctx->dit_key.path;
             s_trt_ready = true;
         }
 
@@ -1483,7 +1483,6 @@ int ops_dit_generate(const AceSynth * ctx, int batch_n, SynthState & s, bool (*c
             dit_trt_free(&s_trt);
             s_trt_ready = false;
             s_trt_onnx_path.clear();
-            s_trt_key.clear();
             fprintf(stderr, "[DiT-TRT] Engine unloaded from VRAM\n");
         }
 

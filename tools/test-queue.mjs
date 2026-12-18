@@ -48,11 +48,19 @@ if (!existsSync(src)) {
   process.exit(1);
 }
 
-/** First defined value among `names`, so old env names keep working. */
-const envNum = (names, fallback) => {
+/** First defined value among `names`, so old env names keep working. Invalid
+ *  values fall back instead of becoming NaN (which silently creates 0 workers
+ *  and can turn a run into a false 0/N pass). */
+const envNum = (names, fallback, { min = -Infinity, integer = false } = {}) => {
   for (const name of names) {
     const value = process.env[name];
-    if (value !== undefined && value !== '') return Number(value);
+    if (value === undefined || value === '') continue;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < min || (integer && !Number.isInteger(n))) {
+      console.error(`test-queue: ignoring invalid ${name}=${JSON.stringify(value)} (using ${fallback})`);
+      return fallback;
+    }
+    return n;
   }
   return fallback;
 };
@@ -61,16 +69,18 @@ const envFlag = (names) => names.some((name) => process.env[name] === '1');
 /** Workers in the parallel lane unless overridden. */
 const PARALLEL = Math.max(
   1,
-  envNum(['TEST_QUEUE_PARALLEL', 'UI_TEST_PARALLEL'], Math.min(4, availableParallelism() - 1)),
+  envNum(['TEST_QUEUE_PARALLEL', 'UI_TEST_PARALLEL'], Math.min(4, Math.max(1, availableParallelism() - 1)),
+    { min: 1, integer: true }),
 );
 /** Headroom a file may start with; below this the lane waits, then refuses. */
-const MIN_FREE_MB = envNum(['TEST_QUEUE_MIN_FREE_MB', 'UI_TEST_MIN_FREE_MB'], 2048);
+const MIN_FREE_MB = envNum(['TEST_QUEUE_MIN_FREE_MB', 'UI_TEST_MIN_FREE_MB'], 2048, { min: 0 });
 /** How long to wait for memory to recover before giving up on the run. */
-const WAIT_S = envNum(['TEST_QUEUE_MEM_WAIT_S', 'UI_TEST_MEM_WAIT_S'], 120);
+const WAIT_S = envNum(['TEST_QUEUE_MEM_WAIT_S', 'UI_TEST_MEM_WAIT_S'], 120, { min: 0 });
 /** Per-file wall clock. A starved event loop cannot fire node:test's own timer. */
-const FILE_TIMEOUT_MS = envNum(['TEST_QUEUE_FILE_TIMEOUT_MS', 'UI_TEST_FILE_TIMEOUT_MS'], 180_000);
+const FILE_TIMEOUT_MS = envNum(['TEST_QUEUE_FILE_TIMEOUT_MS', 'UI_TEST_FILE_TIMEOUT_MS'], 180_000,
+  { min: 1, integer: true });
 /** Per-file V8 heap cap: a runaway dies as one failed file, not as the VM. */
-const HEAP_MB = envNum(['TEST_QUEUE_HEAP_MB', 'UI_TEST_HEAP_MB'], 2048);
+const HEAP_MB = envNum(['TEST_QUEUE_HEAP_MB', 'UI_TEST_HEAP_MB'], 2048, { min: 64, integer: true });
 const VERBOSE = envFlag(['TEST_QUEUE_VERBOSE', 'UI_TEST_VERBOSE']);
 
 /** A file opts out of the parallel lane with this marker in its header. */
@@ -149,24 +159,45 @@ function runFile(file) {
       ],
       { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
     );
-    let output = '';
+        let output = '';
+    const MAX_OUTPUT = 512 * 1024;
     const collect = (chunk) => {
-      output += chunk;
       if (VERBOSE) process.stdout.write(chunk);
+      output += chunk;
+      // Keep only the tail: a runaway test can print without bound while its
+      // heap is capped, and the parent must not grow without bound either.
+      if (output.length > MAX_OUTPUT) output = output.slice(output.length - MAX_OUTPUT);
     };
     child.stdout.on('data', collect);
     child.stderr.on('data', collect);
 
+    let settled = false;
+    let killer = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (killer) clearTimeout(killer);
+      resolve(result);
+    };
+
     // Wall clock. node:test's per-test timeout lives in the child and a worker
     // stuck in a tight loop never runs it, which is exactly this guard's job.
-    const killer = setTimeout(() => {
+    killer = setTimeout(() => {
       output += `\n[test-queue] ${label(file)} exceeded ${FILE_TIMEOUT_MS} ms — killed\n`;
       child.kill('SIGKILL');
     }, FILE_TIMEOUT_MS);
 
+    child.on('error', (err) => {
+      output += `\n[test-queue] failed to start ${label(file)}: ${err.message}\n`;
+      finish({
+        code: 1,
+        signal: null,
+        output,
+        seconds: Math.round((Date.now() - started) / 100) / 10,
+      });
+    });
     child.on('close', (code, signal) => {
-      clearTimeout(killer);
-      resolve({
+      finish({
         code: code ?? (signal ? 1 : 0),
         signal,
         output,
@@ -238,6 +269,7 @@ async function start(file) {
 
 /** `count` workers draining `files` from a shared cursor. */
 async function drain(files, count) {
+  const workers = Number.isFinite(count) ? Math.max(1, Math.trunc(count)) : 1;
   let cursor = 0;
   const worker = async () => {
     for (;;) {
@@ -247,7 +279,7 @@ async function drain(files, count) {
       await start(files[index]);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(count, files.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(workers, files.length) }, worker));
 }
 
 await drain(parallel, PARALLEL);
@@ -264,5 +296,9 @@ console.log(
 if (failed.length) {
   console.log('failed files:');
   for (const f of failed) console.log(`  ${f}`);
+}
+if (!stopped && passed + failed.length < selected.length) {
+  console.error(`test-queue: internal error: only ${passed + failed.length} of ${selected.length} files ran`);
+  process.exit(1);
 }
 process.exit(failed.length || stopped ? 1 : 0);

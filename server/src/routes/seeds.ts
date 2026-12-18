@@ -126,7 +126,10 @@ function readSeedFile(name: string, subdir = ''): { seed: number; saved_at: stri
     // The format is hand-editable JSON (a ComfyUI seeds folder drops straight
     // in), so the shape is checked here: a string seed used to reach the wire
     // as `seed: "abc"` against the contract's `number`.
-    const seed = Number(parsed?.seed);
+    const rawSeed = parsed?.seed;
+    const seed = typeof rawSeed === 'number'
+      ? rawSeed
+      : typeof rawSeed === 'string' && rawSeed.trim() !== '' ? Number(rawSeed) : NaN;
     if (!Number.isFinite(seed)) return null;
     return {
       seed,
