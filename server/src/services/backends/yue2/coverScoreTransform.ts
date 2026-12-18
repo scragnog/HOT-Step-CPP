@@ -134,7 +134,8 @@ export function transformCoverScore(fullScore: string, choices: CoverScoreChoice
   const voices = choices.voices === 'vocal' ? coverVocalOnly(fullScore) : fullScore;
   const chords = coverScoreSnapshot(voices, choices.keepChords).renderedAbc;
   const tempo = coverTempo(chords, choices.tempo);
-  return { fullScore, renderedAbc: coverTranspose(tempo, choices.key, choices.keyShift) };
+  // `chords` is the sent score before Free tempo strips its Q: lines: the lyric clock's source.
+  return { fullScore, clockScore: chords, renderedAbc: coverTranspose(tempo, choices.key, choices.keyShift) };
 }
 
 // ── 2/4 to 4/4 re-metering ──

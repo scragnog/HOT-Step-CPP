@@ -340,6 +340,8 @@ export interface Yue2CoverSubmission extends Partial<CoverScoreChoices> {
   sourceLabel?: string;
   /** Reviewed full score, retained beside the score actually rendered. */
   fullScore?: string;
+  /** The rendered score before Free tempo removed its Q: lines (tempo clock only). */
+  clockScore?: string;
   /** Set at submission when Ins supplies the missing vocal melody. */
   melodyFromInstrument?: true;
   /** Follow source: steer the composer with the source recording itself
@@ -375,12 +377,14 @@ export function yue2CoverFromSubmission(submission: Readonly<Record<string, unkn
   // Validate marker fields even when this reads an older captured envelope.
   coverScoreChoices(rawChoices as Partial<CoverScoreChoices>);
   const fullScore = typeof r.fullScore === 'string' ? r.fullScore : undefined;
+  const clockScore = typeof r.clockScore === 'string' ? r.clockScore : undefined;
   const guide = yue2CoverGuide(r.guide);
   if (guide && sourceKind === 'musicxml') throw new Error('Follow source needs a source recording; a MusicXML cover has none.');
   return { ...(sourceId ? { sourceId } : {}), ...(sourceKind === 'musicxml' ? { sourceKind } : {}),
     ...(sourceLabel ? { sourceLabel } : {}),
     ...rawChoices as Partial<CoverScoreChoices>,
     ...(fullScore !== undefined ? { fullScore } : {}),
+    ...(clockScore !== undefined ? { clockScore } : {}),
     ...(r.melodyFromInstrument === true ? { melodyFromInstrument: true as const } : {}),
     ...(guide ? { guide } : {}) };
 }
@@ -452,6 +456,7 @@ function resolveRequest(submission: Readonly<Record<string, unknown>>): Resolved
     options.yue2Cover = { ...(cover.sourceId ? { sourceId: cover.sourceId } : {}),
       ...(cover.sourceKind ? { sourceKind: cover.sourceKind } : {}),
       ...(cover.sourceLabel ? { sourceLabel: cover.sourceLabel } : {}),
+      ...(choices.tempo === 'free' ? { clockScore: score.clockScore } : {}),
       ...choices, fullScore: typeof submission.yue2Abc === 'string' ? submission.yue2Abc.trim() : score.fullScore,
       ...(coverAbc !== (submission.yue2Abc as string).trim() ? { melodyFromInstrument: true as const } : {}), ...(cover.guide ? { guide: cover.guide } : {}) } satisfies Yue2CoverSubmission;
     options.yue2Abc = score.renderedAbc;

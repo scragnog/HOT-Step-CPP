@@ -223,12 +223,23 @@ test('a Free-tempo cover job still schedules lyrics from the captured lead sheet
   const full = ['X:1', 'M:4/4', 'L:1/4', 'Q:1/4=120', 'K:C', 'V:Vocal',
     '% verse', 'C4|C4|', '% chorus', 'Q:1/4=60', 'D4|D4|'].join('\n');
   const sent = full.replace(/^Q:.*\n/gm, '');
-  const job = fakeJob({ yue2Cover: { sourceId: 's', tempo: 'free', fullScore: full }, yue2Abc: sent },
+  const job = fakeJob({ yue2Cover: { sourceId: 's', tempo: 'free', clockScore: full }, yue2Abc: sent },
     { caption: 'piano', lyrics: '[Verse]\none\n[Chorus]\ntwo', yue2LyricSchedule: 'mask', models: {} });
   (job.envelope as any).models = {};
   const req = yue2RequestForJob(job);
   assert.equal(req.abc, sent);
   assert.deepEqual(req.lyric_schedule?.sections.map(x => x.start_sec), [0, 4]);
+});
+
+test('a Free-tempo cover with a promoted Ins melody clocks from the sent score, not the silent-Vocal full score', () => {
+  const sung = ['X:1', 'M:4/4', 'L:1/4', 'Q:1/4=120', 'K:C', 'V:Vocal',
+    '% verse', 'C4|C4|', '% chorus', 'Q:1/4=60', 'D4|D4|'].join('\n');
+  const silent = sung.replace(/\nC4\|C4\|/, '\nz4|z4|').replace(/\nD4\|D4\|/, '\nz4|z4|');
+  const job = fakeJob({ yue2Cover: { sourceId: 's', tempo: 'free', fullScore: silent, clockScore: sung },
+    yue2Abc: sung.replace(/^Q:.*\n/gm, '') },
+    { caption: 'piano', lyrics: '[Verse]\none\n[Chorus]\ntwo', yue2LyricSchedule: 'mask' });
+  (job.envelope as any).models = {};
+  assert.deepEqual(yue2RequestForJob(job).lyric_schedule?.sections.map(x => x.start_sec), [0, 4]);
 });
 
 test('tempo source sets caption and lyric clock without changing score spans', () => {
