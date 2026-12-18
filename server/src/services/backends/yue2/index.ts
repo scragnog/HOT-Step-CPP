@@ -450,14 +450,15 @@ function resolveRequest(submission: Readonly<Record<string, unknown>>): Resolved
   if (continuation) options.yue2Continuation = continuation;
   if (cover && coverAbc) {
     const choices = coverScoreChoices(cover);
+    // `choices` spreads the raw cover, so a resubmitted cover carries its old clockScore: drop it, recompute below.
+    const { clockScore: _staleClock, ...pickedChoices } = choices as typeof choices & { clockScore?: string };
     const score = transformCoverScore(coverAbc, choices);
     // Dropping the instrumental voices can leave nothing to sing.
     if (!soundingFor(score.renderedAbc)) throw new Error(EMPTY_COVER_SCORE_ERROR);
     options.yue2Cover = { ...(cover.sourceId ? { sourceId: cover.sourceId } : {}),
       ...(cover.sourceKind ? { sourceKind: cover.sourceKind } : {}),
       ...(cover.sourceLabel ? { sourceLabel: cover.sourceLabel } : {}),
-      ...(choices.tempo === 'free' ? { clockScore: score.clockScore } : {}),
-      ...choices, fullScore: typeof submission.yue2Abc === 'string' ? submission.yue2Abc.trim() : score.fullScore,
+      ...pickedChoices, ...(choices.tempo === 'free' ? { clockScore: score.clockScore } : {}), fullScore: typeof submission.yue2Abc === 'string' ? submission.yue2Abc.trim() : score.fullScore,
       ...(coverAbc !== (submission.yue2Abc as string).trim() ? { melodyFromInstrument: true as const } : {}), ...(cover.guide ? { guide: cover.guide } : {}) } satisfies Yue2CoverSubmission;
     options.yue2Abc = score.renderedAbc;
     options.yue2CfgScale = choices.cfgScale;
