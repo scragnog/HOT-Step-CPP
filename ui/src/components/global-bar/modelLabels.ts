@@ -79,6 +79,7 @@ export function formatVaeModel(filename: string): string {
   // Format badge in ModelSelect handles GGUF/ST indication — no suffix needed
   if (name === 'vae') return 'VAE';
   if (name === 'scragvae') return 'ScragVAE';
+  if (name === 'vae-DreamVAE') return 'DreamVAE';
   // Regrind family: vae-Regrind-V9b, vae-Regrind-V10b-Blend50, ... (any version)
   const regrindMatch = name.match(/^vae-Regrind-(V\w+?)(-Blend50)?$/i);
   if (regrindMatch) return `Regrind ${regrindMatch[1]}${regrindMatch[2] ? ' Blend50' : ''}`;
@@ -179,6 +180,7 @@ export function getVaeModelDescription(filename: string): string {
   if (name.includes('regrind-v9b') || name.includes('regrind_v9b')) return 'Regrind V9b — refined high-frequency response and reduced artifacts.';
   if (name.includes('regrind-v7') || name.includes('regrind_v7')) return 'Regrind V7 — retrained decoder for improved spectral fidelity.';
   if (name.includes('regrind')) return 'Regrind VAE — retrained decoder for improved audio clarity.';
+  if (name.includes('dreamvae')) return 'DreamVAE — smaller, faster decoder (about 1.3-1.4x quicker VAE decode). Not yet listening-tested.';
   if (name.includes('scragvae') || name.includes('scrag')) return 'ScragVAE — custom-trained for reduced artifacts and improved clarity.';
   if (name.startsWith('vae')) return 'Stock ACE-Step VAE. Standard latent-to-audio decoding.';
   return 'Variational autoencoder for latent-to-audio decoding.';
