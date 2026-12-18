@@ -106,10 +106,6 @@ export interface PostProcessParams extends Mm3RefinerParams {
    *  works on the decoder's 480-sample STFT grid. Strength 0..1.5, default 1. */
   hissyEnabled?: boolean;
   hissyStrength?: number;
-  /** Per track: the untrimmed render, when auto-trim already cut the raw file.
-   *  Hissyfilter filters this copy and then repeats the same cut and fade, so
-   *  it never sees a trimmed end. The caller owns and deletes the file. */
-  hissyPreTrim?: Array<{ source: string; trimSample: number; fadeSamples: number } | null>;
   ppVaeReencode?: boolean;
   ppVaeBlend?: number;
   // StableStep — SA3 (Stable Audio 3) SDEdit refine of the instrumental
@@ -395,7 +391,11 @@ export async function runPostProcessingChain(
   jobId: string,
   log: LogFn,
   setStage: StageFn,
-  onVocalStem?: VocalStemFn
+  onVocalStem?: VocalStemFn,
+  /** Server-internal, never from a request: per track, the untrimmed render
+   *  when auto-trim already cut the raw file. Hissyfilter filters this copy and
+   *  repeats the same cut and fade. The caller owns and deletes the file. */
+  internal?: { hissyPreTrim?: Array<{ source: string; trimSample: number; fadeSamples: number } | null> },
 ): Promise<PostProcessResult> {
   const ppMasterOn = params.postProcessingEnabled !== false;
   const stableStepOn = ppMasterOn && !!(params.stableStepOn ?? params.stableStep);
@@ -478,12 +478,20 @@ export async function runPostProcessingChain(
       const started = performance.now();
       setStage(`Hissyfilter${totalTracks > 1 ? ` (${i+1}/${totalTracks})` : ''}...`);
       try {
-        const pre = params.hissyPreTrim?.[i];
-        const input = fs.readFileSync(pre && fs.existsSync(pre.source) ? pre.source : processedPath);
-        const res = await aceClient.submitHissyfilter(input, hissyStrength, 'f32');
+        const pre = internal?.hissyPreTrim?.[i];
+        const untrimmed = !!pre && fs.existsSync(pre.source);
+        const res = await aceClient.submitHissyfilter(fs.readFileSync(untrimmed ? pre!.source : processedPath),
+          hissyStrength, 'f32');
         if (Buffer.isBuffer(res.body)) {
-          fs.writeFileSync(processedPath, res.body);
-          if (pre && fs.existsSync(pre.source)) trimWavFile(processedPath, pre.trimSample, pre.fadeSamples);
+          // Trim a side file first, so a failed trim never leaves an overlength master.
+          const staged = processedPath + '.hissy.tmp.wav';
+          try {
+            fs.writeFileSync(staged, res.body);
+            if (untrimmed) trimWavFile(staged, pre!.trimSample, pre!.fadeSamples);
+            fs.renameSync(staged, processedPath);
+          } finally {
+            fs.rmSync(staged, { force: true });
+          }
           anyStageRan = true;
           log('INFO', `[Hissyfilter] Strength ${hissyStrength} applied to ${audioFilename}`);
         } else {

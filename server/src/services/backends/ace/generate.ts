@@ -1221,7 +1221,6 @@ export async function runAceGeneration(
       audioUrls.map((_, ti) =>
         (lmResults[ti]?.caption || firstResult.caption || job.params.caption || '') as string),
     );
-    if (hissyPreTrim.length) ppParams.hissyPreTrim = hissyPreTrim;
 
     // Stem-mode Whisper: fired by the PP chain as soon as a track's vocal stem
     // exists (before the SA3 refine) so CPU transcription overlaps GPU work.
@@ -1250,7 +1249,7 @@ export async function runAceGeneration(
       const ppResult = await runPostProcessingChain(
         audioUrls, ppParams, totalTracks, job.id,
         log, (stage) => { job.stage = stage; },
-        onVocalStem
+        onVocalStem, { hissyPreTrim },
       );
       masteredUrls.push(...ppResult.masteredUrls);
       if (ppResult.timing && ppResult.timing.length > 0) {
