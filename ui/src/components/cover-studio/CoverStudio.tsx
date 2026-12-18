@@ -1992,7 +1992,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
               <button type="button" className="text-zinc-500" onClick={() => setReplaced(null)}>{t('cover.prepare.dismiss')}</button>
             </p>}
             {prep.step === 'structure'
-              ? <PrepareStructure prep={prep} sourceAudioUrl={sourceMode === 'audio' ? sourceAudioUrl : ''} scorePlaying={scorePlaying}
+              ? <PrepareStructure prep={prep} lyrics={lyrics} sourceAudioUrl={sourceMode === 'audio' ? sourceAudioUrl : ''} scorePlaying={scorePlaying}
                 onPlayScore={playScore} scoreStarts={scoreStarts} onHighlight={setScoreHighlight}
                 planFromLyrics={token && lyrics.trim() && sourceMode === 'audio' && sourceAudioUrl
                   ? () => yue2CoverApi.planScoreSections({ ...sectionSource(), abc: prep.doc.abc, lyrics }) : undefined}

@@ -10,7 +10,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Redo2, Undo2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { previewRegroup, type RegroupResult } from '@/utils/abc/abcRebar';
-import { cutSection, mergeScoreSections, resectionScore } from '@/utils/abc/abcSectionMove';
+import { cutSection, mergeScoreSections, parseScore, resectionScore } from '@/utils/abc/abcSectionMove';
 import type { Yue2ScorePlan } from '@/services/yue2CoverApi';
 import { sectionColours } from '@/utils/abc/abcSections';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
@@ -25,6 +25,14 @@ const clockText = (seconds: number | null) => seconds === null ? '?' : clock(sec
 const METERS = ['4/4', '3/4', '2/4', '6/8', '5/4', '3/8', '12/8'];
 const btn = 'rounded-md border border-zinc-300 dark:border-white/10 px-2 py-1 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/5 disabled:opacity-40';
 const field = 'rounded bg-white dark:bg-black/20 border border-zinc-200 dark:border-white/10 px-1 py-0.5 text-xs text-zinc-900 dark:text-white';
+
+export function writtenSections(abc: string, tags: string[]) {
+  const parsed = parseScore(abc);
+  if (typeof parsed === 'string') return { error: parsed };
+  const count = parsed.groups.reduce((sum, group) => sum + group.bars, 0);
+  if (!tags.length || tags.length > count) return { error: 'The number of lyric tags must fit the score bars.' };
+  return resectionScore(abc, tags.map((label, i) => ({ label, bar: 1 + Math.floor(i * count / tags.length) })));
+}
 
 interface Props {
   prep: Prepare;
@@ -42,11 +50,12 @@ interface Props {
   /** Where the recording sings each lyric block, as score sections (the
    *  server's Match score to lyrics); absent without lyrics or a recording. */
   planFromLyrics?: () => Promise<Yue2ScorePlan>;
+  lyrics?: string;
   /** Extra tools the studio keeps under the strip (the 2/4 to 4/4 converter). */
   children?: React.ReactNode;
 }
 
-export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scorePlaying, scoreStarts, onPlayScore, onHighlight, onConfirmed, planFromLyrics, children }) => {
+export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scorePlaying, scoreStarts, onPlayScore, onHighlight, onConfirmed, planFromLyrics, lyrics = '', children }) => {
   const { t } = useTranslation();
   const { doc } = prep;
   const editing = prep.editingStructure && prep.step === 'structure';
@@ -158,6 +167,22 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
     finally { setPlanning(false); }
   };
 
+  const wholeScore = () => {
+    const next = resectionScore(doc.abc, [{ label: 'Section', bar: 1 }]);
+    if ('error' in next) { fail(next.error); return; }
+    ok(prep.applyStructuralOp({ kind: 'replace', abc: next.abc }));
+  };
+  const writtenTags = lyrics.split(/\r?\n/).flatMap(line => {
+    const match = /^\s*\[([^\]\r\n]+)\]\s*$/.exec(line);
+    return match ? [match[1].trim()] : [];
+  });
+  const fromWritten = () => {
+    if (list.length && !window.confirm(t('cover.prepare.structure.writtenInfo'))) return;
+    const next = writtenSections(doc.abc, writtenTags);
+    if ('error' in next) { fail(next.error); return; }
+    if (ok(prep.applyStructuralOp({ kind: 'replace', abc: next.abc }))) setPlanNote(t('cover.prepare.structure.writtenDone'));
+  };
+
   // ── Delete (advanced) ──
   const remove = () => {
     if (!single) return;
@@ -210,7 +235,7 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
   const hearScore = () => { if (bars) { owner.start('score'); onPlayScore({ from: bars[0], to: bars[1], loop }); } };
   const stop = () => { audio.current?.pause(); onPlayScore(null); };
 
-  const confirmDisabled = !editing || typeof spans === 'string';
+  const confirmDisabled = !editing || typeof spans === 'string' || !list.length;
   const doConfirm = () => { if (prep.confirmStructure()) { setMessage(''); onConfirmed(); } };
   const section = 'space-y-2 rounded-lg border border-zinc-200 dark:border-white/10 p-2';
   const [panel, setPanel] = useState<'edits' | 'regroup' | null>(null);
@@ -224,6 +249,10 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
           title={t('cover.prepare.redo')} aria-label={t('cover.prepare.redo')}><Redo2 className="h-3 w-3" /></button>
         {editing && planFromLyrics && <button type="button" className={btn} disabled={planning} onClick={() => void fromLyrics()}
           title={t('cover.prepare.structure.fromLyricsInfo')}>{planning ? t('cover.prepare.structure.fromLyricsBusy') : t('cover.prepare.structure.fromLyrics')}</button>}
+        {editing && writtenTags.length > 0 && <button type="button" className={btn} onClick={fromWritten}
+          title={t('cover.prepare.structure.writtenInfo')}>{t('cover.prepare.structure.written')}</button>}
+        {editing && list.length > 0 && <button type="button" className={btn} onClick={() => { setPanel('edits'); if (!single) setMessage(t('cover.prepare.structure.selectFirst')); }}>
+          {t('cover.prepare.structure.addSection')}</button>}
         {!editing && <>
           <span className="text-emerald-600 dark:text-emerald-400">{t('cover.prepare.structure.locked')}</span>
           <button type="button" className={btn} onClick={() => { prep.beginStructureEdit(); }}>{t('cover.prepare.structure.edit')}</button>
@@ -234,6 +263,7 @@ export const PrepareStructure: React.FC<Props> = ({ prep, sourceAudioUrl, scoreP
       {!doc.abc.trim() ? <p className="text-zinc-500">{t('cover.prepare.structure.noScore')}</p>
         : typeof spans === 'string' && <p role="alert" className="text-amber-600 dark:text-amber-400">{spans}</p>}
       {!list.length && doc.abc.trim() && typeof spans !== 'string' && <p className="text-zinc-500">{t('cover.prepare.structure.empty')}</p>}
+      {editing && !doc.sectionIds.length && doc.abc.trim() && <button type="button" className={btn} onClick={wholeScore}>{t('cover.prepare.structure.wholeScore')}</button>}
 
       {/* The strip: a section per button, wider for more bars, scrolling sideways when the song is long. */}
       {list.length > 0 && <div className="flex gap-1 overflow-x-auto pb-1" role="group" aria-label={t('cover.prepare.structure.strip')}

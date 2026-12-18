@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mergeScoreSections } from '@/utils/abc/abcSectionMove';
+import { mergeScoreSections, resectionScore } from '@/utils/abc/abcSectionMove';
+import { createPrepare, editStructure } from '@/utils/lyrics/yue2Prepare';
+import { writtenSections } from './PrepareStructure';
 import { barTimes, clock, createPlaybackOwner, mainMeter, sectionSpans, shortBars, spanName, startPlayer, stopPlayer, type AbcPlayer } from '@/components/cover-studio/build/prepareView';
 
 const HEADER = ['X:1', 'T:', 'M:4/4', 'L:1/32', 'Q:1/4=120',
@@ -16,6 +18,23 @@ const REPORT = [...HEADER,
   'V: Vocal', 'M:3/4', '"G#"c4d6c2d8z4|', 'V: Ins', 'M:3/4', 'Z|',
 ].join('\n');
 const IDS = ['s1', 's2', 's3', 's4'];
+
+test('a marker-free score can become one section, then split, or use written tags', () => {
+  const abc = REPORT.replace(/^% .*\n/gm, '');
+  const one = resectionScore(abc, [{ label: 'Section', bar: 1 }]);
+  assert.ok('abc' in one);
+  const created = editStructure(createPrepare('source', abc), { kind: 'replace', abc: one.abc });
+  assert.ok(!('error' in created));
+  assert.equal(created.sectionIds.length, 1);
+  const split = editStructure(created, { kind: 'split', index: 0, bar: 4, label: 'Verse' });
+  assert.ok(!('error' in split));
+  assert.deepEqual((sectionSpans(split.abc, split.sectionIds) as any[]).map(s => s.start), [1, 4]);
+  const written = writtenSections(abc, ['Verse', 'Chorus']);
+  assert.ok('abc' in written);
+  assert.deepEqual((sectionSpans(written.abc, ['a', 'b']) as any[]).map(s => [s.label, s.start]), [['Verse', 1], ['Chorus', 5]]);
+  assert.deepEqual(barTimes(written.abc), barTimes(abc));
+  assert.ok('error' in writtenSections(abc, Array(10).fill('Verse')));
+});
 
 test('sections: ids, labels, occurrence among repeated labels and bar ranges', () => {
   const spans = sectionSpans(REPORT, IDS);

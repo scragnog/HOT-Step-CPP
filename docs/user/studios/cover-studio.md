@@ -416,6 +416,11 @@ Cover Studio draft to resume the workflow.
    are gone. **Sections from lyrics** in step 1 re-sections the score from the
    lyrics, and the lyric suggestions in step 2 never rewrite the score.
    Prepare edits only this cover's draft. Dataset files are not touched.
+   If a score has no markers, **Use the entire score as one section** creates
+   a starting section. Select a section and use **Add section** to split it at
+   a chosen bar. **Sections from written lyrics** uses the written `[tag]`
+   lines and spaces them evenly across the score; check and move the boundaries
+   afterwards. Replacing sections can clear existing lyric assignments.
    When a dataset song's tempo or key differs from the score's, Analysis
    shows the score's values with **Save to dataset**. After a confirmation it
    replaces the BPM and key in the song's `.txt`, keeping the old file as a backup.

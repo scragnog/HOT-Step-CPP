@@ -448,9 +448,12 @@ export function createCoverKinds(deps: CoverDeps = {}): WorkflowKind<any>[] {
     const changed = selected.sha256 !== data.sha256 || (input.assetId || data.assetId) !== data.assetId;
     const next = changed || input.leadSheetSource !== data.leadSheetSource
       ? clearCoverScore(data, input.leadSheetSource, changed) : data;
+    const metadata = changed ? await (dep('metadata') || defaultMetadata)(selected.path) : data.metadata;
+    ctx.throwIfCancelled();
+    if (asset(input.assetId || data.assetId, ctx.userId).sha256 !== selected.sha256) throw new WorkflowError(409, 'Cover source changed');
     const updated = docs().update(input.documentId, ctx.userId, input.revision, {
       ...next, assetId: input.assetId || data.assetId, sha256: selected.sha256,
-      ...(changed ? { sourceLabel: selected.filename, analysis: null, metadata: null } : {}),
+      ...(changed ? { sourceLabel: selected.filename, analysis: null, metadata } : {}),
     });
     return { documentId: updated.id, revision: updated.revision, leadSheetSource: input.leadSheetSource,
       abc: next.abc, scoreSource: next.scoreSource, leadSheet: next.leadSheet };
@@ -498,8 +501,18 @@ export function createCoverKinds(deps: CoverDeps = {}): WorkflowKind<any>[] {
     const { input, data, source } = prepareCoverInput(ctx.input as CoverRenderInput, docs(), asset, ctx.userId);
     if (!await (dep('capability') || defaultCapability)(input.expectedBackend)) throw new WorkflowError(400, 'Backend does not support covers');
     ctx.throwIfCancelled();
-    const current = draft(docs(), input.documentId, input.revision, ctx.userId, true);
+    let current = draft(docs(), input.documentId, input.revision, ctx.userId, true);
     if (current.assetId !== data.assetId || (source && current.sha256 !== source.sha256)) throw new WorkflowError(409, 'Cover source changed');
+    if (input.expectedBackend === 'flash' && source && (!Number.isFinite(current.metadata?.duration) || (current.metadata?.duration ?? 0) < 0.08)) {
+      const metadata = await (dep('metadata') || defaultMetadata)(source.path);
+      ctx.throwIfCancelled();
+      const latest = draft(docs(), input.documentId, input.revision, ctx.userId, true);
+      if (latest.assetId !== data.assetId || latest.sha256 !== source.sha256 || asset(data.assetId, ctx.userId).sha256 !== source.sha256)
+        throw new WorkflowError(409, 'Cover source changed');
+      if (!Number.isFinite(metadata.duration) || (metadata.duration ?? 0) < 0.08)
+        throw new WorkflowError(400, 'Could not read the source recording duration. Choose a readable audio file and try again.');
+      current = { ...latest, metadata };
+    }
     let url = source?.url ?? '';
     if (input.stems) {
       ctx.emit('stage', { stage: 'Mixing stems' });
