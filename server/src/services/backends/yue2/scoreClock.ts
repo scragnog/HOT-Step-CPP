@@ -15,7 +15,7 @@ export interface ScoreClockBar extends Tempo {
 
 function parseTempo(value: string): Tempo {
   const match = /^\s*(?:(\d+)\s*\/\s*(\d+)\s*=\s*)?(\d+(?:\.\d+)?)\s*$/.exec(value);
-  if (!match || (match[2] && Number(match[2]) === 0) || Number(match[3]) <= 0) {
+  if (!match || (match[1] && (Number(match[1]) <= 0 || Number(match[2]) <= 0)) || Number(match[3]) <= 0) {
     throw new Error('Unsupported score Q: tempo.');
   }
   return { bpm: Number(match[3]), beatWholeNotes: match[1] ? Number(match[1]) / Number(match[2]) : 1 / 4 };
@@ -160,6 +160,22 @@ export function scoreVocalNoteOnsets(abc: string, bars: ScoreClockBar[]): Array<
   }
   if (timeline.bars !== bars.length) throw new Error('ABC notes and Vocal bar grid disagree.');
   return onsets;
+}
+
+/** Every sounding Vocal note onset, in score seconds, in order. Rests are not
+ *  onsets, and a chord counts once at its own start. Throws on a score the
+ *  clock cannot read, so the caller can choose to ignore it. */
+export function scoreVocalNoteTimes(abc: string): number[] {
+  const bars = scoreBarClock(abc, true);
+  const timeline = vocalTimeline(abc, bars.length);
+  const times: number[] = [];
+  for (const { event, bar, offset } of timeline.events) {
+    if (event.el_type !== 'note' || !event.pitches?.length) continue;
+    if (bar >= bars.length) throw new Error(`ABC notes extend beyond the Vocal bar grid at bar ${bar + 1}, char ${event.startChar}.`);
+    times.push(scoreSecondsAtWhole(bars, bars[bar].wholeStart + offset));
+  }
+  if (timeline.bars !== bars.length) throw new Error('ABC notes and Vocal bar grid disagree.');
+  return times;
 }
 
 /** Return a fractional bar index for an audio time, extrapolating at the edges. */

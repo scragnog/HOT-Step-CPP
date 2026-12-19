@@ -35,7 +35,8 @@ import { normaliseWord, pairByText } from './textPairing.js';
 import { alignerLyrics } from './lyricsPronunciation.js';
 import { resolveYue2AlignerModel } from './training/yue2Align.js';
 import { yue2Align } from './backends/yue2/client.js';
-import { yue2LyricsJson } from './backends/yue2/align.js';
+import { yue2LyricsJson, type Yue2AlignWord } from './backends/yue2/align.js';
+import { scoreVocalNoteTimes } from './backends/yue2/scoreClock.js';
 import {
   reconcileLyrics,
   type AnchorDrift,
@@ -78,6 +79,8 @@ const VOICED_PEAK_RATIO = 0.02;
 /** Audio kept either side of a selected range, so a clipped first/last word is
  *  still fully inside the crop. */
 const RANGE_PAD_SEC = 2;
+/** Audio kept either side of one line during the unique-line crop pass. */
+const UNIQUE_REFINE_PAD_SEC = 1.5;
 /** Above this share of non-Latin letters the CTC aligner is skipped. */
 const MAX_NON_ROMANISED = 0.15;
 /** How far a CTC onset may sit from its anchor before it is counted as drift. */
@@ -104,6 +107,20 @@ const REPEAT_MIN_SHARED_PCT = 60;
 const REPEAT_MAX_VARIATION_WORDS = 2;
 /** How many disagreements an audit names, worst first. */
 const ANCHOR_WORST = 8;
+/** A word at or below this confidence is a doubtful placement the cross-section
+ *  word statistics may help with (the editor's own doubt threshold). */
+const STAT_TARGET_CONFIDENCE = 0.6;
+/** A peer must be at least this confident to be used as evidence. */
+const STAT_SOURCE_CONFIDENCE = 0.5;
+/** How close two words' normalised mean energy must be to count as the same
+ *  sound profile. */
+const STAT_SOUND_TOLERANCE = 0.12;
+/** How many confident occurrences in other sections a word needs before its
+ *  statistics are trusted. */
+const STAT_MIN_PEERS = 2;
+/** A statistical suggestion may not move an onset further than this from where
+ *  the aligner put it; beyond it the peer is a different delivery. */
+const STAT_MAX_SHIFT_SEC = 0.4;
 
 export interface AlignRangeRequest {
   /** Inclusive indices into the existing `.lyrics.json` lines. */
@@ -127,6 +144,14 @@ export interface AlignmentRequest {
   dtw?: boolean;
   isolateVocals?: boolean;
   useCtc?: boolean;
+  /**
+   * After the global pass, crop-align each unique line by itself, then let the
+   * statistics pass copy its timing onto repeats. Off by default: it costs one
+   * aligner forward for each unique line.
+   */
+  refineUniqueLines?: boolean;
+  /** Vocal note onsets from the render's ABC score, in audio seconds. */
+  noteOnsets?: number[];
   signal?: AbortSignal;
   onProgress?: (stage: string) => void;
 }
@@ -469,12 +494,14 @@ export function carryChecked(
       if (candidate < distance) { distance = candidate; from = index; }
     }
     if (from < 0) return line;
-    candidates.splice(candidates.indexOf(from), 1);
     const old = oldLines[from];
     if (old.words.length !== line.words.length || distance > CHECKED_MOVE_SEC) {
       skipped++;
       return line;
     }
+    // Consume the old placement only when it was actually carried, so a later
+    // occurrence of the same line can still match it.
+    candidates.splice(candidates.indexOf(from), 1);
     kept++;
     // Restored in the same clock as `newLines`. A selection's words are relative
     // to their crop and the caller shifts the block back afterwards, so keeping
@@ -540,6 +567,47 @@ function voicedBetween(profile: EnergyProfile, startSec: number, endSec: number)
   return false;
 }
 
+/** Vocal note onsets from an ABC score, or [] when there is no score or it
+ *  cannot be read. A score the clock rejects is ignored, not fatal: the rest
+ *  of the alignment still has the audio and the lyrics. */
+export function scoreNoteOnsets(abc: unknown): number[] {
+  if (typeof abc !== 'string' || !abc.trim()) return [];
+  try {
+    return scoreVocalNoteTimes(abc);
+  } catch {
+    return [];
+  }
+}
+
+/** Nearest score note onset to `t`, inside the cue's legal window and within
+ *  the snap tolerance. */
+function nearestNoteOnset(
+  noteTimes: number[], t: number, minStart: number, maxStart: number,
+): number | null {
+  if (!noteTimes.length) return null;
+  const low = t - SNAP_TOLERANCE_SEC;
+  const high = t + SNAP_TOLERANCE_SEC;
+  let lo = 0;
+  let hi = noteTimes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (noteTimes[mid] < low) lo = mid + 1;
+    else hi = mid;
+  }
+  let best: number | null = null;
+  let bestDistance = Infinity;
+  for (let i = lo; i < noteTimes.length && noteTimes[i] <= high; i++) {
+    const candidate = noteTimes[i];
+    if (candidate < minStart + 0.01 || candidate + MIN_WORD_SEC > maxStart) continue;
+    const distance = Math.abs(candidate - t);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
 /** Nearest rising edge to `t`, inside the cue's legal window. */
 function nearestOnset(
   profile: EnergyProfile, t: number, minStart: number, maxStart: number,
@@ -585,14 +653,19 @@ export interface PolishStats {
   wordsFlagged: number;
   cutBack: number;
   snapped: number;
+  /** Flagged lead words moved onto a score note onset. */
+  noteSnapped: number;
   /** Words on a hand-checked line: anchors the rest is repaired around. */
   anchored: number;
   /** Lines that had an earlier occurrence to reuse, and words it re-placed. */
   repeatedLines: number;
   repeatWordsMoved: number;
+  /** Doubtful words matched to same-word peers in other sections and moved. */
+  statWordsMatched: number;
+  statWordsMoved: number;
   monotonicRepairs: number;
   untouched: number;
-  /** Timing changes actually applied: repeats, cut-backs plus snaps. */
+  /** Timing changes actually applied: repeats, word statistics, cut-backs and snaps. */
   wordsMoved: number;
   medianSec: number;
   madSec: number;
@@ -854,12 +927,15 @@ export interface RepeatReuse {
  * collides with its neighbour is cleaned up by the same rules as everything
  * else.
  */
-export function reuseRepeats(
-  lines: LyricsLine[],
-  profile: EnergyProfile | null,
-  record?: (at: { line: number; word: number }, before: { start: number; end: number }) => void,
-): RepeatReuse {
-  const stats: RepeatReuse = { repeatedLines: 0, wordsMoved: 0 };
+/**
+ * Pair each repeated line with the earlier line it copies from.
+ *
+ * Read-only and kept separate from the copy loop: the unique-line crop pass
+ * needs the same rule to know which lines are first occurrences, and two
+ * copies of the matching rule would drift apart.
+ */
+function repeatMatches(lines: LyricsLine[]): Array<RepeatMatch | null> {
+  const matches: Array<RepeatMatch | null> = new Array(lines.length).fill(null);
   const first = new Map<string, number>();
   const firstChecked = new Map<string, number>();
   /** Earlier lines in comparison form, so a near repeat can be found by its
@@ -894,9 +970,32 @@ export function reuseRepeats(
     if (!first.has(key)) first.set(key, li);
     if (line.checked === true && !firstChecked.has(key)) firstChecked.set(key, li);
     seen.push({ index: li, words, checked: line.checked === true, section: currentSection });
+    matches[li] = match;
+  }
+  return matches;
+}
 
+/** Indices of lines that have an earlier occurrence to copy from. */
+export function repeatedLineIndices(lines: LyricsLine[]): Set<number> {
+  const out = new Set<number>();
+  repeatMatches(lines).forEach((match, index) => {
+    if (match) out.add(index);
+  });
+  return out;
+}
+
+export function reuseRepeats(
+  lines: LyricsLine[],
+  profile: EnergyProfile | null,
+  record?: (at: { line: number; word: number }, before: { start: number; end: number }) => void,
+): RepeatReuse {
+  const stats: RepeatReuse = { repeatedLines: 0, wordsMoved: 0 };
+  const matches = repeatMatches(lines);
+
+  for (let li = 0; li < lines.length; li++) {
+    const match = matches[li];
     if (!match) continue;
-
+    const line = lines[li];
     const src = lines[match.index];
     const { prefix, suffix } = match.span;
     const count = line.words.length;
@@ -986,23 +1085,267 @@ export function reuseRepeats(
   return stats;
 }
 
+export interface UniqueRefineDeps {
+  /** Write [startSec, endSec) of the audio to a temporary file. */
+  slice: (startSec: number, endSec: number) => Promise<string>;
+  /** Run the CTC forced aligner over one crop. */
+  align: (audio: Buffer, lyrics: string) => Promise<{ words: Yue2AlignWord[] }>;
+  readFile: (file: string) => Buffer;
+  remove: (file: string) => void;
+  signal?: AbortSignal;
+}
+
+export interface UniqueRefineStats {
+  /** First occurrences that were not repeated and not hand-checked. */
+  candidates: number;
+  /** Lines replaced by a crop alignment. */
+  refined: number;
+  /** Candidates the crop pass could not use or did not change. */
+  skipped: number;
+  /** Words whose start or end moved in an accepted crop alignment. */
+  wordsChanged: number;
+}
+
+export interface UniqueRefineResult {
+  lines: LyricsLine[];
+  stats: UniqueRefineStats;
+}
+
+/**
+ * Crop-align each unique line after the global pass.
+ *
+ * Only the first occurrence of a repeated line is aligned. Later occurrences
+ * are left for `reuseRepeats`, which copies the corrected offsets from this
+ * line during the same statistics pass. Hand-checked lines are anchors and are
+ * skipped, and anything the aligner cannot represent is left at its global
+ * timing. A failed crop never fails the whole run.
+ */
+export async function refineUniqueLines(
+  lines: LyricsLine[],
+  deps: UniqueRefineDeps,
+): Promise<UniqueRefineResult> {
+  const stats: UniqueRefineStats = { candidates: 0, refined: 0, skipped: 0, wordsChanged: 0 };
+  const repeats = repeatedLineIndices(lines);
+  const out = lines.map(line => ({ ...line, words: line.words.map(word => ({ ...word })) }));
+
+  for (let li = 0; li < out.length; li++) {
+    if (deps.signal?.aborted) throw new Error('Cancelled');
+    if (repeats.has(li)) continue;
+    const line = out[li];
+    if (line.checked === true || line.words.some(word => word.checked === true)) continue;
+    if (line.words.length === 0) continue;
+    const text = lineText(line);
+    if (!text.trim()) continue;
+    stats.candidates++;
+    if (!Number.isFinite(line.start) || !Number.isFinite(line.end) || line.end <= line.start) continue;
+    if (nonRomanisedRatio(text) > MAX_NON_ROMANISED) continue;
+
+    const from = Math.max(0, line.start - UNIQUE_REFINE_PAD_SEC);
+    const to = line.end + UNIQUE_REFINE_PAD_SEC;
+    let crop: string | null = null;
+    let refined: LyricsLine | null = null;
+    try {
+      crop = await deps.slice(from, to);
+      const sung = alignerLyrics(text);
+      if (!sung.text.trim()) continue;
+      const aligned = await deps.align(deps.readFile(crop), sung.text);
+      const json = yue2LyricsJson(text, aligned.words, sung);
+      if (json.lines.length !== 1) continue;
+      const candidate = json.lines[0];
+      if (candidate.words.length !== line.words.length) continue;
+      if (normaliseLine(candidate.text || '') !== normaliseLine(text)) continue;
+      const length = to - from;
+      const valid = candidate.words.every(word =>
+        Number.isFinite(word.start) && Number.isFinite(word.end)
+        && word.start >= -0.05 && word.start <= length + 0.05
+        && word.end > word.start);
+      if (!valid) continue;
+      refined = candidate;
+    } catch {
+      // One bad crop is left at its global timing; the rest of the run goes on.
+    } finally {
+      if (crop) deps.remove(crop);
+    }
+    if (!refined) continue;
+
+    const beforeWords = line.words;
+    const words: LyricsWord[] = line.words.map((original, wi) => {
+      const next = refined.words[wi];
+      return {
+        ...original,
+        start: next.start + from,
+        end: next.end + from,
+        ...(typeof next.confidence === 'number' ? { confidence: next.confidence } : {}),
+      };
+    });
+    for (let wi = 0; wi < words.length; wi++) {
+      if (Math.abs(words[wi].start - beforeWords[wi].start) > 1e-4
+          || Math.abs(words[wi].end - beforeWords[wi].end) > 1e-4) stats.wordsChanged++;
+    }
+    out[li] = {
+      ...line,
+      start: words[0].start,
+      end: words[words.length - 1].end,
+      text: line.text || refined.text,
+      words,
+    };
+    stats.refined++;
+  }
+
+  if (deps.signal?.aborted) throw new Error('Cancelled');
+  stats.skipped = stats.candidates - stats.refined;
+  return { lines: out, stats };
+}
+
+/**
+ * Re-place a doubtful word from the statistics of the same word in other
+ * sections, gated by sound profile.
+ *
+ * A repeated line is the easy case; most repeated words are not in a repeated
+ * line. The same syllable, sung again at a similar loudness in another section,
+ * has a useful median gap after its predecessor, a median duration and a nearby
+ * voiced onset. Only a doubtful word is changed, only when at least
+ * `STAT_MIN_PEERS` confident occurrences of that exact word in other sections
+ * share its energy profile, and only onto a voiced rise the envelope confirms.
+ * The result is a repair with reason `stats`, counted apart from line repeats.
+ */
+function reuseWordStatistics(
+  lines: LyricsLine[],
+  profile: EnergyProfile | null,
+  runOfLine: number[],
+  anchored: Set<string>,
+  lowerBound: number,
+  upperBound: number,
+  record: (at: { line: number; word: number }, before: { start: number; end: number }) => void,
+): { matched: number; moved: number } {
+  const stats = { matched: 0, moved: 0 };
+  if (!profile || profile.env.length === 0 || profile.peak <= 0) return stats;
+  const { env, hopSec, peak } = profile;
+
+  const meanLevel = (word: LyricsWord): number | null => {
+    const from = Math.max(0, Math.floor(word.start / hopSec));
+    const to = Math.min(env.length - 1, Math.max(from, Math.ceil(word.end / hopSec) - 1));
+    if (to < from) return null;
+    let sum = 0;
+    for (let i = from; i <= to; i++) sum += env[i] / peak;
+    return sum / (to - from + 1);
+  };
+
+  const hasSections = lines.some(line => (line.section || '').trim() !== '');
+  interface Occurrence {
+    line: number;
+    word: number;
+    section: string;
+    layer: string;
+    level: number;
+    duration: number;
+    gap: number | null;
+    confident: boolean;
+    prev: { line: number; word: number } | null;
+    next: { line: number; word: number } | null;
+  }
+  const occurrences: Occurrence[] = [];
+  // Adjacency crosses lines inside the same vocal layer, so a line's first word
+  // has a predecessor and a line's last word has a successor to stay before.
+  const prevByLayer = new Map<string, { ref: { line: number; word: number }; end: number; occurrence?: Occurrence }>();
+  lines.forEach((line, li) => {
+    const section = hasSections ? `run:${runOfLine[li]}` : `line:${li}`;
+    line.words.forEach((word, wi) => {
+      const layer = wordLayer(line, word);
+      const prev = prevByLayer.get(layer) ?? null;
+      const key = normaliseWord(word.word || '');
+      const level = meanLevel(word);
+      const gap = prev ? word.start - prev.end : null;
+      const duration = word.end - word.start;
+      let occurrence: Occurrence | undefined;
+      if (key && level != null && duration >= MIN_WORD_SEC) {
+        occurrence = {
+          line: li,
+          word: wi,
+          section,
+          layer,
+          level,
+          duration,
+          gap,
+          confident: !(typeof word.confidence === 'number' && word.confidence < STAT_SOURCE_CONFIDENCE),
+          prev: prev ? prev.ref : null,
+          next: null,
+        };
+        occurrences.push(occurrence);
+      }
+      // Link adjacent words of the same vocal layer, whether or not the current
+      // word is an occurrence of a word that repeats.
+      if (prev?.occurrence) prev.occurrence.next = { line: li, word: wi };
+      prevByLayer.set(layer, { ref: { line: li, word: wi }, end: word.end, occurrence });
+    });
+  });
+
+  for (const target of occurrences) {
+    const line = lines[target.line];
+    const word = line.words[target.word];
+    if (line.checked === true || word.checked === true) continue;
+    if (anchored.has(`${target.line}:${target.word}`)) continue;
+    if (typeof word.confidence !== 'number' || word.confidence > STAT_TARGET_CONFIDENCE) continue;
+    if (!target.prev || target.gap === null) continue;
+    const peers = occurrences.filter(
+      peer =>
+        peer !== target
+        && peer.confident
+        && peer.section !== target.section
+        && peer.layer === target.layer
+        && peer.gap !== null
+        && Math.abs(peer.level - target.level) <= STAT_SOUND_TOLERANCE
+        && normaliseWord(lines[peer.line].words[peer.word].word || '') === normaliseWord(word.word || ''),
+    );
+    if (peers.length < STAT_MIN_PEERS) continue;
+    const previousEnd = Math.max(lines[target.prev.line].words[target.prev.word].end, lowerBound);
+    const nextStart = Math.min(
+      target.next ? lines[target.next.line].words[target.next.word].start : Infinity,
+      upperBound,
+    );
+    const predicted = previousEnd + Math.max(0, median(peers.map(peer => peer.gap!)));
+    if (predicted + MIN_WORD_SEC > nextStart) continue;
+    const onset = nearestOnset(profile, predicted, previousEnd, nextStart);
+    if (onset == null) continue;
+    if (Math.abs(onset - word.start) > STAT_MAX_SHIFT_SEC) continue;
+    const duration = Math.max(
+      MIN_WORD_SEC,
+      Math.min(median(peers.map(peer => peer.duration)), nextStart - onset),
+    );
+    const end = Math.min(nextStart, onset + duration);
+    if (end - onset < MIN_WORD_SEC) continue;
+    if (Math.abs(onset - word.start) <= 0.02 && Math.abs(end - word.end) <= 0.05) continue;
+    const before = { start: word.start, end: word.end };
+    word.start = onset;
+    word.end = end;
+    record({ line: target.line, word: target.word }, before);
+    stats.matched++;
+    stats.moved++;
+  }
+  return stats;
+}
+
 /**
  * Repair an alignment without rewriting it wholesale.
  *
- * A word is only ever changed for one of four reasons:
+ * A word is only ever changed for one of six reasons:
  *
  *   repeat      a line repeats earlier in the track and this word sits further
  *               than the reuse tolerance from its earlier occurrence's offset;
+ *   stats       a doubtful word matches same-word peers in other sections and
+ *               moves to the voiced onset its peers predict;
  *   monotonic   it started before the previous word ended;
  *   cut-back    it is far longer than its section's words AND its tail either
  *               runs into the next onset or is silent. A held note that keeps
  *               sounding is a melisma, not an error, and is left alone;
+ *   note        it is flagged and a vocal note onset from the track's ABC score
+ *               lies within 120 ms, between its neighbours;
  *   snap        it is flagged (low confidence, or long after the cut test) and a
  *               voiced onset lies within 120 ms, between its neighbours.
  *
  * A line someone ticked in the editor is a different kind of fact: those words
  * were placed by ear, so they are anchors and are never moved by any of the
- * four. The words around an anchor are what gets pushed instead.
+ * five. The words around an anchor are what gets pushed instead.
  *
  * Baselines are per section and per vocal layer, widening to the same layer
  * nearby and only then to the layer-blind windows (see `cohortFor`): a
@@ -1023,17 +1366,26 @@ export interface PolishBounds {
 export interface PolishPasses {
   /** Reuse a line's earlier occurrence for its later repeats. */
   repeats?: boolean;
+  /** Re-place doubtful words from the same word's other-section statistics,
+   *  gated by a matching energy profile. */
+  stats?: boolean;
   /** Shorten a tail that runs into the next onset or over silence. */
   cutBack?: boolean;
   /** Move a flagged onset onto a nearby voiced rise. */
   snap?: boolean;
+  /** Move a flagged lead onset onto a nearby note onset from the ABC score. */
+  noteSnap?: boolean;
   /** Push a word that starts before the previous one ends. */
   monotonic?: boolean;
 }
 
 export function polishLines(
   lines: LyricsLine[], env: number[] = [], hopSec = HOP_SEC,
-  opts: { dryRun?: boolean; bounds?: PolishBounds; passes?: PolishPasses } = {},
+  opts: {
+    dryRun?: boolean; bounds?: PolishBounds; passes?: PolishPasses;
+    /** Vocal note onsets from the render's ABC score, in the lines' clock. */
+    noteOnsets?: number[];
+  } = {},
 ): PolishResult {
   const original = lines.map(line => ({ ...line, words: line.words.map(w => ({ ...w })) }));
   const out = lines.map(line => ({ ...line, words: line.words.map(w => ({ ...w })) }));
@@ -1068,10 +1420,15 @@ export function polishLines(
   // the behaviour the button had before it had settings.
   const passes = {
     repeats: opts.passes?.repeats !== false,
+    stats: opts.passes?.stats !== false,
     cutBack: opts.passes?.cutBack !== false,
     snap: opts.passes?.snap !== false,
+    noteSnap: opts.passes?.noteSnap !== false,
     monotonic: opts.passes?.monotonic !== false,
   };
+  const noteTimes = passes.noteSnap
+    ? Array.from(new Set((opts.noteOnsets ?? []).filter(Number.isFinite))).sort((a, b) => a - b)
+    : [];
 
   // A line someone ticked is placed by ear, so its words are anchors rather
   // than measurements: nothing below moves them, and the words around them are
@@ -1082,12 +1439,33 @@ export function polishLines(
   }));
   const keyOf = (at: { line: number; word: number }) => `${at.line}:${at.word}`;
 
+  // Sections are read before any repair: the statistics baseline and the
+  // cross-section word statistics both describe the singing as it arrived.
+  const runs = sectionRuns(out);
+  const runOfLine: number[] = new Array(out.length).fill(-1);
+  runs.forEach((run, index) => run.forEach(li => { runOfLine[li] = index; }));
+
   // Repeats first: a chorus that came back is the strongest evidence there is
   // about where its words are, so the band-driven passes clean up after it
   // rather than the other way round.
   const repeats = passes.repeats
     ? reuseRepeats(out, hasEnv ? profile : null, (at, before) => record(at, before, 'repeat'))
     : { repeatedLines: 0, wordsMoved: 0 };
+
+  // Then words repeated across sections with the same sound profile: a chorus
+  // syllable can inform a doubtful verse syllable even when no whole line
+  // repeats. This pass itself checks the envelope's voiced onset before moving.
+  const wordStats = passes.stats
+    ? reuseWordStatistics(
+        out,
+        hasEnv ? profile : null,
+        runOfLine,
+        anchored,
+        lowerBound,
+        upperBound,
+        (at, before) => record(at, before, 'stats'),
+      )
+    : { matched: 0, moved: 0 };
 
   const order: Array<{ line: number; word: number }> = [];
   // One stream per vocal layer. A harmony can sing over the lead, so "later in
@@ -1099,7 +1477,7 @@ export function polishLines(
   out.forEach((line, li) => line.words.forEach((word, wi) => {
     const at = { line: li, word: wi };
     order.push(at);
-    const layer = word.layer ?? line.layer ?? 'lead';
+    const layer = wordLayer(line, word);
     const stream = streams.get(layer);
     if (stream) stream.push(at);
     else streams.set(layer, [at]);
@@ -1110,9 +1488,6 @@ export function polishLines(
   for (const stream of streams.values()) stream.sort(byStart);
 
   // Baselines first: they must not see the repairs they gate.
-  const runs = sectionRuns(out);
-  const runOfLine: number[] = new Array(out.length).fill(-1);
-  runs.forEach((run, index) => run.forEach(li => { runOfLine[li] = index; }));
   const bandForLine = new Map<number, Baseline>();
   const bandAt = (lineIndex: number): Baseline => {
     const cached = bandForLine.get(lineIndex);
@@ -1244,6 +1619,43 @@ export function polishLines(
     }
   }
 
+  // ── Score-note snapping ─────────────────────────────────────────
+  // A render with a YuE2 ABC score has vocal note onsets that are another
+  // source of true starts. Only a flagged lead word, never a backing word over
+  // a lead note, and only within 120 ms and a plausible duration. A word moved
+  // here is claimed so the waveform snap below does not move it a second time:
+  // the two passes are options, not competitors.
+  let noteSnapped = 0;
+  const noteClaimed = new Set<string>();
+  if (passes.noteSnap && noteTimes.length) {
+    for (const stream of streams.values()) {
+      for (let i = 0; i < stream.length; i++) {
+        const at = stream[i];
+        const key = keyOf(at);
+        if (cut.has(key) || anchored.has(key) || !eligible.has(key)) continue;
+        const line = out[at.line];
+        const word = line.words[at.word];
+        if (wordLayer(line, word) !== 'lead') continue;
+        const band = bandAt(at.line);
+        const next = i + 1 < stream.length ? out[stream[i + 1].line].words[stream[i + 1].word] : null;
+        const previousEnd = i > 0 ? out[stream[i - 1].line].words[stream[i - 1].word].end : lowerBound;
+        const limit = next ? next.start : upperBound;
+        const current = { start: word.start, end: word.end };
+        const onset = nearestNoteOnset(noteTimes, word.start, previousEnd, limit);
+        if (onset == null || Math.abs(onset - word.start) <= SNAP_HYSTERESIS_SEC) continue;
+        const span = Math.max(MIN_WORD_SEC, Math.min(word.end - word.start, band.high));
+        const end = Math.max(onset + MIN_WORD_SEC, Math.min(limit, onset + Math.max(span, band.low * 0.5)));
+        const newDuration = end - onset;
+        if (newDuration < Math.min(band.low * 0.5, 0.1) || newDuration > band.high * 1.5) continue;
+        word.start = onset;
+        word.end = end;
+        noteSnapped++;
+        noteClaimed.add(key);
+        record(at, current, 'note');
+      }
+    }
+  }
+
   // ── Onset snapping ─────────────────────────────────────────────
   // Only a flagged word that was not just cut, and only onto a rise that keeps
   // a plausible duration. A correct onset stays where the aligner put it.
@@ -1252,7 +1664,7 @@ export function polishLines(
     for (let i = 0; i < stream.length; i++) {
       const at = stream[i];
       const key = keyOf(at);
-      if (!hasEnv || cut.has(key) || anchored.has(key) || !eligible.has(key)) continue;
+      if (!hasEnv || cut.has(key) || anchored.has(key) || !eligible.has(key) || noteClaimed.has(key)) continue;
       const word = out[at.line].words[at.word];
       const band = bandAt(at.line);
       const next = i + 1 < stream.length ? out[stream[i + 1].line].words[stream[i + 1].word] : null;
@@ -1320,12 +1732,15 @@ export function polishLines(
       wordsFlagged,
       cutBack,
       snapped,
+      noteSnapped,
       anchored: anchored.size,
       repeatedLines: repeats.repeatedLines,
       repeatWordsMoved: repeats.wordsMoved,
+      statWordsMatched: wordStats.matched,
+      statWordsMoved: wordStats.moved,
       monotonicRepairs,
       untouched,
-      wordsMoved: repeats.wordsMoved + cutBack + snapped,
+      wordsMoved: repeats.wordsMoved + wordStats.moved + cutBack + snapped + noteSnapped,
       medianSec: global.median,
       madSec: global.mad,
       lowSec: global.low,
@@ -1465,6 +1880,7 @@ export async function runSongAlignment(req: AlignmentRequest): Promise<Alignment
   let rangeAfter: LyricsLine | null = null;
   let sectionsMatched: SectionCarry['matched'] | null = null;
   let seams: { pushed: number; trimmed: number } | null = null;
+  let uniqueStats: UniqueRefineStats | null = null;
 
   try {
     if (range) {
@@ -1596,6 +2012,27 @@ export async function runSongAlignment(req: AlignmentRequest): Promise<Alignment
     // would average two measurements into a number that describes neither.
     const drift = anchorLines && !range ? anchorDrift(lines, anchorLines) : null;
 
+    // ── Unique-line refinement ──────────────────────────────────────
+    // The global CTC pass already produced the whole sheet. With the option
+    // on, each first occurrence is aligned once more against its own small
+    // crop, then the statistics pass below copies that timing to its repeats.
+    if (req.refineUniqueLines === true && !range) {
+      if (!ctcModel) {
+        fallbacks.push('unique refine: the CTC aligner did not run');
+      } else {
+        progress('refine');
+        const refined = await refineUniqueLines(lines, {
+          slice: (startSec, endSec) => sliceToWav(audioPath, startSec, endSec, { signal: req.signal }),
+          align: (audio, sung) => yue2Align(audio, sung),
+          readFile: file => fs.readFileSync(file),
+          remove: removeSlice,
+          signal: req.signal,
+        });
+        lines = refined.lines;
+        uniqueStats = refined.stats;
+      }
+    }
+
     // ── Statistics ──────────────────────────────────────────────────
     progress('polish');
     const env = fileEnvelope(audioPath);
@@ -1607,6 +2044,9 @@ export async function runSongAlignment(req: AlignmentRequest): Promise<Alignment
         ...(rangeBefore ? { startSec: Math.max(0, rangeBefore.end - cropStartSec) } : {}),
         ...(rangeAfter ? { endSec: rangeAfter.start - cropStartSec } : {}),
       },
+      ...(req.noteOnsets?.length
+        ? { noteOnsets: req.noteOnsets.map(t => t - cropStartSec) }
+        : {}),
     });
     lines = polished.lines;
 
@@ -1644,13 +2084,21 @@ export async function runSongAlignment(req: AlignmentRequest): Promise<Alignment
         vocalsIsolated,
         words: polished.stats.words,
         untouched: polished.stats.untouched,
-        wordsMoved: polished.stats.wordsMoved,
+        wordsMoved: polished.stats.wordsMoved + (uniqueStats?.wordsChanged ?? 0),
         wordsFlagged: polished.stats.wordsFlagged,
         cutBack: polished.stats.cutBack,
         snapped: polished.stats.snapped,
+        noteSnapped: polished.stats.noteSnapped,
+        ...(uniqueStats ? {
+          uniqueLinesRefined: uniqueStats.refined,
+          uniqueLinesSkipped: uniqueStats.skipped,
+          uniqueWordsRefined: uniqueStats.wordsChanged,
+        } : {}),
         anchored: polished.stats.anchored,
         repeatedLines: polished.stats.repeatedLines,
         repeatWordsMoved: polished.stats.repeatWordsMoved,
+        statWordsMatched: polished.stats.statWordsMatched,
+        statWordsMoved: polished.stats.statWordsMoved,
         checkedKept: checked.kept,
         monotonicRepairs: polished.stats.monotonicRepairs,
         baseline: {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  anchorDrift, carryChecked, carrySections, clampToNeighbours, nonRomanisedRatio, polishLines, reuseRepeats,
-  summariseDrift,
+  anchorDrift, carryChecked, carrySections, clampToNeighbours, nonRomanisedRatio, polishLines,
+  refineUniqueLines, repeatedLineIndices, reuseRepeats, scoreNoteOnsets, summariseDrift,
 } from './lyricsAlignment.js';
 import type { AnchorDrift, LyricsLine, LyricsWord } from './lyricsReconcile.js';
 
@@ -811,4 +811,237 @@ test('repairs name the line they describe after the output is sorted', () => {
   }
   assert.equal(lines[repairs.find(r => r.from.start === 10.2)!.line].text, 'second line');
   assert.equal(lines[repairs.find(r => r.from.start === 2.2)!.line].text, 'first line');
+});
+
+/** A 50 ms-hop envelope from voiced segments: [start, end, level] triples. */
+function envelopeAt(seconds: number, segments: Array<[number, number, number]>): number[] {
+  const env = new Array(Math.ceil(seconds / HOP)).fill(0.001);
+  for (const [from, to, level] of segments) {
+    for (let i = Math.floor(from / HOP); i < Math.min(env.length, Math.floor(to / HOP)); i++) {
+      env[i] = level;
+    }
+  }
+  return env;
+}
+
+test('a doubtful word takes the gap and duration of the same word in another section', () => {
+  // "fire" is confident in two other sections at the same loudness with a
+  // 0.05 s gap after "burn" and a 0.3 s length. The verse "fire" landed 0.18 s
+  // late, too far from the voiced rise for the ordinary snap pass to take it.
+  const verse = line([
+    word('burn', 1.0, 1.4),
+    word('fire', 1.68, 1.98, 0.2),
+    word('now', 2.05, 2.35),
+  ], 'Verse');
+  const chorus = line([
+    word('burn', 5.0, 5.4),
+    word('fire', 5.45, 5.75),
+    word('now', 5.8, 6.1),
+  ], 'Chorus');
+  const chorus2 = line([
+    word('burn', 9.0, 9.4),
+    word('fire', 9.45, 9.75),
+    word('now', 9.8, 10.1),
+  ], 'Chorus');
+  const env = envelopeAt(11, [
+    [1.0, 1.4, 0.5], [1.5, 2.0, 0.5], [2.05, 2.35, 0.5],
+    [5.0, 5.4, 0.5], [5.45, 5.75, 0.5], [5.8, 6.1, 0.5],
+    [9.0, 9.4, 0.5], [9.45, 9.75, 0.5], [9.8, 10.1, 0.5],
+  ]);
+  const { lines, stats, repairs } = polishLines([verse, chorus, chorus2], env, HOP);
+
+  assert.equal(stats.statWordsMatched, 1);
+  assert.equal(stats.statWordsMoved, 1);
+  assert.equal(stats.snapped, 0, 'snap did not reach it; the statistics did');
+  assert.ok(Math.abs(lines[0].words[1].start - 1.5) < 1e-6);
+  assert.ok(Math.abs(lines[0].words[1].end - 1.8) < 1e-6);
+  assert.equal(repairs.find(r => r.reason === 'stats')?.word, 1);
+});
+
+test('same-word statistics do not use a peer with a different sound profile', () => {
+  const verse = line([
+    word('burn', 1.0, 1.4),
+    word('fire', 1.68, 1.98, 0.2),
+    word('now', 2.05, 2.35),
+  ], 'Verse');
+  const chorus = line([
+    word('burn', 5.0, 5.4),
+    word('fire', 5.45, 5.75),
+    word('now', 5.8, 6.1),
+  ], 'Chorus');
+  // The second chorus is much quieter, so it is not the same sound profile and
+  // leaves only one peer: not enough to overrule the aligner.
+  const quiet = line([
+    word('burn', 9.0, 9.4),
+    word('fire', 9.45, 9.75),
+    word('now', 9.8, 10.1),
+  ], 'Chorus');
+  const env = envelopeAt(11, [
+    [1.0, 1.4, 0.5], [1.5, 2.0, 0.5], [2.05, 2.35, 0.5],
+    [5.0, 5.4, 0.5], [5.45, 5.75, 0.5], [5.8, 6.1, 0.5],
+    [9.0, 9.4, 0.2], [9.45, 9.75, 0.2], [9.8, 10.1, 0.2],
+  ]);
+  const { lines, stats } = polishLines([verse, chorus, quiet], env, HOP);
+
+  assert.equal(stats.statWordsMoved, 0);
+  assert.equal(lines[0].words[1].start, 1.68);
+});
+
+test('a flagged lead word moves onto a vocal note onset from the score', () => {
+  const words = [
+    word('a', 0, 0.5), word('b', 0.5, 1.0), word('c', 1.0, 1.5),
+    word('tiny', 2.2, 2.22, 0.1), word('d', 2.6, 3.0),
+  ];
+  const { lines, stats, repairs } = polishLines([line(words)], [], HOP, { noteOnsets: [2.3] });
+  const tiny = lines[0].words.find(w => w.word === 'tiny')!;
+
+  assert.equal(stats.noteSnapped, 1);
+  assert.equal(stats.snapped, 0);
+  assert.equal(tiny.start, 2.3);
+  assert.equal(repairs.find(r => r.reason === 'note')?.word, 3);
+});
+
+test('score-note snap claims a word so the waveform snap does not move it again', () => {
+  // The envelope has a rise at 2.25 s and the score has a note at 2.30 s.
+  // Note snap runs first and the waveform snap leaves the word alone, so the
+  // two options never tug a word in opposite directions.
+  const env = new Array(80).fill(0.001);
+  for (let i = 45; i < 80; i++) env[i] = 0.5;
+  const words = [
+    word('a', 0, 0.5), word('b', 0.5, 1.0), word('c', 1.0, 1.5),
+    word('tiny', 2.2, 2.22, 0.1), word('d', 2.6, 3.0),
+  ];
+  const { lines, stats, repairs } = polishLines([line(words)], env, HOP, { noteOnsets: [2.3] });
+  const tiny = lines[0].words.find(w => w.word === 'tiny')!;
+
+  assert.equal(stats.noteSnapped, 1);
+  assert.equal(stats.snapped, 0, 'the waveform snap did not move the claimed word');
+  assert.equal(tiny.start, 2.3);
+  assert.equal(repairs.filter(r => r.reason === 'note' || r.reason === 'snap').length, 1);
+});
+
+test('score-note snap does not move a backing word onto a lead note', () => {
+  const words = [
+    word('a', 0, 0.5), word('b', 0.5, 1.0), word('c', 1.0, 1.5),
+    word('tiny', 2.2, 2.22, 0.1), word('d', 2.6, 3.0),
+  ];
+  const backing = { ...line(words), layer: 'backing' as const };
+  const { lines, stats } = polishLines([backing], [], HOP, { noteOnsets: [2.3] });
+
+  assert.equal(stats.noteSnapped, 0);
+  assert.equal(lines[0].words[3].start, 2.2);
+});
+
+test('score-note snap respects the settings switch', () => {
+  const words = [
+    word('a', 0, 0.5), word('b', 0.5, 1.0), word('c', 1.0, 1.5),
+    word('tiny', 2.2, 2.22, 0.1), word('d', 2.6, 3.0),
+  ];
+  const { lines, stats } = polishLines(
+    [line(words)], [], HOP, { noteOnsets: [2.3], passes: { noteSnap: false } },
+  );
+
+  assert.equal(stats.noteSnapped, 0);
+  assert.equal(lines[0].words[3].start, 2.2);
+});
+
+test('an unreadable score contributes no note onsets', () => {
+  assert.deepEqual(scoreNoteOnsets(''), []);
+  assert.deepEqual(scoreNoteOnsets('not a score'), []);
+});
+
+test('only later occurrences of a repeated line are marked as repeats', () => {
+  const first = line([word('hold', 10, 10.4), word('on', 10.4, 10.7), word('me', 10.7, 11.2)], 'Chorus');
+  const second = line([word('hold', 30, 30.4), word('on', 30.4, 30.7), word('me', 30.7, 31.2)], 'Chorus');
+  const near = line([word('hold', 50, 50.4), word('still', 50.4, 50.7), word('me', 50.7, 51.2)], 'Chorus');
+
+  assert.deepEqual([...repeatedLineIndices([first, second, near])], [1]);
+});
+
+test('unique lines are crop-aligned once, then repeats copy their timing', async () => {
+  const first = line([word('hold', 10, 10.2), word('on', 10.3, 10.5), word('me', 10.5, 10.9)], 'Chorus');
+  const repeat = line([word('hold', 30, 30.4), word('on', 30.5, 30.7), word('me', 31.0, 32.0)], 'Chorus');
+  const solo = line([word('free', 20, 20.3)]);
+  const placed: LyricsLine = {
+    ...line([word('keep', 40, 40.4), word('this', 40.4, 40.7)]),
+    checked: true,
+  };
+  const crops: Array<[number, number]> = [];
+  const removed: string[] = [];
+
+  const refined = await refineUniqueLines([first, repeat, solo, placed], {
+    slice: async (from, to) => {
+      crops.push([from, to]);
+      return `/tmp/line-${crops.length}.wav`;
+    },
+    readFile: () => Buffer.alloc(1),
+    remove: file => { removed.push(file); },
+    align: async (_audio, lyrics) => ({
+      words: [...lyrics.matchAll(/\S+/g)].map((match, index) => ({
+        start: 1.5 + index * 0.8,
+        end: 1.9 + index * 0.8,
+        score: 0.9,
+        char0: match.index ?? 0,
+        char1: (match.index ?? 0) + match[0].length,
+      })),
+    }),
+  });
+
+  assert.equal(refined.stats.candidates, 2, 'the repeat target and checked line are not candidates');
+  assert.equal(refined.stats.refined, 2);
+  assert.equal(refined.stats.skipped, 0);
+  assert.equal(crops.length, 2, 'only unique lines get their own crop');
+  assert.deepEqual(removed.sort(), ['/tmp/line-1.wav', '/tmp/line-2.wav']);
+  assert.equal(refined.lines[1].words[1].start, 30.5, 'the repeat keeps its global timing for now');
+  assert.equal(refined.lines[2].words[0].end, 20.4, 'the solo line took the crop result');
+  assert.equal(refined.lines[3].words[0].start, 40, 'a checked line is left alone');
+
+  const afterPolish = polishLines(refined.lines, []).lines;
+  const afterRepeat = afterPolish.find(l => l.words.length === 3 && l.start > 20)!;
+  assert.ok(Math.abs(afterRepeat.words[1].start - 30.8) < 1e-6, 'the repeat copied the refined first line');
+  assert.ok(Math.abs(afterRepeat.words[2].start - 31.6) < 1e-6);
+});
+
+test('a failed unique-line crop leaves that line at its global timing', async () => {
+  const only = line([word('hold', 10, 10.4), word('on', 10.4, 10.8)]);
+  const refined = await refineUniqueLines([only], {
+    slice: async () => { throw new Error('ffmpeg failed'); },
+    readFile: () => Buffer.alloc(1),
+    remove: () => {},
+    align: async () => ({ words: [] }),
+  });
+
+  assert.equal(refined.stats.candidates, 1);
+  assert.equal(refined.stats.refined, 0);
+  assert.equal(refined.stats.skipped, 1);
+  assert.deepEqual(refined.lines[0], only);
+});
+
+test('same-word statistics respect the settings switch', () => {
+  const verse = line([
+    word('burn', 1.0, 1.4),
+    word('fire', 1.68, 1.98, 0.2),
+    word('now', 2.05, 2.35),
+  ], 'Verse');
+  const chorus = line([
+    word('burn', 5.0, 5.4),
+    word('fire', 5.45, 5.75),
+    word('now', 5.8, 6.1),
+  ], 'Chorus');
+  const chorus2 = line([
+    word('burn', 9.0, 9.4),
+    word('fire', 9.45, 9.75),
+    word('now', 9.8, 10.1),
+  ], 'Chorus');
+  const env = envelopeAt(11, [
+    [1.0, 1.4, 0.5], [1.5, 2.0, 0.5], [2.05, 2.35, 0.5],
+    [5.0, 5.4, 0.5], [5.45, 5.75, 0.5], [5.8, 6.1, 0.5],
+    [9.0, 9.4, 0.5], [9.45, 9.75, 0.5], [9.8, 10.1, 0.5],
+  ]);
+  const { lines, stats } = polishLines(
+    [verse, chorus, chorus2], env, HOP, { passes: { stats: false } },
+  );
+
+  assert.equal(stats.statWordsMatched, 0);
+  assert.equal(lines[0].words[1].start, 1.68);
 });

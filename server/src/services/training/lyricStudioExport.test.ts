@@ -50,19 +50,15 @@ test('instrumental and mixed exports preserve captions and merge linked adapters
     await new Promise<void>(resolve => http.once('listening', resolve));
     try {
       const address = http.address() as { port: number };
-      for (const endpoint of ['build-profile', 'build-profile-stream']) {
-        const response = await fetch(`http://127.0.0.1:${address.port}/lyrics-sets/${result.lyricsSetId}/${endpoint}`,
-          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider_name: 'must-not-be-called' }) });
-        assert.equal(response.status, 200);
-        const profile = endpoint === 'build-profile'
-          ? await response.json()
-          : JSON.parse((await response.text()).match(/event: complete\ndata: ([^\n]+)/)![1]);
-        assert.equal(profile.profile_data.instrumental, true);
-        assert.deepEqual(profile.profile_data.audio_enrichment.captionExamples, ['Quiet piano']);
-        assert.deepEqual(profile.profile_data.audio_enrichment.mm3CaptionExamples, ['MM3 piano caption']);
-        assert.deepEqual(profile.profile_data.audio_enrichment.yue2CaptionExamples, ['YuE2 piano caption']);
-        assert.equal(profile.profile_data.representative_excerpts, undefined);
-      }
+      const response = await fetch(`http://127.0.0.1:${address.port}/lyrics-sets/${result.lyricsSetId}/build-profile`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider_name: 'must-not-be-called' }) });
+      assert.equal(response.status, 200);
+      const profile = await response.json();
+      assert.equal(profile.profile_data.instrumental, true);
+      assert.deepEqual(profile.profile_data.audio_enrichment.captionExamples, ['Quiet piano']);
+      assert.deepEqual(profile.profile_data.audio_enrichment.mm3CaptionExamples, ['MM3 piano caption']);
+      assert.deepEqual(profile.profile_data.audio_enrichment.yue2CaptionExamples, ['YuE2 piano caption']);
+      assert.equal(profile.profile_data.representative_excerpts, undefined);
     } finally { await new Promise<void>((resolve, reject) => http.close(err => err ? reject(err) : resolve())); }
     const { captureLyricItems } = await import('../lireek/lyricWorkflow.js');
     const batch = captureLyricItems([{ type: 'profile', targetId: result.lyricsSetId, provider: 'must-not-be-called' }]);

@@ -1034,6 +1034,7 @@ router.post('/lyrics/align', requireUser, async (req, res) => {
       isolateVocals: typeof req.body?.isolateVocals === 'boolean' ? req.body.isolateVocals : undefined,
       useCtc: req.body?.useCtc !== false,
       dtw: req.body?.dtw !== false,
+      refineUniqueLines: req.body?.refineUniqueLines === true,
       // A repair run's switches. A missing object means every pass on, which is
       // both the default and what an older client sends by not sending one.
       polish: req.body?.polish && typeof req.body.polish === 'object'
