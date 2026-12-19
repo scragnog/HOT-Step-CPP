@@ -24,10 +24,15 @@ export const openGuisOptions = () => queryOptions({
 });
 
 /** The installed VST3 plugins, shared by the chain dropdown and its projection.
- *  A big plugin folder scans for minutes, past the default 60 s timeout (#429). */
-export const vstScanOptions = () => read<Awaited<ReturnType<typeof vstApi.scan>>>(
-  serverKey('global-models/vst-scan', { filters: {} }), '/vst/scan', SLOW_ROUTE_TIMEOUT_MS,
-);
+ *  A big plugin folder scans for minutes, past the default 60 s timeout (#429).
+ *  Kept until Rescan invalidates it, so opening Add Plugin reuses the list (#464). */
+export const vstScanOptions = () => queryOptions({
+  ...read<Awaited<ReturnType<typeof vstApi.scan>>>(
+    serverKey('global-models/vst-scan', { filters: {} }), '/vst/scan', SLOW_ROUTE_TIMEOUT_MS,
+  ),
+  staleTime: Infinity,
+  gcTime: Infinity,
+});
 /** The persisted active VST chain. */
 export const vstChainOptions = () => localOptions<{ plugins: VstChainEntry[] }>('vst-chain', '/vst/chain');
 

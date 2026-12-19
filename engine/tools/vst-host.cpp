@@ -689,6 +689,45 @@ static int cmd_gui(const char * plugin_path, const char * state_path) {
 
     return 0;
 }
+#elif defined(__APPLE__)
+
+// ── GUI Mode (macOS) ────────────────────────────────────────────────────────
+
+bool vst_gui_mac_run(IPlugView * view, int w, int h, const char * title);  // vst-host-gui-mac.mm
+
+static int cmd_gui(const char * plugin_path, const char * state_path) {
+    init_host_context();
+
+    PluginInstance inst;
+    if (!load_plugin(plugin_path, inst)) return 1;
+    if (state_path && state_path[0]) load_state(inst, state_path);
+    setup_processing(inst, 48000, 4096);  // some editors need an active processor
+
+    auto controller = inst.provider->getController();
+    if (!controller) { fprintf(stderr, "[vst-host] No edit controller available\n"); return 1; }
+    IPlugView * view = controller->createView(ViewType::kEditor);
+    if (!view) { fprintf(stderr, "[vst-host] Plugin has no editor view\n"); return 1; }
+    if (view->isPlatformTypeSupported(kPlatformTypeNSView) != kResultTrue) {
+        fprintf(stderr, "[vst-host] Plugin editor does not support NSView\n");
+        view->release();
+        return 1;
+    }
+
+    ViewRect rect;
+    if (view->getSize(&rect) != kResultOk) { rect.left = 0; rect.top = 0; rect.right = 800; rect.bottom = 600; }
+    int w = rect.right - rect.left, h = rect.bottom - rect.top;
+
+    fprintf(stderr, "[vst-host] Plugin GUI opened (%dx%d). Close window to save state.\n", w, h);
+    fprintf(stderr, "[lifecycle] editor open name=%s\n", inst.lc_name.c_str());
+    bool ok = vst_gui_mac_run(view, w, h, inst.lc_name.c_str());
+    view->release();
+    if (!ok) return 1;
+    fprintf(stderr, "[lifecycle] editor close name=%s\n", inst.lc_name.c_str());
+
+    if (state_path && state_path[0] && save_state(inst, state_path))
+        fprintf(stderr, "[vst-host] State saved to: %s\n", state_path);
+    return 0;
+}
 #endif
 
 // ── Chain Mode ───────────────────────────────────────────────────────────────
@@ -1490,11 +1529,11 @@ int main(int argc, char * argv[]) {
         return cmd_list_modules();
     }
     else if (!strcmp(mode, "gui")) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         if (!plugin) { fprintf(stderr, "Error: --plugin required\n"); return 1; }
         return cmd_gui(plugin, state);
 #else
-        fprintf(stderr, "Error: GUI mode only supported on Windows\n");
+        fprintf(stderr, "Error: GUI mode only supported on Windows and macOS\n");
         return 1;
 #endif
     }

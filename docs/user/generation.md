@@ -474,17 +474,20 @@ installed the panel says "not installed" and explains what is missing.
 The VST Chain panel inside Post-Processing runs VST3 plugins you already own on every
 render.
 
-1. Click Add Plugin. The first time, the app scans for installed VST3 plugins. Search by
-   name, vendor or category, and click a plugin to add it. The list stays open so you can
-   add several; click Done when finished. Rescan picks up newly installed plugins.
+1. Click Add Plugin. The first time, the app scans for installed VST3 plugins; later opens
+   reuse that list until you click Rescan or reload the page. Search by name, vendor or
+   category, and click a plugin to add it. The list stays open so you can add several;
+   click Done when finished. Rescan picks up newly installed plugins.
 2. Use the arrows to reorder the chain. Plugins run top to bottom.
 3. Use the link icon to open a plugin's own window and set it up. Its settings are saved
-   when you close that window. A green dot marks a plugin whose window is open.
+   when you close that window. A green dot marks a plugin whose window is open. Plugin
+   windows open on Windows and macOS.
 4. The power icon bypasses a plugin without removing it; the bin removes it.
 
 With at least one plugin enabled, "Monitor with VST Chain" plays the track currently loaded
-in the player through the chain, pausing the normal player so you do not hear both. While
-the monitor runs, a strip replaces the Profiles and VRAM controls at the right of the bar,
+in the player through the chain, pausing the normal player so you do not hear both (Windows
+only for now). While the monitor runs, a strip replaces the Profiles and VRAM controls
+at the right of the bar,
 with the track name, a seek bar, the time, pause and stop. Changes made in a plugin window
 while monitoring are only heard after you restart the monitor; a banner offers the restart.
 The monitor plays at the track's own rate (44.1 kHz for some backends, 48 kHz for

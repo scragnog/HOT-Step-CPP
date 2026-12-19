@@ -1127,6 +1127,9 @@ add_dependencies(vst-host version)
 # macOS: vst-host also needs Apple frameworks
 if(APPLE)
     target_link_libraries(vst-host PRIVATE ${COCOA_FRAMEWORK} ${COREFOUNDATION_FRAMEWORK})
+    # --gui editor window (NSWindow hosting the plugin's NSView)
+    target_sources(vst-host PRIVATE tools/vst-host-gui-mac.mm)
+    set_source_files_properties(tools/vst-host-gui-mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 
 # Monitor chain unit test (no VST plugins needed). Off by default so it is not
