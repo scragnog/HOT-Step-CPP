@@ -17,18 +17,6 @@
 
 #define QWEN3_LORA_MAX_LAYERS 64  // must cover QW3LM_MAX_LAYERS
 
-// W@x. Quantized weights accumulate in F32: ggml-vulkan's coopmat kernels
-// otherwise accumulate quant matmuls in F16, and the LM's Vulkan output drifts
-// from CUDA's (#350). CUDA's MMQ/MMVQ kernels do not read the flag. BF16/F16
-// weights are left alone.
-static inline struct ggml_tensor * qwen3_mm(struct ggml_context * ctx, struct ggml_tensor * w, struct ggml_tensor * x) {
-    struct ggml_tensor * y = ggml_mul_mat(ctx, w, x);
-    if (ggml_is_quantized(w->type)) {
-        ggml_prec_set_acc(y, GGML_PREC_F32);
-    }
-    return y;
-}
-
 enum QwLoraSlot {
     QW_LORA_Q = 0,
     QW_LORA_K,
@@ -201,7 +189,7 @@ static inline struct ggml_tensor * qwen3_linear_lora(struct ggml_context * ctx,
                                                      struct ggml_tensor *  w,
                                                      const QwLoraPair *    p,
                                                      struct ggml_tensor *  x) {
-    struct ggml_tensor * y = qwen3_mm(ctx, w, x);
+    struct ggml_tensor * y = ggml_mul_mat(ctx, w, x);
     // Scale 0 is "adapter off", and off has to mean the BASE model — it is the
     // control arm of every A/B. The magnitude rescale is not zero-valued at
     // scale 0 (m is the trained magnitude and nrm was baked at the trained
