@@ -47,7 +47,9 @@ Model picker's choice in the `flash_models` setting. The finished job's `flash_p
 the stop token the LM wrote, or `length` or `context` when a limit ended the music, and
 `music_codes`, the music tokens that rendered it. The server saves those beside the song as
 `<name>.flash-codes.json`; a YuE2 job with `yue2FlashCodes` (the song id) sends them as
-`codec_ids` with `cot` off, so YuE2 renders the same music without composing.
+`codec_ids` with `cot` off, so YuE2 renders the same music without composing. A Flash job
+with `flashRenderer: 'yue2'` sends `compose_only: true` (Flash stops after the music tokens) and
+then renders the tokens the same way in one job (`server/src/services/backends/flash/yue2Render.ts`).
 
 Optional fields set what upstream's API exposes, with upstream's ranges. Missing
 fields use these defaults:

@@ -282,6 +282,11 @@ static Request parse_request(const std::string & body, MM3PluginSel * plugins = 
         if (!yyjson_is_bool(stream)) throw std::runtime_error("Flash stream must be true or false");
         request.stream = yyjson_get_bool(stream);
     }
+    if (auto * compose_only = yyjson_obj_get(root, "compose_only")) {
+        if (!yyjson_is_bool(compose_only)) throw std::runtime_error("Flash compose_only must be true or false");
+        request.compose_only = yyjson_get_bool(compose_only);
+        if (request.compose_only && request.stream) throw std::runtime_error("Flash compose_only cannot stream");
+    }
     request.lm = request_text(root, "lm", 512);
     request.dit = request_text(root, "dit", 512);
     request.decoder = request_text(root, "decoder", 512);
@@ -372,7 +377,7 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
         }
         Result result = pipeline.render(request, lm.c_str(), dit.c_str(), decoder.c_str(), chunk);
         if (job->cancel) throw Cancelled{};
-        if (result.wav.empty()) throw std::runtime_error("Flash WAV encoding failed");
+        if (result.wav.empty() && !request.compose_only) throw std::runtime_error("Flash WAV encoding failed");
 
         auto doc = std::unique_ptr<yyjson_mut_doc, decltype(&yyjson_mut_doc_free)>(yyjson_mut_doc_new(nullptr), yyjson_mut_doc_free);
         auto * plan = yyjson_mut_obj(doc.get());

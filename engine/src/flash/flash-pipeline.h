@@ -34,6 +34,7 @@ struct Request {
     int depth = 2;
     uint64_t seed = 0;
     bool stream = false;  // render 768-frame windows while the LM writes the music
+    bool compose_only = false;  // stop after the music tokens: no DiT, no decoder, no WAV
     std::string lm, dit, decoder;  // model file names; empty takes the installed default (flash-server.h)
     StageSampling plan_sampling{1.0, 0.9, 1.0, 30, 0};
     StageSampling abc_sampling{0.7, 0.9, 1.005, 30, 100};
@@ -104,6 +105,10 @@ public:
     Result render(const Request & req, const char * lm_path, const char * dit_path, const char * decoder_path,
                   const Chunk & chunk = nullptr) {
         Result result;
+        if (req.compose_only) {
+            result.music = compose(req, lm_path, result);
+            return result;
+        }
         if (req.stream) {
             stream(req, lm_path, dit_path, decoder_path, chunk, result);
             return result;

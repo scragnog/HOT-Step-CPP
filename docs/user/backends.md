@@ -631,6 +631,17 @@ with only tags count as instrumental.
 
 The **Generation** dropdown:
 
+- **Renderer** picks what turns Flash's music into audio. **Flash DiT** (default)
+  is Flash's own DiT and decoder. **YuE2** keeps everything Flash writes (plan,
+  score, music tokens) and renders the tokens with YuE2, so you get the same song
+  with YuE2's sound. With YuE2, the Flash DiT controls below are hidden and a
+  **YuE2 renderer** block shows YuE2's LM pack and decoder pickers. These are
+  YuE2 mode's own picks, so choose a fine-tune such as RS-FTW here or in YuE2 mode
+  and both change. ODE steps, NAR solver and scheduler come from YuE2 mode's
+  Generation dropdown. YuE2 adapters are not used. YuE2 starts after the music is
+  written, so Play While Rendering is off. The song is saved as a Flash song with
+  its score and music tokens, so **Render with YuE2: same music** can render it
+  again with other YuE2 settings.
 - **Native solver** defaults to Midpoint at 16 steps, which runs 32 DiT passes per
   window. Choose AB3 at 15 steps for a faster render with 16 passes per window.
   In a 40-second test on an RTX 5090, Midpoint added about 0.6 seconds to the

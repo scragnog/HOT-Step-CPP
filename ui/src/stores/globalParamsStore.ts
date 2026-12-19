@@ -146,6 +146,14 @@ export function setBackendParamFor(backendId: string, key: string, v: unknown): 
   writeKey(scopedKey('hs-backendParams', backendId), { ...readScoped<Record<string, unknown>>('hs-backendParams', {}, backendId), [key]: v });
 }
 
+/** YuE2 mode's settings for Flash's Renderer: YuE2 (the server keeps what the
+ *  renderer reads; the composer's knobs do nothing there). */
+export function yue2RendererSnapshot(): Record<string, unknown> {
+  const bp = readScoped<Record<string, unknown>>('hs-backendParams', {}, 'yue2') ?? {};
+  return Object.fromEntries(Object.entries(bp).filter(([k, v]) => k.startsWith('yue2') && k !== 'yue2FlashCodes'
+    && (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean')));
+}
+
 /** The YuE2 LM tab's planner/composer sampler settings and CFG, whichever
  *  backend is active: training previews render with them. */
 export function yue2SamplerSnapshot(): Record<string, number | string> {
@@ -759,6 +767,8 @@ export const useGlobalParamsStore = create<any>()((set, get) => ({
       // object literal, so a backend can never shadow a core field by picking a
       // colliding key.
       ...backendParams,
+      ...(backendState.activeBackendId === 'flash' && backendParams.flashRenderer === 'yue2'
+        ? { flashYue2: yue2RendererSnapshot() } : {}),
       ...(backendState.activeBackendId === 'heartmula' ? { backendOverride: 'heartmula' } : {}),
       // Freeze component choices with queued requests, including an explicit
       // empty adapter so a later selection cannot change a base-model job.

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { flashAdapters, flashBackend, flashExtensions, flashLmScore, flashOptions, flashTriggerCaptions } from './index.js';
 import { flashCodesPath, validFlashCodes } from './codes.js';
+import { flashYue2Settings } from './yue2Render.js';
 
 const header = fs.readFileSync(fileURLToPath(new URL('../../../../../engine/src/flash/flash-pipeline.h', import.meta.url)), 'utf8');
 
@@ -171,4 +172,12 @@ test('Flash music codes sit beside the audio and only valid streams are kept', (
   assert.equal(path.basename(flashCodesPath('/audio/song_ab12.wav')), 'song_ab12.flash-codes.json');
   assert.ok(validFlashCodes([0, 32767, 12]));
   for (const bad of [[], [32768], [-1], [1.5], ['3'], null, undefined]) assert.equal(validFlashCodes(bad), false);
+});
+
+test('Flash renderer YuE2 keeps only plain YuE2 settings', () => {
+  assert.equal(flashOptions({}).flashYue2, undefined);
+  assert.deepEqual(flashYue2Settings({ yue2OdeSteps: 16, yue2NarSolver: 'midpoint', yue2FlashCodes: 'song', flashSteps: 4,
+    yue2Bad: { a: 1 } }), { yue2OdeSteps: 16, yue2NarSolver: 'midpoint' });
+  assert.throws(() => flashYue2Settings([1]), /Flash YuE2/);
+  assert.throws(() => flashOptions({ flashRenderer: 'sa3' }), /Flash renderer/);
 });

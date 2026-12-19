@@ -28,6 +28,11 @@ import { useGlobalParamsStore } from '@/stores/globalParamsStore';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { SeedControl } from './SeedControl';
 import { SamplerPluginControls } from './SamplerPluginControls';
+import { BackendModelsDropdown } from './BackendModelsDropdown';
+import { ParamLabel } from '@/components/shared/controls/ParamLabel';
+
+// Flash's DiT knobs, which do nothing once YuE2 renders the music.
+const FLASH_DIT_KEYS = ['flashSampler', 'flashSteps', 'samplerPluginsEnabled', 'flashFlowShift', 'flashStream', 'flashRedo'];
 import {
   BackendExtensionControls,
   useBackendExtensions,
@@ -43,6 +48,7 @@ export const BackendGenerationDropdown: React.FC = () => {
 
   const extensions = useBackendExtensions('generation');
   const supportsSeed = capabilities?.core?.seed !== false;
+  const yue2Renders = capabilities?.backend === 'flash' && gp.backendParams?.flashRenderer === 'yue2';
 
   return (
     <div className="space-y-3">
@@ -54,7 +60,17 @@ export const BackendGenerationDropdown: React.FC = () => {
       )}
 
       <BackendExtensionControls group="generation" accentColor="sky"
-        hide={capabilities?.backend === 'flash' && gp.backendParams?.samplerPluginsEnabled && gp.inferMethod ? ['flashSampler'] : undefined} />
+        hide={yue2Renders ? FLASH_DIT_KEYS
+          : capabilities?.backend === 'flash' && gp.backendParams?.samplerPluginsEnabled && gp.inferMethod ? ['flashSampler'] : undefined} />
+
+      {yue2Renders && (
+        <div className="pt-2 border-t border-zinc-300 dark:border-white/10 space-y-3">
+          <ParamLabel label="YuE2 renderer"
+            info="The YuE2 model and decoder that render Flash's music. These are YuE2 mode's own picks: changing them here changes them there too. ODE steps, solver and scheduler come from YuE2 mode's Generation settings. YuE2 adapters are not used."
+            className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider" />
+          <BackendModelsDropdown backendId="yue2" />
+        </div>
+      )}
 
       {/* Shared Lua sampler plugins, for a backend that runs them but does not
           render ACE's GenerationDropdown. Two conditions, both necessary: the
@@ -62,7 +78,7 @@ export const BackendGenerationDropdown: React.FC = () => {
           the declared `samplerPluginsEnabled` knob above — the picks are shared
           global state, so showing live pickers that are not being sent would be
           a lie in the other direction. */}
-      {capabilities?.features?.samplerPlugins && !!gp.backendParams?.samplerPluginsEnabled && (
+      {capabilities?.features?.samplerPlugins && !!gp.backendParams?.samplerPluginsEnabled && !yue2Renders && (
         <div className="pt-2 border-t border-zinc-300 dark:border-white/10">
           <SamplerPluginControls />
         </div>

@@ -650,6 +650,7 @@ files (the default LM is now the installed Q8_0 one). Bad values are a 400.
 | `depth` | 2 | LM core passes, 1 to 3 |
 | `seed` | random | Unsigned 64-bit |
 | `stream` | `false` | Render 30.72 s windows while the LM writes the music |
+| `compose_only` | `false` | Stop after the music tokens: no DiT, no decoder and no WAV. The finished job has `flash_plan.music_codes` and the score. Cannot be combined with `stream` |
 | `lm`, `dit`, `decoder` | engine default | File names from `GET /flash/props`. The default is the first listed: a Q8_0 LM (by its `general.file_type`) when installed, otherwise the largest file of each kind |
 | `lora`, `lora_scale` | empty, 1 | Flash LM adapter safetensors path and strength from 0 to 2; applies to both streaming and non-streaming jobs |
 | `lora_scale_attn`, `lora_scale_delta`, `lora_scale_mlp`, `lora_scale_early`, `lora_scale_mid`, `lora_scale_late` | 1 | LM adapter dials from 0 to 2, multiplied with `lora_scale`: per module group (full attention, gated delta net, MLP; Flash has no cross-attention) and per depth third. Thirds go by the ordinal of the 24 blocks that own adapter pairs (the looped core counts once), not by GGUF block id. Effective strength of a pair = file alpha/rank x `lora_scale` x group x third; all at 1 renders exactly as the single scale did |

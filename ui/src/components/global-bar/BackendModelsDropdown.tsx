@@ -107,9 +107,11 @@ const BUCKET_LABELS: Record<string, string> = {
   decoder: 'Audio decoder',
 };
 
-export const BackendModelsDropdown: React.FC = () => {
+/** `backendId` shows another backend's picks (Flash's Renderer: YuE2 shows YuE2's). */
+export const BackendModelsDropdown: React.FC<{ backendId?: string }> = ({ backendId }) => {
   const { t } = useTranslation();
-  const activeBackendId = useBackendStore(s => s.activeBackendId);
+  const storeBackendId = useBackendStore(s => s.activeBackendId);
+  const activeBackendId = backendId ?? storeBackendId;
   const { data: catalogue, isError, error, refetch } = useQuery(backendModelsOptions(activeBackendId));
   const selectModels = useBackendStore(s => s.selectModels);
   // Same path the Generation dropdown's old Renderer hint used to read
@@ -229,7 +231,7 @@ export const BackendModelsDropdown: React.FC = () => {
         );
       })}
 
-      {activeBackendId === 'yue2' && <Yue2SheetTranscriberRow />}
+      {activeBackendId === 'yue2' && !backendId && <Yue2SheetTranscriberRow />}
 
       {note && <p className="text-[10px] text-zinc-500 leading-relaxed">{note}</p>}
 

@@ -11,6 +11,7 @@ import { wavDurationSec } from '../../audioCrop.js';
 import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.js';
 import { flashCoverInput } from './cover.js';
 import { flashCodesPath, validFlashCodes } from './codes.js';
+import { flashYue2Options, renderWithYue2 } from './yue2Render.js';
 import type { RegistryFileEntry } from '../../../contracts/modelManager.js';
 import { flashRegistryPath } from '../../training/flashTrain.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
@@ -167,6 +168,14 @@ export const flashExtensions: BackendExtensionParam[] = [
   ...adapterScales.map(({ key, label, max }) => ({
     key, group: 'adapter' as const, label, type: 'slider' as const, min: 0, max, step: 0.05, default: 1,
   })),
+  {
+    key: 'flashRenderer', label: 'Renderer', type: 'select', default: 'flash',
+    options: [{ value: 'flash', label: 'Flash DiT' }, { value: 'yue2', label: 'YuE2' }],
+    hint: 'What turns the music tokens into audio. Flash DiT is Flash’s own renderer. YuE2 renders the '
+      + 'same tokens with the YuE2 model and decoder chosen below, using the ODE steps and solver last set '
+      + 'in YuE2 mode: the same song with YuE2’s sound. YuE2 starts once the music is written, so Play '
+      + 'While Rendering is off.',
+  },
   {
     key: 'flashSampler', label: 'Native solver', type: 'select', default: DEFAULT_SAMPLER,
     options: ([['ab3', 'AB3'], ['midpoint', 'Midpoint'], ['euler', 'Euler']] as const)
@@ -352,7 +361,10 @@ export function flashOptions(
   const plugins = samplerPlugins(input, 'flashFlowShift');
   if (Array.isArray(plugins.plugin_params)) throw new Error('Flash plugin params must be an object');
   const flashCover = flashCoverInput(input.flashCover);
+  const renderer = input.flashRenderer ?? 'flash';
+  if (renderer !== 'flash' && renderer !== 'yue2') throw new Error('Flash renderer must be flash or yue2');
   const options: Record<string, unknown> = {
+    flashRenderer: renderer, ...(renderer === 'yue2' ? flashYue2Options(input) : {}),
     ...flashPlanOptions(input),
     samplerPluginsEnabled: pluginsEnabled, flashFlowShift: plugins.flow_shift ?? 1,
     ...(plugins.flow_shift !== undefined ? {
@@ -436,7 +448,9 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     if (adapters[slot.wire]) adapters[wireKey] = knobs[key] ?? 1;
   }
   const depth = knobs.flashDepth;
-  const stream = knobs.flashStream !== false;
+  // Renderer YuE2: Flash only composes; YuE2 renders once the music is written.
+  const yue2Renders = knobs.flashRenderer === 'yue2';
+  const stream = !yue2Renders && knobs.flashStream !== false;
   const seed = requestedSeed ?? randomInt(2 ** 32);
   // A chosen file deleted since falls back to the default, as the picker shows it.
   const listed = await props();
@@ -463,6 +477,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     sampler: knobs.flashSampler,
     steps: knobs.flashSteps || undefined,  // 0: the solver's own count
     redo: knobs.flashRedo === undefined ? undefined : Number(knobs.flashRedo),
+    compose_only: yue2Renders || undefined,
   };
   startGenerationLog(job.id, 'flash');
   if (words.length && !plan) logGeneration(job.id, 'INFO', `[Trigger] Preserve "${words.join(', ')}" in the Flash model-written plan`);
@@ -505,6 +520,7 @@ async function finishJob(
     lm: string; dit: string; decoder: string },
   knobs: Record<string, unknown>, inputTitle: string | undefined, started: number,
 ): Promise<GenerationOutcome> {
+  let yue2Ms = 0;
   // Use the phases the shared poller already fetched for this job.
   const ticker = setInterval(() => {
     const stage = stagesByPhase[job.acePhase ?? ''];
@@ -527,9 +543,19 @@ async function finishJob(
   const detail: FlashStatus = await aceClient.pollJob(engineJob);
   for (const warning of detail.warnings ?? []) logGeneration(job.id, 'WARNING', `Flash: ${warning}`);
   if (!detail.flash_plan) throw new Error('Flash returned no plan');
-  const response = await aceClient.getJobResult(engineJob);
-  if (!response.ok) throw new Error('Could not download the Flash render');
-  const wav = Buffer.from(await response.arrayBuffer());
+  let wav: Buffer;
+  if (knobs.flashRenderer === 'yue2') {
+    const codes = detail.flash_plan.music_codes;
+    if (!validFlashCodes(codes)) throw new Error('Flash returned no music codes for YuE2 to render');
+    const yue2Started = performance.now();
+    wav = await renderWithYue2(job, ctx, knobs, { caption: wire.caption, lyrics: wire.lyrics, seed: wire.seed,
+      bpm: Number(detail.flash_plan.bpm) || undefined, keyScale: detail.flash_plan.keyscale }, codes);
+    yue2Ms = Math.round(performance.now() - yue2Started);
+  } else {
+    const response = await aceClient.getJobResult(engineJob);
+    if (!response.ok) throw new Error('Could not download the Flash render');
+    wav = Buffer.from(await response.arrayBuffer());
+  }
   ctx.signal.throwIfAborted();
 
   job.status = 'saving';
@@ -547,7 +573,9 @@ async function finishJob(
   const codeFrames = validFlashCodes(codes) ? codes.length : 0;
   const bpm = Number(plan.bpm) || 0;
   const log: Parameters<typeof runPostProcessingChain>[4] = (level, text) => logGeneration(job.id, level, text);
-  const stages = [{ name: 'Flash render', ms: Math.round(performance.now() - started) }];
+  const total = Math.round(performance.now() - started);
+  const stages = yue2Ms ? [{ name: 'Flash compose', ms: total - yue2Ms }, { name: 'YuE2 render', ms: yue2Ms }]
+    : [{ name: 'Flash render', ms: total }];
   let masteredUrl = '';
   let duration: number;
   try {
