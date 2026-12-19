@@ -27,6 +27,7 @@
 #   --src-vae-rs-x3   YuE2-VAE-RS-x3_v1.safetensors   (Ruach Studio's decoder, goldhub/YuE2-VAE-RS-x3;
 #                                                       needs --src-vae for Standard's encoder and config)
 #   --src-vae-rs-x3-v2 YuE2-VAE-RS-x3_v2.safetensors  (same architecture, second release; same needs)
+#   --src-vae-rs-x3-v3.1 / --src-vae-rs-x3-v3.2  YuE2-VAE-RS-x3_v3.1/_v3.2.safetensors  (v1 trained on; same needs)
 #
 # DEPENDENCIES: numpy + gguf (llama.cpp gguf-py). No torch needed -- BF16/F32 are
 # read directly off the safetensors header+mmap, same small reader convert-mm3.py uses.
@@ -122,7 +123,7 @@ RS_X3_RES_UNITS = 6
 RS_X3_HALO = 60
 # Each release's training step, as its metadata states (the kit's verify.py STEPS):
 # keeps a v1 file out of the v2 slot and the other way round.
-RS_X3_STEPS = {"rs-x3": "161953", "rs-x3-v2": "155030"}
+RS_X3_STEPS = {"rs-x3": "161953", "rs-x3-v2": "155030", "rs-x3-v3.1": "4344", "rs-x3-v3.2": "59956"}
 RS_X3_ATTRIBUTION = (
     "Decoder: YuE2-VAE-RS x3 by Viktor Zhuromskyy / Ruach Studio "
     "(https://huggingface.co/goldhub/YuE2-VAE-RS-x3, DOI 10.5281/zenodo.24167962), an adaptation "
@@ -873,6 +874,10 @@ def main():
                          "yue2-vae-rs-x3-<type>.gguf with --src-vae's encoder")
     ap.add_argument("--src-vae-rs-x3-v2", metavar="FILE",
                     help="YuE2-VAE-RS-x3_v2.safetensors; writes yue2-vae-rs-x3-v2-<type>.gguf, as above")
+    ap.add_argument("--src-vae-rs-x3-v3.1", dest="src_vae_rs_x3_v31", metavar="FILE",
+                    help="YuE2-VAE-RS-x3_v3.1.safetensors; writes yue2-vae-rs-x3-v3.1-<type>.gguf, as above")
+    ap.add_argument("--src-vae-rs-x3-v3.2", dest="src_vae_rs_x3_v32", metavar="FILE",
+                    help="YuE2-VAE-RS-x3_v3.2.safetensors; writes yue2-vae-rs-x3-v3.2-<type>.gguf, as above")
     ap.add_argument("--tokenizer-dir", metavar="DIR",
                      help="output dir of yue2-tokenizer-convert.py (vocab.json/merges.txt/"
                           "special_tokens.json/pretokenizer.json); if missing, that script "
@@ -939,7 +944,9 @@ def main():
                                        ("--src-vae-legacy", args.src_vae_legacy, "legacy"),
                                        ("--src-vae-dec2x", args.src_vae_dec2x, "dec2x"),
                                        ("--src-vae-rs-x3", args.src_vae_rs_x3, "rs-x3"),
-                                       ("--src-vae-rs-x3-v2", args.src_vae_rs_x3_v2, "rs-x3-v2")):
+                                       ("--src-vae-rs-x3-v2", args.src_vae_rs_x3_v2, "rs-x3-v2"),
+                                       ("--src-vae-rs-x3-v3.1", args.src_vae_rs_x3_v31, "rs-x3-v3.1"),
+                                       ("--src-vae-rs-x3-v3.2", args.src_vae_rs_x3_v32, "rs-x3-v3.2")):
             if not srcdir:
                 log(f"skip {variant} VAE: {flag} not given")
                 continue

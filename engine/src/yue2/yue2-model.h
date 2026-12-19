@@ -298,17 +298,21 @@ struct Yue2Variant {
 // rs-x3: Ruach Studio's YuE2-VAE-RS x3 decoder (3 latent-rate units after
 // conv_in, 6 units per block, 60-frame halo, strict F32), Standard's encoder.
 // rs-x3-v2: the same release's second checkpoint (x3-hf1), same architecture.
+// rs-x3-v3.1, rs-x3-v3.2: v1 trained on for cleaner highs (v3.2 with polyphase-
+// balanced transposed convs, baked into the weights), same architecture.
 enum Yue2VaeVariant {
     YUE2_VAE_STANDARD = 0,
     YUE2_VAE_LEGACY   = 1,
     YUE2_VAE_DEC2X    = 2,
     YUE2_VAE_RS_X3    = 3,
     YUE2_VAE_RS_X3_V2 = 4,
+    YUE2_VAE_RS_X3_V31 = 5,
+    YUE2_VAE_RS_X3_V32 = 6,
     YUE2_VAE_VARIANT_COUNT
 };
 
 static const char * const YUE2_VAE_VARIANT_NAME[YUE2_VAE_VARIANT_COUNT] = { "standard", "legacy", "dec2x", "rs-x3",
-                                                                              "rs-x3-v2" };
+                                                                              "rs-x3-v2", "rs-x3-v3.1", "rs-x3-v3.2" };
 
 // Name ("standard", "rs-x3", ...) -> variant. False for an unknown name.
 static bool yue2_vae_variant_from_name(const std::string & s, Yue2VaeVariant * out) {
@@ -321,7 +325,7 @@ static bool yue2_vae_variant_from_name(const std::string & s, Yue2VaeVariant * o
     return false;
 }
 
-static const char * const YUE2_VAE_VARIANT_ERROR = "vae_variant must be \"standard\"|\"legacy\"|\"dec2x\"|\"rs-x3\"|\"rs-x3-v2\"";
+static const char * const YUE2_VAE_VARIANT_ERROR = "vae_variant must be \"standard\"|\"legacy\"|\"dec2x\"|\"rs-x3\"|\"rs-x3-v2\"|\"rs-x3-v3.1\"|\"rs-x3-v3.2\"";
 
 // ── The model ────────────────────────────────────────────────────────────────
 
