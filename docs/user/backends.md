@@ -447,6 +447,18 @@ GGUF, choose **rs-ftw-4.6b** under **Language Model**, then **bf16** under **Qua
 Newly installed GGUFs appear when the model list refreshes. The INT8 ConvRot option is
 listed as **rs-ftw-4.6b INT8 ConvRot (CUDA)**.
 
+The VAE Decoder picker offers Standard, Legacy and four retrained decoders from Ruach
+Studio (YuE2-VAE-RS x3, CC BY-NC 4.0). Each RS x3 decoder reads the same latents as
+Standard, so it decodes any YuE2 song, and is a separate download in the Model Manager.
+They are F32 only, take about 0.8 GB more VRAM than Standard and decode about twice as slowly.
+
+| VAE Decoder | What it is |
+|---|---|
+| rs-x3 | v1. Removes Standard's 100 Hz ripple and the whistle at 6 and 12 kHz. |
+| rs-x3-v2 | A second training run: slightly less ripple, a weaker 6 kHz line and a little less 4-8 kHz energy. |
+| rs-x3-v3.1 | v1 trained further for cleaner highs, with about the same fidelity as v1. Ruach Studio report a strong sub-bass and mids that can distort. |
+| rs-x3-v3.2 | v3.1 with rebalanced upsampling. It has the cleanest highs and the lowest fidelity. Ruach Studio recommend it only for hard rock and the heaviest electronic music, where its strong sub-bass helps. |
+
 Training packs (Artist (AR) Training, Joint Training, Minted Regulariser) are separate.
 See [Training YuE2 adapters](training/yue2.md).
 

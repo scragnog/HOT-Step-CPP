@@ -47,6 +47,11 @@ test('validates the selected VAE, including failed metadata probes and decoder v
   props.files!.vae_rs_x3 = { found: false };
   assert.doesNotThrow(() => yue2ValidateAssets(props, { vae_variant: 'rs-x3-v2' }));
   assert.throws(() => yue2ValidateAssets(props, { vae_variant: 'rs-x3' }), /VAE \(rs-x3\) not installed/);
+  // v3.1 and v3.2: the dot becomes an underscore in the props key.
+  props.files!.vae_rs_x3_v3_1 = { found: false };
+  props.files!.vae_rs_x3_v3_2 = { found: true, probe_ok: true };
+  assert.throws(() => yue2ValidateAssets(props, { vae_variant: 'rs-x3-v3.1' }), /VAE \(rs-x3-v3\.1\) not installed/);
+  assert.doesNotThrow(() => yue2ValidateAssets(props, { vae_variant: 'rs-x3-v3.2' }));
   props.files!.vae_standard = { found: true, probe_ok: false, error: 'wrong architecture' };
   assert.throws(() => yue2ValidateAssets(props, {}), /metadata probe failed: wrong architecture/);
   assert.throws(() => yue2ValidateAssets(props, { vae_variant: 'unknown' }), /unknown YuE2 VAE variant/);

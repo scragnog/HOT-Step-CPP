@@ -1570,7 +1570,7 @@ style + lyrics (+ optional ABC) -> tokenizer and prompt assembly (yue2-tokenizer
      prompt in the 24576-token context
   -> NAR stage: mixture-of-transformers flow matching with a midpoint ODE solver
      (yue2-nar-graph.h), optionally chunked (nar_chunk_frames)
-  -> Oobleck VAE decode, "standard", "legacy", "rs-x3", "rs-x3-v2" or local "dec2x" variant (yue2-vae-graph.h)
+  -> Oobleck VAE decode, "standard", "legacy", "rs-x3", "rs-x3-v2", "rs-x3-v3.1", "rs-x3-v3.2" or local "dec2x" variant (yue2-vae-graph.h)
   -> stitch; a track that peaks past full scale is scaled to -0.3 dBFS (yue2_peak_scale)
   -> 16-bit WAV (yue2-pipeline.h, yue2-job.h)
 ```
@@ -1704,7 +1704,13 @@ release ships F32 only: weight-only F16 and BF16 copies miss its 1e-4 verify tol
 second checkpoint (training step 155030, branch x3-hf1), same architecture; build it with
 `--src-vae-rs-x3-v2 YuE2-VAE-RS-x3_v2.safetensors`. The converter checks each file's
 training step, so v1 and v2 cannot land in each other's slot, and VAE discovery accepts
-only a known quant after the stem, so the `rs-x3` slot never picks up the v2 file. `GET /yue2/props` header-probes any VAE slot that has no file
+only a known quant after the stem, so the `rs-x3` slot never picks up the v2 file.
+`rs-x3-v3.1` and `rs-x3-v3.2` (steps 4344 and 59956, `--src-vae-rs-x3-v3.1` /
+`--src-vae-rs-x3-v3.2`) are v1 trained further, with the same architecture. v3.2's
+polyphase-balanced transposed convs are baked into its weights, so it needs no graph
+change. Their props keys turn the dot into an underscore (`vae_rs_x3_v3_1`). The kit's
+reference holds no v3 excerpts, so their fixtures come from a PyTorch decode of each
+release. `GET /yue2/props` header-probes any VAE slot that has no file
 yet, so a VAE downloaded after startup appears without an engine restart. The
 NAR stage can use Lua solvers and schedulers through `infer_method` and
 `scheduler`. A song's composer (semantic stage) stops at `plan_cutoff` (default 1.5)

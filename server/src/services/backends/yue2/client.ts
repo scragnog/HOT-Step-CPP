@@ -138,6 +138,8 @@ export interface Yue2Props {
     vae_dec2x?: Yue2PropsFile;
     vae_rs_x3?: Yue2PropsFile;
     vae_rs_x3_v2?: Yue2PropsFile;
+    vae_rs_x3_v3_1?: Yue2PropsFile;
+    vae_rs_x3_v3_2?: Yue2PropsFile;
   };
   variants?: {
     lm?: Yue2LmVariants;
@@ -551,14 +553,14 @@ export function yue2AssetReason(props: Yue2Props | null, file: Yue2PropsFile | u
 }
 
 /** The engine's VAE variants (YUE2_VAE_VARIANT_NAME in engine/src/yue2/yue2-model.h).
- *  rs-x3 is Ruach Studio's YuE2-VAE-RS x3 decoder (v1); rs-x3-v2 is its second release. */
-export const YUE2_VAE_VARIANTS = ['standard', 'legacy', 'dec2x', 'rs-x3', 'rs-x3-v2'] as const;
+ *  rs-x3 is Ruach Studio's YuE2-VAE-RS x3 decoder (v1); rs-x3-v2, -v3.1 and -v3.2 are its later releases. */
+export const YUE2_VAE_VARIANTS = ['standard', 'legacy', 'dec2x', 'rs-x3', 'rs-x3-v2', 'rs-x3-v3.1', 'rs-x3-v3.2'] as const;
 export type Yue2VaeVariant = typeof YUE2_VAE_VARIANTS[number];
 export const isYue2VaeVariant = (v: unknown): v is Yue2VaeVariant =>
   (YUE2_VAE_VARIANTS as readonly unknown[]).includes(v);
-/** The /yue2/props file entry for a variant (`vae_rs_x3` for rs-x3). */
+/** The /yue2/props file entry for a variant (`vae_rs_x3` for rs-x3, `vae_rs_x3_v3_1` for rs-x3-v3.1). */
 export const yue2VaeFile = (props: Yue2Props | null | undefined, v: Yue2VaeVariant): Yue2PropsFile | undefined =>
-  props?.files?.[`vae_${v.replace(/-/g, '_')}` as keyof NonNullable<Yue2Props['files']>];
+  props?.files?.[`vae_${v.replace(/[-.]/g, '_')}` as keyof NonNullable<Yue2Props['files']>];
 
 /** A ConvRot LM type: 'convrot' (the 3B) or '<variant>-convrot' (yue2_<variant>_int8_convrot.safetensors). */
 export const yue2IsConvRot = (lm: string): boolean => lm === 'convrot' || lm.endsWith('-convrot');
