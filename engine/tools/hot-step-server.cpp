@@ -3534,6 +3534,7 @@ int main(int argc, char ** argv) {
     g_und_params.max_batch   = 1;  // matches a batch-1 /lm job's LM ModelKey (lm_worker sizes KV per job)
     g_und_params.vae_chunk   = g_synth_params.vae_chunk;    // share --vae-chunk with /synth
     g_und_params.vae_overlap = g_synth_params.vae_overlap;  // share --vae-overlap with /synth
+    g_mm3_voc_chunk          = g_synth_params.vae_chunk;    // MM3 vocoder window cap (#350)
     if (have_vae) {
         g_und_params.vae_path = g_registry.vae[0].path.c_str();
     }

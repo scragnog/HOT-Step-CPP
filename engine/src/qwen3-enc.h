@@ -109,14 +109,14 @@ static struct ggml_tensor * qwen3_f32(struct ggml_context * ctx, struct ggml_ten
 }
 
 static struct ggml_tensor * qwen3_linear(struct ggml_context * ctx, struct ggml_tensor * w, struct ggml_tensor * x) {
-    return ggml_mul_mat(ctx, w, x);
+    return qwen3_mm(ctx, w, x);
 }
 
 static struct ggml_tensor * qwen3_linear_bias(struct ggml_context * ctx,
                                               struct ggml_tensor *  w,
                                               struct ggml_tensor *  b,
                                               struct ggml_tensor *  x) {
-    struct ggml_tensor * out = ggml_mul_mat(ctx, w, x);
+    struct ggml_tensor * out = qwen3_mm(ctx, w, x);
     return ggml_add(ctx, out, qwen3_f32(ctx, b));
 }
 

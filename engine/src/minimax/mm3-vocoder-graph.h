@@ -99,6 +99,7 @@
 #include "backend.h"
 #include "ggml.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -110,6 +111,11 @@
 #define MM3_VOC_CHUNK   1024
 // Latent frames of context carried into each side of a window (discarded after).
 #define MM3_VOC_OVERLAP 32
+// Window cap actually used, set by the server from the VAE Chunk Size setting
+// (--vae-chunk). A 689-frame graph needs ~1.5 GB of compute buffer, which
+// killed the engine on an Intel Arc B70 under Vulkan (#350). Clamped to
+// [4*MM3_VOC_OVERLAP, MM3_VOC_CHUNK], so the default 1024 changes nothing.
+static int g_mm3_voc_chunk = MM3_VOC_CHUNK;
 // Node budget. Measured shape is ~400 nodes; the cap is deliberately loose.
 #define MM3_VOC_MAX_NODES 2048
 
@@ -596,7 +602,8 @@ static bool mm3_vocoder_decode_with(const MM3Model & m, MM3VocGraph * g, const f
 
     // Single-shot path. Channels 0..63 and 64..127 are each a contiguous run of
     // FC*L floats, so the graph input can be fed straight from `latents`.
-    if (L <= MM3_VOC_CHUNK) {
+    const int64_t chunk = std::clamp<int64_t>(g_mm3_voc_chunk, 4 * MM3_VOC_OVERLAP, MM3_VOC_CHUNK);
+    if (L <= chunk) {
         for (int ch = 0; ch < 2; ch++) {
             if (!mm3_voc_run(m, g, latents + (size_t) (ch * FC * L), L, out_stereo.data() + (size_t) (ch * T),
                              err)) {
@@ -612,7 +619,7 @@ static bool mm3_vocoder_decode_with(const MM3Model & m, MM3VocGraph * g, const f
     // length builds its graph once and both channels reuse it. The other order
     // rebuilds on every alternation (992, 272, 992, 272, ...).
     const int64_t      ov   = MM3_VOC_OVERLAP;
-    const int64_t      core = MM3_VOC_CHUNK - 2 * ov;
+    const int64_t      core = chunk - 2 * ov;
     std::vector<float> win;
     std::vector<float> tile;
     for (int64_t cs = 0; cs < L; cs += core) {

@@ -862,8 +862,8 @@ struct LmKvCapture {
 };
 
 // down_proj input scale for every training layer, set once from the loaded
-// LM's ffn_down_scale (qwen3-lm.h): 1/16 on Metal, 1 elsewhere. Metal's
-// matrix-matrix kernel stages the f32 activation as half, and the SwiGLU
+// LM's ffn_down_scale (qwen3-lm.h): 1/16 on Metal and Vulkan, 1 elsewhere.
+// Their matrix-matrix kernels stage the f32 activation as half, and the SwiGLU
 // output has outliers past half's 65504, so without it the very first forward
 // returns inf/NaN. A power of two, so the scale is exact in f32 both ways.
 static float g_lm_train_down_scale = 1.0f;

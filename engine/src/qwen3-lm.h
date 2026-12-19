@@ -90,7 +90,7 @@ struct Qwen3LM {
     ggml_backend_sched_t sched;
     bool                 use_flash_attn;
     bool                 clamp_fp16;  // clamp hidden state on sub-Ampere CUDA (FP16 accumulation overflow)
-    float                ffn_down_scale;  // qwen3_build_mlp down_scale: 1/16 on Metal, else 1
+    float                ffn_down_scale;  // qwen3_build_mlp down_scale: 1/16 on Metal and Vulkan, else 1
 
     // KV cache: per-set, per-layer [D, max_seq, Nkv] f16
     struct ggml_context * kv_ctx;
@@ -243,7 +243,12 @@ static void qw3lm_init_backend(Qwen3LM * m) {
     m->clamp_fp16     = false;
     // Power of two, so the scaling itself is exact in f32. 1/16 leaves about
     // 13x headroom over the largest SwiGLU value measured.
-    m->ffn_down_scale = strncmp(ggml_backend_name(m->backend), "MTL", 3) == 0 ? 1.0f / 16.0f : 1.0f;
+    // Vulkan too: its coopmat kernels stage F32 activations as F16 before a
+    // quantized matmul, so the 1.7B's SwiGLU outliers garble or go non-finite (#350).
+    m->ffn_down_scale = strncmp(ggml_backend_name(m->backend), "MTL", 3) == 0 ||
+                                strncmp(ggml_backend_name(m->backend), "Vulkan", 6) == 0
+                            ? 1.0f / 16.0f
+                            : 1.0f;
 }
 
 // Allocate KV cache
@@ -728,7 +733,7 @@ static void qw3lm_forward(Qwen3LM * m, const int * token_ids, int n_tokens, int 
     }
 
     // LM head: logits = embed_tokens^T @ hidden -> [V, 1]
-    struct ggml_tensor * lgt = ggml_mul_mat(ctx, m->embed_tokens, hidden);
+    struct ggml_tensor * lgt = qwen3_mm(ctx, m->embed_tokens, hidden);
     ggml_set_name(lgt, "logits");
     ggml_set_output(lgt);
     ggml_build_forward_expand(gf, lgt);
@@ -880,7 +885,7 @@ static void qw3lm_forward_verify(Qwen3LM * m, const int * token_ids, int n_token
     } else if (lm_count > 0) {
         out_V = c.vocab_size;
     }
-    struct ggml_tensor * lgt = ggml_mul_mat(ctx, lm_weight, hidden);  // [out_V, n_tokens]
+    struct ggml_tensor * lgt = qwen3_mm(ctx, lm_weight, hidden);  // [out_V, n_tokens]
     ggml_set_name(lgt, "logits");
     ggml_set_output(lgt);
     ggml_build_forward_expand(gf, lgt);
@@ -1156,7 +1161,7 @@ static void qw3lm_forward_batch(Qwen3LM *   m,
             // No pre-extracted head available, fall back to full vocab
             out_V = c.vocab_size;
         }
-        lgt = ggml_mul_mat(ctx, lm_weight, hidden);  // [out_V, N]
+        lgt = qwen3_mm(ctx, lm_weight, hidden);  // [out_V, N]
         ggml_set_name(lgt, "logits");
         ggml_set_output(lgt);
         ggml_build_forward_expand(gf, lgt);
