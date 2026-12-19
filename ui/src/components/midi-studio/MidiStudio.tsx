@@ -37,6 +37,8 @@ import { useUpload } from '@/queries/writes';
 import { formatClock, formatDecimal } from '@/utils/format/format';
 import { errorMessage } from '@/utils/format/errorMessage';
 
+const JOB_PAGE_SIZES = [5, 10, 20, 50];
+
 const MODEL_INFO: Array<{ id: MidiModel; params: string }> = [
   { id: 'small', params: '103M' },
   { id: 'medium', params: '307M' },
@@ -52,7 +54,7 @@ export const MidiStudio: React.FC = () => {
   const statusQuery = useQuery(midiStatusOptions());
   const jobsQuery = useQuery(midiJobsOptions());
   const status = statusQuery.data;
-  const jobs = jobsQuery.data ?? [];
+  const jobs = useMemo(() => jobsQuery.data ?? [], [jobsQuery.data]);
   const refreshStatus = () => queryManager.invalidate(client, midiStatusOptions().queryKey);
   const refreshJobs = () => queryManager.invalidate(client, midiJobsOptions().queryKey);
   // No per-mutation retry: the client default is already off (queries/client.ts).
@@ -87,9 +89,29 @@ export const MidiStudio: React.FC = () => {
     setFollowJob(liveJob);
     setSelectedJobId(liveJob);
   }
-  const selectedJob = jobs.find(j => j.id === selectedJobId &&
-    (j.status === 'done' || j.status === 'transcribing' || (j.status === 'failed' && j.partial)))
-    ?? [...jobs].filter(j => j.status === 'done').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const previewable = (j: MidiJobSummary) =>
+    j.status === 'done' || j.status === 'transcribing' || (j.status === 'failed' && !!j.partial);
+  // With a source picked, the fallback preview is that source's newest job and never another source's.
+  const newest = (match: (j: MidiJobSummary) => boolean) =>
+    [...jobs].filter(match).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const selectedJob = jobs.find(j => j.id === selectedJobId && previewable(j))
+    ?? (sourceAudioUrl
+      ? newest(j => j.sourceAudioUrl === sourceAudioUrl && previewable(j))
+      : newest(j => j.status === 'done'));
+  const [jobSearch, setJobSearch] = useState('');
+  const [jobPage, setJobPage] = useState(1);
+  const [jobPageSize, setJobPageSize] = useState(() => {
+    const n = Number(localStorage.getItem('hs-midi-jobs-pageSize'));
+    return JOB_PAGE_SIZES.includes(n) ? n : 10;
+  });
+  const filteredJobs = useMemo(() => {
+    const q = jobSearch.trim().toLowerCase();
+    return q ? jobs.filter(j => `${j.sourceFileName} ${j.model} ${j.status} ${j.error ?? ''}`.toLowerCase().includes(q)) : jobs;
+  }, [jobs, jobSearch]);
+  const jobPages = Math.max(1, Math.ceil(filteredJobs.length / jobPageSize));
+  // Clamped on read, so deleting rows can never leave page 4 of 2 on screen.
+  const jobPageShown = Math.min(jobPage, jobPages);
+  const pageJobs = filteredJobs.slice((jobPageShown - 1) * jobPageSize, jobPageShown * jobPageSize);
   const [submitError, setSubmitError] = useState('');
   const filteredSongs = useMemo(() => {
     if (!librarySearch.trim()) return librarySongs;
@@ -105,6 +127,7 @@ export const MidiStudio: React.FC = () => {
     setSourceAudioUrl(song.audioUrl || song.audio_url || '');
     setSourceName(song.title || 'Library Track');
     setSourceSongId(song.id);
+    setSelectedJobId(null);
     setShowLibrary(false);
     setSubmitError('');
   }, []);
@@ -124,6 +147,7 @@ export const MidiStudio: React.FC = () => {
         setSourceAudioUrl(data.audio_url);
         setSourceName(file.name);
         setSourceSongId(undefined);
+        setSelectedJobId(null);
         setShowLibrary(false);
       },
       onError: err => setSubmitError(errorMessage(err)),
@@ -337,7 +361,7 @@ export const MidiStudio: React.FC = () => {
               <span className="flex min-w-0 items-center gap-2 break-all text-sm text-zinc-800 dark:text-zinc-200">
                 <Music size={14} className="text-purple-500 dark:text-purple-400" />
                 {sourceName}
-                <button onClick={() => { setSourceAudioUrl(''); setSourceName(''); setSourceSongId(undefined); }}
+                <button onClick={() => { setSourceAudioUrl(''); setSourceName(''); setSourceSongId(undefined); setSelectedJobId(null); }}
                   className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200">
                   <X size={14} />
                 </button>
@@ -523,9 +547,37 @@ export const MidiStudio: React.FC = () => {
 
         {/* ── Transcriptions list ── */}
         <div className="rounded-xl border border-zinc-200 dark:border-white/5 bg-white dark:bg-suno-card p-4">
-          <div className="text-sm font-semibold text-zinc-900 dark:text-white mb-3">{t('midiStudio.transcriptions')}</div>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-zinc-900 dark:text-white">{t('midiStudio.transcriptions')}</div>
+            {jobs.length > 0 && <span className="text-[11px] tabular-nums text-zinc-500">
+              {filteredJobs.length === jobs.length ? jobs.length : `${filteredJobs.length} / ${jobs.length}`}
+            </span>}
+          </div>
+          {jobs.length === 0 && <div className="text-xs text-zinc-400 dark:text-zinc-500">{t('midiStudio.noJobs')}</div>}
+          {jobs.length > 0 && (
+            <div className="relative mb-3">
+              <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400" />
+              <input
+                type="text"
+                value={jobSearch}
+                onChange={e => { setJobSearch(e.target.value); setJobPage(1); }}
+                placeholder={t('midiStudio.searchJobs')}
+                aria-label={t('midiStudio.searchJobs')}
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-100 py-1.5 pl-8 pr-8 text-xs text-zinc-900 outline-none placeholder-zinc-400 focus:border-purple-500/50 dark:border-white/10 dark:bg-black/20 dark:text-white"
+              />
+              {jobSearch && (
+                <button type="button" aria-label={t('midiStudio.clearSearch')} onClick={() => { setJobSearch(''); setJobPage(1); }}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          )}
+          {jobs.length > 0 && filteredJobs.length === 0 && (
+            <div className="px-1 py-4 text-xs text-zinc-400 dark:text-zinc-500">{t('midiStudio.noMatchingJobs')}</div>
+          )}
           <div className="flex flex-col gap-2">
-            {jobs.map(job => {
+            {pageJobs.map(job => {
               const running = job.status === 'queued' || job.status === 'transcribing';
               // A failed job can still hold a partial .mid (the failed badge stays).
               const hasMidi = job.status === 'done' || (job.status === 'failed' && !!job.partial);
@@ -533,11 +585,11 @@ export const MidiStudio: React.FC = () => {
               const open = selectedJob?.id === job.id;
               const pct = job.chunksTotal ? 100 * ((job.chunksDone || 0) + (job.sub || 0)) / job.chunksTotal : 0;
               return (
-                <div key={job.id} className={`rounded-lg border bg-zinc-50 dark:bg-black/20 px-3 py-2.5 ${open ? 'border-purple-500/60' : 'border-zinc-200 dark:border-white/5'}`}>
+                <div key={job.id} className={`rounded-lg border bg-zinc-50 dark:bg-black/20 px-3 py-2.5 ${open ? 'border-purple-500/80 bg-purple-500/10 dark:bg-purple-500/20' : 'border-zinc-200 dark:border-white/5'}`}>
                   <div className="flex items-center gap-3">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <button type="button" disabled={!selectable} onClick={() => setSelectedJobId(job.id)}
+                        <button type="button" disabled={!selectable} aria-current={open ? 'true' : undefined} onClick={() => setSelectedJobId(job.id)}
                           className="min-w-0 text-left text-sm font-medium text-zinc-800 dark:text-zinc-200 disabled:cursor-default" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>{job.sourceFileName}</button>
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-white/10 text-zinc-500 dark:text-zinc-400 capitalize flex-shrink-0">{job.model}</span>
                       </div>
@@ -609,6 +661,29 @@ export const MidiStudio: React.FC = () => {
               );
             })}
           </div>
+          {filteredJobs.length > JOB_PAGE_SIZES[0] && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-3 text-xs text-zinc-500 dark:border-white/5">
+              <label className="flex items-center gap-1.5">
+                {t('midiStudio.perPage')}
+                <select value={jobPageSize} aria-label={t('midiStudio.perPage')}
+                  onChange={e => {
+                    const n = Number(e.target.value);
+                    setJobPageSize(n); setJobPage(1);
+                    try { localStorage.setItem('hs-midi-jobs-pageSize', String(n)); } catch { /* ignore */ }
+                  }}
+                  className="rounded border border-zinc-200 bg-zinc-100 px-1 py-0.5 dark:border-white/10 dark:bg-black/20 dark:text-white">
+                  {JOB_PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+              <span className="flex items-center gap-2">
+                <button type="button" disabled={jobPageShown <= 1} onClick={() => setJobPage(jobPageShown - 1)}
+                  className="rounded border border-zinc-200 px-2 py-0.5 disabled:opacity-40 dark:border-white/10">{t('midiStudio.prevPage')}</button>
+                <span className="tabular-nums">{jobPageShown} / {jobPages}</span>
+                <button type="button" disabled={jobPageShown >= jobPages} onClick={() => setJobPage(jobPageShown + 1)}
+                  className="rounded border border-zinc-200 px-2 py-0.5 disabled:opacity-40 dark:border-white/10">{t('midiStudio.nextPage')}</button>
+              </span>
+            </div>
+          )}
         </div>
 
         </div>
