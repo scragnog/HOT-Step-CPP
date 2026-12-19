@@ -33,6 +33,7 @@ import { performance } from 'perf_hooks';
 import { v4 as uuidv4 } from 'uuid';
 import { clampYue2SemanticSampling } from './semanticGuard.js';
 import { applyContinuation, buildContinuation, jobContinuation } from './continuation.js';
+import { readFlashCodes } from '../flash/codes.js';
 
 import { config } from '../../../config.js';
 import { libraryAudioFilename } from '../../library/audioFilename.js';
@@ -925,6 +926,17 @@ async function prepareYue2Job(job: GenerationJob, attempt?: GenerationAttempt, s
     }
     delete req.semantic_retries;
     log('INFO', `[YuE2] Rendering ${render.codec_ids!.length} kept codec frames from build session ${String(build.session)}`);
+  }
+  // Same music: a Flash song's tokens rendered as they are, under this job's
+  // style and lyrics. The composer samples nothing, so it has no score to plan.
+  // A cover, continuation or build session brings its own source and wins.
+  const flashSong = job.params?.yue2FlashCodes;
+  if (typeof flashSong === 'string' && flashSong && build?.session === undefined && !section && !captured) {
+    req.codec_ids = readFlashCodes(flashSong, job.userId);
+    for (const key of ['abc', 'lyric_schedule', 'semantic_retries', 'songs', 'continue_codec_ids'] as const) delete req[key];
+    req.cot = 'off';
+    req.lm_batch_size = 1;
+    log('INFO', `[YuE2] Rendering ${req.codec_ids.length} Flash codec frames from song ${flashSong}`);
   }
 
   // Follow source: the cover's recording steers the composer too. Not for a

@@ -579,7 +579,7 @@ const AppContent: React.FC = () => {
   }, [token, selectedSong, queryClient, t]);
 
   // Reuse handler
-  const [reuseData, setReuseData] = useState<{ song: Song; timestamp: number; scoreOnly?: boolean; flashAbc?: string } | null>(null);
+  const [reuseData, setReuseData] = useState<{ song: Song; timestamp: number; scoreOnly?: boolean; flashAbc?: string; flashCodes?: boolean } | null>(null);
   const handleReuse = useCallback((song: Song, scoreOnly?: boolean) => {
     setReuseData({ song, timestamp: Date.now(), scoreOnly });
     navigateTo('create');
@@ -593,11 +593,11 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     let current = true;
     const handler = async (e: Event) => {
-      const { song, abc } = (e as CustomEvent<{ song: Song; abc: string }>).detail;
+      const { song, abc, codes } = (e as CustomEvent<{ song: Song; abc?: string; codes?: boolean }>).detail;
       const backend = useBackendStore.getState();
       if (backend.activeBackendId !== YUE2_BACKEND_ID) await backend.switchBackend(YUE2_BACKEND_ID);
       if (!current || useBackendStore.getState().activeBackendId !== YUE2_BACKEND_ID) return;
-      setReuseData({ song, timestamp: Date.now(), flashAbc: abc });
+      setReuseData({ song, timestamp: Date.now(), ...(codes ? { flashCodes: true } : { flashAbc: abc }) });
       setShowRightSidebar(false);
       setCreateTab('oneshot');
       navigateTo('create');

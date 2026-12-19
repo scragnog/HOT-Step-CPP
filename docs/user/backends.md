@@ -245,9 +245,20 @@ What sets it apart:
   (estimate) adds editable `w:` lines to Vocal notes using the section lyrics;
   check the syllables and placement before continuing. Remove existing `w:` lines
   first; syllables that do not fit are reported.
-- To start from a Flash song's score, choose **Render with YuE2** from its song
-  menu. Create opens with the ABC, lyrics and style filled in. Review or edit them
-  before you click **Generate**.
+- To start from a Flash song's score, choose **Render with YuE2: same score** from
+  its song menu. Create opens with the ABC, lyrics and style filled in. Review or
+  edit them before you click **Generate**. YuE2 composes new music to that score.
+- To keep a Flash song's music and change only its sound, choose **Render with
+  YuE2: same music**. YuE2 renders the song's own music tokens, so the notes,
+  structure, tempo and length stay the same. Create shows a "Codes from <song>,
+  N s" chip, with the style and lyrics filled in and editable. The planner,
+  composer, lead sheet and Chain of Thought controls are greyed out, because
+  nothing is composed. The renderer settings (ODE steps, solver, scheduler, CFG on
+  the plan, LM pack and decoder) apply as usual. This works with the base packs
+  and the RS-FTW packs. Base packs apply the companion decoder adapter and RS-FTW
+  packs do not, as with any render. Clear the chip to compose as usual. The choice
+  appears only for Flash songs made after this feature, because older songs did
+  not save their tokens.
 - **Follow lyric tags** (Lead sheet section, on by default) makes the planner write one
   section for each `[Tag]` line of the lyrics, in the same order, labelled with the tag's
   own text, so the score pairs with the lyrics as written and needs no splitting or
@@ -662,8 +673,11 @@ The **LM** dropdown:
 
 The finished song's details show the plan, the settings above, the LM, DiT and
 decoder files that rendered it and, when the planner wrote playable bars, the ABC
-score. Songs with a saved score offer **Render with YuE2** in the song menu.
-This opens YuE2 in Create with the score, lyrics and style ready for review.
+score. Songs with a saved score offer **Render with YuE2: same score** in the
+song menu. This opens YuE2 in Create with the score, lyrics and style ready for
+review. Each song also saves its music tokens next to the audio
+(`<name>.flash-codes.json`). **Render with YuE2: same music** renders those
+tokens with YuE2: the same song with YuE2's sound. See [YuE2](#yue2).
 
 The [Post-Processing dropdown](generation.md#post-processing) applies to both
 Flash generations and covers. Play While Rendering previews the raw audio. If

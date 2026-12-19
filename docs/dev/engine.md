@@ -44,7 +44,10 @@ except that a Q8_0 LM (by its `general.file_type`, not its file name) moves to t
 front of the LM list when one is installed
 (faster and smaller than full precision, measured below). The server keeps the
 Model picker's choice in the `flash_models` setting. The finished job's `flash_plan` adds `music_end`:
-the stop token the LM wrote, or `length` or `context` when a limit ended the music.
+the stop token the LM wrote, or `length` or `context` when a limit ended the music, and
+`music_codes`, the music tokens that rendered it. The server saves those beside the song as
+`<name>.flash-codes.json`; a YuE2 job with `yue2FlashCodes` (the song id) sends them as
+`codec_ids` with `cot` off, so YuE2 renders the same music without composing.
 
 Optional fields set what upstream's API exposes, with upstream's ranges. Missing
 fields use these defaults:

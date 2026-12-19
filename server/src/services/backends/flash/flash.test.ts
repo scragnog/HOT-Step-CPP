@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { flashAdapters, flashBackend, flashExtensions, flashLmScore, flashOptions, flashTriggerCaptions } from './index.js';
+import { flashCodesPath, validFlashCodes } from './codes.js';
 
 const header = fs.readFileSync(fileURLToPath(new URL('../../../../../engine/src/flash/flash-pipeline.h', import.meta.url)), 'utf8');
 
@@ -164,4 +165,10 @@ test('Flash forces ABC off for every King LM and rejects approved-score covers',
   assert.deepEqual(flashLmScore(input, '', [base]), { lm: base, abc: true });
   assert.deepEqual(flashLmScore({ flashAbc: false }, base, [base]), { lm: base, abc: false });
   assert.deepEqual(flashLmScore({}, base, [base]), { lm: base, abc: undefined });
+});
+
+test('Flash music codes sit beside the audio and only valid streams are kept', () => {
+  assert.equal(path.basename(flashCodesPath('/audio/song_ab12.wav')), 'song_ab12.flash-codes.json');
+  assert.ok(validFlashCodes([0, 32767, 12]));
+  for (const bad of [[], [32768], [-1], [1.5], ['3'], null, undefined]) assert.equal(validFlashCodes(bad), false);
 });

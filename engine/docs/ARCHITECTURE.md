@@ -671,9 +671,10 @@ Omit both plugin names to keep native sampling. An unknown name logs a
 warning and falls back to the native solver or time grid for that field.
 
 The completed job status carries `flash_plan` (`bpm`, `keyscale`, `timesignature`,
-`duration`, `language`, `caption`, `music_end`, and `models` with the LM, DiT and decoder file names that rendered it) and
+`duration`, `language`, `caption`, `music_end`, `music_codes`, and `models` with the LM, DiT and decoder file names that rendered it) and
 `abc`. `music_end` says how the music token stage ended: the stop token the LM wrote, or `length`
-or `context` when a limit cut it off. `warnings`, present only when needed, lists one line per
+or `context` when a limit cut it off. `music_codes` lists the music tokens that rendered the song
+(0 to 32767, 25 per second), the same ids YuE2 takes as `codec_ids`. `warnings`, present only when needed, lists one line per
 music-stage repeat-guard recovery (a stuck run of one token dropped and resampled). The same lines
 appear in the status JSON's top-level `warnings` as each recovery fires, while the job runs and after it
 fails or is cancelled. Training Studio's checkpoint previews show it as "ended on its own". Details: [engine reference](../../docs/dev/engine.md).

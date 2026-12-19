@@ -27,11 +27,12 @@ import { planZipEntries, parseZipIds, streamZip, MAX_ZIP_IDS, MAX_ZIP_BYTES } fr
 import { revealCommand, resolveSongAudioPath } from '../services/downloadSave.js';
 import { libraryAudioFilename } from '../services/library/audioFilename.js';
 import { isLocalCaller } from '../services/daw/dawFacade.js';
+import { FLASH_CODES_EXT } from '../services/backends/flash/codes.js';
 
 const router = Router();
 
 /**
- * Delete the lyric sidecars that share a render's filename stem.
+ * Delete the lyric sidecars (and Flash music codes) that share a render's filename stem.
  *
  * Deleting a song removed its audio variants but left `.lrc` and
  * `.lyrics.json` behind, so every deleted track leaked two orphan files into
@@ -41,7 +42,7 @@ const router = Router();
 function deleteLyricSidecars(audioUrl: string | null | undefined): void {
   if (!audioUrl) return;
   const stem = path.basename(audioUrl).replace(/\.[^.]+$/, '');
-  for (const ext of ['.lrc', '.lyrics.json']) {
+  for (const ext of ['.lrc', '.lyrics.json', FLASH_CODES_EXT]) {
     const filepath = path.join(config.data.audioDir, stem + ext);
     try {
       if (fs.existsSync(filepath)) fs.unlinkSync(filepath);

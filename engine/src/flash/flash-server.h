@@ -390,6 +390,9 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
             auto * warnings = yyjson_mut_obj_add_arr(doc.get(), plan, "warnings");
             for (const auto & warning : result.warnings) yyjson_mut_arr_add_strcpy(doc.get(), warnings, warning.c_str());
         }
+        // The music tokens, so another renderer (YuE2's codec_ids) can play the same song.
+        auto * codes = yyjson_mut_obj_add_arr(doc.get(), plan, "music_codes");
+        for (const int32_t code : result.music) yyjson_mut_arr_add_int(doc.get(), codes, code);
         // The files that rendered it, defaults resolved, so a song records them.
         auto * models = yyjson_mut_obj_add_obj(doc.get(), plan, "models");
         yyjson_mut_obj_add_strcpy(doc.get(), models, "lm", lm_model.name.c_str());

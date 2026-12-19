@@ -10,6 +10,7 @@ import { isEngineSuspended } from '../../aceEngineProcess.js';
 import { wavDurationSec } from '../../audioCrop.js';
 import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.js';
 import { flashCoverInput } from './cover.js';
+import { flashCodesPath, validFlashCodes } from './codes.js';
 import type { RegistryFileEntry } from '../../../contracts/modelManager.js';
 import { flashRegistryPath } from '../../training/flashTrain.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
@@ -105,6 +106,8 @@ interface FlashPlan {
   /** One line per music-stage repeat-guard recovery (a stuck token run dropped and resampled). */
   warnings?: string[];
   models?: { lm: string; dit: string; decoder: string };
+  /** The music tokens that rendered it; saved beside the song, not in its params. */
+  music_codes?: number[];
 }
 
 interface FlashStatus extends AceJobStatus {
@@ -539,7 +542,9 @@ async function finishJob(
   const audioUrl = '/audio/' + filename;
   const id = randomUUID();
   // The engine reports the files that rendered the song, defaults resolved.
-  const { flash_plan: { models, ...plan }, abc } = detail;
+  const { flash_plan: { models, music_codes: codes, ...plan }, abc } = detail;
+  const codesPath = flashCodesPath(filename);
+  const codeFrames = validFlashCodes(codes) ? codes.length : 0;
   const bpm = Number(plan.bpm) || 0;
   const log: Parameters<typeof runPostProcessingChain>[4] = (level, text) => logGeneration(job.id, level, text);
   const stages = [{ name: 'Flash render', ms: Math.round(performance.now() - started) }];
@@ -548,6 +553,7 @@ async function finishJob(
   try {
     duration = wavDurationSec(filepath);
     if (!(duration > 0)) throw new Error('Flash returned an invalid WAV');
+    if (codeFrames) fs.writeFileSync(codesPath, JSON.stringify(codes));
     let quality: TrackQualityScores | undefined;
     if (job.params.postProcessingEnabled !== false) {
       try {
@@ -570,6 +576,7 @@ async function finishJob(
       duration: wire.duration, ...knobs, flashAbc: wire.abc, flashStream: wire.stream, flashPlan: plan, flashScore: abc ?? '',
       flashLm: models?.lm || wire.lm || undefined, flashDit: models?.dit || wire.dit || undefined,
       flashDecoder: models?.decoder || wire.decoder || undefined,
+      ...(codeFrames ? { flashCodeFrames: codeFrames } : {}),
     };
     getDb().prepare(
       'INSERT INTO songs (id, user_id, title, lyrics, style, caption, audio_url, duration, bpm, key_scale, time_signature, generation_params, mastered_audio_url, quality_scores, backend)'
@@ -579,6 +586,7 @@ async function finishJob(
       masteredUrl, quality?.unmastered || quality?.mastered ? JSON.stringify(quality) : null, 'flash');
   } catch (error) {
     fs.rmSync(filepath, { force: true });
+    fs.rmSync(codesPath, { force: true });
     if (masteredUrl) fs.rmSync(path.join(config.data.audioDir, path.basename(masteredUrl)), { force: true });
     throw error;
   }

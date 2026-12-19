@@ -17,6 +17,7 @@ import { Yue2ScorePreviewModal, type Yue2ScorePreviewData } from './Yue2ScorePre
 import { requestedScoreKey } from './scoreTransforms';
 import { ContentSection } from './ContentSection';
 import { Yue2Continuation } from './Yue2Continuation';
+import { FlashCodesChip } from './FlashCodesChip';
 import type { Yue2Continuation as ContinuationSection } from '../../../../server/src/contracts/yue2Continuation';
 import { Fold } from '@/components/shared/controls/Fold';
 import { MetadataSection } from './MetadataSection';
@@ -63,7 +64,7 @@ const NO_DATASETS: TrainingDatasetSummary[] = [];
 interface CreatePanelProps {
   onGenerate: (params: Partial<GenerationParams>, intent?: CreateIntent) => void;
   activeJobCount: number;
-  reuseData?: { song: Song; timestamp: number; scoreOnly?: boolean; flashAbc?: string } | null;
+  reuseData?: { song: Song; timestamp: number; scoreOnly?: boolean; flashAbc?: string; flashCodes?: boolean } | null;
   /** Filled with a function returning the content params Generate would send, for the Build by section tab. */
   paramsRef?: React.MutableRefObject<(() => Partial<GenerationParams>) | null>;
 }
@@ -386,6 +387,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   }, [yue2Ds.datasetId, setMm3Composition]);
   const yue2PreviewScore = useGlobalParamsStore((s: any) => !!s.backendParams?.yue2PreviewScore);
   const yue2AbcSupplied = useGlobalParamsStore((s: any) => typeof s.backendParams?.yue2Abc === 'string' && !!s.backendParams.yue2Abc.trim());
+  const yue2FlashCodes = useGlobalParamsStore((s: any) => typeof s.backendParams?.yue2FlashCodes === 'string' ? s.backendParams.yue2FlashCodes as string : '');
   const [scorePreview, setScorePreview] = useState<{ open: boolean; params: Partial<GenerationParams> | null; data: Yue2ScorePreviewData | null; error: string | null }>(
     { open: false, params: null, data: null, error: null });
   // Minimised: the sheet is hidden but the plan stays until Continue, Retry or Cancel.
@@ -414,7 +416,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   useEffect(() => {
     if (!reuseData) return;
     pendingFlashCaption.current = null;
-    if (reuseData.flashAbc) {
+    if (reuseData.flashAbc || reuseData.flashCodes) {
       const { song, flashAbc } = reuseData;
       const saved = song.generationParams ?? song.generation_params;
       const style = song.style || song.caption || (typeof saved?.caption === 'string' ? saved.caption : '');
@@ -428,6 +430,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       setInstrumental(!words.trim());
       setTitle(song.title);
       setContinuation(undefined);
+      // Same music: the Flash song's own tokens, rendered by YuE2 as they are.
+      setBackendParamFor(YUE2_BACKEND_ID, 'yue2FlashCodes', reuseData.flashCodes ? song.id : '');
+      if (!flashAbc) return;
       if (useGlobalParamsStore.getState().backendParams.yue2Cot === 'off') {
         setBackendParamFor(YUE2_BACKEND_ID, 'yue2Cot', 'full');
       }
@@ -490,6 +495,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       setContinuation(replay.continuation);
       // Planning and composing share an engine RNG. Replay the same path:
       // an engine-planned track must plan again before composing.
+      setBackendParamFor(YUE2_BACKEND_ID, 'yue2FlashCodes', '');
       for (const [key, value] of Object.entries(replay.shared)) {
         setBackendParamFor(YUE2_BACKEND_ID, key, value);
       }
@@ -610,7 +616,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     const params = assembleParams();
     // A pasted lead sheet (#181) is the score; previewing would plan a new one
     // and throw it away.
-    if (yue2Mode && !continuation && yue2PreviewScore && !yue2AbcSupplied) {
+    if (yue2Mode && !continuation && !yue2FlashCodes && yue2PreviewScore && !yue2AbcSupplied) {
       void planScore(params, false);
       return;
     }
@@ -882,7 +888,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       </div>
 
       {/* Generate button */}
-      {yue2Ui && <div className="px-4 pb-3"><Yue2Continuation value={continuation} onChange={setContinuation} /></div>}
+      {yue2Ui && yue2FlashCodes && <div className="px-4 pb-3"><FlashCodesChip songId={yue2FlashCodes}
+        onClear={() => setBackendParamFor(YUE2_BACKEND_ID, 'yue2FlashCodes', '')} /></div>}
+      {yue2Ui && !yue2FlashCodes && <div className="px-4 pb-3"><Yue2Continuation value={continuation} onChange={setContinuation} /></div>}
       <div className="px-4 py-3 border-t border-zinc-200 dark:border-white/5 space-y-2">
         {scorePreview.open && scoreMin && (
           <button onClick={() => setScoreMin(false)}

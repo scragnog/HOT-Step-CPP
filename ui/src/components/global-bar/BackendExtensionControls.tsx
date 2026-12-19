@@ -37,6 +37,9 @@ export function useBackendExtensions(group: BackendExtensionGroup): BackendExten
 
 type Accent = 'pink' | 'amber' | 'sky' | 'emerald' | 'purple' | 'teal' | 'cyan' | 'violet';
 
+const YUE2_COMPOSER_SECTIONS = ['Planner (lead sheet)', 'Composer (song)', 'Lead sheet', 'Re-planning'];
+const YUE2_COMPOSER_KEYS = ['yue2Cot', 'yue2MaxMinutes', 'yue2CfgScale', 'yue2CfgLyrics', 'yue2PreviewScore', 'yue2CaptionBpmKey'];
+
 export const BackendExtensionControls: React.FC<{
   group: BackendExtensionGroup;
   /** Cluster accent, so a declared toggle matches the section it lives in
@@ -81,7 +84,16 @@ export const BackendExtensionControls: React.FC<{
     return cur === vw.equals;
   });
 
-  const renderParam = (p: BackendExtensionParam): React.ReactNode => {
+  // YuE2 rendering a Flash song's codes samples nothing: the composer's knobs are inert.
+  const codesOff = (p: BackendExtensionParam) => capabilities?.backend === 'yue2' && !!gp.backendParams?.yue2FlashCodes
+    && (YUE2_COMPOSER_SECTIONS.includes(p.section ?? '') || YUE2_COMPOSER_KEYS.includes(p.key));
+  const renderParam = (p: BackendExtensionParam): React.ReactNode => !codesOff(p) ? renderControl(p) : (
+    <fieldset key={p.key} disabled className="opacity-40" title="Not used: YuE2 is rendering a Flash song's codes">
+      {renderControl(p)}
+    </fieldset>
+  );
+
+  const renderControl = (p: BackendExtensionParam): React.ReactNode => {
         const locked = !!scoreDisabled && p.key === 'flashAbc';
         const value = locked ? false : gp.backendParams?.[p.key] ?? p.default;
         // Icon only while the value has moved from the schema default, and

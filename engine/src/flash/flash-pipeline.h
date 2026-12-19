@@ -75,6 +75,7 @@ struct Result {
     // "length" at the requested duration, or "context" where the LM's context ran out.
     std::string music_end;
     std::vector<std::string> warnings;  // one line per repeat-guard recovery in the music stage
+    std::vector<int32_t> music;  // the music tokens that rendered it, 0..32767 at 25 per second
 };
 
 enum class Stage { Plan, Score, Music, Dit, Decode };
@@ -107,7 +108,8 @@ public:
             stream(req, lm_path, dit_path, decoder_path, chunk, result);
             return result;
         }
-        const auto music = compose(req, lm_path, result);
+        result.music = compose(req, lm_path, result);
+        const auto & music = result.music;
         check_cancel();
         progress(Stage::Dit, 0, dit_evaluations(req));
         auto latent = denoise(req, result.plan, music, dit_path);
@@ -477,6 +479,7 @@ private:
             planar[samples + i] = pcm[(size_t) i * 2 + 1];
         }
         result.wav = audio_encode_wav_s16(planar.data(), samples, 48000);
+        result.music = std::move(music);
     }
 
     std::vector<float> denoise(const Request & req, const Plan & plan, const std::vector<int32_t> & music, const char * path) {
