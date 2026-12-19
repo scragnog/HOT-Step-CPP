@@ -412,16 +412,23 @@ function resolveRequest(input: Readonly<Record<string, unknown>>): ResolvedReque
   };
 }
 
-const flashFiles: RegistryFileEntry[] = JSON.parse(fs.readFileSync(flashRegistryPath(), 'utf8')).files;
-const scorelessLms = new Set(flashFiles
-  .filter(file => file.role === 'flash' && file.variant === 'lm' && file.noScore)
-  .map(file => file.filename));
+// Read on first use, not at import: test harnesses load this module from a temp root with no registry.
+let scorelessLmCache: Set<string> | undefined;
+function scorelessLms(): Set<string> {
+  if (!scorelessLmCache) {
+    const files: RegistryFileEntry[] = JSON.parse(fs.readFileSync(flashRegistryPath(), 'utf8')).files;
+    scorelessLmCache = new Set(files
+      .filter(file => file.role === 'flash' && file.variant === 'lm' && file.noScore)
+      .map(file => file.filename));
+  }
+  return scorelessLmCache;
+}
 
 export function flashLmScore(knobs: Readonly<Record<string, unknown>>, selected: string, available: readonly string[]) {
   const lm = available.includes(selected) ? selected : available[0];
   if (!lm) throw new Error('No Flash LM is available on this worker');
   const cover = flashCoverInput(knobs.flashCover);
-  if (scorelessLms.has(lm)) {
+  if (scorelessLms().has(lm)) {
     if (cover) throw new Error('Flash Cover needs an ABC-capable LM. Select a standard Flash LM in Models.');
     return { lm, abc: false };
   }
