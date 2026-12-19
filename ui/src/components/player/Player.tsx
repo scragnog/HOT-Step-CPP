@@ -48,6 +48,7 @@ interface PlayerProps {
   playNoAdapter: boolean;
   onSetPlaybackVariant: (v: 'noadapter' | 'original' | 'mastered') => void;
   onDownloadVariant?: (v: 'noadapter' | 'original' | 'mastered') => void;
+  onAuditionRawVsProcessed?: () => void;
   spectrumEnabled: boolean;
   onToggleSpectrum: () => void;
   editMode: boolean;
@@ -129,6 +130,7 @@ export const Player: React.FC<PlayerProps> = ({
   playNoAdapter,
   onSetPlaybackVariant,
   onDownloadVariant,
+  onAuditionRawVsProcessed,
   spectrumEnabled,
   onToggleSpectrum,
   editMode,
@@ -368,6 +370,15 @@ export const Player: React.FC<PlayerProps> = ({
                 onSelect={() => onSetPlaybackVariant('mastered')}
                 onDownload={onDownloadVariant && (() => onDownloadVariant('mastered'))}
               />
+            )}
+            {currentSong.masteredAudioUrl && currentSong.audio_url !== currentSong.masteredAudioUrl && onAuditionRawVsProcessed && (
+              <button
+                onClick={onAuditionRawVsProcessed}
+                title={t('player.auditionRawPp', 'Audition raw vs post-processed in Compare, level-matched, with loop and spectrum')}
+                className="px-2 text-xs bg-white dark:bg-zinc-900 text-zinc-500 hover:text-pink-400 border-l border-zinc-300 dark:border-white/10"
+              >
+                {t('player.auditionRawPpShort', 'A/B')}
+              </button>
             )}
           </div>
         )}

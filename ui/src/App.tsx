@@ -1245,6 +1245,7 @@ const AppContent: React.FC = () => {
               playNoAdapter={playNoAdapter}
               onSetPlaybackVariant={pbSetPlaybackVariant}
               onDownloadVariant={(v) => currentSong && downloadTrackVersion(currentSong as Song, v)}
+              onAuditionRawVsProcessed={() => { if (currentSong) { setPendingCompareSongs([currentSong.id]); navigateTo('compare-studio'); } }}
               spectrumEnabled={spectrumEnabled}
               onToggleSpectrum={() => pbSetSpectrumEnabled(!spectrumEnabled)}
               editMode={editMode}
