@@ -598,7 +598,7 @@ function nearestNoteOnset(
   let bestDistance = Infinity;
   for (let i = lo; i < noteTimes.length && noteTimes[i] <= high; i++) {
     const candidate = noteTimes[i];
-    if (candidate < minStart + 0.01 || candidate + MIN_WORD_SEC > maxStart) continue;
+    if (candidate < minStart || candidate + MIN_WORD_SEC > maxStart) continue;
     const distance = Math.abs(candidate - t);
     if (distance < bestDistance) {
       bestDistance = distance;
@@ -1158,7 +1158,7 @@ export async function refineUniqueLines(
       const valid = candidate.words.every(word =>
         Number.isFinite(word.start) && Number.isFinite(word.end)
         && word.start >= -0.05 && word.start <= length + 0.05
-        && word.end > word.start);
+        && word.end > word.start && word.end <= length + 0.05);
       if (!valid) continue;
       refined = candidate;
     } catch {
@@ -1167,6 +1167,24 @@ export async function refineUniqueLines(
       if (crop) deps.remove(crop);
     }
     if (!refined) continue;
+
+    // The crop sees only this line's audio, so it may not carry a word past a
+    // same-layer neighbour or reverse the order of the words inside the line.
+    const layer = wordLayer(line, line.words[0]);
+    const neighbour = (step: number): LyricsWord | null => {
+      for (let n = li + step; n >= 0 && n < out.length; n += step) {
+        const words = out[n].words.filter(word => wordLayer(out[n], word) === layer);
+        if (words.length) return step < 0 ? words[words.length - 1] : words[0];
+      }
+      return null;
+    };
+    const before = neighbour(-1);
+    const after = neighbour(1);
+    const shifted = refined.words.map(word => ({ start: word.start + from, end: word.end + from }));
+    const ordered = shifted.every((word, wi) => wi === 0 || word.start >= shifted[wi - 1].start);
+    if (!ordered
+        || (before && shifted[0].start < before.start)
+        || (after && shifted[shifted.length - 1].start > after.start)) continue;
 
     const beforeWords = line.words;
     const words: LyricsWord[] = line.words.map((original, wi) => {
@@ -1455,6 +1473,7 @@ export function polishLines(
   // Then words repeated across sections with the same sound profile: a chorus
   // syllable can inform a doubtful verse syllable even when no whole line
   // repeats. This pass itself checks the envelope's voiced onset before moving.
+  const statMoved = new Set<string>();
   const wordStats = passes.stats
     ? reuseWordStatistics(
         out,
@@ -1463,7 +1482,7 @@ export function polishLines(
         anchored,
         lowerBound,
         upperBound,
-        (at, before) => record(at, before, 'stats'),
+        (at, before) => { statMoved.add(keyOf(at)); record(at, before, 'stats'); },
       )
     : { matched: 0, moved: 0 };
 
@@ -1632,7 +1651,7 @@ export function polishLines(
       for (let i = 0; i < stream.length; i++) {
         const at = stream[i];
         const key = keyOf(at);
-        if (cut.has(key) || anchored.has(key) || !eligible.has(key)) continue;
+        if (cut.has(key) || anchored.has(key) || !eligible.has(key) || statMoved.has(key)) continue;
         const line = out[at.line];
         const word = line.words[at.word];
         if (wordLayer(line, word) !== 'lead') continue;
@@ -1664,7 +1683,7 @@ export function polishLines(
     for (let i = 0; i < stream.length; i++) {
       const at = stream[i];
       const key = keyOf(at);
-      if (!hasEnv || cut.has(key) || anchored.has(key) || !eligible.has(key) || noteClaimed.has(key)) continue;
+      if (!hasEnv || cut.has(key) || anchored.has(key) || !eligible.has(key) || noteClaimed.has(key) || statMoved.has(key)) continue;
       const word = out[at.line].words[at.word];
       const band = bandAt(at.line);
       const next = i + 1 < stream.length ? out[stream[i + 1].line].words[stream[i + 1].word] : null;

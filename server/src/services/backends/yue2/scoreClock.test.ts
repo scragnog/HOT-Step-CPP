@@ -55,3 +55,10 @@ test('Ins-voice and text-only tempo markings leave the Vocal clock alone', () =>
   assert.deepEqual(scoreBarClock(abc, true).map(bar => bar.end), [4, 8]);
   assert.throws(() => scoreBarClock([...head(), 'C4|[Q:1/4 3/8=60] D4|'].join('\n'), true), /Unsupported score Q: tempo/);
 });
+
+test('the Vocal voice is found even when Ins is declared first, and tie continuations are not attacks', () => {
+  const abc = ['X:1', 'M:4/4', 'L:1/4', 'Q:1/4=60', 'K:C', 'V:Ins', 'E2 F2|', 'V:Vocal', 'C2-C2|D4|'].join('\n');
+  const times = scoreVocalNoteTimes(abc);
+  assert.equal(times.length, 2);
+  [0, 4].forEach((expected, i) => close(times[i], expected));
+});

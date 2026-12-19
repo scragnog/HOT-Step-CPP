@@ -969,7 +969,7 @@ test('unique lines are crop-aligned once, then repeats copy their timing', async
   const crops: Array<[number, number]> = [];
   const removed: string[] = [];
 
-  const refined = await refineUniqueLines([first, repeat, solo, placed], {
+  const refined = await refineUniqueLines([first, solo, repeat, placed], {
     slice: async (from, to) => {
       crops.push([from, to]);
       return `/tmp/line-${crops.length}.wav`;
@@ -992,8 +992,8 @@ test('unique lines are crop-aligned once, then repeats copy their timing', async
   assert.equal(refined.stats.skipped, 0);
   assert.equal(crops.length, 2, 'only unique lines get their own crop');
   assert.deepEqual(removed.sort(), ['/tmp/line-1.wav', '/tmp/line-2.wav']);
-  assert.equal(refined.lines[1].words[1].start, 30.5, 'the repeat keeps its global timing for now');
-  assert.equal(refined.lines[2].words[0].end, 20.4, 'the solo line took the crop result');
+  assert.equal(refined.lines[2].words[1].start, 30.5, 'the repeat keeps its global timing for now');
+  assert.equal(refined.lines[1].words[0].end, 20.4, 'the solo line took the crop result');
   assert.equal(refined.lines[3].words[0].start, 40, 'a checked line is left alone');
 
   const afterPolish = polishLines(refined.lines, []).lines;
@@ -1044,4 +1044,24 @@ test('same-word statistics respect the settings switch', () => {
 
   assert.equal(stats.statWordsMatched, 0);
   assert.equal(lines[0].words[1].start, 1.68);
+});
+
+test('a crop result that crosses a neighbouring line is rejected', async () => {
+  const one = line([word('one', 10, 10.4)]);
+  const two: LyricsLine = { ...line([word('two', 10.45, 10.8)]), checked: true };
+  const refined = await refineUniqueLines([one, two], {
+    slice: async () => '/tmp/x.wav',
+    readFile: () => Buffer.alloc(1),
+    remove: () => {},
+    // crop starts at 8.5 s, so 2.15 s lands "one" at 10.65 s, past "two".
+    align: async () => ({ words: [{ start: 2.15, end: 2.5, score: 0.9, char0: 0, char1: 3 }] }),
+  });
+  assert.equal(refined.stats.refined, 0);
+  assert.equal(refined.lines[0].words[0].start, 10);
+});
+
+test('a score note at 0 s is a legal first onset', () => {
+  const out = polishLines([line([word('go', 0.05, 0.4, 0.2)])], [], HOP, { noteOnsets: [0] });
+  assert.equal(out.stats.noteSnapped, 1);
+  assert.equal(out.lines[0].words[0].start, 0);
 });

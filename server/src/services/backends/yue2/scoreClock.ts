@@ -124,11 +124,22 @@ function vocalTimeline(abc: string, barCount: number) {
   const tune = abcjs.parseOnly(source)[0];
   if (!tune) throw new Error('ABC parser returned no tune.');
   const events: Array<{ event: AbcEvent; bar: number; offset: number }> = [];
+  // abcjs numbers staves in voice-declaration order; the Vocal voice is not
+  // always the first one declared.
+  const vocalIds = vocalVoiceIds(abc);
+  const declared: string[] = [];
+  for (const raw of abc.split('\n')) {
+    const line = raw.trim();
+    if (!line.startsWith('V:')) continue;
+    const id = line.slice(2).trim().split(/\s+/)[0] ?? '';
+    if (id && !declared.includes(id)) declared.push(id);
+  }
+  const staffIndex = Math.max(0, declared.findIndex(id => isScoreVocalVoice(`V:${id}`, vocalIds)));
   let bar = 0;
   let offset = 0;
   let spanBars = 1;
   for (const line of tune.lines) {
-    for (const event of line.staff?.[0]?.voices?.[0] ?? []) {
+    for (const event of line.staff?.[staffIndex]?.voices?.[0] ?? []) {
       events.push({ event, bar, offset });
       if (event.el_type === 'note') {
         const duration = Number(event.duration);
@@ -171,6 +182,8 @@ export function scoreVocalNoteTimes(abc: string): number[] {
   const times: number[] = [];
   for (const { event, bar, offset } of timeline.events) {
     if (event.el_type !== 'note' || !event.pitches?.length) continue;
+    // A tie continuation is the same attack as the note it extends.
+    if (event.pitches.every((pitch: { endTie?: unknown }) => pitch.endTie)) continue;
     if (bar >= bars.length) throw new Error(`ABC notes extend beyond the Vocal bar grid at bar ${bar + 1}, char ${event.startChar}.`);
     times.push(scoreSecondsAtWhole(bars, bars[bar].wholeStart + offset));
   }

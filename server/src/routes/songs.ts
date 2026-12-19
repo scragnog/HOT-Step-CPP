@@ -1042,6 +1042,10 @@ router.post('/lyrics/align', requireUser, async (req, res) => {
             repeats: req.body.polish.repeats !== false,
             cutBack: req.body.polish.cutBack !== false,
             snap: req.body.polish.snap !== false,
+            // New passes stay off for an explicit repair request until the
+            // editor has switches for them.
+            stats: req.body.polish.stats === true,
+            noteSnap: req.body.polish.noteSnap === true,
             monotonic: req.body.polish.monotonic !== false,
           }
         : undefined,
