@@ -217,7 +217,11 @@ filesystem path.
 The workflow leaves the release as a **draft**. Before publishing, arrange the
 release body in this order:
 
-1. Curated release notes under a `Highlights` heading.
+1. Curated release notes under a `Highlights` heading. End them with one line
+   saying that some optional model weights are non-commercial (YuE2, MERT, the
+   MMS aligner, SheetSage2, MuLaCover, MuScriptor and Music Flamingo, which is
+   academic use only), and pointing to the README Credits for each licence.
+   Update the list when a model joins or leaves the registry.
 2. GitHub's generated `What's Changed` list and `Full Changelog` link, generated
    against the previous release tag. Keep both; never replace them with the
    curated notes.
