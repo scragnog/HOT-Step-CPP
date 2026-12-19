@@ -14,7 +14,7 @@
 
 import React, { useSyncExternalStore } from 'react';
 import {
-  ChevronLeft, ChevronRight, Pause, Play, Search, Volume2,
+  ChevronLeft, ChevronRight, Pause, Play, Search, Sparkles, Volume2,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -45,12 +45,19 @@ export interface LyricEditorTransportProps {
   right?: React.ReactNode;
   /** Words the aligner was unsure of; the queue the button walks. */
   doubtfulCount: number;
+  /** 0-based place of the selection in the queue, or -1 when it is elsewhere. */
+  doubtfulIndex: number;
+  onPreviousDoubtful: () => void;
   onCheckDoubtful: () => void;
+  /** Re-align the lines spanning the queue, as an ordinary ranged preview. */
+  onAutoAlignDoubtful: () => void;
+  autoAlignDisabled?: boolean;
 }
 
 export const LyricEditorTransport: React.FC<LyricEditorTransportProps> = ({
   currentTime, total, follow, onFollow, autoShift, onAutoShift,
-  doubtfulCount, onCheckDoubtful, right,
+  doubtfulCount, doubtfulIndex, onPreviousDoubtful, onCheckDoubtful,
+  onAutoAlignDoubtful, autoAlignDisabled, right,
 }) => {
   const { t } = useTranslation();
   const engine = useSyncExternalStore(subscribeEngine, getEngineSnapshot);
@@ -105,16 +112,57 @@ export const LyricEditorTransport: React.FC<LyricEditorTransportProps> = ({
           <>
             <span className={DIVIDER} />
             <HintButton
+              label={t('lyrics.editor.prevDoubtful', 'Previous doubtful word')}
+              info={t(
+                'lyrics.editor.prevDoubtfulInfo',
+                'Walks back to the doubtful word before this one, wrapping to the last. With none selected it starts at the last doubtful word before the playhead.',
+              )}
+              className={ICON_BTN}
+              onClick={onPreviousDoubtful}
+              ariaLabel={t('lyrics.editor.prevDoubtful', 'Previous doubtful word')}
+            >
+              <ChevronLeft size={13} />
+            </HintButton>
+            <HintButton
               label={t('lyrics.editor.checkDoubtful', 'Check doubtful word')}
               info={t(
                 'lyrics.editor.checkDoubtfulInfo',
-                'The aligner reported {{count}} words it was less than sure of, and they are underlined on the timeline. This selects the next one, seeks just before it and scrolls to it, so checking the track becomes a list of places to listen instead of a hunt. Words it reported no confidence for are not counted.',
+                'The aligner reported {{count}} words it was less than sure of, and they are underlined on the timeline. This selects the next one, seeks just before it and scrolls to it, so checking the track becomes a list of places to listen instead of a hunt. The arrows step back and forward; the counter shows where the selection is in the queue. Words it reported no confidence for are not counted.',
                 { count: doubtfulCount },
               )}
               className={BTN}
               onClick={onCheckDoubtful}
             >
-              <Search size={12} /> {t('lyrics.editor.checkDoubtful', 'Check doubtful word')} ({doubtfulCount})
+              <Search size={12} /> {t('lyrics.editor.checkDoubtful', 'Check doubtful word')}
+              <span
+                className={`ml-1 font-mono tabular-nums ${doubtfulIndex >= 0 ? 'font-semibold text-amber-500' : 'opacity-60'}`}
+              >
+                {Math.max(doubtfulIndex + 1, 0)} / {doubtfulCount}
+              </span>
+            </HintButton>
+            <HintButton
+              label={t('lyrics.editor.nextDoubtful', 'Next doubtful word')}
+              info={t(
+                'lyrics.editor.nextDoubtfulInfo',
+                'Walks forward to the next doubtful word, wrapping to the first. With none selected it starts at the first doubtful word at or after the playhead.',
+              )}
+              className={ICON_BTN}
+              onClick={onCheckDoubtful}
+              ariaLabel={t('lyrics.editor.nextDoubtful', 'Next doubtful word')}
+            >
+              <ChevronRight size={13} />
+            </HintButton>
+            <HintButton
+              label={t('lyrics.editor.autoAlignDoubtful', 'Auto-align doubtful')}
+              info={t(
+                'lyrics.editor.autoAlignDoubtfulInfo',
+                'Runs selection alignment over the lines that hold the doubtful words, first one to last. The statistics pass re-places doubtful words from the same word in other sections. It opens a preview diff, so nothing is written until you accept it.',
+              )}
+              className={BTN}
+              onClick={onAutoAlignDoubtful}
+              disabled={autoAlignDisabled}
+            >
+              <Sparkles size={12} /> {t('lyrics.editor.autoAlignDoubtful', 'Auto-align doubtful')}
             </HintButton>
           </>
         )}

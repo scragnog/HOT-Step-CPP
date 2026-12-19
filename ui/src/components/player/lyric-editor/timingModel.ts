@@ -581,6 +581,47 @@ export function doubtfulRefs(lines: EditLine[], threshold = DOUBT_CONFIDENCE): W
   return out;
 }
 
+/**
+ * The next or previous doubtful word from the selection or the playhead.
+ *
+ * With a doubtful word selected, stepping moves one place and wraps. With
+ * nothing queued selected, stepping resumes where the person already is:
+ * forward finds the first doubtful word at or after the playhead, backward the
+ * last one before it.
+ */
+export function doubtfulStepRef(
+  lines: EditLine[],
+  doubtful: WordRef[],
+  selected: WordRef | null,
+  currentTime: number,
+  dir: -1 | 1,
+): WordRef | null {
+  if (doubtful.length === 0) return null;
+  const at = selected
+    ? doubtful.findIndex(ref => ref.line === selected.line && ref.word === selected.word)
+    : -1;
+  if (at >= 0) return doubtful[(at + dir + doubtful.length) % doubtful.length];
+  const starts = doubtful.map(ref => lines[ref.line]?.words?.[ref.word]?.start ?? 0);
+  if (dir > 0) {
+    const after = starts.findIndex(start => start >= currentTime);
+    return doubtful[after < 0 ? 0 : after];
+  }
+  let before = -1;
+  for (let i = 0; i < starts.length; i++) if (starts[i] < currentTime) before = i;
+  return doubtful[before < 0 ? doubtful.length - 1 : before];
+}
+
+/** The lines the doubtful queue spans, as a ranged-align request; null when it is empty. */
+export function doubtfulAlignRange(lines: EditLine[], doubtful: WordRef[]) {
+  if (doubtful.length === 0) return null;
+  const fromLine = doubtful[0].line;
+  const toLine = doubtful[doubtful.length - 1].line;
+  const from = lines[fromLine];
+  const to = lines[toLine];
+  if (!from || !to) return null;
+  return { fromLine, toLine, fromStart: from.start, toStart: to.start };
+}
+
 /** A word shorter than this, at an instant shared with another, is not placed. */
 const ROUGH_SPAN_SEC = 0.02;
 

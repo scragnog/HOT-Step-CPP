@@ -90,7 +90,7 @@ import { useWordPlayback } from './lyric-editor/useWordPlayback';
 import { useLyricAlign } from './lyric-editor/useLyricAlign';
 import {
   ANCHOR_RATIO, PLAY_LEAD_SEC, STEP_DEFAULT, ZOOM_FACTOR,
-  adlibRefs, cloneLines, doubtfulRefs, lineSpan, mergeProposed, refKey, selectedRefs,
+  adlibRefs, cloneLines, doubtfulAlignRange, doubtfulRefs, doubtfulStepRef, lineSpan, mergeProposed, refKey, selectedRefs,
   linesInSpan, sectionRuns, setLineChecked,
   setWordText, spanLineRange, spanTimeRange, spanWordCount, timingsLookRough, wordOrder,
   type EditLine, type SelectionSpan, type WordRef,
@@ -493,21 +493,27 @@ export const LyricEditorModal: React.FC<LyricEditorModalProps> = ({
   const doubtfulKeys = useMemo(() => new Set(doubtful.map(refKey)), [doubtful]);
   const adlibKeys = useMemo(() => new Set(adlib.map(refKey)), [adlib]);
 
+  /** Where the selection sits in the doubtful queue, or -1 when it is elsewhere. */
+  const doubtfulIndex = selected
+    ? doubtful.findIndex(ref => ref.line === selected.line && ref.word === selected.word)
+    : -1;
+
   /** Walk the doubtful words, wrapping; the same jump the repair rows use. */
-  const checkNextDoubtful = () => {
-    if (doubtful.length === 0) return;
-    const at = selected
-      ? doubtful.findIndex(ref => ref.line === selected.line && ref.word === selected.word)
-      : -1;
-    // With nothing selected the queue starts at the playhead, not at the top of
-    // the track: the person is already somewhere, and the next doubtful word is
-    // the one after them.
-    const after = doubtful.findIndex(
-      ref => (lines[ref.line]?.words?.[ref.word]?.start ?? 0) >= currentTime,
-    );
-    jumpToWord(at >= 0
-      ? doubtful[(at + 1) % doubtful.length]
-      : doubtful[after < 0 ? 0 : after]);
+  const stepDoubtful = (dir: 1 | -1) => {
+    const next = doubtfulStepRef(lines, doubtful, selected, currentTime, dir);
+    if (next) jumpToWord(next);
+  };
+
+  /** Selection-align the span holding the doubtful words; a preview like any run. */
+  const autoAlignDoubtful = async () => {
+    const range = doubtfulAlignRange(lines, doubtful);
+    if (!range) return;
+    if (stale) {
+      toast.error(t('lyrics.editor.realignStale', 'The timings changed on disk. Reload before aligning.'));
+      return;
+    }
+    if (dirty) await save();
+    await runAlign(range);
   };
 
   /**
@@ -954,7 +960,11 @@ export const LyricEditorModal: React.FC<LyricEditorModalProps> = ({
           autoShift={autoShift}
           onAutoShift={setAutoShift}
           doubtfulCount={doubtful.length}
-          onCheckDoubtful={checkNextDoubtful}
+          doubtfulIndex={doubtfulIndex}
+          onPreviousDoubtful={() => stepDoubtful(-1)}
+          onCheckDoubtful={() => stepDoubtful(1)}
+          onAutoAlignDoubtful={() => { void autoAlignDoubtful(); }}
+          autoAlignDisabled={saving || stale}
           right={(
             <LyricEditorFileControls
               autoSave={autoSave}

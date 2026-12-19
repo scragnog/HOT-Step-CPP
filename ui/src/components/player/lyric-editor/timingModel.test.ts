@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addWordAfter, adlibRefs, cloneLines, deleteWords, doubtfulRefs, dragSelection, lineAtOrBefore, lineSpan,
+  addWordAfter, adlibRefs, cloneLines, deleteWords, doubtfulAlignRange, doubtfulRefs, doubtfulStepRef, dragSelection, lineAtOrBefore, lineSpan,
   mergeLineAt, moveWordTo,
   orderSpan, pageTargetTime, resizeWordEdge, selectedKeys, selectedRefs, selectionPrevEnd,
   setLineChecked, setLineSection, setWordText, shiftEveryWord, shiftFrom, shiftSelection, spanLineRange,
@@ -153,6 +153,32 @@ describe('doubtful words', () => {
     assert.deepEqual(doubtfulRefs(lines), [{ line: 0, word: 0 }]);
     // The ad-lib is marked, but it is the singer's own word, not a doubt.
     assert.deepEqual(adlibRefs(lines), [{ line: 1, word: 1 }]);
+  });
+});
+
+describe('doubtful queue stepping', () => {
+  const mk = (starts: number[]): EditLine[] => [{
+    start: 0, end: 10, text: 'x',
+    words: starts.map(s => ({ word: 'w', start: s, end: s + 0.2, confidence: 0.2 })),
+  }];
+  const lines = mk([1, 3, 5]);
+  const q = doubtfulRefs(lines);
+  it('steps both ways from the selection and wraps', () => {
+    assert.deepEqual(doubtfulStepRef(lines, q, { line: 0, word: 1 }, 0, 1), { line: 0, word: 2 });
+    assert.deepEqual(doubtfulStepRef(lines, q, { line: 0, word: 1 }, 0, -1), { line: 0, word: 0 });
+    assert.deepEqual(doubtfulStepRef(lines, q, { line: 0, word: 2 }, 0, 1), { line: 0, word: 0 });
+    assert.deepEqual(doubtfulStepRef(lines, q, { line: 0, word: 0 }, 0, -1), { line: 0, word: 2 });
+  });
+  it('starts from the playhead with nothing queued selected', () => {
+    assert.deepEqual(doubtfulStepRef(lines, q, null, 2, 1), { line: 0, word: 1 });
+    assert.deepEqual(doubtfulStepRef(lines, q, null, 2, -1), { line: 0, word: 0 });
+    assert.deepEqual(doubtfulStepRef(lines, q, null, 9, 1), { line: 0, word: 0 });
+    assert.deepEqual(doubtfulStepRef(lines, q, null, 0.5, -1), { line: 0, word: 2 });
+    assert.equal(doubtfulStepRef(lines, [], null, 0, 1), null);
+  });
+  it('spans the lines holding the queue', () => {
+    assert.equal(doubtfulAlignRange(lines, []), null);
+    assert.deepEqual(doubtfulAlignRange(lines, q), { fromLine: 0, toLine: 0, fromStart: 0, toStart: 0 });
   });
 });
 
