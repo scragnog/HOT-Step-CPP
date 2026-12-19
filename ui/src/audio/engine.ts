@@ -365,6 +365,16 @@ export function setVariant(variant: Variant): void {
   pointAt(urlFor(current, variant), { startAt: at, resume: wasPlaying, token: ++loadToken });
 }
 
+/** Refresh the loaded track's other renders (a post-process finished or was
+ *  removed) without reloading: the playhead and the current file stay put. */
+export function updateSources(patch: Pick<EngineTrack, 'mastered' | 'noAdapter'>): void {
+  if (!current) return;
+  current = { ...current, ...patch };
+  state.available = availableOf(current);
+  if (!state.available.includes(state.variant)) setVariant('original');
+  emit();
+}
+
 // ── Transport ────────────────────────────────────────────────────────────────
 
 /** Start, or resume. Resolves true when audio is actually coming out.

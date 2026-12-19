@@ -576,6 +576,21 @@ export function cue(track: PlaybackTrack): void {
   loadTrack(target, { autoplay: false });
 }
 
+/** A song in the player changed on the server (post-processing finished or
+ *  was removed). Refresh the held copy: the queue entry, the persisted list
+ *  and the loaded audio's variants, without restarting playback. */
+export function patchTrack(id: string, patch: Partial<PlaybackTrack>): void {
+  const edit = (t: PlaybackTrack) => (t.id === id ? { ...t, ...patch } : t);
+  const trackList = _state.trackList.map(edit);
+  const currentTrack = _state.currentTrack && edit(_state.currentTrack);
+  if (!trackList.some(t => t.id === id) && currentTrack?.id !== id) return;
+  setState({ trackList, currentTrack });
+  persistTrackList();
+  if (currentTrack?.id === id && _audible.kind === 'file' && 'masteredAudioUrl' in patch) {
+    engine.updateSources({ mastered: patch.masteredAudioUrl || undefined, noAdapter: currentTrack.noAdapterAudioUrl || undefined });
+  }
+}
+
 /** Play a track within a navigable list */
 export function playFromList(
   track: PlaybackTrack,

@@ -1,7 +1,7 @@
 // CompareStudio.tsx - A/B listening sessions: list, new-session picker, session view.
 
 import React, { useDeferredValue, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Plus, Search, X, GitCompare } from 'lucide-react';
 import { compareQueries } from '@/queries/compare/queries';
@@ -49,6 +49,8 @@ const NewSessionPanel: React.FC<{ initialIds: string[]; onClose: () => void; onC
     if (hit) setTitles(prev => (prev[id] ? prev : { ...prev, [id]: hit.title }));
   };
 
+  // Hand-off ids arrive without a title; resolve chips from the song cache.
+  const pickedSongs = useQueries({ queries: picked.map(id => songOptions(id)) });
   const singleSong = useQuery({ ...songOptions(picked[0] ?? ''), enabled: picked.length === 1 });
   const song = singleSong.data?.song;
   const hasBothVersions = !!song?.audio_url && !!song.masteredAudioUrl && song.audio_url !== song.masteredAudioUrl;
@@ -83,7 +85,7 @@ const NewSessionPanel: React.FC<{ initialIds: string[]; onClose: () => void; onC
         <div className="flex flex-wrap gap-1.5">
           {picked.map((id, i) => (
             <button key={id} onClick={() => toggle(id)} className="flex items-center gap-1 px-2 h-8 rounded-full text-xs bg-pink-500/15 text-pink-400 border border-pink-500/30">
-              <span className="font-bold">{i + 1}</span> <span className="max-w-[160px] truncate">{titles[id] || id}</span> <X size={12} />
+              <span className="font-bold">{i + 1}</span> <span className="max-w-[160px] truncate">{titles[id] || pickedSongs[i]?.data?.song?.title || id}</span> <X size={12} />
             </button>
           ))}
         </div>

@@ -20,7 +20,7 @@ import { SONG_VIEWS, invalidateSongs, patchLibrary, patchSong } from '../queries
 import { useAudioQueueProjection } from '../queries/shell-queue/projection';
 import { useResumeQueue, useAudioGenQueueSelector } from '../stores/audioGenQueueStore';
 import { mm3StreamEnsureTakes, useMm3StreamAudio } from '../stores/mm3StreamStore';
-import { usePlaybackSelector, play as pbPlay, songToTrack } from '../stores/playbackStore';
+import { usePlaybackSelector, play as pbPlay, patchTrack, songToTrack } from '../stores/playbackStore';
 import { DEFAULT_SETTINGS, type AppSettings } from './appSettings';
 import type { UpdateRestartAttempt } from '../services/updatesApi';
 import type { GenerationParams, Song } from '../types';
@@ -240,6 +240,7 @@ export function useAppRuntime({ onSongPatch }: AppRuntimeOptions = {}) {
       const patch = { masteredAudioUrl, mastered_audio_url: masteredAudioUrl };
       void patchSong(queryClient, songId, patch);
       patchRef.current?.(songId, patch);
+      patchTrack(songId, { masteredAudioUrl });
     };
     window.addEventListener('song-postprocessed', handler);
     return () => window.removeEventListener('song-postprocessed', handler);
@@ -253,6 +254,7 @@ export function useAppRuntime({ onSongPatch }: AppRuntimeOptions = {}) {
       const patch = { masteredAudioUrl: '', mastered_audio_url: '' };
       void patchSong(queryClient, songId, patch);
       patchRef.current?.(songId, patch);
+      patchTrack(songId, { masteredAudioUrl: '' });
     };
     window.addEventListener('song-postprocess-reverted', handler);
     return () => window.removeEventListener('song-postprocess-reverted', handler);
