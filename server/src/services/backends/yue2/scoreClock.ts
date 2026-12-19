@@ -127,14 +127,15 @@ function vocalTimeline(abc: string, barCount: number) {
   // abcjs numbers staves in voice-declaration order; the Vocal voice is not
   // always the first one declared.
   const vocalIds = vocalVoiceIds(abc);
-  const declared: string[] = [];
+  const declared = new Map<string, string>();
   for (const raw of abc.split('\n')) {
     const line = raw.trim();
     if (!line.startsWith('V:')) continue;
     const id = line.slice(2).trim().split(/\s+/)[0] ?? '';
-    if (id && !declared.includes(id)) declared.push(id);
+    // Keep the full declaration: the voice's name="Vocal" may carry the label.
+    if (id && !declared.has(id)) declared.set(id, line);
   }
-  const staffIndex = Math.max(0, declared.findIndex(id => isScoreVocalVoice(`V:${id}`, vocalIds)));
+  const staffIndex = Math.max(0, [...declared.values()].findIndex(line => isScoreVocalVoice(line, vocalIds)));
   let bar = 0;
   let offset = 0;
   let spanBars = 1;

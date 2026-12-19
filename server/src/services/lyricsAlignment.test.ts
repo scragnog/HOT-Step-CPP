@@ -1065,3 +1065,16 @@ test('a score note at 0 s is a legal first onset', () => {
   assert.equal(out.stats.noteSnapped, 1);
   assert.equal(out.lines[0].words[0].start, 0);
 });
+
+test('a crop result may not run into the next line\'s start', async () => {
+  const one = line([word('one', 10, 10.4)]);
+  const two = line([word('two', 10.45, 10.8)]);
+  const refined = await refineUniqueLines([one, { ...two, checked: true }], {
+    slice: async () => '/tmp/x.wav',
+    readFile: () => Buffer.alloc(1),
+    remove: () => {},
+    // crop starts at 8.5 s: "one" would span 10.05-10.55 s, over "two".
+    align: async () => ({ words: [{ start: 1.55, end: 2.05, score: 0.9, char0: 0, char1: 3 }] }),
+  });
+  assert.equal(refined.stats.refined, 0);
+});

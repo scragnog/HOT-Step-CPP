@@ -1183,8 +1183,8 @@ export async function refineUniqueLines(
     const shifted = refined.words.map(word => ({ start: word.start + from, end: word.end + from }));
     const ordered = shifted.every((word, wi) => wi === 0 || word.start >= shifted[wi - 1].start);
     if (!ordered
-        || (before && shifted[0].start < before.start)
-        || (after && shifted[shifted.length - 1].start > after.start)) continue;
+        || (before && shifted[0].start < before.end)
+        || (after && shifted[shifted.length - 1].end > after.start)) continue;
 
     const beforeWords = line.words;
     const words: LyricsWord[] = line.words.map((original, wi) => {

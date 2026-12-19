@@ -62,3 +62,10 @@ test('the Vocal voice is found even when Ins is declared first, and tie continua
   assert.equal(times.length, 2);
   [0, 4].forEach((expected, i) => close(times[i], expected));
 });
+
+test('a named Vocal voice is matched by its full declaration', () => {
+  const abc = ['X:1', 'M:4/4', 'L:1/4', 'Q:1/4=60', 'K:C', 'V:1 name="Ins"', 'E2 F2|', 'V:2 name="Vocal"', 'z1 C3|'].join('\n');
+  const times = scoreVocalNoteTimes(abc);
+  assert.equal(times.length, 1);
+  close(times[0], 1);
+});
