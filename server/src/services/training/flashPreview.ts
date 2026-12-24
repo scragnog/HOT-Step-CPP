@@ -168,9 +168,9 @@ export function writeFlashScore(lm: string, depth: number, prompt: FlashScorePro
 
 /** The same for several songs, in one engine job that writes them at once. Each reads as it would alone. */
 export async function writeFlashScores(lm: string, depth: number, songs: Array<{ prompt: FlashScorePrompt; seed: number }>,
-  adapter: string | undefined, signal: AbortSignal): Promise<Array<FlashWrittenScore | undefined>> {
+  adapter: string | undefined, signal: AbortSignal, scale = 1): Promise<Array<FlashWrittenScore | undefined>> {
   const cases = songs.map(({ prompt, seed }) => ({ caption: prompt.caption, lyrics: prompt.lyrics, seed }));
-  const written = (await runScoreJob({ cases }, cases.length, lm, depth, adapter, signal, 1))?.flash_plan?.cases;
+  const written = (await runScoreJob({ cases }, cases.length, lm, depth, adapter, signal, scale))?.flash_plan?.cases;
   return songs.map((_, i) => written?.[i]?.error ? undefined : written?.[i]);
 }
 

@@ -42,8 +42,8 @@ test('a Plan check sends its songs as one job and keeps a failed one apart', asy
     return Response.json({ status: 'done', flash_plan: { cases: [{ abc: 'K:C', bpm: '120' }, { error: 'no plan' }, { abc: '', bpm: '90' }] } });
   });
   const songs = [1000, 1001, 1002].map(seed => ({ prompt: { songId: 'x', caption: 'rock', lyrics: 'la' }, own: {}, seed }));
-  const written = await writeFlashScores('lm.gguf', 2, songs, 'plan.safetensors', new AbortController().signal);
+  const written = await writeFlashScores('lm.gguf', 2, songs, 'plan.safetensors', new AbortController().signal, 0.65);
   assert.deepEqual(written, [{ abc: 'K:C', bpm: '120' }, undefined, { abc: '', bpm: '90' }]);
   assert.deepEqual(sent, [{ lm: 'lm.gguf', depth: 2, cases: [1000, 1001, 1002].map(seed => ({ caption: 'rock', lyrics: 'la', seed })),
-    abc: true, score_only: true, stream: false, plan_lora: 'plan.safetensors', plan_lora_scale: 1 }]);
+    abc: true, score_only: true, stream: false, plan_lora: 'plan.safetensors', plan_lora_scale: 0.65 }]);
 });

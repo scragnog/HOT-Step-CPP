@@ -13,7 +13,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { withFfmpegOnPath } from '../../config.js';
 import type { FlashFollowProblem, FlashFollowReading } from '../../contracts/flashTraining.js';
-import { guardFlashScore, readFlashTrainingScores } from '../backends/flash/copyGuard.js';
+import { flashGuardSeed, guardFlashScore, readFlashTrainingScores, type ScoreTokens } from '../backends/flash/copyGuard.js';
 import { flashLmScore } from '../backends/flash/index.js';
 import { hasSoundingVocalBar, withoutLyricSectionTags } from '../backends/yue2/scoreHealth.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
@@ -22,7 +22,7 @@ import { buildGpuEnv } from '../gpuDevices.js';
 import { aceTrainExe } from './aceTrain.js';
 import { getDataset } from './datasetsRepo.js';
 import { compareFollow, flashFollowResult, followNotes, type FlashFollowRecord } from './flashFollow.js';
-import { flashPreviewDir, flashRunPrompt, flashSongInput, listFlashPreviews, renderFlashTake, writeFlashScore } from './flashPreview.js';
+import { flashPreviewDir, flashRunPrompt, flashSongInput, listFlashPreviews, renderFlashTake, writeFlashScore, writeFlashScores } from './flashPreview.js';
 import { flashRungAdapters, patchFlashManifest, readFlashManifest, readFlashRun, type FlashPreviewPrompt, type FlashRunInfo, type FlashRunManifest } from './flashRuns.js';
 import { flashDitRunDir } from './flashTrain.js';
 import { checkFlashWords } from './flashWords.js';
@@ -73,13 +73,47 @@ export async function guardedFlashSong(manifest: FlashRunManifest, prompt: Flash
   return { seed, ...written.get(seed)! };
 }
 
+type WrittenFollowScore = { abc?: string; language?: string } | undefined;
+
+/** Batch speculative rewrites, but let the existing guard consume them in its original order. */
+export async function guardedFlashFollowSongs(starts: number[], lyrics: string, training: readonly ScoreTokens[] | null,
+  write: (seeds: number[]) => Promise<WrittenFollowScore[]>, say: Log, retries = SCORE_RETRIES) {
+  const batches: WrittenFollowScore[][] = starts.map(() => []);
+  const first = await write(starts);
+  starts.forEach((_, i) => { batches[i][0] = first[i]; });
+  const songs: Array<{ seed: number; abc: string; language?: string }> = [];
+  for (const [i, start] of starts.entries()) {
+    let next = 0;
+    const consume = async (seed: number) => {
+      const k = next++;
+      if (k >= batches[i].length) {
+        const seeds = Array.from({ length: Math.min(4, retries + 1 - k) }, (_, j) => flashGuardSeed(start, k + j));
+        batches[i].push(...await write(seeds));
+        // Missing results are errors when consumed, not a reason to retry the same case.
+        batches[i].length = Math.max(batches[i].length, k + seeds.length);
+      }
+      const score = batches[i][k];
+      if (!score?.abc?.trim()) throw new Error('The model could not write a score');
+      return score.abc;
+    };
+    const pick = await guardFlashScore({ seed: start, lyrics, training, retries, write: consume,
+      log: (level, text) => say(level === 'INFO' ? 'info' : 'warn', text) });
+    if (pick.attempts === 0) await consume(start);
+    const k = Array.from({ length: next }, (_, n) => flashGuardSeed(start, n)).indexOf(pick.seed);
+    const score = batches[i][k]!;
+    songs.push({ seed: pick.seed, abc: score.abc!, ...(score.language ? { language: score.language } : {}) });
+  }
+  return songs;
+}
+
 /** The caller saves these once it owns the run directory. A fresh Music trainer creates it on load. */
 export async function followSongs(manifest: FlashRunManifest, prompt: FlashPreviewPrompt, planAdapter: string | undefined, signal: AbortSignal, say: Log): Promise<FlashFollowRecord> {
   if (manifest.follow) return manifest.follow;
-  const songs: FlashFollowRecord['songs'] = [];
-  for (const start of [manifest.preview.seed, (manifest.preview.seed + 1) % 2 ** 32]) {
-    songs.push(await guardedFlashSong(manifest, prompt, planAdapter, signal, say, start, SCORE_RETRIES));
-  }
+  const starts = [manifest.preview.seed, (manifest.preview.seed + 1) % 2 ** 32];
+  const songs = await guardedFlashFollowSongs(starts, prompt.lyrics, planAdapter ? readFlashTrainingScores(planAdapter) : null,
+    async seeds => (await flashLane(() => writeFlashScores(manifest.lm, manifest.recipe.depth,
+      seeds.map(seed => ({ prompt, seed })), planAdapter, signal, manifest.preview.adapterScale), signal))
+      .map(score => score && ({ abc: score.abc, language: score.language })), say);
   return { songs, readings: {} };
 }
 
