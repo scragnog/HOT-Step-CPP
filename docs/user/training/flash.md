@@ -17,7 +17,7 @@ sidebar. Training Studio then shows four phase tabs, laid out like YuE2's:
 | Dataset | The dataset's tracks, captions, lyrics and ABC scores, as for every backend. |
 | Prepare | Turns each track into Flash music tokens. |
 | Train | Starts, stops and resumes a run, with live loss and a preview of every saved rung. |
-| Review | Lists the dataset's runs and their rungs: listen, score blind, pick one. |
+| Review | Choose a run from any dataset to jump to its checkpoint previews, score them blind and pick a rung. |
 
 Each dataset card shows two chips: **Tokens** (prepared songs) and **LM adapter**
 (whether any run has saved a rung).
@@ -390,8 +390,9 @@ other. Older previews without a saved score show **No score saved**.
 The **Review** tab lists every Flash run with a saved rung, for every dataset,
 newest first, so the runs of a Train multiple batch are all in one place. Each row
 names its dataset, its LM and DiT rungs and its state, and a run copied from a
-training worker says which one. Choose a row to open its dataset and its ladder
-below the list. No dataset needs to be open first.
+training worker says which one. Click a row to open its dataset and jump to the
+checkpoint ladder below the list. Click the selected row again to return to its
+previews. If the dataset fails to open, Review shows the error.
 
 The ladder is YuE2's listening test. Rungs are lettered blindly so step order does
 not show; score each one for **likeness** and **corruption**, add notes and an

@@ -15,7 +15,8 @@ interface Subscriber {
 }
 
 interface Entry {
-  es: EventSource;
+  es?: EventSource;
+  presence?: AbortController;
   subs: Set<Subscriber>;
   seen: string[];
   reconnect: boolean;
@@ -29,16 +30,63 @@ interface Entry {
 // sees the frames it needs. Evict by type here if that ever falls short.
 const REPLAY_CAP = 20000;
 const entries = new Map<string, Entry>();
+const LOGS = '/api/logs';
+
+function disconnect(entry: Entry) {
+  window.clearTimeout(entry.retry);
+  entry.retry = undefined;
+  entry.es?.close();
+  entry.es = undefined;
+}
+
+// The launcher treats a log stream as proof that the app is open. Queue for
+// the lock so another hidden tab takes over if the holder closes or shows.
+function keepPresence(entry: Entry) {
+  entry.presence = new AbortController();
+  const { signal } = entry.presence;
+  void navigator.locks.request('hot-step-background-logs', { signal }, () => {
+    if (signal.aborted) return;
+    connect(LOGS, entry);
+    return new Promise<void>(release => signal.addEventListener('abort', () => release(), { once: true }));
+  }).catch(() => {
+    if (!signal.aborted) connect(LOGS, entry);
+  });
+}
+
+function syncStream(url: string, entry: Entry) {
+  if (entry.terminal) return;
+  const hidden = typeof document !== 'undefined' && document.hidden;
+  // Without Web Locks (e.g. plain HTTP on a LAN), preserve launcher presence.
+  if (hidden && (url !== LOGS || navigator.locks)) {
+    if (entry.presence) return;
+    disconnect(entry);
+    if (url === LOGS) keepPresence(entry);
+    return;
+  }
+  entry.presence?.abort();
+  entry.presence = undefined;
+  if ((!entry.es || entry.es.readyState === EventSource.CLOSED) && entry.retry === undefined) connect(url, entry);
+}
+
+function visibilityChanged() {
+  entries.forEach((entry, url) => syncStream(url, entry));
+}
 
 function connect(url: string, entry: Entry) {
   const es = new EventSource(url);
   entry.es = es;
+  // Both the terminal and the training log append lines. A deliberate
+  // pause retains their timestamped frames until the next server replay.
+  const previous = new Set(url === LOGS ? entry.seen : entry.seen.filter(data => {
+    try { return JSON.parse(data)?.type === 'log'; } catch { return false; }
+  }));
   es.onopen = () => {
+    if (entry.es !== es) return;
     entry.seen = [];  // the server replays from the start on every connect
     entry.subs.forEach(s => s.open?.());
   };
   es.onmessage = e => {
-    if (entry.terminal) return;
+    if (entry.terminal || entry.es !== es) return;
     entry.seen.push(e.data);
     if (entry.seen.length > REPLAY_CAP) entry.seen.shift();
     if (entry.isTerminal?.(e.data)) {
@@ -46,10 +94,11 @@ function connect(url: string, entry: Entry) {
       window.clearTimeout(entry.retry);
       es.close();
     }
+    if (previous.delete(e.data)) return;
     entry.subs.forEach(s => s.message?.(e.data));
   };
   es.onerror = () => {
-    if (entry.terminal) return;
+    if (entry.terminal || entry.es !== es) return;
     entry.seen = [];  // whatever reconnects next replays from the start
     entry.subs.forEach(s => s.error?.());
     // EventSource retries drops and clean server closes alike. A terminal
@@ -107,23 +156,23 @@ export function subscribeEventSource(url: string, sub: Subscriber, opts: { recon
   }
   let entry = entries.get(url);
   if (!entry) {
-    entry = { es: null as unknown as EventSource, subs: new Set(), seen: [], reconnect: !!opts.reconnect, isTerminal: opts.isTerminal };
+    entry = { subs: new Set(), seen: [], reconnect: !!opts.reconnect, isTerminal: opts.isTerminal };
     entries.set(url, entry);
-    connect(url, entry);
+    if (entries.size === 1 && typeof document !== 'undefined') document.addEventListener('visibilitychange', visibilityChanged);
+    syncStream(url, entry);
   } else {
     entry.reconnect ||= !!opts.reconnect;
     entry.isTerminal ??= opts.isTerminal;
     if (!entry.terminal && entry.isTerminal && entry.seen.some(entry.isTerminal)) {
       entry.terminal = true;
-      window.clearTimeout(entry.retry);
-      entry.es.close();
+      disconnect(entry);
     }
     // A stream that gave up (an HTTP error, no retry pending) reopens for a newcomer.
-    if (!entry.terminal && entry.es.readyState === EventSource.CLOSED && entry.retry === undefined) connect(url, entry);
+    if (entry.es?.readyState === EventSource.CLOSED) syncStream(url, entry);
     // After returning, so a handler can already call its own unsubscribe.
     const joined = entry, backlog = [...entry.seen];
     queueMicrotask(() => {
-      if (joined.es.readyState === EventSource.OPEN && joined.subs.has(sub)) sub.open?.();
+      if (joined.es?.readyState === EventSource.OPEN && joined.subs.has(sub)) sub.open?.();
       for (const data of backlog) { if (!joined.subs.has(sub)) break; sub.message?.(data); }
     });
   }
@@ -131,8 +180,9 @@ export function subscribeEventSource(url: string, sub: Subscriber, opts: { recon
   const mine = entry;
   return () => {
     if (!mine.subs.delete(sub) || mine.subs.size) return;
-    window.clearTimeout(mine.retry);
-    mine.es.close();
+    mine.presence?.abort();
+    disconnect(mine);
     if (entries.get(url) === mine) entries.delete(url);
+    if (!entries.size && typeof document !== 'undefined') document.removeEventListener('visibilitychange', visibilityChanged);
   };
 }

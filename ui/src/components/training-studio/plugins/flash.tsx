@@ -3,7 +3,7 @@
 // is FlashTrainCard (the run's ladder shows under it as rungs land); Review
 // lists every dataset's runs and draws the ladder of the one picked.
 import { Cpu, Loader2, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FlashPrepareCard } from '@/components/training-studio/cards/FlashPrepareCard';
@@ -60,7 +60,7 @@ function FlashReviewPage({ context }: { context: TrainingRenderContext }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const openDataset = useTrainingStore(s => s.openDataset);
-  const setPhase = useTrainingStore(s => s.setPhase);
+  const error = useTrainingStore(s => s.error);
   const query = useQuery(trainingQueries.flashReview());
   const rows = query.data?.rows ?? [];
   const [picked, setPicked] = useState({ datasetId: '', run: '' });
@@ -68,8 +68,20 @@ function FlashReviewPage({ context }: { context: TrainingRenderContext }) {
   const selected = picked.datasetId === context.datasetId && mine.some(r => r.run === picked.run) ? picked.run : mine[0]?.run ?? '';
   const open = (r: FlashReviewRow) => {
     setPicked({ datasetId: r.datasetId, run: r.run });
-    if (r.datasetId !== context.datasetId) void openDataset(r.datasetId).then(() => setPhase('review'));
+    if (r.datasetId !== context.datasetId || useTrainingStore.getState().loading) void openDataset(r.datasetId);
   };
+  // A fresh pick also scrolls a second click on the same run. The ladder
+  // renders nothing until its query answers, so wait for the first child.
+  const reveal = useCallback((node: HTMLDivElement | null) => {
+    if (!node || picked.datasetId !== context.datasetId || picked.run !== selected) return;
+    if (node.firstElementChild) return node.scrollIntoView({ block: 'start' });
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      node.scrollIntoView({ block: 'start' });
+    });
+    observer.observe(node, { childList: true });
+    return () => observer.disconnect();
+  }, [picked, context.datasetId, selected]);
   return <div className="flex flex-col gap-4">
     <TrainingReviewHeader title={t('trainingStudio.review.title', 'Awaiting review')}
       description={t('trainingStudio.flash.reviewIntroAll', 'Every Flash run, newest first. Choose one to listen to its saved rungs, score them blind and pick one.')}
@@ -96,9 +108,14 @@ function FlashReviewPage({ context }: { context: TrainingRenderContext }) {
             <span className="flex-1" />
             {(r.finished || r.reviewed) && <span className="text-[11px] text-zinc-500">{r.finished ? t('trainingStudio.flash.reviewFinished', 'Rung picked') : t('trainingStudio.flash.reviewReviewed', 'Reviewed')}</span>}
             <span className="text-[11px] text-emerald-600 dark:text-emerald-400">{t(`trainingStudio.flash.runState.${r.state}`, r.state)}</span>
-          </TrainingReviewRunRow></div>)}
+          </TrainingReviewRunRow>
+          {error && picked.datasetId === r.datasetId && picked.run === r.run && r.datasetId !== context.datasetId &&
+            <p role="alert" className="mt-1 text-xs text-red-500">{error}</p>}
+        </div>)}
         </div>}
-    {context.datasetId && selected && <FlashCheckpointLadder key={`${context.datasetId}:${selected}`} datasetId={context.datasetId} run={selected} />}
+    {context.datasetId && selected && <div ref={reveal}>
+      <FlashCheckpointLadder key={`${context.datasetId}:${selected}`} datasetId={context.datasetId} run={selected} />
+    </div>}
   </div>;
 }
 

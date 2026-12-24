@@ -94,3 +94,52 @@ test('a reconnect clears the replay, since the server replays again', async () =
   assert.deepEqual(b, ['new']);
   stopA(); stopB();
 });
+
+test('hidden tabs pause live streams and only the lock holder keeps logs until shown', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  let grant!: () => Promise<void>;
+  const locks = { request: (_name: string, _opts: LockOptions, hold: typeof grant) => {
+    grant = hold;
+    return Promise.resolve();
+  } };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks } });
+  const doc = Object.assign(new EventTarget(), { hidden: false });
+  Object.assign(globalThis, { document: doc });
+  const visibility = (hidden: boolean) => {
+    doc.hidden = hidden;
+    doc.dispatchEvent(new Event('visibilitychange'));
+  };
+  const lines: string[] = [];
+  const stopLogs = subscribeEventSource('/api/logs', { message: d => lines.push(d) });
+  const logs = FakeEventSource.made.at(-1)!;
+  logs.open(); logs.send('old');
+  const stopJob = subscribeEventSource('/job', { message: d => lines.push(d) }, { isTerminal: d => d === 'done' });
+  const job = FakeEventSource.made.at(-1)!;
+  const log = JSON.stringify({ type: 'log', ts: 1, message: 'training' });
+  job.open(); job.send(log);
+  const live = () => FakeEventSource.made.filter(es => es.readyState !== FakeEventSource.CLOSED);
+  try {
+    visibility(true);
+    assert.equal(live().length, 0);
+    const held = grant();
+    assert.deepEqual(live().map(es => es.url), ['/api/logs']);
+    const keeper = live()[0];
+    keeper.open(); keeper.send('old'); keeper.send('new');
+    visibility(false);
+    await held;
+    assert.deepEqual(live().map(es => es.url), ['/api/logs', '/job']);
+    assert.equal(live()[0], keeper);
+    assert.equal(job.readyState, FakeEventSource.CLOSED);
+    const resumed = live()[1];
+    resumed.open(); resumed.send(log); resumed.send('done');
+    assert.deepEqual(lines, ['old', log, 'new', 'done']);
+    visibility(true);
+    visibility(false);
+    assert.deepEqual(live().map(es => es.url), ['/api/logs']);
+  } finally {
+    stopJob(); stopLogs();
+    Reflect.deleteProperty(globalThis, 'document');
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+  }
+});
