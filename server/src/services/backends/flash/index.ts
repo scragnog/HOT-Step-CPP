@@ -260,6 +260,11 @@ export const flashExtensions: BackendExtensionParam[] = [
       + 'AB3 steps + 1, midpoint 2 x steps, Euler steps.',
   },
   {
+    key: 'flashGuidance', label: 'Guidance', type: 'slider', default: 1, min: 1, max: 5, step: 0.1,
+    hint: 'Pushes the sound harder towards the caption and lyrics. The tune and arrangement stay the same. 1 is off, '
+      + 'which is the setting ACE tested. Above 1, every DiT pass runs twice, so the DiT takes about twice as long.',
+  },
+  {
     key: 'samplerPluginsEnabled', type: 'toggle', label: 'Sampler Plugins', default: false,
     hint: 'Use Lua solvers and schedulers for Flash denoising. Choose Native in the plugin solver picker to use the native solver above.',
   },
@@ -464,6 +469,7 @@ export function flashOptions(
     } : {}),
     ...(flashCover ? { flashCover } : {}),
     flashDepth: depth, flashLoopGuard: loopGuard, flashStream: stream, flashSampler: sampler, flashSteps: knob(input, 'flashSteps'),
+    flashGuidance: renderer === 'yue2' ? 1 : knob(input, 'flashGuidance'),  // YuE2 renders: no DiT to guide
     flashRedo: redo, flashAbc: flashCover ? true : abc, flashLmAdapter: adapter, flashDitAdapter: ditAdapter, flashPlanAdapter: planAdapter, ...scales,
   };
   for (const [, name] of STAGES) {
@@ -591,6 +597,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     sampler: knobs.flashSampler,
     steps: knobs.flashSteps || undefined,  // 0: the solver's own count
     redo: knobs.flashRedo === undefined ? undefined : Number(knobs.flashRedo),
+    cfg_scale: Number(knobs.flashGuidance) > 1 ? knobs.flashGuidance : undefined,
     compose_only: yue2Renders || undefined,
     loop_guard: knobs.flashLoopGuard,
     // The engine times the lines to its own render; YuE2's of the same tokens is not measured.

@@ -9,6 +9,7 @@
 // and dit.py (AceMusicFlashDiT.generate). The solver keeps the state as the pair (x0, eps)
 // whose model input is (1 - t) * x0 + t * eps, in float32, with times in double.
 
+#include "../guidance/apg-core.h"
 #include "dit.h"
 #include "flash-contract.h"
 
@@ -16,6 +17,8 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -225,18 +228,79 @@ struct DitRequest {
     bool                 full_context;   // denoise a whole song instead of one streaming window
     std::function<void()> check_cancel;  // optional: runs before every DiT forward and may throw
     FlowHooks            plugins;        // optional sampler plugins
+    // Above 1, every evaluation runs again on the null embeddings and APG combines the two.
+    float                cfg_scale = 1.0f;
+    std::vector<float>   null_prompt, null_lyric;  // one row each (dit_load_null_embeds)
 };
 
 // The DiT's raw velocity for a whole model input (frames plus the condition's padding rows).
 typedef std::function<void(const float * input, float time, float * velocity)> FlowField;
 
+// Guidance as upstream's MLX backend runs it (`_apg` and `velocity` in backend/mlx/dit.py): APG with
+// the DiT config's momentum -0.75, eta 0 and norm threshold 2.5, over the song's own `frames` rows.
+// `plain` is the field without the caption and lyrics. Build one per window: momentum starts at zero.
+//
+// Upstream does not update the momentum on midpoint evaluations, but a Lua solver does not say which
+// those are, so the rule is the time: only the last evaluation at a time on `grid` updates it, once
+// the solver has moved to another time. That is upstream's rule for the native solvers, whose midpoints
+// fall between grid times. It also gives a Heun or RK4 end stage and the next step's start, both at the
+// same grid time, the same momentum. A solver that leaves the grid keeps the last momentum it had there.
+static FlowField dit_guided(float scale, int frames, const std::vector<double> & grid, FlowField field,
+                            FlowField plain) {
+    struct State {
+        APGMomentumBuffer  momentum, latest;  // latest: after the evaluation at `time`
+        float              time    = 0;
+        bool               waiting = false;   // latest is not in momentum yet
+        APGWorkspace       work;
+        std::vector<float> uncond;
+    };
+    auto                     s = std::make_shared<State>();
+    const std::vector<float> steps(grid.begin(), grid.end());
+    s->work.resize(frames * 128);
+    return [=](const float * input, float time, float * velocity) {
+        s->uncond.resize((size_t) (frames + 1) * 128);  // room for the padding row of an odd whole song
+        field(input, time, velocity);
+        plain(input, time, s->uncond.data());
+        if (s->waiting && time != s->time) {
+            s->momentum = s->latest;
+            s->waiting  = false;
+        }
+        APGMomentumBuffer updated = s->momentum;
+        apg_forward(velocity, s->uncond.data(), scale, updated, velocity, 128, frames, 2.5f, s->work);
+        if (std::find(steps.begin(), steps.end(), time) != steps.end()) {
+            s->latest  = std::move(updated);
+            s->time    = time;
+            s->waiting = true;
+        }
+    };
+}
+
 // The solve of dit_generate on a velocity field, so it can be tested without a model. `noise` is
 // [frames, 128]; `tail` is the frame condition's padding rows, copied into every model input.
+// `plain` is the field on the null embeddings, only called when r.cfg_scale is above 1.
 static std::vector<float> dit_solve(const DitRequest & r, int frames, const std::vector<float> & noise,
-                                    const std::vector<float> & tail, float shift, const FlowField & field) {
+                                    const std::vector<float> & tail, float shift, const FlowField & conditional,
+                                    const FlowField & plain = nullptr) {
     const int reference = (int) (r.reference.size() / 128), locked = reference - r.redo;
     FlowState initial = noise;
     initial.insert(initial.end(), tail.begin(), tail.end());
+
+    std::vector<double> grid;
+    if (r.plugins.grid) {
+        grid = r.plugins.grid(r.steps);
+    }
+    if (grid.empty()) {
+        grid = flow_times(r.steps, shift);
+    }
+    FlowField field = conditional;
+    if (r.cfg_scale > 1) {
+        field = dit_guided(r.cfg_scale, frames, grid, conditional, [&](const float * input, float time, float * out) {
+            if (r.check_cancel) {
+                r.check_cancel();  // the second pass counts in the progress and can be cancelled too
+            }
+            plain(input, time, out);
+        });
+    }
 
     FlowState   value(initial.size());
     FlowPredict predict = [&](const FlowState & x0, const FlowState & eps, double time) {
@@ -254,19 +318,11 @@ static std::vector<float> dit_solve(const DitRequest & r, int frames, const std:
         return velocity;
     };
 
-    std::vector<double> grid;
-    if (r.plugins.grid) {
-        grid = r.plugins.grid(r.steps);
-    }
     FlowState result;
     if (!r.plugins.solve) {
         const std::string solver = r.sampler == "ab3" || r.sampler == "midpoint" ? r.sampler : "euler";
-        result = flow_sample(solver, predict, initial, flow_evaluations(solver, r.steps), shift,
-                             grid.empty() ? nullptr : &grid);
+        result = flow_sample(solver, predict, initial, flow_evaluations(solver, r.steps), shift, &grid);
     } else {
-        if (grid.empty()) {
-            grid = flow_times(r.steps, shift);
-        }
         // Held rows are pinned to their noised reference and the tail restored in every input.
         FlowVelocity velocity = [&](const float * x, double time, float * out) {
             if (r.check_cancel) {
@@ -301,6 +357,23 @@ static std::vector<float> dit_solve(const DitRequest & r, int frames, const std:
     return result;
 }
 
+// The DiT's learned "no caption" and "no lyrics" rows, from flash-dit-null-embeds.gguf
+// (tools/convert-flash-dit.py --null-embeds). The DiT GGUFs do not hold them.
+static void dit_load_null_embeds(const std::string & path, std::vector<float> * prompt, std::vector<float> * lyric) {
+    GGUFModel file;
+    if (!gf_load(&file, path.c_str())) {
+        throw std::runtime_error("Could not read the Flash guidance embeddings: " + path);
+    }
+    const auto read = [&](const char * name) {
+        const ggml_tensor * t    = ggml_get_tensor(file.meta, name);
+        const float *       data = t && t->type == GGML_TYPE_F32 ? (const float *) gf_get_data(file, name) : nullptr;
+        return data ? std::vector<float>(data, data + ggml_nelements(t)) : std::vector<float>();
+    };
+    *prompt = read("prompt_null_emb");
+    *lyric  = read("lyrics_null_emb");
+    gf_close(&file);
+}
+
 // Denoise one music-token sequence: [frames, 128].
 static std::vector<float> dit_generate(Dit * m, const DitRequest & r) {
     const int frames = (int) r.music_tokens.size(), window = 768;
@@ -312,15 +385,33 @@ static std::vector<float> dit_generate(Dit * m, const DitRequest & r) {
     c.lyric  = r.lyric;
     dit_frame_condition(&c, m, r.music_tokens.data(), frames, padded);
 
+    // The null rows repeat to the caption's and lyrics' lengths, so both passes share one graph.
+    DitCondition blank;
+    if (r.cfg_scale > 1) {
+        if ((int) r.null_prompt.size() != m->prompt.hidden || (int) r.null_lyric.size() != m->lyric.hidden) {
+            throw std::runtime_error("The Flash guidance embeddings do not fit this DiT");
+        }
+        blank = c;
+        for (size_t i = 0; i < blank.prompt.size(); i++) {
+            blank.prompt[i] = r.null_prompt[i % r.null_prompt.size()];
+        }
+        for (size_t i = 0; i < blank.lyric.size(); i++) {
+            blank.lyric[i] = r.null_lyric[i % r.null_lyric.size()];
+        }
+    }
+
     std::vector<float> noise = r.noise;
     if (noise.empty()) {
         noise = dit_seeded_noise(r.full_context ? frames : window, r.seed);
     }
     noise.resize((size_t) frames * 128);
     const std::vector<float> tail(c.source.begin() + (size_t) frames * 128, c.source.end());
-    return dit_solve(r, frames, noise, tail, m->shift, [&](const float * input, float time, float * velocity) {
-        dit_velocity(m, c, input, time, velocity);
-    });
+    const auto on = [m](const DitCondition & condition) {
+        return [m, &condition](const float * input, float time, float * velocity) {
+            dit_velocity(m, condition, input, time, velocity);
+        };
+    };
+    return dit_solve(r, frames, noise, tail, m->shift, on(c), on(blank));
 }
 
 }  // namespace flash

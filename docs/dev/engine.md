@@ -24,6 +24,7 @@ under that name before running the unmodified script:
 ```powershell
 python -c "import importlib.util,runpy,sys; p='engine/tools/'; s=importlib.util.spec_from_file_location('convert_dit',p+'convert-flash-dit.py'); m=importlib.util.module_from_spec(s); sys.modules[s.name]=m; s.loader.exec_module(m); sys.argv=['convert-flash-lm.py']+sys.argv[1:]; runpy.run_path(p+'convert-flash-lm.py',run_name='__main__')" --gguf LM-24.gguf --lm LM_DIR --out LM.gguf
 python engine/tools/convert-flash-dit.py --dit DIT_DIR --out DIT.gguf
+python engine/tools/convert-flash-dit.py --dit DIT_DIR --null-embeds --out flash-dit-null-embeds.gguf
 python engine/tools/convert-flash-decoder.py --decoder DECODER_DIR --f16 --out DECODER.gguf
 ```
 
@@ -72,9 +73,21 @@ render modes. A selected Lua solver replaces `sampler`. A scheduler can also
 supply the time grid for a native solver. Each streaming window starts a
 fresh solve, so step history resets at its first step.
 
-The shipped Flash GGUF omits the learned null embeddings for caption and
-lyrics. Upstream's MLX backend uses them in a second DiT pass for CFG or APG.
-HOT-Step's Flash build runs at guidance scale 1.
+`cfg_scale` on `/flash/synth` (default 1, the Guidance slider) pushes the DiT towards the caption
+and lyrics, as upstream's MLX backend does. At 1 nothing extra loads or runs. Above 1 each DiT
+evaluation runs a second time with the caption and lyric rows replaced by the DiT's learned null
+embeddings, and APG combines the two (`dit_guided` in `dit-generate.h`, `guidance/apg-core.h`) with
+the settings in the DiT's config: momentum -0.75, eta 0, norm threshold 2.5, every step guided.
+Norms run over time, per channel, on the song's own frames. The music tokens are the same in both
+passes, so the tune does not change, and both passes share one graph. Momentum starts at zero in
+each streaming window. An evaluation updates it only when its time is on the step grid, and a grid
+time evaluated twice counts once. For the native solvers that is upstream's rule, which leaves
+midpoints out. For Lua solvers, which don't say what an evaluation is for, it is our choice: a Lua
+solver that leaves the grid keeps the momentum from the last grid time.
+
+The DiT GGUFs don't hold the null embeddings. They come in `flash-dit-null-embeds.gguf` (8 KB, the
+same file for every DiT quant), which belongs beside the other Flash files. Without it a request
+with `cfg_scale` above 1 is refused with the name of the missing file.
 
 The music stage runs under a guard, `guarded_music` in `flash-contract.h`. It
 holds the newest 250 tokens (10 seconds) back from the DiT and the song, so
@@ -181,7 +194,7 @@ at `dd00bae` (Apache-2.0); each header names its reference file.
 | `lm.h` | The looped Qwen3.5 LM. A prelude of `loop_start` layers, a core of `loop_length` layers visited 1 to `FLASH_LM_MAX_VISITS` (8) times, then a coda; three of every four layers are gated delta nets. The GGUF stores `loop.depth` (3) visits; more reuse the same weights, past what the model was trained on. Each executed layer keeps its own cache slot (KV, or conv and delta state), so later visits of the core do not share state; visits past `loop.depth` take slots after the coda, allocated by `flash_lm_set_visits` for that depth only. One sequence per `FlashLM`; `flash_lm_share` opens another on the same weights and adapter, with its own caches and CUDA stream, for a second thread (0.5 GB of cache each at the full context). The head scores only the rows of the current stage's token range. `flash_lm_load_lora` adds an adapter from `ace-train flash-lm-train` (LoRA, DoRA or LoKr) beside the weights rather than merging it, because bf16 weights would round away most of a LoRA delta; with no adapter the graph is unchanged. A second call replaces the loaded adapter (`flash_lm_unload_lora` runs first), and a failed load leaves none loaded |
 | `sampler.h` | `distribution()` and `pick()` from upstream's `acemusic-lm.cpp`, reading a logits window that starts at the stage's first token. The uniform draw comes from `mt19937_64` bits, so one seed gives one song on every standard library |
 | `flash-contract.h` | The stage protocol: plan, optional ABC score, then music tokens, with the conditioning text and the token ranges of each stage |
-| `dit.h`, `dit-generate.h` | The 2B DiT (a Qwen3.5-style tower plus a text tower) and its flow solver: 16 midpoint steps by default, 32 evaluations per window. AB3 and Euler are also available. Conditional only (no APG or CFG). `dit_load_lora` runs a backbone adapter from `ace-train flash-dit-train` beside the weights (a merge would round away most of the delta in F16 or quantized weights). `dit_frame_condition` and `dit_encode_condition` build the source, mask, time marks and text encodings that inference, the trainer and `flash-dit-base-loss` all use |
+| `dit.h`, `dit-generate.h` | The 2B DiT (a Qwen3.5-style tower plus a text tower) and its flow solver: 16 midpoint steps by default, 32 evaluations per window. AB3 and Euler are also available. `dit_guided` adds guidance above `cfg_scale` 1. `dit_load_lora` runs a backbone adapter from `ace-train flash-dit-train` beside the weights (a merge would round away most of the delta in F16 or quantized weights). `dit_frame_condition` and `dit_encode_condition` build the source, mask, time marks and text encodings that inference, the trainer and `flash-dit-base-loss` all use |
 | `audio-decoder.h`, `istft.h` | The convolutional decoder, which predicts a spectrum, and the inverse STFT (FFT 4096, hop 480) to 48 kHz stereo. 1920 samples per latent frame |
 | `flash-pipeline.h` | Plan, score, music, DiT, decode as one job with progress and cancel checks between steps. `Request::lora` (and `lora_scale`) loads an LM adapter for the job, `dit_lora` (and `dit_lora_scale`) a DiT adapter |
 | `flash-stream.h` | The streaming render, below |

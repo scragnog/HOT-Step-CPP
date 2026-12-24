@@ -52,6 +52,8 @@ struct Request {
     std::string sampler = "midpoint";  // DiT solver: ab3, midpoint or euler
     int steps = flow_default_steps(sampler);  // flow_evaluations() gives the DiT passes
     int redo = 16;  // streaming: frames of the previous window denoised again (12, 16 or 32)
+    float cfg_scale = 1.0f;  // DiT guidance towards the caption and lyrics; 1 is off, above 1 doubles the DiT passes
+    std::string null_embeds;  // path of flash-dit-null-embeds.gguf, which cfg_scale above 1 needs
     std::string lora;  // LM adapter from ace-train flash-lm-train; empty runs the base LM untouched
     float lora_scale = 1.0f;  // master dial: times the adapter's own alpha / rank
     FlashAdapterScales lora_dials;  // LM group and third dials; its master is unused (lora_scale is the master)
@@ -79,9 +81,11 @@ struct Request {
     std::vector<Request> cases;
 };
 
-// DiT forwards for the progress bar: a solver plugin's declared count per step, else the native one.
+// DiT forwards for the progress bar: a solver plugin's declared count per step, else the native one,
+// twice over with guidance.
 static int dit_evaluations(const Request & req) {
-    return req.plugins.solve ? req.steps * std::max(1, req.plugins.nfe) : flow_evaluations(req.sampler, req.steps);
+    const int solver = req.plugins.solve ? req.steps * std::max(1, req.plugins.nfe) : flow_evaluations(req.sampler, req.steps);
+    return solver * (req.cfg_scale > 1 ? 2 : 1);
 }
 
 struct Result {
@@ -655,6 +659,11 @@ private:
         check_cancel();
     }
 
+    static void set_guidance(const Request & req, DitRequest & to) {
+        to.cfg_scale = req.cfg_scale;
+        if (req.cfg_scale > 1) dit_load_null_embeds(req.null_embeds, &to.null_prompt, &to.null_lyric);
+    }
+
     // All three models stay loaded: DiT windows render between music tokens.
     void stream(const Request & req, const char * lm_path, const char * dit_path, const char * decoder_path,
                 const Chunk & chunk, Result & result) {
@@ -675,6 +684,7 @@ private:
             audio->base.sampler = req.sampler;
             audio->base.steps = req.steps;
             audio->base.plugins = req.plugins;
+            set_guidance(req, audio->base);
             audio->emit = [&](const std::vector<float> & samples) {
                 pcm.insert(pcm.end(), samples.begin(), samples.end());
                 if (chunk) chunk(samples);
@@ -710,6 +720,7 @@ private:
         request.sampler = req.sampler;
         request.full_context = true;
         request.plugins = req.plugins;
+        set_guidance(req, request);
         // Every DiT forward observes cancellation and reports the ones before it.
         const int evaluations = dit_evaluations(req);
         int completed = 0;

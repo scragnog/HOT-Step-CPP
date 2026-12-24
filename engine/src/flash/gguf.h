@@ -17,6 +17,7 @@ static const char * flash_gguf_family(const gguf_context * ctx) {
     const char * arch = gguf_get_val_str(ctx, arch_key);
     if (!strcmp(arch, "ace-music-flash-dit")) return "Flash DiT";
     if (!strcmp(arch, "ace-music-flash-audio-decoder")) return "Flash Decoder";
+    if (!strcmp(arch, "ace-music-flash-dit-null")) return "Flash Null Embeddings";
     if (strcmp(arch, "qwen35")) return nullptr;
     int64_t key = gguf_find_key(ctx, "tokenizer.ggml.tokens");
     if (key < 0 || gguf_get_kv_type(ctx, key) != GGUF_TYPE_ARRAY ||

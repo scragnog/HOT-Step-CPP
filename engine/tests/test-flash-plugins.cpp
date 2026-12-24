@@ -1,5 +1,5 @@
 // test-flash-plugins: the Lua solver and scheduler plugins on the Flash solve (flash/flash-plugins.h,
-// dit_solve in flash/dit-generate.h). No model: a synthetic velocity field stands in for the DiT.
+// dit_solve in flash/dit-generate.h) and its guidance (dit_guided). No model: a synthetic velocity field stands in for the DiT.
 // Run from the repo root (it loads engine/plugins/*). Exit 1 on any failure.
 
 #include "flash/flash-plugins.h"
@@ -83,6 +83,80 @@ static FlowHooks hooks(LuaPlugin * solver, LuaPlugin * scheduler = nullptr) {
 }
 
 struct Stop {};  // like flash::Cancelled, not a std::exception
+
+// Upstream's _apg (acemusic/backend/mlx/dit.py at 1f50d0d) run in MLX, float32, scale 3, on 5 frames of 3
+// channels: a step, its midpoint (which must not update the momentum) and the next step.
+static const float upstream_apg[3][15] = {
+    { -0.735118866f, 1.44170785f, 1.54857659f, 0.37094152f, -4.20150089f, 1.46113849f, -1.36688304f, 1.50652015f,
+      -4.15284634f, -0.260822535f, 1.38985801f, 1.50971532f, 0.876352787f, 1.57133245f, 1.42227721f },
+    { 2.34375f, 1.21867037f, 0.242334127f, -1.74873304f, 3.44674206f, -3.94765019f, 1.82221282f, -4.36167955f,
+      3.35071945f, 0.604729772f, 0.870725334f, 0.164384365f, -0.855574369f, 0.0878490806f, 0.437208414f },
+    { 1.53813326f, 0.618834078f, 1.9404763f, 0.0410242379f, -3.43665934f, 0.869047642f, -0.0185847878f, 1.27466369f,
+      -3.07738113f, -0.325165212f, 0.094170332f, 1.46428573f, 0.333975762f, 1.93049335f, 0.392857075f },
+};
+
+static void apg_input(int k, float * out) {
+    std::fill(out, out + 6 * 128, 0.0f);
+    for (int i = 0; i < 6; i++) {
+        for (int c = 0; c < 3; c++) out[i * 128 + c] = (float) ((i * 37 + c * 11 + k * 17) % 23 - 11) / (c ? 4.0f : 16.0f);
+    }
+}
+
+static void test_guidance() {
+    int  call    = 0;
+    auto guided  = [&] {
+        call = 0;
+        return dit_guided(3.0f, 5, { 1.0, 0.5, 0.0 }, [&](const float *, float, float * v) { apg_input(2 * call, v); },
+                          [&](const float *, float, float * v) { apg_input(2 * call++ + 1, v); });
+    };
+    std::vector<float> v(6 * 128), again(6 * 128);
+    FlowField          field = guided();
+    double             worst = 0;
+    int                index = 0;
+    for (float t : { 1.0f, 0.75f, 0.5f }) {
+        field(nullptr, t, v.data());
+        for (int i = 0; i < 15; i++) {
+            worst = std::max(worst, std::fabs((double) v[i / 3 * 128 + i % 3] - upstream_apg[index][i]));
+        }
+        index++;
+    }
+    check(worst < 2e-6, "guidance vs upstream _apg: step, midpoint, step, max diff", worst);
+
+    // A Heun end stage lands on the next grid time. The step that starts there must see the momentum
+    // the stage saw, so repeating the evaluation gives the same velocity.
+    field = guided();
+    field(nullptr, 1.0f, v.data());
+    field(nullptr, 0.5f, v.data());
+    call = 1;
+    field(nullptr, 0.5f, again.data());
+    check(v == again, "a repeated grid time does not update the momentum twice, max diff", max_diff(v, again));
+
+    // Whole solves. Scale 1 never calls the second field; above 1 every evaluation calls it once.
+    const auto noise = make_noise(7);
+    LuaPlugin  heun  = load("solvers/heun.lua");
+    const std::vector<float> tail(128, 0.25f);
+    for (const char * sampler : { "midpoint", "ab3", "euler", "heun" }) {
+        std::vector<float> plain_out;
+        for (float scale : { 1.0f, 2.0f }) {
+            int first = 0, second = 0, checks = 0;
+            DitRequest r{};
+            r.steps        = 8;
+            r.sampler      = sampler;
+            r.cfg_scale    = scale;
+            r.check_cancel = [&] { checks++; };
+            if (r.sampler == "heun") r.plugins = hooks(&heun);
+            const auto out = dit_solve(r, frames, noise, tail, 1.0f,
+                [&](const float * x, float t, float * o) { first++; synthetic(x, t, o, (frames + 1) * 128); },
+                [&](const float * x, float t, float * o) { second++; synthetic(x, 0.5f * t, o, (frames + 1) * 128); });
+            if (scale == 1) plain_out = out;
+            const bool finite = std::all_of(out.begin(), out.end(), [](float f) { return std::isfinite(f); });
+            const bool counts = second == (scale > 1 ? first : 0) && checks == first + second;
+            const bool same   = scale > 1 ? out != plain_out : out == run(r.plugins, sampler, 8, noise);
+            check(finite && counts && same, (std::string(sampler) + " guidance " + (scale > 1 ? "2 runs both passes" :
+                  "1 is the plain solve") + ", second passes").c_str(), second);
+        }
+    }
+}
 
 int main() {
     LuaPlugin euler = load("solvers/euler.lua"), heun = load("solvers/heun.lua"), dpm2m = load("solvers/dpm2m.lua");
@@ -189,6 +263,8 @@ int main() {
         check(caught && after_stop == 0, (solver->name + ": cancel latched across Lua and rethrown, calls after").c_str(),
               after_stop);
     }
+
+    test_guidance();
 
     printf("FLASH PLUGINS TEST: %s (%d failing)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

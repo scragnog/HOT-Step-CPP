@@ -665,6 +665,11 @@ The **Generation** dropdown:
   up in all three Midpoint streaming runs. Euler is the first-order solver.
 - **DiT steps** shows the solver's default count until changed: 15 for AB3, 16 for
   midpoint and Euler. Reset returns to the solver default; an override can be up to 100.
+- **Guidance** (1 to 5, default 1) pushes the sound harder towards the caption and
+  lyrics. The tune and arrangement stay the same. 1 is off, and is the setting ACE
+  tested. Above 1 every DiT pass runs twice, so the DiT takes about twice as long.
+  It needs the small **Flash guidance embeddings** file from Model Manager, which
+  is part of the Flash packs. Restart the app after installing it.
 - **Loop Guard** (on by default) stops a song getting stuck on a phrase. When most
   of the last 10 seconds has already been heard in the song, Flash drops those
   seconds and carries on with a new seed. The generation log says where. Turn it off
@@ -682,8 +687,7 @@ The **Generation** dropdown:
   pickers for both render modes. A Lua solver takes over denoising and hides the native solver control; a Lua
   schedule can also run with the native solver. Choose **Native** in either
   picker to use Flash's built-in choice. **Schedule shift** is passed to the
-  chosen scheduler, with 1 leaving its curve as written. Flash runs at
-  guidance scale 1.
+  chosen scheduler, with 1 leaving its curve as written.
 
 The **LM** dropdown:
 

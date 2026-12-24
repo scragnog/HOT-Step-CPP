@@ -39,6 +39,7 @@ static std::shared_ptr<MM3StreamQueue> stream_queue(const std::string & id) {
 
 struct ModelPaths {
     std::vector<ModelEntry> lm, dit, decoder;
+    std::string null_embeds;  // flash-dit-null-embeds.gguf, empty when it is not installed
     bool ready() const { return !lm.empty() && !dit.empty() && !decoder.empty(); }
 };
 
@@ -65,6 +66,8 @@ static ModelPaths discover(const std::vector<ModelEntry> & entries) {
             if (refiner >= 0 && gguf_get_kv_type(ctx, refiner) == GGUF_TYPE_STRING) paths.dit.push_back(entry);
         } else if (family && !strcmp(family, "Flash Decoder")) {
             paths.decoder.push_back(entry);
+        } else if (family && !strcmp(family, "Flash Null Embeddings")) {
+            paths.null_embeds = entry.path;
         }
         gguf_free(ctx);
     }
@@ -355,6 +358,7 @@ static Request parse_request(const std::string & body, MM3PluginSel * plugins = 
         if (number != 12 && number != 16 && number != 32) throw std::runtime_error("Flash redo must be 12, 16 or 32");
         request.redo = (int) number;
     }
+    if (request_number(root, "cfg_scale", 1, 20, false, number)) request.cfg_scale = (float) number;
     if (plugins) *plugins = parse_plugins(root);
     if (cases) {
         if (!request.score_only) throw std::runtime_error("Flash cases need score_only");
@@ -520,6 +524,16 @@ static void register_routes(httplib::Server & server) {
             });
             return;
         }
+        if (request.cfg_scale > 1 && paths->null_embeds.empty()) {
+            response.status = 503;
+            json_response(response, [](auto * doc, auto * root) {
+                yyjson_mut_obj_add_str(doc, root, "error",
+                                       "Flash guidance above 1 needs flash-dit-null-embeds.gguf. Install \"Flash guidance "
+                                       "embeddings\" (8 KB) in Model Manager and restart the app, or set Guidance to 1");
+            });
+            return;
+        }
+        request.null_embeds = paths->null_embeds;
         const auto job = job_create();
         purge_streams();
         if (request.stream) {

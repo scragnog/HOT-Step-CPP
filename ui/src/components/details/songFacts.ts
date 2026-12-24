@@ -495,6 +495,7 @@ export function buildFactGroups(song: Song): FactGroup[] {
       add(settings, 'Solver', gp.flashSampler);
       // 0 = the solver's own count (engine flow_default_steps).
       if (gp.flashSampler) add(settings, 'DiT steps', num(gp.flashSteps || (gp.flashSampler === 'ab3' ? 15 : 16)));
+      if (gp.flashGuidance > 1) add(settings, 'Guidance', num(gp.flashGuidance));
       if (gp.flashAbc !== undefined) add(settings, 'Score', gp.flashAbc ? 'Written' : 'Skipped');
       if (gp.flashLoopGuard !== undefined) add(settings, 'Loop guard', gp.flashLoopGuard ? 'On' : 'Off');
       if (gp.flashStream !== undefined) add(settings, 'Play while rendering', gp.flashStream ? 'On' : 'Off');

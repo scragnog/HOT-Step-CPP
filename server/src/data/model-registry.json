@@ -572,7 +572,8 @@
         "flash-lm-bf16",
         "flash-dit-bf16",
         "flash-decoder-f16",
-        "flash-hissyfilter-f16"
+        "flash-hissyfilter-f16",
+        "flash-dit-null-embeds"
       ]
     },
     {
@@ -584,7 +585,8 @@
         "flash-lm-q8_0",
         "flash-dit-q8_0",
         "flash-decoder-f16",
-        "flash-hissyfilter-f16"
+        "flash-hissyfilter-f16",
+        "flash-dit-null-embeds"
       ]
     },
     {
@@ -596,7 +598,8 @@
         "flash-lm-q4_k_m",
         "flash-dit-q4_k_m",
         "flash-decoder-f16",
-        "flash-hissyfilter-f16"
+        "flash-hissyfilter-f16",
+        "flash-dit-null-embeds"
       ]
     },
     {
@@ -11368,6 +11371,26 @@
       "tags": [
         "recommended"
       ],
+      "companions": [
+        {
+          "filename": "LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "flash-dit-null-embeds",
+      "filename": "flash-dit-null-embeds.gguf",
+      "role": "flash",
+      "family": "flash",
+      "subdir": "flash",
+      "displayName": "Flash guidance embeddings",
+      "variant": "null-embeds",
+      "quant": "F32",
+      "sizeBytes": 8384,
+      "sha256": "af4614444c6d645316f3a118bc979b397d9f05e5d2630d1a118702a50e0aa21b",
+      "repo": "scragnog/ACE-Music-V1-Flash-GGUF",
+      "description": "The DiT's two learned \"no caption\" and \"no lyrics\" embeddings, which Flash's Guidance slider needs above 1. Works with every Flash DiT. Weights: ACE Music v1 Flash Community License.",
+      "tags": [],
       "companions": [
         {
           "filename": "LICENSE"

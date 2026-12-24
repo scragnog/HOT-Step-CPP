@@ -32,7 +32,7 @@ import { BackendModelsDropdown } from './BackendModelsDropdown';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 
 // Flash's DiT knobs, which do nothing once YuE2 renders the music.
-const FLASH_DIT_KEYS = ['flashSampler', 'flashSteps', 'samplerPluginsEnabled', 'flashFlowShift', 'flashStream', 'flashRedo'];
+const FLASH_DIT_KEYS = ['flashSampler', 'flashSteps', 'flashGuidance', 'samplerPluginsEnabled', 'flashFlowShift', 'flashStream', 'flashRedo'];
 import {
   BackendExtensionControls,
   useBackendExtensions,

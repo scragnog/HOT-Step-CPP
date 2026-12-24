@@ -33,11 +33,13 @@ test('Flash checks the worker VRAM before submitting a streaming render', async 
     { name: 'lyrics', knobs: { flashStream: false }, stream: false, lyrics: '[Verse]\nOne line', lrc: true },
     { name: 'lyrics with timestamps off', knobs: { flashStream: false }, stream: false, lyrics: 'One line', skipLrc: true },
     { name: 'lyrics rendered by YuE2', knobs: { flashRenderer: 'yue2' }, stream: false, lyrics: 'One line' },
+    { name: 'guidance 1 is not sent', knobs: { flashStream: false, flashGuidance: 1 }, stream: false },
+    { name: 'guidance 2', knobs: { flashStream: false, flashGuidance: 2 }, stream: false, cfg: 2 },
   ];
   for (const scenario of cases) {
     await t.test(scenario.name, async t => {
       const routes: string[] = [];
-      let submitted: { stream?: boolean; loop_guard?: boolean; get_lrc?: boolean } = {};
+      let submitted: { stream?: boolean; loop_guard?: boolean; get_lrc?: boolean; cfg_scale?: number } = {};
       t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
         const route = new URL(url).pathname;
         routes.push(route);
@@ -62,6 +64,7 @@ test('Flash checks the worker VRAM before submitting a streaming render', async 
       assert.equal(submitted.stream, scenario.stream);
       assert.equal(submitted.loop_guard, scenario.guard, 'a job without the knob leaves the engine its default');
       assert.equal(submitted.get_lrc, scenario.lrc, 'only sung lyrics Flash renders itself are timed');
+      assert.equal(submitted.cfg_scale, scenario.cfg);
       assert.deepEqual(routes, scenario.knobs ? ['/flash/props', '/flash/synth'] : ['/flash/props', '/vram', '/flash/synth']);
       assert.equal(effective.flashStream, scenario.stream);
       if (scenario.fallback) assert.match(String(effective.flashStreamNote), /sequential rendering.*free VRAM/);
@@ -134,6 +137,7 @@ test('declared Flash defaults equal the engine Request defaults', () => {
   assert.equal(declared.flashAbc, header.match(/bool abc = (\w+)/)?.[1] === 'true');
   assert.equal(String(declared.flashLoopGuard), header.match(/bool loop_guard = (\w+)/)?.[1]);
   assert.equal(declared.flashDepth, Number(header.match(/int depth = (\d+)/)?.[1]));
+  assert.equal(declared.flashGuidance, Number(header.match(/float cfg_scale = ([\d.]+)f/)?.[1]));
   assert.equal(declared.flashSteps, 0, '0 lets the engine pick the solver\'s own step count');
 });
 
@@ -209,9 +213,11 @@ test('flashOptions fills defaults and rejects out-of-range knobs', () => {
   const options = flashOptions({});
   for (const p of flashExtensions) assert.equal(options[p.key], p.default, p.key);
   assert.equal(flashOptions({ flashSampler: 'midpoint', flashSteps: 8, flashMusicTopK: 40 }).flashMusicTopK, 40);
+  assert.equal(flashOptions({ flashGuidance: 2.5 }).flashGuidance, 2.5);
   for (const bad of [
     { flashSampler: 'heun' }, { flashSteps: 101 }, { flashSteps: 2.5 }, { flashRedo: '20' }, { flashAbc: 'no' }, { flashLoopGuard: 'no' },
     { flashPlanTemperature: 0 }, { flashAbcTopP: 1.5 }, { flashMusicWindow: 101 }, { flashMusicTopK: 0 },
+    { flashGuidance: 0.9 }, { flashGuidance: 5.1 }, { flashGuidance: '2' },
   ]) {
     assert.throws(() => flashOptions(bad), /Flash/, JSON.stringify(bad));
   }

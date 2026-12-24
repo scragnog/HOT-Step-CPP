@@ -15,7 +15,9 @@ projections around the backbone. Values are stored the way the C++ graph uses th
 - the output projection, a transposed 1x1 convolution in the checkpoint, as the matrix of the
   equal linear layer.
 
-The unconditional text embeddings are left out: generation runs without guidance.
+The unconditional text embeddings are left out, so that guidance needed no new DiT files. With
+``--null-embeds`` the script writes only those two, to the small file that guidance above 1 reads
+(``flash-dit-null-embeds.gguf``). They are the same for every DiT quant.
 """
 
 import argparse
@@ -54,7 +56,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dit", type=Path, required=True, help="release directory of the DiT")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--null-embeds", action="store_true", help="write only the unconditional text embeddings")
     args = parser.parse_args()
+
+    if args.null_embeds:
+        import gguf
+
+        get, _ = open_safetensors(args.dit / "weights.safetensors")
+        writer = gguf.GGUFWriter(str(args.out), "ace-music-flash-dit-null")
+        for name in ("prompt_null_emb", "lyrics_null_emb"):
+            data = get(name).reshape(-1)
+            if not np.isfinite(data).all():
+                parser.error(f"Nonfinite values in {name}")
+            writer.add_tensor(name, np.ascontiguousarray(data, np.float32))
+        writer.write_header_to_file()
+        writer.write_kv_data_to_file()
+        writer.write_tensors_to_file()
+        writer.close()
+        print(json.dumps({"out": str(args.out), "bytes": args.out.stat().st_size}))
+        return
 
     from acemusic.dit_refiner import refiner_digest
 

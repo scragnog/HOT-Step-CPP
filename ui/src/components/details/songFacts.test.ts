@@ -45,6 +45,9 @@ test('Flash details show the solver, sampling and the files that rendered it', (
   assert.equal(old['DiT steps'], undefined);
   assert.equal(old['Seam redo'], undefined);
   assert.equal(old['Loop guard'], undefined);
+  assert.equal(old.Guidance, undefined);
+  assert.equal(facts({ flashGuidance: 1 }).Guidance, undefined, '1 is off');
+  assert.equal(facts({ flashGuidance: 2.5 }).Guidance, '2.5');
   assert.equal(old.LM, 'lm.gguf');
 });
 
