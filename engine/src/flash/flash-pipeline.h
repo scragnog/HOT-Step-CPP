@@ -1,5 +1,6 @@
 #pragma once
 
+#include "flash-align.h"
 #include "flash-contract.h"
 #include "audio-decoder.h"
 #include "dit-generate.h"
@@ -40,6 +41,7 @@ struct Request {
     bool compose_only = false;  // stop after the music tokens: no DiT, no decoder, no WAV
     bool score_only = false;  // stop after the plan and score: no music tokens, no DiT, no WAV
     bool loop_guard = true;  // guarded_music's phrase-loop rule and its ten-second hold
+    bool get_lrc = false;  // time the lyric lines from the music stage's attention (flash-align.h)
     float score_guidance = 1.0f;  // how hard the music is pushed towards its score; 1 is off, above 1 loads a second LM
     float score_guidance_min_p = 0.0f;  // lm-cfg-extras.h's plausibility mask for it; 0 is off
     std::string lm, dit, decoder;  // model file names; empty takes the installed default (flash-server.h)
@@ -90,6 +92,7 @@ struct Result {
     std::string music_end;
     std::vector<std::string> warnings;  // one line per guarded_music recovery, and one if it stops judging loops
     std::vector<int32_t> music;  // the music tokens that rendered it, 0..32767 at 25 per second
+    std::string lrc;  // with get_lrc: the timed lyric, empty when there is none
     std::vector<Result> cases;  // one per Request::cases, in their order
     std::string error;  // in a case: why it has no plan or score
 };
@@ -529,6 +532,11 @@ private:
             }
         }
         flash_lm_set_lora_scales(lm.get(), req.lm_scales());
+        bool timed = req.get_lrc && !instrumental(strip_bom(req.lyrics));
+        if (timed && !flash_lm_track(lm.get())) {
+            timed = false;
+            fprintf(stderr, "[Flash] No lyric timing: this LM has no head for it, or the GPU has no room\n");
+        }
         // ponytail: a second copy of the weights and the adapter; flash_lm_share would save about 4 GB on CUDA.
         LmPtr plain_lm(nullptr, nullptr);
         std::unique_ptr<Guide> guide;
@@ -574,7 +582,44 @@ private:
         std::vector<int32_t> music;
         music.reserve(ids.size());
         for (int id : ids) music.push_back(id - first);
+        if (timed) {
+            try {
+                result.lrc = time_lyrics(*lm, music_prefix, (int) music.size());
+            } catch (const std::exception & error) {
+                fprintf(stderr, "[Flash] No lyric timing: %s\n", error.what());
+            }
+        }
         return music;
+    }
+
+    // The LRC of the song `lm` has just written after `prefix`. The guard returns every token of its last
+    // pass, so music token i sits at position prefix + i; the last one is sampled but may not be decoded.
+    std::string time_lyrics(FlashLM & lm, const std::string & prefix, int frames) const {
+        const auto started = std::chrono::steady_clock::now();
+        const std::string heading = "\n\n# Lyric\n";
+        const size_t begin = prefix.find(heading) + heading.size(), end = prefix.find("\n\n# Reference\n", begin);
+        const auto ids = flash_tokenizer_encode(&tokenizer, prefix);
+        std::vector<std::string> tokens;
+        int key = 0;
+        size_t at = 0;
+        for (size_t i = 0; i < ids.size() && at < end; ++i) {
+            std::string text;
+            append_token(text, ids[i]);
+            const size_t from = std::max(at, begin), to = std::min(at += text.size(), end);
+            if (from >= to) continue;
+            if (tokens.empty()) key = (int) i;
+            tokens.push_back(prefix.substr(from, to - from));
+        }
+        frames = std::min(frames, lm.n_past - (int) ids.size());
+        std::vector<float> attention;
+        if (!flash_lm_tracked_attention(&lm, (int) ids.size(), frames, key, (int) tokens.size(), attention)) {
+            throw std::runtime_error("the attention could not be read");
+        }
+        std::string lrc = align_lrc(tokens, attention);
+        fprintf(stderr, "[Flash] Lyric timing: %d lines over %d frames in %.2f s\n",
+                (int) std::count(lrc.begin(), lrc.end(), '\n'), frames,
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+        return lrc;
     }
 
     using DitPtr = std::unique_ptr<Dit, void (*)(Dit *)>;

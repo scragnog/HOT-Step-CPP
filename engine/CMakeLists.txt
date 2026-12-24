@@ -1173,6 +1173,10 @@ if(BUILD_TESTING)
     target_link_libraries(flash-input-guard-test PRIVATE yyjson)
     add_test(NAME flash-input-guard COMMAND flash-input-guard-test)
 
+    # Flash lyric timing (flash-align.h) on made-up attention: no models.
+    add_executable(flash-align-test tests/test-flash-align.cpp)
+    add_test(NAME flash-align COMMAND flash-align-test)
+
     # Flash sampler plugins (flash-plugins.h) on a synthetic velocity field: no models.
     # Loads engine/plugins, so it runs from the repo root.
     add_executable(flash-plugins-test tests/test-flash-plugins.cpp)

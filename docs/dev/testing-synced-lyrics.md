@@ -43,7 +43,7 @@ subfolder, next to the renders they belong to.
 
 Timings arrive one of three ways, and every test below works with any of them:
 
-1. The engine's own alignment (ACE-Step DiT, MiniMax planner, YuE2 forced alignment)
+1. The engine's own alignment (ACE-Step DiT, MiniMax planner, Flash LM, YuE2 forced alignment)
    writes `<stem>.lrc` during generation.
 2. Whisper lyrics, on during the render, writes `<stem>.lyrics.json`.
 3. Retranscribe Lyrics, from the track menu, writes both.

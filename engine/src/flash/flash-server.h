@@ -308,6 +308,10 @@ static Request parse_request(const std::string & body, MM3PluginSel * plugins = 
         if (!yyjson_is_bool(loop_guard)) throw std::runtime_error("Flash loop_guard must be true or false");
         request.loop_guard = yyjson_get_bool(loop_guard);
     }
+    if (auto * get_lrc = yyjson_obj_get(root, "get_lrc")) {
+        if (!yyjson_is_bool(get_lrc)) throw std::runtime_error("Flash get_lrc must be true or false");
+        request.get_lrc = yyjson_get_bool(get_lrc);
+    }
     double guidance;
     if (request_number(root, "score_guidance", 1, 20, false, guidance)) request.score_guidance = (float) guidance;
     if (request_number(root, "score_guidance_min_p", 0, 1, false, guidance)) request.score_guidance_min_p = (float) guidance;
@@ -456,6 +460,13 @@ static void run_job(const std::shared_ptr<Job> & job, const ModelPaths & paths, 
         job->result_flash_plan = json;
         free(json);
         job->result_abc = std::move(result.score);
+        if (!result.lrc.empty()) {
+            // The result route sends it as a header, and the Node server drops a response, the audio with it,
+            // whose headers pass 16 KB. Only a lyric near the 4,096-character limit in a script like CJK gets there.
+            auto lrc = mm3_b64_encode(result.lrc);
+            if (lrc.size() <= 15000) job->result_lrc = std::move(lrc);
+            else fprintf(stderr, "[Flash] No lyric timing: %zu bytes do not fit a response header\n", lrc.size());
+        }
         job->result_body = std::move(result.wav);
         job->result_mime = "audio/wav";
         stream_error.clear();

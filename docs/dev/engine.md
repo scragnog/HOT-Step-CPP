@@ -108,6 +108,45 @@ A recovery reads the prompt, the score and the kept music again: the
 `[Flash] Music prefill` line gives the seconds, once for the first pass and once
 per recovery.
 
+### Flash lyric timing
+
+With `get_lrc: true`, the engine times the lyric lines from one attention head of the
+LM: head 4 of cache slot 35, in the coda, so every `depth` runs it. Its keys are in the
+KV cache anyway. `flash_lm_track` keeps its queries too, 1 kB a token and at most 25 MB,
+and once the music is written `flash_lm_tracked_attention` turns the two into attention
+over the lyric tokens. `align_lrc` in `engine/src/flash/flash-align.h` then does three
+things:
+
+1. Finds the cheapest path through the lyric, one token at a time. It may end on any
+   token, so lines the song never reaches are left out instead of piling up at the end.
+2. Moves each sung line to the first frame where the head's five-frame average on the
+   lyric reaches 0.4. The head goes to a line during the pause before it. If that turns
+   out to be a glance (under two seconds, then two or more of silence, with the path
+   still on the line's first token), the line starts at the next rise instead. A line
+   that never reaches 0.4 was not sung and is left out.
+3. Adds 0.54 s, the usual gap between the head reaching a line and its first sound.
+
+The `[Flash] Lyric timing` line gives the line count and the seconds, 0.02 at 229 s of
+music. An alignment that fails logs `[Flash] No lyric timing` and the render goes on.
+
+| Median line-start error, Q8_0 LM | Typical song | Worst song | Lines over 1 s |
+|---|---|---|---|
+| 7 songs used to choose the constants | 0.08 s | 0.16 s | 1 of 106 |
+| 7 more songs | 0.07 s | 0.13 s | 2 of 160 |
+| 10 songs rendered afterwards, depths 1 to 3, streamed and not | 0.07 s | 0.09 s | 0 of 144 |
+
+The reference was the vocal stem's CTC onset where Whisper large-v3-turbo agreed with
+it. That judges about half of the lines; song medians need at least eight of them, which
+six of the last ten songs had. The head was picked from all 64 with the first 14 songs
+in view. The glance rule came later, partly from one line in the last group that had
+been 24 s off. In that group, a section marker sat a median of 0.1 s and at most 1.2 s
+from its first sung line.
+
+The DiT was measured first and does not work: in all 48 of its full-attention heads the
+median line was 12 to 27 seconds off. The score is no help either. Its `% section` bars
+at the written tempo sat a median of 3.3 s from the head's section times, and its
+section names often differ from the lyric's tags.
+
 Input hygiene is ported from the same upstream commit. Lyric lines split as Python's `splitlines` does (bare CR,
 U+2028 and U+0085 included), and Unicode whitespace, byte-order, zero-width and
 BiDi marks at a line's ends no longer stop an empty-looking lyric from counting

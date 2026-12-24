@@ -202,8 +202,8 @@ export const PostProcessingDropdown: React.FC = () => {
   const aceCoupledOk = !capabilities || capabilities.features.plugins;
   const stableStepOk = !capabilities || capabilities.features.stableStep !== false;
   // Whisper reads the rendered file and nothing else, so it is valid for any
-  // backend. LRC timestamps are NOT: they come from ACE's DiT lyric
-  // cross-attention, which MiniMax-Music3's DiT does not have.
+  // backend. LRC timestamps are NOT: they come from attention inside the model
+  // while it renders (ACE's DiT, the language models of MiniMax-Music3 and Flash).
   const whisperOk = !capabilities || capabilities.features.whisper !== false;
   const lrcOk = !capabilities || capabilities.features.lyricTimestamps !== false;
   // Backends whose model cannot time its own lyrics, but that can force-align

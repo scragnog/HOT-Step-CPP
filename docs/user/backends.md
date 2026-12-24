@@ -708,6 +708,16 @@ The **LM** dropdown:
   mistakes. A strong plan penalty can stop the plan from parsing, and the render
   then fails after five attempts.
 
+**Lyric timestamps** (LRC) come from the language model's attention while it writes the
+music, so there is no extra pass. Each line and `[section]` tag gets a start time, and
+the player shows them as it does for ACE-Step. In the songs measured, the typical line was
+within 0.2 s of the singing, though a rare one can be a few seconds off. Lines the
+song skips or never reaches get no time. A tag with nothing sung under it, such as
+`[Guitar Solo]`, starts where the singing before it stops, to within about a second and
+a half. The **Lyric Timestamps** switch in the Post-Processing dropdown turns them off,
+and the audio is the same either way. Songs rendered with the YuE2 renderer get none,
+because the timing was only measured against Flash's own renderer.
+
 The finished song's details show the plan, the settings above, the LM, DiT and
 decoder files that rendered it and, when the planner wrote playable bars, the ABC
 score. Songs with a saved score offer **Render with YuE2: same score** in the

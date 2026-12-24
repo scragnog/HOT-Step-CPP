@@ -30,11 +30,14 @@ test('Flash checks the worker VRAM before submitting a streaming render', async 
     { name: 'explicitly sequential', knobs: { flashStream: false }, stream: false },
     { name: 'YuE2 renderer', knobs: { flashRenderer: 'yue2' }, stream: false },
     { name: 'loop guard off', knobs: { flashStream: false, flashLoopGuard: false }, stream: false, guard: false },
+    { name: 'lyrics', knobs: { flashStream: false }, stream: false, lyrics: '[Verse]\nOne line', lrc: true },
+    { name: 'lyrics with timestamps off', knobs: { flashStream: false }, stream: false, lyrics: 'One line', skipLrc: true },
+    { name: 'lyrics rendered by YuE2', knobs: { flashRenderer: 'yue2' }, stream: false, lyrics: 'One line' },
   ];
   for (const scenario of cases) {
     await t.test(scenario.name, async t => {
       const routes: string[] = [];
-      let submitted: { stream?: boolean; loop_guard?: boolean } = {};
+      let submitted: { stream?: boolean; loop_guard?: boolean; get_lrc?: boolean } = {};
       t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
         const route = new URL(url).pathname;
         routes.push(route);
@@ -50,14 +53,15 @@ test('Flash checks the worker VRAM before submitting a streaming render', async 
       });
       const effective: GenerationContext['attempt']['effective'] = { models: {} };
       const ctx = {
-        envelope: { common: { caption: 'Piano', lyrics: '', seed: 42 }, models: {}, options: { flash: scenario.knobs } },
+        envelope: { common: { caption: 'Piano', lyrics: scenario.lyrics ?? '', seed: 42 }, models: {}, options: { flash: scenario.knobs } },
         attempt: { effective },
         signal: new AbortController().signal,
       } as unknown as GenerationContext;
-      const job = { id: 'flash-stream-test' } as GenerationJob;
+      const job = { id: 'flash-stream-test', params: { skipLrc: scenario.skipLrc } } as unknown as GenerationJob;
       await assert.rejects(flashBackend.generate(job, ctx), /Stop after submission/);
       assert.equal(submitted.stream, scenario.stream);
       assert.equal(submitted.loop_guard, scenario.guard, 'a job without the knob leaves the engine its default');
+      assert.equal(submitted.get_lrc, scenario.lrc, 'only sung lyrics Flash renders itself are timed');
       assert.deepEqual(routes, scenario.knobs ? ['/flash/props', '/flash/synth'] : ['/flash/props', '/vram', '/flash/synth']);
       assert.equal(effective.flashStream, scenario.stream);
       if (scenario.fallback) assert.match(String(effective.flashStreamNote), /sequential rendering.*free VRAM/);

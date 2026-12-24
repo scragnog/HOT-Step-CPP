@@ -354,7 +354,7 @@ async function capabilities(): Promise<BackendCapabilities> {
     features: {
       models: true, lm: false, plugins: false, samplerPlugins: true,
       adapters: false, lmAdapters: true, lmAdapterSelectable: false, lmAdapterCatalogue: true,
-      postProcess: true, stableStep: false, whisper: false, lyricTimestamps: false,
+      postProcess: true, stableStep: false, whisper: false, lyricTimestamps: true,
       forcedAlignment: false, cover: true, repaint: false, lego: false, extract: false,
       streaming: false,
       // Training Studio's `flash` target: the trainer's backward ops run on CUDA and Metal.
@@ -593,6 +593,8 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
     redo: knobs.flashRedo === undefined ? undefined : Number(knobs.flashRedo),
     compose_only: yue2Renders || undefined,
     loop_guard: knobs.flashLoopGuard,
+    // The engine times the lines to its own render; YuE2's of the same tokens is not measured.
+    get_lrc: !yue2Renders && !!lyrics.trim() && job.params.skipLrc !== true || undefined,
   };
   startGenerationLog(job.id, 'flash');
   if (streamNote) {
@@ -695,6 +697,7 @@ async function finishJob(
   for (const warning of detail.warnings ?? []) logGeneration(job.id, 'WARNING', `Flash: ${warning}`);
   if (!detail.flash_plan) throw new Error('Flash returned no plan');
   let wav: Buffer;
+  let lrc = '';
   if (knobs.flashRenderer === 'yue2') {
     const codes = detail.flash_plan.music_codes;
     if (!validFlashCodes(codes)) throw new Error('Flash returned no music codes for YuE2 to render');
@@ -706,6 +709,7 @@ async function finishJob(
     const response = await aceClient.getJobResult(engineJob);
     if (!response.ok) throw new Error('Could not download the Flash render');
     wav = Buffer.from(await response.arrayBuffer());
+    lrc = Buffer.from(response.headers.get('x-lrc-text') ?? '', 'base64').toString('utf8');
   }
   ctx.signal.throwIfAborted();
 
@@ -721,6 +725,7 @@ async function finishJob(
   // The engine reports the files that rendered the song, defaults resolved.
   const { flash_plan: { models, music_codes: codes, ...plan }, abc } = detail;
   const codesPath = flashCodesPath(filename);
+  const lrcPath = filepath.replace(/\.[^.]+$/, '.lrc');
   const codeFrames = validFlashCodes(codes) ? codes.length : 0;
   const bpm = Number(plan.bpm) || 0;
   const log: Parameters<typeof runPostProcessingChain>[4] = (level, text) => logGeneration(job.id, level, text);
@@ -733,6 +738,14 @@ async function finishJob(
     duration = wavDurationSec(filepath);
     if (!(duration > 0)) throw new Error('Flash returned an invalid WAV');
     if (codeFrames) fs.writeFileSync(codesPath, JSON.stringify(codes));
+    if (lrc) {
+      try {
+        fs.writeFileSync(lrcPath, lrc);
+        log('INFO', `[LRC] saved ${path.basename(lrcPath)} (${lrc.split('\n').length - 1} lines)`);
+      } catch (error) {
+        log('WARNING', `[LRC] not saved: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     let quality: TrackQualityScores | undefined;
     if (job.params.postProcessingEnabled !== false) {
       try {
@@ -766,6 +779,7 @@ async function finishJob(
   } catch (error) {
     fs.rmSync(filepath, { force: true });
     fs.rmSync(codesPath, { force: true });
+    fs.rmSync(lrcPath, { force: true });
     if (masteredUrl) fs.rmSync(path.join(config.data.audioDir, path.basename(masteredUrl)), { force: true });
     throw error;
   }

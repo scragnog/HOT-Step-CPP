@@ -37,6 +37,12 @@
 #define FLASH_LM_MAX_VISITS 8
 #define FLASH_LM_NODES      16384
 
+// The attention head that follows the lyric while the music is written (flash-align.h): of the 64 heads in
+// the full-attention layers at depth 2, the one with the lowest line error on its worst song. The slot is
+// in the coda, so every depth runs it.
+#define FLASH_LM_LYRIC_SLOT 35
+#define FLASH_LM_LYRIC_HEAD 4
+
 // Adapter (ace-train flash-lm-train): LoRA, DoRA or LoKr on GGUF tensors (flash-adapter-sites.h),
 // y = W x + scale * B (A x) for LoRA, A as ggml [in, r] and B as [r, out] (torch (r, in) and
 // (out, r)). One site per GGUF tensor, fused tensors included (qkv then z, beta then alpha).
@@ -125,6 +131,9 @@ struct FlashLM : FlashLMModel {
     int                   extra_slots;  // slots from n_layer on, for visits past loop_depth
     ggml_context *        extra_ctx;
     ggml_backend_buffer_t extra_buf;
+    ggml_context *        track_ctx;  // the lyric head's queries by position, once flash_lm_track has run
+    ggml_backend_buffer_t track_buf;
+    ggml_tensor *         track_q;
 
     GraphArena    arena_prefill, arena_decode;
     FlashLMDecode dec;
@@ -249,6 +258,12 @@ static void flash_lm_free(FlashLM * m) {
     graph_arena_free(&m->arena_prefill);
     graph_arena_free(&m->arena_decode);
     flash_lm_free_extra(m);
+    if (m->track_buf) {
+        ggml_backend_buffer_free(m->track_buf);
+    }
+    if (m->track_ctx) {
+        ggml_free(m->track_ctx);
+    }
     if (m->lora_buf) {
         ggml_backend_buffer_free(m->lora_buf);
     }
@@ -713,6 +728,10 @@ static ggml_tensor * flash_lm_attention(FlashLM * m, ggml_context * ctx, ggml_cg
     k = ggml_rope_multi(ctx, k, pos, nullptr, m->n_rot, m->rope_sections, GGML_ROPE_TYPE_IMROPE, m->n_ctx_train,
                         m->rope_base, 1.0f, 0.0f, 1.0f, 32.0f, 1.0f);
 
+    if (m->track_q && il == FLASH_LM_LYRIC_SLOT) {
+        ggml_tensor * one = ggml_cont(ctx, ggml_view_2d(ctx, q, D, n, q->nb[2], FLASH_LM_LYRIC_HEAD * q->nb[1]));
+        ggml_build_forward_expand(gf, ggml_set_rows(ctx, m->track_q, one, rows));
+    }
     q = ggml_permute(ctx, q, 0, 2, 1, 3);                   // [D, n, H]
     k = ggml_cont(ctx, ggml_permute(ctx, k, 0, 2, 1, 3));  // [D, n, Hkv]
     v = ggml_cont(ctx, ggml_permute(ctx, v, 0, 2, 1, 3));
@@ -864,6 +883,67 @@ static bool flash_lm_decode(FlashLM * m, const int * ids, int n, int first, int 
         if (n == 0) {
             ggml_backend_tensor_get(out, logits, 0, (size_t) count * sizeof(float));
         }
+    }
+    return true;
+}
+
+// From the next reset on, keep the lyric head's queries beside its cached keys: 1 kB a token, and the
+// logits do not change. False when the model has no such head or the GPU no room.
+static bool flash_lm_track(FlashLM * m) {
+    if (m->n_layer <= FLASH_LM_LYRIC_SLOT || m->layers[FLASH_LM_LYRIC_SLOT].recurrent || m->n_head <= FLASH_LM_LYRIC_HEAD) {
+        return false;
+    }
+    if (!m->track_buf) {
+        ggml_init_params ip = { 2 * ggml_tensor_overhead(), nullptr, true };
+        m->track_ctx        = ggml_init(ip);
+        ggml_tensor * q     = ggml_new_tensor_2d(m->track_ctx, GGML_TYPE_F32, m->head_dim, m->max_ctx);
+        m->track_buf        = ggml_backend_alloc_ctx_tensors(m->track_ctx, m->backend);
+        if (!m->track_buf) {
+            ggml_free(m->track_ctx);
+            m->track_ctx = nullptr;
+            return false;
+        }
+        m->track_q = q;
+        if (m->dec.graph.galloc || m->dec.graph.sched_allocated) {
+            static_graph_release(&m->dec.graph, m->sched);
+        }
+        m->dec.built = false;
+    }
+    return true;
+}
+
+// The tracked head's attention from positions [from, from + n) to positions [key, key + n_key), as
+// [n][n_key]: its softmax over every position up to its own, as in the model.
+static bool flash_lm_tracked_attention(FlashLM * m, int from, int n, int key, int n_key, std::vector<float> & out) {
+    if (!m->track_q || n < 1 || n_key < 1 || key < 0 || key + n_key > from || from + n > m->n_past) {
+        return false;
+    }
+    if (m->dec.graph.sched_allocated) {  // as in flash_lm_decode's prefill
+        static_graph_release(&m->dec.graph, m->sched);
+        m->dec.built = false;
+    }
+    out.resize((size_t) n * n_key);
+    const ggml_tensor * keys = m->k_cache[FLASH_LM_LYRIC_SLOT];
+    const int           D    = m->head_dim;
+    for (int at = 0, rows; at < n; at += rows) {  // in batches: all of a ten-minute song at once is over a gigabyte
+        rows                = std::min(512, n - at);
+        const int      past = from + at;
+        ggml_context * ctx  = graph_arena_begin(&m->arena_prefill);
+        ggml_cgraph *  gf   = ggml_new_graph_custom(ctx, 64, false);
+        ggml_tensor *  q    = ggml_view_2d(ctx, m->track_q, D, rows, m->track_q->nb[1], past * m->track_q->nb[1]);
+        ggml_tensor *  k    = ggml_view_2d(ctx, m->k_cache[FLASH_LM_LYRIC_SLOT], D, past + rows, keys->nb[1],
+                                           FLASH_LM_LYRIC_HEAD * m->n_head_kv / m->n_head * keys->nb[2]);
+        ggml_tensor *  a    = ggml_scale(ctx, ggml_mul_mat(ctx, k, q), 1.0f / sqrtf((float) D));
+        a                   = ggml_soft_max(ctx, ggml_diag_mask_inf(ctx, a, past));
+        a                   = ggml_cont(ctx, ggml_view_2d(ctx, a, n_key, rows, a->nb[1], key * a->nb[0]));
+        ggml_set_output(a);
+        ggml_build_forward_expand(gf, a);
+        ggml_backend_sched_reset(m->sched);
+        if (!ggml_backend_sched_alloc_graph(m->sched, gf) ||
+            !backend_compute_ok(ggml_backend_sched_graph_compute(m->sched, gf))) {
+            return false;
+        }
+        ggml_backend_tensor_get(a, out.data() + (size_t) at * n_key, 0, ggml_nbytes(a));
     }
     return true;
 }
