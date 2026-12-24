@@ -46,6 +46,14 @@ static flash::DitCondition condition(flash::Dit * dit, const FlashTokenizer & to
         if (token < 0 || token >= dit->music_embed->ne[1]) throw std::runtime_error("Music token outside the vocabulary");
     }
     flash::dit_encode_condition(dit, tok, plan, lyrics, &c.prompt, &c.lyric);
+    const auto null_embeds = field(row, "null_lyric");
+    if (!null_embeds.empty()) {
+        // The DiT's "no lyrics" row at the lyrics' length, as guidance's blank pass has it.
+        std::vector<float> prompt, lyric;
+        flash::dit_load_null_embeds(null_embeds, &prompt, &lyric);
+        if ((int) lyric.size() != dit->lyric.hidden) throw std::runtime_error("The null lyric embedding does not fit this DiT");
+        for (size_t i = 0; i < c.lyric.size(); ++i) c.lyric[i] = lyric[i % lyric.size()];
+    }
     flash::dit_frame_condition(&c, dit, codes.data(), frames, frames);
     return c;
 }
@@ -62,6 +70,27 @@ static double mse(flash::Dit * dit, const flash::DitCondition & c, const std::ve
     }
     if (!std::isfinite(loss)) throw std::runtime_error("Non-finite flow loss");
     return loss / x.size();
+}
+
+// A job's optional "times" list; without one, the three times this tool has always averaged.
+static std::vector<double> flow_times_of(yyjson_val * row) {
+    auto * list = yyjson_obj_get(row, "times");
+    if (!list) return { 0.2, 0.5, 0.8 };
+    std::vector<double> times;
+    size_t i, n;
+    yyjson_val * value;
+    yyjson_arr_foreach(list, i, n, value) {
+        const double time = yyjson_is_num(value) ? yyjson_get_num(value) : -1;
+        if (!(time >= 0 && time <= 1)) throw std::runtime_error("Flow times must be numbers from 0 to 1");
+        times.push_back(time);
+    }
+    if (times.empty()) throw std::runtime_error("\"times\" must be a list of flow times");
+    return times;
+}
+
+static std::ostream & operator<<(std::ostream & out, const std::vector<double> & values) {
+    for (size_t i = 0; i < values.size(); ++i) out << (i ? "," : "[") << values[i];
+    return out << "]";
 }
 
 int main(int argc, char ** argv) {
@@ -98,13 +127,18 @@ int main(int argc, char ** argv) {
             const auto c = condition(&dit, tok, row, (int) frames);
             const auto seed = yyjson_get_uint(yyjson_obj_get(row, "seed"));
             const auto noise = flash::dit_seeded_noise(768, seed);
+            const auto times = flow_times_of(row);
+            std::vector<double> encoded_at, reference_at;
             double encoded_loss = 0, reference_loss = 0;
-            for (const float time : { 0.2f, 0.5f, 0.8f }) {
-                encoded_loss += mse(&dit, c, encoded, noise, time);
-                reference_loss += mse(&dit, c, reference, noise, time);
+            for (const double time : times) {
+                encoded_at.push_back(mse(&dit, c, encoded, noise, (float) time));
+                reference_at.push_back(mse(&dit, c, reference, noise, (float) time));
+                encoded_loss += encoded_at.back();
+                reference_loss += reference_at.back();
             }
-            output << "{\"index\":" << index++ << ",\"encoded\":" << encoded_loss / 3
-                   << ",\"reference\":" << reference_loss / 3 << "}\n";
+            output << "{\"index\":" << index++ << ",\"encoded\":" << encoded_loss / times.size()
+                   << ",\"reference\":" << reference_loss / times.size() << ",\"times\":" << times
+                   << ",\"encoded_at\":" << encoded_at << ",\"reference_at\":" << reference_at << "}\n";
             output.flush();
             if (!output) throw std::runtime_error("Cannot write losses");
         }

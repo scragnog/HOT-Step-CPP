@@ -1548,11 +1548,17 @@ LM GGUF it uses. Each job contains:
   shaped `[frames, 128]` in row-major order.
 - Flash conditioning fields `caption`, `lyrics`, `plan_caption`, `plan_bpm`,
   `plan_key`, `plan_timesig`, `plan_language` and `plan_duration`.
+- Optional `null_lyric`, the path of `flash-dit-null-embeds.gguf`. The DiT's
+  own "no lyrics" row then replaces the encoded lyrics at the same length.
+- Optional `times`, a list of flow times from 0 to 1 that replaces the three
+  below.
 
 The tool uses the same text condition, noise, mask and time marks for both
 latents. It evaluates MSE against the velocity target `noise - latent`
 at flow times 0.2, 0.5 and 0.8. The output has one JSON line per job,
 with the zero-based `index` and the `encoded` and `reference` mean losses.
+`times`, `encoded_at` and `reference_at` list the flow times and the loss of
+each latent at each of them.
 `GGML_BACKEND` selects the backend.
 
 ## Stable Audio 3 training CLI
