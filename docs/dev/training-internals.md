@@ -926,7 +926,7 @@ set, on up to three held-out prompts and one Lyric Studio prompt over two seeds,
 `score_only` request carries every prompt and seed (`cases`), and the engine writes four
 at a time, or fewer when the card has less than 1 GB spare for each extra one.
 On a 5090, five checks of four songs took 65 to 102 s one by one and 43 to 71 s this way, with the same plans
-and scores, and the engine peaked at about 7 GB instead of 5. The curve
+and scores, and the engine peaked at about 7 GB instead of 5. On an RTX 4090 a check went from a mean 109 s to 80 s. The curve
 (`phases.plan.target`) holds step, gain, standard error, copy guard length and whether plans were valid. Rule: earliest
 rung within one standard error of the best that has gained under `FLASH_PLAN_TARGET_GAIN_MARGIN` (0.015) since, confirmed
 by two more saves; a missing or non-finite standard error resets the run; a guard above `FLASH_COPY_LIMIT` caps it at the
@@ -1036,7 +1036,8 @@ parallel-preview threshold.
 Plan & score runs (`--score-only --score-window 8192`) train whole scores. A score step takes a
 mean 0.97 s on scores of up to 2,883 tokens and 1.8 s on scores of 3,442 to 5,514 (RTX 5090,
 rank 32). Its label table is written on the card; building it on the host and uploading it had
-taken a quarter of the step (1.29 s and 2.5 s before).
+taken a quarter of the step (1.29 s and 2.5 s before). On an RTX 4090, an album with scores
+averaging 4,190 tokens went from a mean 7.0 s a score step to 2.6 s with this and the pieces below.
 
 The whole-vocabulary head needs 3.2 MB for each row it scores, and the graph allocator keeps its
 largest buffer for the rest of the run, so one long score used to set the peak for every later step.
@@ -1061,8 +1062,10 @@ in turn. RTX 5090, rank 64, a score step every 5, `nvidia-smi` sampled every 100
 | Scores of 3,442 to 5,514 tokens | 1,388 ms | 1,115 ms | 14.7 GB | 15.1 GB |
 | Scores up to 2,883 tokens, DoRA | 1,159 ms | 893 ms | 13.9 GB | 14.6 GB |
 
-Side by side, both slow down: the render took 260 s against 99 s alone, and the median
-training step went from 1.7 s to 4.1 s. The Flash pipeline frees each stage's weights
+A preview or score test beside training is slower than taking turns on an RTX 4090. 200 joint steps
+with one preview and one score test took 357 s in turn and 425 s side by side, with a 21.6 GB peak
+against 14.6 GB. The joint step went from 1.0 to 2.1 s, the preview from 66 to 179 s and the score
+test from 73 to 218 s; the adapters, states, audio and readings were the same. The Flash pipeline frees each stage's weights
 before the next, so the render's peak is one stage's, not the three together. A Q8_0
 render should be smaller and a song near the 600-second cap larger; neither was measured.
 Studio parallel previews need a threshold above 13.1 GB with room for both; YuE2's is 28 GB.
