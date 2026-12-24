@@ -89,6 +89,12 @@ The DiT GGUFs don't hold the null embeddings. They come in `flash-dit-null-embed
 same file for every DiT quant), which belongs beside the other Flash files. Without it a request
 with `cfg_scale` above 1 is refused with the name of the missing file.
 
+Guidance does not repair words. Eight full songs (two prompts, with and without a trained LM
+adapter, two seeds), each rendered at 1, 2 and 3 from the same music tokens and transcribed with
+Whisper, kept the same share of correctly heard words to within about 4 points either way. At 2 and
+3 the DiT took about 1.7 times as long, and a 120 s streamed song still arrived about twice as fast
+as it plays on an RTX 5090.
+
 The music stage runs under a guard, `guarded_music` in `flash-contract.h`. It
 holds the newest 250 tokens (10 seconds) back from the DiT and the song, so
 nothing it drops is ever heard, streamed or not. A run of one token at the end
