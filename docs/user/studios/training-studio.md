@@ -153,6 +153,9 @@ Side-Step is a separate, more comprehensive Python training suite. This system r
 Dataset and training-status views keep results separate for each **Train on**
 target. Switching workers does not cancel the job on the previous worker.
 Run indexes, mirrored previews and review records remain local to this PC.
+Opening a YuE2 or MiniMax-Music3 run from **Review** switches **Train on** to
+**This PC** and shows a notice if you had a worker selected. Select the worker
+again before starting your next run if you want it to train there.
 Active job status refreshes while work runs and stops at a terminal state;
 returning to Train, Review or Refine does not repeat a start or audition command.
 The YuE2 Train tab keeps a finished run's chart and stops replaying its history

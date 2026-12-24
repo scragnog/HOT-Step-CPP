@@ -348,6 +348,7 @@
     "globalBar.modelBucket.flow": "Codec flow model",
     "globalBar.modelBucket.scalar_decoder": "Waveform decoder",
     "trainingStudio.review.intro": "Runs with rungs you have not scored yet. Click one to render previews, listen and score.",
+    "trainingStudio.review.switchedToLocal": "Review switched \"Train on\" from {{worker}} to This PC. Your next training run will start here unless you change it.",
     "trainingStudio.review.empty": "Nothing waiting. Runs appear here once they have a saved checkpoint pair.",
     "trainingStudio.review.done": "Scored or finished ({{n}})",
     "trainingStudio.mm3.previewArtistCaption": "Artist caption",

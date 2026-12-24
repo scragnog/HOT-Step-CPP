@@ -5,7 +5,8 @@
 // list, each row naming its family.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ListChecks, RefreshCw } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { toast } from 'react-toastify';
 import { useTranslation } from 'react-i18next';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { resourceKey } from '@/queries/keys';
@@ -212,11 +213,33 @@ export const ReviewPanel: React.FC<{ family?: 'yue2' | 'mm3' }> = ({ family = 'y
   // A base-matched run's ladder lives on the Train page; the earlier recipe's
   // KL ladders still open on the (hidden) Refine tab.
   // An MM3 run's ladder is the one under Previous runs on the Train page.
-  const open = (r: Yue2ReviewRow) => { setRefineLadderRun(r.refineRun); void openDataset(r.datasetId).then(() => setPhase(r.baseMatched || mm3 ? 'train' : 'refine')); };
+  const latestOpen = useRef(0);
+  const open = async (r: Yue2ReviewRow) => {
+    const request = ++latestOpen.current;
+    setError('');
+    const { trainingWorker, setTrainingWorker } = useTrainingStore.getState();
+    if (trainingWorker !== null) {
+      // Switching resets the phase synchronously. Keep Review mounted while
+      // the local dataset opens so a failed read can show its error here.
+      void setTrainingWorker(null);
+      setPhase('review');
+      toast.info(t('trainingStudio.review.switchedToLocal',
+        'Review switched "Train on" from {{worker}} to This PC. Your next training run will start here unless you change it.',
+        { worker: trainingWorker }), { autoClose: false });
+    }
+    let failure = '';
+    await openDataset(r.datasetId, message => { failure = message; });
+    const current = useTrainingStore.getState();
+    if (request !== latestOpen.current || current.trainingWorker !== null || current.phase !== 'review') return;
+    if (failure) { setError(failure); return; }
+    if (current.selectedDatasetId !== r.datasetId) return;
+    setRefineLadderRun(r.refineRun);
+    setPhase(r.baseMatched || mm3 ? 'train' : 'refine');
+  };
   const Row: React.FC<{ r: Yue2ReviewRow }> = ({ r }) => (
     <div className="flex items-center gap-2">
       <div className="flex-1 min-w-0">
-        <TrainingReviewRunRow onOpen={() => open(r)}>
+        <TrainingReviewRunRow onOpen={() => void open(r)}>
           <span className="font-semibold text-sm text-zinc-800 dark:text-zinc-100 max-[1023px]:min-w-0 min-[1024px]:min-w-[180px]">{r.datasetName}</span>
           {r.origin && <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-500/15 text-violet-700 dark:text-violet-300" title={t('trainingStudio.review.originInfo', 'Trained on this worker and mirrored here; previews and scoring run here.') as string}>{r.origin}</span>}
           <span className="text-[11px] text-zinc-500">{formatDateTime(r.createdAt)}</span>
