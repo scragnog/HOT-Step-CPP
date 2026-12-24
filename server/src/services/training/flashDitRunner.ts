@@ -8,7 +8,7 @@ import { runOnGpuLane } from '../generation/gpuLane.js';
 import { evictOtherFamilies } from '../generation/residency.js';
 import { buildFlashDitTrainArgs, flashAdapterFile, flashStateFile, flashStepStats } from './flashTrain.js';
 import { flashAdapterSteps, flashStateSteps, type FlashPreviewPrompt } from './flashRuns.js';
-import { flashTakeDone, renderFlashTake, saveFlashTake } from './flashPreview.js';
+import { flashTakeDone, renderFlashTake, saveFlashTake, type FlashPreviewSong } from './flashPreview.js';
 import type { FlashPreviewOptions, FlashRecipe } from '../../contracts/flashTraining.js';
 import { emitProgress, isCancelled, killJobChild, pushEvent, type TrainingJob } from './labelingQueue.js';
 import { runYue2AceTrain, YUE2_IDLE_MS, type RelayState } from './yue2TrainRunner.js';
@@ -24,7 +24,7 @@ export function relayFlashDitStep(job: TrainingJob, ev: Record<string, unknown>,
 interface DitState extends RelayState { loaded: boolean; pausedAt: number; resumeState: string }
 export interface FlashDitStageOptions {
   out: string; corpus: string; dit: string; lm: string; lmAdapter: string; planAdapter?: string; trigger?: string;
-  prompt?: FlashPreviewPrompt; preview: FlashPreviewOptions; depth: number; gpuUuid?: string;
+  prompt?: FlashPreviewPrompt; preview: FlashPreviewOptions & FlashPreviewSong; depth: number; gpuUuid?: string;
   recipe: Pick<FlashRecipe, 'steps' | 'saveEvery'>; target: number;
   /** The LM rung this stage serves: its preview is keyed by it, so a rung past the DiT's stop renders with the DiT it kept. Default `target`. */
   lmStep?: number;
@@ -44,13 +44,14 @@ export async function runFlashDitStage(job: TrainingJob, o: FlashDitStageOptions
   };
   /** The take for LM rung `step`, with the DiT adapter saved at `ditStep` (the same step unless the DiT had stopped). */
   const render = async (step: number, ditStep = step) => {
-    if (!o.preview.enabled || !o.prompt || isCancelled(job) || flashTakeDone(o.out, step, false, o.preview.seed)) return;
+    const { seed, score, basePlan } = o.preview;
+    if (!o.preview.enabled || !o.prompt || isCancelled(job) || flashTakeDone(o.out, step, false, seed)) return;
     job.phase = 'preview'; emitProgress(job);
     try {
       const take = await runOnGpuLane(async () => {
         await evictOtherFamilies('flash');
         return renderFlashTake({ lm: path.basename(o.lm), prompt: o.prompt!, adapter: o.lmAdapter, planAdapter: o.planAdapter, ditAdapter: flashAdapterFile(o.out, ditStep), step,
-          seed: o.preview.seed, scale: o.preview.adapterScale, depth: o.depth, extra: false, signal: job.controller.signal });
+          seed, score, basePlan, scale: o.preview.adapterScale, depth: o.depth, extra: false, signal: job.controller.signal });
       }, { label: 'flash DiT checkpoint preview', family: 'flash' });
       saveFlashTake(o.out, take);
     } catch (err: any) {

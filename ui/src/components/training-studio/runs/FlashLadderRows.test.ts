@@ -15,7 +15,7 @@ import type { ScoredPreview, ScoredReviewState } from './ScoredLadderRows';
 registerCssStubLoader();
 Object.assign(globalThis, { localStorage: new MemoryStorage(), React: await import('react') });
 const { ScoredLadderRows } = await import('./ScoredLadderRows');
-const { FlashFollowBadge, FlashFollowSummary } = await import('./FlashFollow');
+const { FlashFollowBadge, FlashFollowSummary, flashTakeNote } = await import('./FlashFollow');
 
 await i18n.use(initReactI18next).init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
@@ -33,8 +33,13 @@ const review: ScoredReviewState = { blind: false, scores: {}, notes: {}, onNote:
 const html = (l: FlashLadderResponse, extra: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(ScoredLadderRows, {
   ladder: l, review, rendering: null, picking: false, onRender: () => {}, onUse: () => {}, useLabel: 'Use this rung', showLoss: false,
   captionLabel: (p: ScoredPreview) => p.base ? 'Base model' : 'Adapter',
-  takeNote: (p: ScoredPreview) => (p as FlashLadderPreview).endedOnItsOwn === true ? 'This preview ended on its own'
-    : (p as FlashLadderPreview).endedOnItsOwn === false ? 'This preview hit the length limit' : undefined, ...extra }));
+  takeNote: (p: ScoredPreview) => flashTakeNote(i18n.t, p as FlashLadderPreview), ...extra }));
+
+test('a silent score and a mark from other songs are explained on the affected take', () => {
+  const out = html(ladder({ previews: [take({ noVocalNotes: true, differentTestSong: true })] }));
+  assert.match(out, /The score has no vocal notes · The mark comes from other songs · This preview ended on its own/);
+  assert.doesNotMatch(html(ladder()), /no vocal notes|other songs/);
+});
 
 test('each take says whether it ended on its own or hit the limit; a take with no record says nothing', () => {
   const out = html(ladder());

@@ -354,9 +354,19 @@ run still trains on this PC only.
 
 ## Checkpoint previews
 
-With previews on, every saved rung gets one full-song take at a fixed seed, plus a
-take from the base model (no adapter) before training. Every take uses the run's
-recorded LM so you can compare each rung with the base.
+With previews on, every saved rung plays the same full song. Once Flash has
+chosen the Plan adapter and before Music starts, it picks the two songs for the
+[score check](#score-check). Each rung plays the first song with the same seed
+and written score. Resuming an older run keeps the song its rungs already play.
+The optional base preview uses no adapter, so it can have its own score.
+
+Flash tries your preview seed first. If the lyrics have words, it looks for
+three consecutive bars with vocal notes starting within 40 seconds. It tries
+another seed if the singer comes in late or never starts. It also checks for
+copied melodies when the Plan adapter has training scores. If every try fails,
+Flash logs a warning and plays the best attempt. Instrumentals need no vocal
+notes. These checks also run in Steps mode, with the Music stop turned off or
+without SheetSage2. Extra takes start with a random seed and get the same checks.
 
 By default a take uses the first sung track's caption with the newest lyrics Lyric
 Studio generated for the dataset's artist, so every rung sings words it never
@@ -384,6 +394,9 @@ on **Review** plays the paired takes, and **Render more** uses both adapters too
 On **Train** or **Review**, choose **Score** on a preview to hear its saved ABC
 score and compare it with the rendered take. Starting either player pauses the
 other. Older previews without a saved score show **No score saved**.
+Review flags a score with no vocal notes when the lyrics have words. It also
+tells you when the mark comes from other songs. Both notes use the saved
+scores, so they apply to older runs too.
 
 ## Review
 
@@ -413,11 +426,13 @@ drift. The score check marks each saved step **Follows the score**, **Partly
 follows the score** or **Loses the tune**, so you can pick by ear among the ones
 that still follow. It says nothing about likeness and never picks a step.
 
-Every step plays the same two songs: the preview prompt with two scores, each with
-singing by 40 seconds where the model can write one. SheetSage2 writes down the
-notes it hears, and the check compares them with the score. Hover a mark for the
-numbers. The base model plays both songs too. If it loses one, that song does not
-count, and if it loses both, the check says it cannot judge the run.
+The test uses the same two scores at every step. It reuses a saved preview
+when its seed and score match, so it usually only needs to render the second
+song. SheetSage2 writes down the notes it hears and the test compares them
+with the written score. Hover a mark for the numbers. The base model plays
+both songs too. If it loses one, that song does not count. If it loses both,
+the check cannot judge the run. With sung lyrics, at least one score needs
+vocal notes for the test to run.
 
 The check starts by itself after a run trained with previews on. For an older run,
 press **Check which steps follow the score** on its ladder. It takes a few minutes

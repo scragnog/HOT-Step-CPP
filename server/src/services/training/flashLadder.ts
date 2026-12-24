@@ -14,6 +14,8 @@ import { getDb } from '../../db/database.js';
 import { getSetting, setSetting } from '../../db/lireekDb.js';
 import { engineReady } from '../../engineState.js';
 import { isEngineSuspended } from '../aceEngineProcess.js';
+import { flashBackend, flashLmScore } from '../backends/flash/index.js';
+import { hasSoundingVocalBar, withoutLyricSectionTags } from '../backends/yue2/scoreHealth.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
 import { evictOtherFamilies } from '../generation/residency.js';
 import { getDataset } from './datasetsRepo.js';
@@ -24,13 +26,13 @@ import { acceptTrainingSnapshot, registerTrainingOperations, trainingOp, Trainin
 import { setYue2ReviewComplete, setYue2RunFinished, withYue2RunLock, yue2ReviewComplete, yue2RunFinished } from './yue2AitkRuns.js';
 import type { Yue2CleanupItem } from './yue2Cleanup.js';
 import { flashFollowResult } from './flashFollow.js';
-import { flashFollowProblem, untestedFlashSteps } from './flashFollowCheck.js';
+import { flashFollowProblem, guardedFlashSong, untestedFlashSteps } from './flashFollowCheck.js';
 import { flashAdapterFile, flashAdapterRoot, flashDitRunDir } from './flashTrain.js';
 import {
   flashBlindLabels, flashMusicAdapterStep, flashPairedDit, flashPlanAdapter, flashRungAdapters, flashRunLiveOnWorker, flashRunState, flashTargetResult, lossAt, listFlashRuns, patchFlashManifest, readFlashLog, readFlashRun, thin, type FlashRunInfo,
 } from './flashRuns.js';
 import {
-  extraSeed, flashPreviewDir, flashRunPrompt, flashTakeDone, listFlashPreviews, renderFlashTake, saveFlashTake,
+  extraSeed, fixedFlashSong, flashPreviewDir, flashRunPrompt, flashSongInput, flashTakeDone, listFlashPreviews, renderFlashTake, savedFlashSong, saveFlashTake,
 } from './flashPreview.js';
 import {
   flashPresetRefs, flashRunBytes, getFlashAlbumScore, listFlashRungScores, planFlashCleanup, runFlashCleanup, scoreFlashAlbum, scoreFlashRung,
@@ -99,10 +101,17 @@ function listedFlashPreviews(run: FlashRunInfo) {
   ];
 }
 
-function previewSummary(run: string, { abc, ...preview }: ReturnType<typeof saveFlashTake>, stage: 'lm' | 'dit'): FlashLadderPreview {
+function previewSummary(run: FlashRunInfo, { abc, ...preview }: ReturnType<typeof saveFlashTake>, stage: 'lm' | 'dit',
+  follow = flashFollowResult(run.manifest.follow, run.steps)): FlashLadderPreview {
+  const hasScore = typeof abc === 'string' && !!abc.trim();
+  const sung = withoutLyricSectionTags(run.manifest.previewPrompt?.lyrics ?? '').trim();
+  const judged = follow?.steps.find(s => s.step === preview.step)?.songs;
+  const counted = run.manifest.follow?.songs.filter((_, i) => judged?.[i]?.judges);
   return {
-    ...preview, hasScore: typeof abc === 'string' && !!abc.trim(),
-    audioUrl: preview.pruned ? '' : flashPreviewUrl(run, preview.file, stage),
+    ...preview, hasScore,
+    ...(hasScore && sung && !hasSoundingVocalBar(abc) ? { noVocalNotes: true } : {}),
+    ...(hasScore && counted?.length && !counted.some(s => s.seed === preview.seed && s.abc === abc) ? { differentTestSong: true } : {}),
+    audioUrl: preview.pruned ? '' : flashPreviewUrl(run.run, preview.file, stage),
   };
 }
 
@@ -130,7 +139,7 @@ export function flashLadder(datasetId: string, runName: string): FlashLadderResp
     reviewComplete: yue2ReviewComplete(run.dir),
     inUse: linked && run.steps.some(s => sameRef(linked, flashAdapterFile(run.musicDir, s))) ? linked : null,
     checkpoints: run.steps.map(step => ({ step, ref: flashAdapterFile(run.musicDir, step), loss: lossAt(log.loss, step) })),
-    previews: listedFlashPreviews(run).map(({ record, stage }) => previewSummary(run.run, record, stage))
+    previews: listedFlashPreviews(run).map(({ record, stage }) => previewSummary(run, record, stage, follow))
       .sort((a, b) => a.step - b.step || Number(a.extra) - Number(b.extra) || a.ts - b.ts),
     blindLabels: flashBlindLabels(run.dir, run.run, run.steps),
     scores: listFlashRungScores(ds.id, run.run),
@@ -166,14 +175,24 @@ async function renderLocked(datasetId: string, runName: string, step: number): P
   if (!reserveGpuForPreview()) throw fail(409, 'The GPU is busy with a training job or another preview; previews wait until it ends.');
   return runReservedPreview(() => runOnGpuLane(async () => {
     await evictOtherFamilies('flash');
-    const seed = extra ? extraSeed(preview.seed) : preview.seed;
+    const lm = run.manifest.lm || String((await flashBackend.models!()).defaults?.lm ?? '');
+    const planAdapter = base ? undefined : flashPlanAdapter(run.dir, run.manifest);
+    const previous = base ? undefined : savedFlashSong(run.dir, ditDir ?? undefined);
+    const first = base && run.manifest.phases ? undefined : run.manifest.follow?.songs[0];
+    const fixed = fixedFlashSong(previous, first, planAdapter);
+    const seed = extra ? extraSeed(fixed?.seed ?? preview.seed) : preview.seed;
+    let song = extra ? undefined : fixed;
+    if (!song && flashLmScore({}, lm, [lm]).abc !== false) {
+      const picked = await guardedFlashSong({ ...run.manifest, lm }, prompt, planAdapter, new AbortController().signal,
+        (level, text) => console[level](`[Training] Flash preview ${runName} ${text}`), seed);
+      song = flashSongInput(picked, planAdapter);
+    }
     const take = await renderFlashTake({
-      lm: run.manifest.lm,
-      prompt, adapter: base ? undefined : flashAdapterFile(run.musicDir, step),
-      planAdapter: base ? undefined : flashPlanAdapter(run.dir, run.manifest), ditAdapter, ditStep, step, seed, scale: preview.adapterScale,
+      lm, prompt, adapter: base ? undefined : flashAdapterFile(run.musicDir, step),
+      planAdapter, ditAdapter, ditStep, step, ...(song ?? { seed }), scale: preview.adapterScale,
       depth: recipe.depth, extra, loss: base ? undefined : lossAt(readFlashLog(run.musicDir).loss, step),
     });
-    return [previewSummary(run.run, saveFlashTake(takeDir, take), ditAdapter ? 'dit' : 'lm')];
+    return [previewSummary(run, saveFlashTake(takeDir, take), ditAdapter ? 'dit' : 'lm')];
   }, { label: 'flash checkpoint preview', family: 'flash' }));
 }
 

@@ -252,7 +252,7 @@ export interface FlashPreviewOptions {
   baseline: boolean;
   /** Adapter strength for previews, 0 to 2. */
   adapterScale: number;
-  /** Fixed seed of the first take at every rung, so rungs compare like with like. */
+  /** Starting seed. Every rung uses the same seed and score after the score checks. */
   seed: number;
   /** Dataset sample whose caption and lyrics the previews use. Absent: the first sung track's caption with
    *  the newest Lyric Studio lyrics for the dataset's artist, so rungs sing words they never trained on. */
@@ -473,6 +473,10 @@ export interface FlashLadderPreview {
   pruned?: boolean;
   /** The take's saved record contains an ABC score. */
   hasScore?: boolean;
+  /** The lyrics have words but the saved score has no vocal notes. */
+  noVocalNotes?: boolean;
+  /** The rung's mark comes from other songs. */
+  differentTestSong?: boolean;
 }
 
 export interface FlashPreviewScoreResponse {

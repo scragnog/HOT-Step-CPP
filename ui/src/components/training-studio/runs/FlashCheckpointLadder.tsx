@@ -12,7 +12,7 @@ import { scopedKey, setBackendParamsFor, useGlobalParamsStore } from '@/stores/g
 import { changed } from '@/queries/cover-lyrics/reads';
 import { useBackendStore } from '@/stores/backendStore';
 import { readJson } from '@/utils/storage/storageJson';
-import { FlashFollowBadge, FlashFollowPanel } from './FlashFollow';
+import { FlashFollowBadge, FlashFollowPanel, flashTakeNote } from './FlashFollow';
 import { FlashTargetSummary } from './FlashTargetSummary';
 import { FlashPreviewScoreButton } from './FlashPreviewScore';
 import { ScoredCheckpointLadder, type ScoredLadderFamily } from './ScoredCheckpointLadder';
@@ -70,12 +70,7 @@ const FLASH_FAMILY: ScoredLadderFamily<FlashLadderResponse> = {
   cleanupIntro: t => t('trainingStudio.flash.cleanupAdapterIntro', 'Cleanup keeps the selected adapters and your rung scores. Removing the saved training states ends the run’s resumability.'),
   scoreboardFormula: t => t('trainingStudio.mm3.scoreboardFormula', 'Overall = (likeness + (6 − corruption)) / 2.'),
   captionLabel: t => p => p.base ? t('trainingStudio.flash.takeBase', 'Base model') : t('trainingStudio.flash.takeRung', 'Adapter'),
-  takeNote: t => p => {
-    const { endedOnItsOwn: ended, ditStep } = p as FlashLadderPreview;
-    return [ditStep && t('trainingStudio.flash.finishedDit', 'Heard with the finished DiT (step {{step}})', { step: ditStep }),
-      ended === true ? t('trainingStudio.flash.endedOnItsOwn', 'This preview ended on its own')
-        : ended === false && t('trainingStudio.flash.hitLimit', 'This preview hit the length limit')].filter(Boolean).join(' · ') || undefined;
-  },
+  takeNote: t => p => flashTakeNote(t, p as FlashLadderPreview),
   takeActions: (ladder, preview, blind) => <FlashPreviewScoreButton
     key={`${ladder.dataset.id}:${ladder.run}:${preview.id}`}
     datasetId={ladder.dataset.id} run={ladder.run} preview={preview as FlashLadderPreview} blind={blind} />,

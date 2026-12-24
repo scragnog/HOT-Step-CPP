@@ -4,7 +4,8 @@
 import { Check, Loader2, Square } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { FlashFollowMark, FlashFollowResult, FlashFollowSong, FlashLadderResponse } from '../../../../../server/src/contracts/flashTraining';
+import type { TFunction } from 'i18next';
+import type { FlashFollowMark, FlashFollowResult, FlashFollowSong, FlashLadderPreview, FlashLadderResponse } from '../../../../../server/src/contracts/flashTraining';
 import { ModelManagerModal } from '@/components/model-manager/ModelManagerModal';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { useActiveTrainingJob, useReload } from '@/queries/training-runs/hooks';
@@ -18,6 +19,16 @@ const MARK_STYLE: Record<FlashFollowMark, string> = {
   loses: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
   unknown: 'bg-zinc-500/15 text-zinc-600 dark:text-zinc-300',
 };
+
+export function flashTakeNote(t: TFunction, { noVocalNotes, differentTestSong, endedOnItsOwn: ended, ditStep }: FlashLadderPreview) {
+  return [
+    noVocalNotes && t('trainingStudio.flash.noVocalNotes', 'The score has no vocal notes'),
+    differentTestSong && t('trainingStudio.flash.differentTestSong', 'The mark comes from other songs'),
+    ditStep && t('trainingStudio.flash.finishedDit', 'Heard with the finished DiT (step {{step}})', { step: ditStep }),
+    ended === true ? t('trainingStudio.flash.endedOnItsOwn', 'This preview ended on its own')
+      : ended === false && t('trainingStudio.flash.hitLimit', 'This preview hit the length limit'),
+  ].filter(Boolean).join(' · ') || undefined;
+}
 
 /** One step's mark, with its numbers on hover. Nothing for a step that was not checked. */
 export function FlashFollowBadge({ follow, step }: { follow?: FlashFollowResult; step: number }) {

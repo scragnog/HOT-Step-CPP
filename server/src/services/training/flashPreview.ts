@@ -47,6 +47,7 @@ export async function flashRunPrompt(ds: TrainingDatasetRow, run: FlashRunInfo):
   if (run.manifest.previewPrompt) return run.manifest.previewPrompt;
   const previewPrompt = resolveFlashPreviewPrompt(ds, await buildSamples(ds), run.manifest.preview);
   patchFlashManifest(run.dir, { previewPrompt });
+  run.manifest.previewPrompt = previewPrompt;
   return previewPrompt;
 }
 
@@ -72,7 +73,7 @@ type FlashWrittenScore = FlashPlanFields & { abc?: string };
 type FlashScorePrompt = Pick<FlashPreviewPrompt, 'caption' | 'lyrics'>;
 
 /** `abc` is the score the take was asked to play. It stays on this server: the ladder sends takes without it. */
-export type FlashTakeRecord = Omit<FlashLadderPreview, 'audioUrl' | 'hasScore'> & { abc?: string };
+export type FlashTakeRecord = Omit<FlashLadderPreview, 'audioUrl' | 'hasScore' | 'noVocalNotes' | 'differentTestSong'> & { abc?: string };
 
 export interface FlashTake {
   wav: Buffer;
@@ -143,13 +144,14 @@ export async function renderFlashTake(input: FlashRenderInput): Promise<FlashTak
     if (!result.ok) throw new Error('Could not download the Flash render');
     const wav = Buffer.from(await result.arrayBuffer());
     const musicEnd = detail.flash_plan?.music_end;
+    const score = input.score || detail.abc;
     return {
       wav,
       record: {
         id: `${input.step}-${input.seed}-${t0}`, step: input.step, base: !input.adapter && !input.ditAdapter, file: '', seconds: wavSeconds(wav),
         seed: input.seed, caption: input.prompt.caption, renderBase: lm, loss: input.loss,
         ms: Date.now() - t0, ts: Date.now(), extra: input.extra, endedOnItsOwn: isEndedOnItsOwn(musicEnd),
-        ...(detail.abc ? { abc: detail.abc } : {}), ...(input.ditStep ? { ditStep: input.ditStep } : {}),
+        ...(score ? { abc: score } : {}), ...(input.ditStep ? { ditStep: input.ditStep } : {}),
       },
     };
   } finally {
@@ -252,6 +254,28 @@ export function listFlashPreviews(runDir: string): Array<FlashLadderPreview & { 
       return [{ ...rec, file, audioUrl: '', ...(names.has(file) ? {} : { pruned: true }) }];
     } catch { return []; }
   }).sort((a, b) => a.step - b.step || Number(a.extra) - Number(b.extra) || a.ts - b.ts);
+}
+
+export type FlashPreviewSong = Pick<FlashRenderInput, 'seed' | 'score' | 'basePlan'>;
+
+/** Even a pruned rung can tell us the song an older run used. Ignore the base and random takes. */
+export function savedFlashSong(dir: string, ditDir?: string): FlashPreviewSong | undefined {
+  for (const folder of ditDir ? [ditDir, dir] : [dir]) {
+    const take = listFlashPreviews(folder).find(p => p.step > 0 && !p.base && !p.extra);
+    if (take) return { seed: take.seed, score: take.abc };
+  }
+  return undefined;
+}
+
+/** If the base LM wrote the score it must also write the plan, even with a Music adapter loaded. */
+export function flashSongInput(song: { seed: number; abc: string }, planAdapter?: string): FlashPreviewSong {
+  return { seed: song.seed, score: song.abc, basePlan: !planAdapter };
+}
+
+/** Older ladders can have a fixed song distinct from both test songs. Never switch mid-run. */
+export function fixedFlashSong(previous: FlashPreviewSong | undefined, first: { seed: number; abc: string } | undefined, planAdapter?: string) {
+  if (!first || (previous && (previous.seed !== first.seed || previous.score !== first.abc))) return previous;
+  return flashSongInput(first, planAdapter);
 }
 
 /** Has the run the fixed-seed take for this rung (or the base), with the DiT that finished alone at `ditStep` if one did? */

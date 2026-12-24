@@ -1,7 +1,7 @@
 // training/flashFollowCheck.ts — the score check: renders a run's saved LM steps on the same two
 // written scores, transcribes them and keeps the readings flashFollow.ts marks the steps from.
 //
-// The two songs are the run's preview prompt on the preview seed and on the next one, each written
+// The two songs start from the preview seed and the next one. Each score is written
 // once by the run's Plan adapter (the base LM without one) and then handed to every step, so steps
 // differ only in the music. Step 0 is the base LM on the same scores: a song it loses too judges
 // nothing. Each step's readings are saved as they land, so a cancelled check keeps what it finished.
@@ -15,15 +15,15 @@ import { withFfmpegOnPath } from '../../config.js';
 import type { FlashFollowProblem, FlashFollowReading } from '../../contracts/flashTraining.js';
 import { guardFlashScore, readFlashTrainingScores } from '../backends/flash/copyGuard.js';
 import { flashLmScore } from '../backends/flash/index.js';
-import { withoutLyricSectionTags } from '../backends/yue2/scoreHealth.js';
+import { hasSoundingVocalBar, withoutLyricSectionTags } from '../backends/yue2/scoreHealth.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
 import { evictOtherFamilies } from '../generation/residency.js';
 import { buildGpuEnv } from '../gpuDevices.js';
 import { aceTrainExe } from './aceTrain.js';
 import { getDataset } from './datasetsRepo.js';
 import { compareFollow, flashFollowResult, followNotes, type FlashFollowRecord } from './flashFollow.js';
-import { flashPreviewDir, flashRunPrompt, listFlashPreviews, renderFlashTake, writeFlashScore } from './flashPreview.js';
-import { flashRungAdapters, patchFlashManifest, readFlashManifest, readFlashRun, type FlashPreviewPrompt, type FlashRunInfo } from './flashRuns.js';
+import { flashPreviewDir, flashRunPrompt, flashSongInput, listFlashPreviews, renderFlashTake, writeFlashScore } from './flashPreview.js';
+import { flashRungAdapters, patchFlashManifest, readFlashManifest, readFlashRun, type FlashPreviewPrompt, type FlashRunInfo, type FlashRunManifest } from './flashRuns.js';
 import { flashDitRunDir } from './flashTrain.js';
 import { emitJob, emitProgress, finishJob, isCancelled, startFlashFollowJob, type TrainingJob } from './labelingQueue.js';
 import { log } from './yue2TrainRunner.js';
@@ -53,31 +53,30 @@ const flashLane = <T>(fn: () => Promise<T>, signal: AbortSignal): Promise<T> => 
   return fn();
 }, { label: 'flash score check', family: 'flash', signal });
 
-/** The run's two songs: stored ones, or two scores written now and stored. */
-async function followSongs(run: FlashRunInfo, prompt: FlashPreviewPrompt, planAdapter: string | undefined, signal: AbortSignal, say: Log): Promise<FlashFollowRecord> {
-  const { manifest } = run;
+/** Keep the score as well as the seed. The guard can fall back to an earlier attempt. */
+export async function guardedFlashSong(manifest: FlashRunManifest, prompt: FlashPreviewPrompt, planAdapter: string | undefined,
+  signal: AbortSignal, say: Log, start: number, retries?: number) {
+  const written = new Map<number, string>();
+  const write = async (seed: number) => {
+    const abc = (await flashLane(() => writeFlashScore(manifest.lm, manifest.recipe.depth, prompt, seed, planAdapter, signal, manifest.preview.adapterScale), signal))?.abc;
+    if (!abc?.trim()) throw new Error('The model could not write a score');
+    written.set(seed, abc);
+    return abc;
+  };
+  const { seed } = await guardFlashScore({ seed: start, lyrics: prompt.lyrics, write, retries,
+    training: planAdapter ? readFlashTrainingScores(planAdapter) : null, log: (level, text) => say(level === 'INFO' ? 'info' : 'warn', text) });
+  // With no sung words or training scores the guard skips writing altogether.
+  return { seed, abc: written.get(seed) ?? await write(seed) };
+}
+
+/** The caller saves these once it owns the run directory. A fresh Music trainer creates it on load. */
+export async function followSongs(manifest: FlashRunManifest, prompt: FlashPreviewPrompt, planAdapter: string | undefined, signal: AbortSignal, say: Log): Promise<FlashFollowRecord> {
   if (manifest.follow) return manifest.follow;
   const songs: FlashFollowRecord['songs'] = [];
   for (const start of [manifest.preview.seed, (manifest.preview.seed + 1) % 2 ** 32]) {
-    const written = new Map<number, string>();
-    const write = async (seed: number) => {
-      const abc = (await flashLane(() => writeFlashScore(manifest.lm, manifest.recipe.depth, prompt, seed, planAdapter, signal, manifest.preview.adapterScale), signal))?.abc ?? '';
-      written.set(seed, abc);
-      return abc;
-    };
-    // The same rule renders use: a late singer or a copied training melody gets another score.
-    const { seed } = await guardFlashScore({ seed: start, lyrics: prompt.lyrics, write, retries: SCORE_RETRIES,
-      training: planAdapter ? readFlashTrainingScores(planAdapter) : null, log: (level, text) => say(level === 'INFO' ? 'info' : 'warn', text) });
-    const abc = written.get(seed) ?? await write(seed);
-    if (!abc) throw new Error('The model could not write a score to check against');
-    songs.push({ seed, abc });
+    songs.push(await guardedFlashSong(manifest, prompt, planAdapter, signal, say, start, SCORE_RETRIES));
   }
-  if (withoutLyricSectionTags(prompt.lyrics).trim() && !songs.some(song => followNotes(song.abc).vocal.length)) {
-    throw new Error(`The model wrote no score with singing in it in ${2 * (SCORE_RETRIES + 1)} tries, so there is nothing to check`);
-  }
-  const follow = { songs, readings: {} };
-  patchFlashManifest(run.dir, { follow });
-  return follow;
+  return { songs, readings: {} };
 }
 
 /** SheetSage2 on each file. Pinned to the standard transcriber: the pass lines were set with it. */
@@ -107,7 +106,13 @@ export async function checkFlashStep(runName: string, step: number, signal: Abor
   const prompt = await flashRunPrompt(ds, run);
   const adapters = flashRungAdapters(runName, run.dir, manifest, step);
   const planAdapter = adapters.flashPlanAdapter || undefined;
-  const { songs } = await followSongs(run, prompt, planAdapter, signal, say);
+  const follow = await followSongs(manifest, prompt, planAdapter, signal, say);
+  if (!manifest.follow) patchFlashManifest(run.dir, { follow });
+  const { songs } = follow;
+  // A fallback score can still be previewed, but an instrumental match cannot judge a singer.
+  if (withoutLyricSectionTags(prompt.lyrics).trim() && !songs.some(song => hasSoundingVocalBar(song.abc))) {
+    throw new Error('Neither saved score has singing in it, so there is nothing to check');
+  }
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hotstep-flash-follow-'));
   try {
     const ditAdapter = step ? adapters.flashDitAdapter || undefined : undefined;
@@ -119,7 +124,7 @@ export async function checkFlashStep(runName: string, step: number, signal: Abor
       const heard = takes.find(p => p.step === step && !p.pruned && p.seed === song.seed && p.abc === song.abc);
       if (heard) { files.push(path.join(flashPreviewDir(takesDir), heard.file)); continue; }
       const { wav } = await flashLane(() => renderFlashTake({ lm: manifest.lm, prompt, adapter: step ? adapters.flashLmAdapter : undefined,
-        planAdapter, basePlan: !planAdapter, ditAdapter, step, seed: song.seed, score: song.abc, scale: manifest.preview.adapterScale,
+        planAdapter, ditAdapter, step, ...flashSongInput(song, planAdapter), scale: manifest.preview.adapterScale,
         depth: manifest.recipe.depth, extra: true, signal }), signal);
       const file = path.join(temp, `render${i + 1}.wav`);
       fs.writeFileSync(file, wav);

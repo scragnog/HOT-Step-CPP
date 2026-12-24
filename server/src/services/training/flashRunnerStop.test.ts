@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import test, { after } from 'node:test';
+import test, { after, type TestContext } from 'node:test';
 import type { FlashDitMode, FlashRecipe } from '../../contracts/flashTraining.js';
 import type { TrainingJob } from './labelingQueue.js';
 
@@ -65,8 +65,9 @@ async function fakeTrainer(args: string[], say: (event: object) => void): Promis
   if (ditOut) assert.equal(stepOf(opt('--dit-resume')), Math.min(from, ditSteps), 'the pair resumes from one step');
   fs.mkdirSync(out, { recursive: true });
   say({ stage: 'load', step: from, total: steps, songs: 3, device: 'CPU' });
-  while (job.phase !== 'training') await new Promise(resolve => setTimeout(resolve, 1));
-  if (who !== 'dit' && !runs.readFlashManifest(out)!.follow) {
+  while (job.phase !== 'training' && job.phase !== 'music-training') await new Promise(resolve => setTimeout(resolve, 1));
+  const manifest = who !== 'dit' && job.phase === 'training' ? runs.readFlashManifest(out) : null;
+  if (manifest && !manifest.preview.enabled && !manifest.follow) {
     const mark = (step: number) => [1, 2].map(seed => ({ seed, vocal: step < losesFrom ? 0.95 : 0.3, late: 0.3, instruments: 0.9 }));
     runs.patchFlashManifest(out, { follow: { songs: [{ seed: 1, abc: 'X:1' }, { seed: 2, abc: 'X:1' }],
       readings: Object.fromEntries([0, 10, 20, 30, 40, 50, 60].map(step => [step, mark(step)])) } });
@@ -94,6 +95,149 @@ async function fakeTrainer(args: string[], say: (event: object) => void): Promis
 // ── starting a run as the route does ─────────────────────────────────────
 
 const preview = { ...FLASH_PREVIEW_DEFAULTS, enabled: false };
+const abc = (voice: string) => `X:1\nM:4/4\nL:1/8\nQ:1/4=120\nV: Vocal\nV: Ins\nK:C\nV: Vocal\n${voice}|\nV: Ins\nC8|\n`;
+const silent = abc('Z3'), sung = abc('C8|D8|E8');
+
+const lm = 'flash-lm-bf16.gguf';
+const previewRun = (run: string) => ({ version: 1, run, datasetId: 'ds', datasetSlug: 'album', datasetName: 'An album', createdAt: 1, lm,
+  recipe: train.resolveFlashRecipe({ steps: 20, saveEvery: 10 }), preview: { ...FLASH_PREVIEW_DEFAULTS, baseline: false },
+  previewPrompt: { songId: 'x', title: 'Track', caption: 'c', lyrics: '[Verse]\nWords' }, previewMode: 'parallel' } as const);
+
+async function previewEngine(t: TestContext, write = (seed: number) => seed === 424242 || seed === 424243 ? silent : sung) {
+  const { setEngineReady } = await import('../../engineState.js');
+  const { _setEvictionBackends } = await import('../generation/residency.js');
+  const { flashBackend } = await import('../backends/flash/index.js');
+  t.mock.method(flashBackend, 'models', async () => ({ buckets: { lm: [lm] }, defaults: { lm } }));
+  setEngineReady(true, 'fixture');
+  _setEvictionBackends(() => []);
+  t.after(() => { setEngineReady(false, ''); _setEvictionBackends(null); });
+  const requests: Array<{ seed: number; score_only?: boolean; score?: string; dit_lora?: string; plan_lora?: string; lora_plan_scale?: number }> = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    const u = new URL(url);
+    if (u.pathname === '/flash/synth') {
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json({ job_id: String(requests.length) });
+    }
+    if (u.searchParams.has('result')) return new Response('RIFF');
+    const req = requests[Number(u.searchParams.get('id')) - 1];
+    return Response.json({ status: 'done', abc: req.score ?? write(req.seed) });
+  });
+  return requests;
+}
+
+test('parallel DiT previews play the first checked song, including a replacement for a silent seed', async t => {
+  const requests = await previewEngine(t);
+  const { listFlashPreviews } = await import('./flashPreview.js');
+  const run = 'album-preview', runDir = train.flashRunDir(run);
+  const manifest = { ...previewRun(run), dit: { encoderId: 'e', mode: 'together', state: 'pending' } };
+  await go({ run, runDir, resume: false, manifest, previewMode: 'parallel' });
+  const takes = listFlashPreviews(train.flashDitRunDir(run));
+  assert.deepEqual(takes.map(p => p.seed), [1424275, 1424275]);
+  const follow = runs.readFlashManifest(runDir)!.follow!;
+  assert.deepEqual(follow.songs, [{ seed: 1424275, abc: sung }, { seed: 1424276, abc: sung }]);
+  assert.deepEqual(requests.filter(r => r.score_only).map(r => r.seed), [424242, 1424275, 424243, 1424276]);
+  assert.ok(requests.filter(r => !r.score_only).every(r => r.score === sung && r.dit_lora && r.lora_plan_scale === 0));
+  const marks = follow.songs.map(({ seed }) => ({ seed, vocal: 0.94, instruments: 0.9, late: null }));
+  runs.patchFlashManifest(runDir, { follow: { ...follow, readings: { 0: marks, 10: marks } } });
+  const { flashLadder } = await import('./flashLadder.js');
+  const [matching] = flashLadder('ds', run).previews;
+  assert.ok(!matching.noVocalNotes && !matching.differentTestSong);
+});
+
+test('paused independent DiT previews use the settled Plan adapter and its checked score', async t => {
+  const requests = await previewEngine(t);
+  const { testHooks } = await import('../aceEngineProcess.js');
+  const { aceClient } = await import('../aceClient.js');
+  // A pause restarts the engine. The fixture has no PID and never opens a port.
+  t.mock.method(testHooks, 'spawn', () => Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }));
+  t.mock.method(testHooks, 'listGpus', () => []);
+  t.mock.method(aceClient, 'isReachable', async () => true);
+  const fixture = path.join(root, 'bin', 'no-engine-here');
+  touch(fixture);
+  t.after(() => fs.unlinkSync(fixture));
+  const run = 'album-paused', runDir = train.flashRunDir(run);
+  const plan = train.flashAdapterFile(path.join(runDir, 'plan'), 20);
+  touch(plan);
+  const base = previewRun(run);
+  const manifest = { ...base, previewMode: 'pause', dit: { encoderId: 'e', mode: 'independent', state: 'pending' },
+    phases: { plan: { recipe: base.recipe, checkpointStep: 20 }, music: { steps: 20 } } } as const;
+  runs.writeFlashManifest(runDir, manifest);
+  await go({ run, runDir, resume: true, manifest, previewMode: 'pause' });
+  assert.ok(requests.every(r => r.plan_lora === plan));
+  assert.deepEqual(requests.filter(r => !r.score_only).map(r => [r.seed, r.score, !!r.dit_lora]),
+    [[1424275, sung, true], [1424275, sung, true]]);
+});
+
+test('a resume keeps the old DiT rung score even when the marks came from other songs', async t => {
+  const requests = await previewEngine(t);
+  const { saveFlashTake, listFlashPreviews } = await import('./flashPreview.js');
+  const { flashLadder } = await import('./flashLadder.js');
+  const run = 'album-resume', runDir = train.flashRunDir(run), ditDir = train.flashDitRunDir(run);
+  const songs = [424242, 424243].map(seed => ({ seed, abc: sung }));
+  const marks = songs.map(({ seed }) => ({ seed, vocal: 0.94, instruments: 0.9, late: null }));
+  const follow = { songs, readings: { 0: marks, 10: marks } };
+  const manifest = { ...previewRun(run), follow, dit: { encoderId: 'e', mode: 'together', state: 'pending' } } as const;
+  for (const dir of [runDir, ditDir]) { touch(train.flashAdapterFile(dir, 10)); touch(train.flashStateFile(dir, 10)); }
+  runs.writeFlashManifest(runDir, manifest);
+  saveFlashTake(ditDir, { wav: Buffer.from('RIFF'), record: { id: 'old', step: 10, base: false, file: '', seconds: 1,
+    seed: 424242, caption: 'c', ms: 1, ts: 1, extra: false, endedOnItsOwn: true, abc: silent } });
+  await go({ run, runDir, resume: true, manifest, previewMode: 'parallel' });
+  assert.deepEqual(requests.map(r => [r.seed, r.score]), [[424242, silent]]);
+  assert.equal(listFlashPreviews(ditDir)[1].abc, silent);
+  assert.deepEqual(runs.readFlashManifest(runDir)!.follow, follow);
+  const [old, fresh] = flashLadder('ds', run).previews;
+  assert.ok(old.noVocalNotes && old.differentTestSong && !('abc' in old));
+  assert.ok(fresh.noVocalNotes && !fresh.differentTestSong, 'no mark yet');
+});
+
+test('Review retries a silent extra take and accepts instruments alone for a tag-only prompt', async t => {
+  let tries = 0;
+  const requests = await previewEngine(t, () => ++tries === 2 ? sung : silent);
+  const { renderFlashLadderTake } = await import('./flashLadder.js');
+  const { saveFlashTake } = await import('./flashPreview.js');
+  const run = 'album-review', dir = train.flashRunDir(run), manifest = previewRun(run);
+  touch(train.flashAdapterFile(dir, 10));
+  runs.writeFlashManifest(dir, manifest);
+  saveFlashTake(dir, { wav: Buffer.from('RIFF'), record: { id: 'fixed', step: 10, base: false, file: '', seconds: 1,
+    seed: 1424275, caption: 'c', ms: 1, ts: 1, extra: false, endedOnItsOwn: true, abc: sung } });
+  const [extra] = await renderFlashLadderTake('ds', run, 10);
+  assert.equal(requests.length, 3);
+  assert.equal(extra.seed, requests[0].seed + 1_000_033);
+  assert.ok(extra.extra && requests[2].seed === extra.seed && requests[2].score === sung);
+  runs.patchFlashManifest(dir, { previewPrompt: { ...manifest.previewPrompt, lyrics: '[Instrumental]' } });
+  const [instrumental] = await renderFlashLadderTake('ds', run, 10);
+  assert.equal(tries, 3);
+  assert.equal(requests.at(-1)?.score, silent);
+  assert.ok(instrumental.hasScore && !instrumental.noVocalNotes);
+});
+
+test('the guard warns and keeps the best score when all attempts fail', async t => {
+  const late = abc('Z21|C8|D8|E8');
+  await previewEngine(t, seed => seed === 1424275 ? late : silent);
+  const { guardedFlashSong } = await import('./flashFollowCheck.js');
+  const manifest = previewRun('album-fallback'), warnings: string[] = [];
+  const chosen = await guardedFlashSong(manifest, manifest.previewPrompt, undefined, new AbortController().signal,
+    (level, text) => { if (level === 'warn') warnings.push(text); }, 424242);
+  assert.deepEqual(chosen, { seed: 1424275, abc: late });
+  assert.match(warnings.at(-1)!, /Every attempt failed.*1424275/);
+});
+
+test('without SheetSage2 the rung still plays the fallback, but silent songs cannot judge sung lyrics', async t => {
+  const sheet = path.join(root, 'models', 'sheetsage2-f16.gguf');
+  fs.unlinkSync(sheet);
+  t.after(() => touch(sheet));
+  const requests = await previewEngine(t, () => silent);
+  const { checkFlashStep, flashFollowProblem } = await import('./flashFollowCheck.js');
+  const run = 'album-no-sheet', runDir = train.flashRunDir(run);
+  const manifest = { ...previewRun(run), recipe: train.resolveFlashRecipe({ steps: 10, saveEvery: 10, stopOn: 'target', scoreStop: false }) };
+  assert.equal(flashFollowProblem(lm), 'transcriber');
+  await go({ run, runDir, resume: false, manifest, previewMode: 'parallel' });
+  assert.equal(requests.filter(r => r.score_only).length, 20);
+  assert.equal(requests.at(-1)?.score, silent);
+  await assert.rejects(checkFlashStep(run, 0, new AbortController().signal, () => {}), /Neither saved score has singing/);
+  assert.deepEqual(runs.readFlashManifest(runDir)!.follow?.readings, {});
+});
+
 async function go(opts: Record<string, unknown>) {
   trained = [];
   job = queue.createJob('flash-train', 'ds', [], { previewMode: 'off', ...opts });
