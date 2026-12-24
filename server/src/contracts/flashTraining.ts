@@ -483,6 +483,9 @@ export interface FlashPreviewScoreResponse {
   abc: string;
 }
 
+/** Whisper's count against the lyrics, or why this render has no count. Never used to stop training. */
+export type FlashWords = { right: number; total: number } | 'instrumental' | 'language' | 'no-model' | 'no-cli' | 'failed' | 'unclear';
+
 /** How close one render came to its written score, as shares of the notes heard (server flashFollow.ts).
  *  Null: the score has no such voice, or too little was sung to say. */
 export interface FlashFollowReading {
@@ -493,6 +496,8 @@ export interface FlashFollowReading {
   late: number | null;
   /** The render could not be transcribed; the numbers are then null. */
   error?: string;
+  /** Absent on checks made before word counting. */
+  words?: FlashWords;
 }
 export interface FlashFollowSong extends FlashFollowReading {
   follows: boolean;

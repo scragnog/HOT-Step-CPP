@@ -39,7 +39,8 @@ export function resolveFlashPreviewPrompt(
   if (!song) throw new Error('The dataset has no track with a caption for previews to use');
   const prompt = { songId: song.sampleId, title: song.tagTitle || song.filename, caption: flashCaption(song), lyrics: flashLyrics(song) };
   const gen = chosen || preview.lyricsSource === 'dataset' ? undefined : datasetGenerationLyrics(ds);
-  return gen ? { ...prompt, title: gen.title || prompt.title, lyrics: gen.lyrics, generationId: gen.id } : prompt;
+  if (gen) return { ...prompt, title: gen.title || prompt.title, lyrics: gen.lyrics, generationId: gen.id };
+  return song.language ? { ...prompt, language: song.language } : prompt;
 }
 
 /** The run's stored prompt. A run trained without previews gets one now, and keeps it. */
@@ -68,7 +69,7 @@ interface FlashSynthStatus extends AceJobStatus {
   error?: string;
 }
 
-interface FlashPlanFields { duration?: number; bpm?: number | string; keyscale?: string; timesignature?: string }
+interface FlashPlanFields { duration?: number; bpm?: number | string; keyscale?: string; timesignature?: string; language?: string }
 type FlashWrittenScore = FlashPlanFields & { abc?: string };
 type FlashScorePrompt = Pick<FlashPreviewPrompt, 'caption' | 'lyrics'>;
 

@@ -17,7 +17,7 @@ import { withBlindLabels } from './yue2AitkRuns.js';
 
 /** The prompt every take of a run sings, resolved once so Render more stays comparable. */
 /** songId is the track the caption came from; generationId is set when the lyrics are a Lyric Studio generation. */
-export interface FlashPreviewPrompt { songId: string; title: string; caption: string; lyrics: string; generationId?: number }
+export interface FlashPreviewPrompt { songId: string; title: string; caption: string; lyrics: string; language?: string; generationId?: number }
 
 export type FlashOutcome = 'finished' | 'stopped' | 'failed';
 

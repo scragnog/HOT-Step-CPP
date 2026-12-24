@@ -434,6 +434,22 @@ both songs too. If it loses one, that song does not count. If it loses both,
 the check cannot judge the run. With sung lyrics, at least one score needs
 vocal notes for the test to run.
 
+On **Train** and **Review**, **Words: 82% (base 96%)** means Whisper heard
+82% of the lyric words correctly at this save and 96% with the base LM.
+Whisper uses the same recordings as the score check. The count ignores section
+tags, text in parentheses and extra words. Only songs with a usable transcript
+for both versions count. If more than half the words are missing, the badge
+says **couldn't tell** for that song. Listen to the preview to check what
+Whisper missed.
+
+The word check adds time at each save but never stops training or changes
+the score mark. A short note replaces the percentage for instrumentals,
+unsupported languages, a missing Whisper model or CLI, or a failed
+transcription. Before starting a run, install a Whisper model from **Models**
+and [set up the Whisper CLI](../troubleshooting.md#whisper-lyrics-finds-no-executable).
+Training skips the download. Runs whose base score was checked before this
+feature keep their score marks without word counts.
+
 The check starts by itself after a run trained with previews on. For an older run,
 press **Check which steps follow the score** on its ladder. It takes a few minutes
 per step, you can stop it at any time, and finished steps keep their marks. It

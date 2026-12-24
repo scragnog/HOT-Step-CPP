@@ -30,10 +30,45 @@ export function flashTakeNote(t: TFunction, { noVocalNotes, differentTestSong, e
   ].filter(Boolean).join(' · ') || undefined;
 }
 
+/** Compare only pairs that Whisper could read on both sides. The note test has its own exclusions. */
+function wordMark(t: TFunction, songs: FlashFollowSong[], base: FlashFollowSong[]) {
+  const notes = {
+    instrumental: t('trainingStudio.flash.wordsInstrumental', 'instrumental'),
+    language: t('trainingStudio.flash.wordsLanguage', 'language unsupported by Whisper'),
+    'no-model': t('trainingStudio.flash.wordsNoModel', 'no Whisper model installed'),
+    'no-cli': t('trainingStudio.flash.wordsNoCli', 'Whisper CLI missing'),
+    failed: t('trainingStudio.flash.wordsFailed', 'transcription failed'),
+    unclear: t('trainingStudio.flash.wordsUnclear', "couldn't tell"),
+  };
+  let right = 0, baseRight = 0, total = 0;
+  const skipped = new Set<string>();
+  for (const [i, song] of songs.entries()) {
+    const save = song.words, ref = base[i]?.words;
+    if (!save || !ref || song.seed !== base[i].seed) continue;
+    if (typeof save === 'string') skipped.add(notes[save]);
+    else if (typeof ref === 'string') skipped.add(t('trainingStudio.flash.wordsBaseSkip', 'base model: {{reason}}', { reason: notes[ref] }));
+    else if (save.total === ref.total) {
+      right += save.right;
+      baseRight += ref.right;
+      total += save.total;
+    }
+  }
+  if (!total && !skipped.size) return null;
+  const result = total ? t('trainingStudio.flash.wordsResult', '{{save}}% (base {{base}}%)',
+    { save: Math.round(100 * right / total), base: Math.round(100 * baseRight / total) }) : '';
+  const reason = [...skipped].join(' · ');
+  const value = result && reason ? t('trainingStudio.flash.wordsPartial', '{{result}} · other song: {{reason}}', { result, reason }) : result || reason;
+  return <span className="text-[11px] text-zinc-600 dark:text-zinc-300 tabular-nums"
+    title={t('trainingStudio.flash.wordsInfo', 'Whisper compares the words it hears with the lyrics. Only songs it could check for both models count. This never stops training.')}>
+    {t('trainingStudio.flash.words', 'Words: {{value}}', { value })}
+  </span>;
+}
+
 /** One step's mark, with its numbers on hover. Nothing for a step that was not checked. */
 export function FlashFollowBadge({ follow, step }: { follow?: FlashFollowResult; step: number }) {
   const { t } = useTranslation();
-  const checked = follow?.steps.find(s => s.step === step);
+  if (!follow) return null;
+  const checked = follow.steps.find(s => s.step === step);
   if (!checked) return null;
   const marks: Record<FlashFollowMark, string> = {
     follows: t('trainingStudio.flash.followFollows', 'Follows the score'),
@@ -47,13 +82,14 @@ export function FlashFollowBadge({ follow, step }: { follow?: FlashFollowResult;
     : t('trainingStudio.flash.followSongNumbers', 'vocal {{vocal}} ({{late}} allowing a late line), instruments {{instruments}}',
       { vocal: share(s.vocal), late: share(s.late), instruments: share(s.instruments) })
       + (s.judges ? '' : ` · ${t('trainingStudio.flash.followSongUnjudged', 'not counted: the base model loses this song too')}`);
-  return <ParamLabel label={marks[checked.mark]}
+  const badge = <ParamLabel label={marks[checked.mark]}
     meta={t('trainingStudio.flash.followMeta', 'passes at vocal 0.85 (or 0.75 late), instruments 0.70')}
     info={<>{checked.songs.map((s, i) => <span key={s.seed} className="block">
       {t('trainingStudio.flash.followSong', 'Song {{n}}', { n: i + 1 })}{': '}{song(s)}
     </span>)}</>}>
     <span tabIndex={0} data-follow={checked.mark} className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${MARK_STYLE[checked.mark]}`}>{marks[checked.mark]}</span>
   </ParamLabel>;
+  return <>{badge}{wordMark(t, checked.songs, follow.base)}</>;
 }
 
 /** What the check found over the whole run. */

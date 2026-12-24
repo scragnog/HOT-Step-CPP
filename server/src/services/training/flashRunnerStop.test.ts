@@ -19,8 +19,31 @@ process.env.TRAINING_DIR = path.join(root, 'training');
 process.env.ACESTEPCPP_ADAPTERS = path.join(root, 'adapters');
 const realSpawn = cp.spawn;
 cp.spawn = fakeSpawn as never;
+// Whisper binds execFile on import. Stand in for both transcribers without running either binary.
+const realExecFile = cp.execFile;
+const transcripts: Array<string | null> = [];
+const heard: Array<{ audio: string; language: string }> = [];
+cp.execFile = ((exe: string, args: string[], options: object, done: (err: Error | null, stdout: string, stderr: string) => void) => {
+  const arg = (flag: string) => args[args.indexOf(flag) + 1];
+  if (args[0] === 'yue2-sheet') {
+    const file = arg('--manifest');
+    const sheet = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const source of sheet.sources) source.abc = sung;
+    fs.writeFileSync(file, JSON.stringify(sheet));
+  } else if (exe === whisperExe) {
+    const wav = arg('-f');
+    heard.push({ audio: fs.readFileSync(wav, 'utf8'), language: arg('--language') });
+    const text = transcripts.shift();
+    if (text == null) return done(new Error('fixture failure'), '', '');
+    fs.writeFileSync(wav + '.json', JSON.stringify({ transcription: text.split(' ').map(text => ({ text })) }));
+  } else return realExecFile(exe, args, options, done);
+  done(null, '', '');
+}) as typeof cp.execFile;
+const whisperExe = path.join(root, 'bin', 'fixture-whisper');
 syncBuiltinESMExports();
 const { config } = await import('../../config.js');
+config.whisper.exe = whisperExe;
+config.whisper.modelsDir = path.join(root, 'whisper');
 config.aceServer.exe = path.join(root, 'bin', 'no-engine-here');
 config.aceServer.models = path.join(root, 'models');
 const { initDb, getDb, closeDb } = await import('../../db/database.js');
@@ -36,7 +59,7 @@ getDb().prepare('INSERT INTO training_datasets (id, slug, name, source_dir) VALU
 touch(path.join(train.flashCorpusDir('album'), 'manifest.jsonl'), '{}\n');
 for (const file of ['flash-lm-bf16.gguf', 'flash-dit-bf16.gguf', 'sheetsage2-f16.gguf']) touch(path.join(root, 'models', file));
 touch(path.join(root, 'bin', process.platform === 'win32' ? 'ace-train.exe' : 'ace-train'));
-after(() => { cp.spawn = realSpawn; syncBuiltinESMExports(); closeDb(); fs.rmSync(root, { recursive: true, force: true }); });
+after(() => { cp.spawn = realSpawn; cp.execFile = realExecFile; syncBuiltinESMExports(); closeDb(); fs.rmSync(root, { recursive: true, force: true }); });
 
 // ── the stand-in trainer ─────────────────────────────────────────────────
 
@@ -103,7 +126,7 @@ const previewRun = (run: string) => ({ version: 1, run, datasetId: 'ds', dataset
   recipe: train.resolveFlashRecipe({ steps: 20, saveEvery: 10 }), preview: { ...FLASH_PREVIEW_DEFAULTS, baseline: false },
   previewPrompt: { songId: 'x', title: 'Track', caption: 'c', lyrics: '[Verse]\nWords' }, previewMode: 'parallel' } as const);
 
-async function previewEngine(t: TestContext, write = (seed: number) => seed === 424242 || seed === 424243 ? silent : sung) {
+async function previewEngine(t: TestContext, write = (seed: number) => seed === 424242 || seed === 424243 ? silent : sung, language?: string) {
   const { setEngineReady } = await import('../../engineState.js');
   const { _setEvictionBackends } = await import('../generation/residency.js');
   const { flashBackend } = await import('../backends/flash/index.js');
@@ -120,10 +143,37 @@ async function previewEngine(t: TestContext, write = (seed: number) => seed === 
     }
     if (u.searchParams.has('result')) return new Response('RIFF');
     const req = requests[Number(u.searchParams.get('id')) - 1];
-    return Response.json({ status: 'done', abc: req.score ?? write(req.seed) });
+    return Response.json({ status: 'done', abc: req.score ?? write(req.seed), flash_plan: { language } });
   });
   return requests;
 }
+
+test('Whisper scores the same takes as the note test, preserving preview metadata and the mark on failure', async t => {
+  const requests = await previewEngine(t, () => sung, 'fr');
+  const { checkFlashStep } = await import('./flashFollowCheck.js');
+  const { listFlashPreviews, saveFlashTake } = await import('./flashPreview.js');
+  const { flashLadder } = await import('./flashLadder.js');
+  const run = 'album-words', dir = train.flashRunDir(run), manifest = previewRun(run);
+  touch(train.flashAdapterFile(dir, 10));
+  runs.writeFlashManifest(dir, { ...manifest, preview: { ...manifest.preview, seed: 1 },
+    previewPrompt: { ...manifest.previewPrompt, lyrics: '[Verse]\nOne two three' } });
+  saveFlashTake(dir, { wav: Buffer.from('saved'), record: { id: 'fixed', step: 10, base: false, file: '', seconds: 1,
+    seed: 1, caption: 'c', ms: 1, ts: 1, extra: false, endedOnItsOwn: true, abc: sung } });
+  touch(config.whisper.exe);
+  fs.chmodSync(config.whisper.exe, 0o755);
+  const model = path.join(config.whisper.modelsDir, 'ggml-base.bin');
+  touch(model);
+  t.after(() => fs.unlinkSync(model));
+  transcripts.push('one two three', 'one two three', 'one four three', null);
+  for (const step of [0, 10]) await checkFlashStep(run, step, new AbortController().signal, () => {});
+  assert.deepEqual(requests.filter(r => !r.score_only).map(r => r.seed), [1, 2, 2]);
+  assert.deepEqual(heard, ['RIFF', 'RIFF', 'saved', 'RIFF'].map(audio => ({ audio, language: 'fr' })));
+  assert.equal(listFlashPreviews(dir)[0].abc, sung);
+  const result = flashLadder('ds', run).follow!;
+  assert.deepEqual(result.base.map(s => s.words), [{ right: 3, total: 3 }, { right: 3, total: 3 }]);
+  assert.deepEqual(result.steps[0].songs.map(s => s.words), [{ right: 2, total: 3 }, 'failed']);
+  assert.equal(result.steps[0].mark, 'follows');
+});
 
 test('parallel DiT previews play the first checked song, including a replacement for a silent seed', async t => {
   const requests = await previewEngine(t);

@@ -65,6 +65,7 @@ test('a checked step carries its mark, and blind review hides it', () => {
   const follow: FlashFollowResult = { base: [song(), song()], steps: [{ step: 250, mark: 'loses', songs: [song({ vocal: 0.4 }), song({ vocal: 0.5 })] }] };
   const rungMark = (step: number) => createElement(FlashFollowBadge, { follow, step });
   assert.match(html(ladder(), { rungMark }), /Loses the tune/);
+  assert.doesNotMatch(html(ladder(), { rungMark }), /Words:/, 'older marks have no word count');
   assert.doesNotMatch(html(ladder(), { rungMark, review: { ...review, blind: true } }), /Loses the tune/);
   assert.equal(renderToStaticMarkup(rungMark(500)), '', 'a step that was not checked says nothing');
 
@@ -73,4 +74,26 @@ test('a checked step carries its mark, and blind review hides it', () => {
   assert.match(summary({ ...follow, lastFollowing: 250 }), /Step 250 is the last checked step/);
   assert.match(summary({ ...follow, base: [song(), song({ judges: false })] }), /only the other song counts/);
   assert.match(summary({ ...follow, base: [song({ judges: false }), song({ judges: false })] }), /cannot judge this run/);
+});
+
+test('Train and Review compare words on the same songs and hide them while blind', () => {
+  const song = (seed: number, words: FlashFollowSong['words']): FlashFollowSong => ({
+    seed, words, vocal: 0.95, instruments: 0.9, late: null, follows: true, vocalFollows: true, judges: true,
+  });
+  const count = (right: number) => ({ right, total: 100 });
+  const follow: FlashFollowResult = { base: [song(1, count(92)), song(2, count(100))],
+    steps: [{ step: 250, mark: 'follows', songs: [song(1, count(84)), song(2, count(80))] }] };
+  const rungMark = (step: number) => createElement(FlashFollowBadge, { follow, step });
+  const render = (running = false) => html(ladder({ running }), { rungMark });
+  for (const live of [true, false]) assert.match(render(live), /Follows the score.*Words: 82% \(base 96%\)/);
+  assert.doesNotMatch(html(ladder(), { rungMark, review: { ...review, blind: true } }), /Words:|82%/);
+  follow.steps[0].songs[1].words = 'unclear';
+  assert.match(render(), /Words: 84% \(base 92%\).*other song: couldn&#x27;t tell/);
+  follow.steps[0].songs[0].words = 'unclear';
+  assert.match(render(), /Words: couldn&#x27;t tell/);
+  follow.steps[0].songs = [song(1, 'no-model'), song(2, 'no-model')];
+  assert.match(render(), /Words: no Whisper model installed/);
+  follow.base[0].words = 'failed';
+  follow.steps[0].songs = [song(1, count(99)), song(2, count(0))];
+  assert.match(render(), /Words: 0% \(base 100%\).*base model: transcription failed/);
 });

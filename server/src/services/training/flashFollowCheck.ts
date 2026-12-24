@@ -25,6 +25,7 @@ import { compareFollow, flashFollowResult, followNotes, type FlashFollowRecord }
 import { flashPreviewDir, flashRunPrompt, flashSongInput, listFlashPreviews, renderFlashTake, writeFlashScore } from './flashPreview.js';
 import { flashRungAdapters, patchFlashManifest, readFlashManifest, readFlashRun, type FlashPreviewPrompt, type FlashRunInfo, type FlashRunManifest } from './flashRuns.js';
 import { flashDitRunDir } from './flashTrain.js';
+import { checkFlashWords } from './flashWords.js';
 import { emitJob, emitProgress, finishJob, isCancelled, startFlashFollowJob, type TrainingJob } from './labelingQueue.js';
 import { log } from './yue2TrainRunner.js';
 import { buildYue2SheetArgs, readYue2CoverAbc, resolveYue2SheetModel } from './yue2Sheet.js';
@@ -56,17 +57,20 @@ const flashLane = <T>(fn: () => Promise<T>, signal: AbortSignal): Promise<T> => 
 /** Keep the score as well as the seed. The guard can fall back to an earlier attempt. */
 export async function guardedFlashSong(manifest: FlashRunManifest, prompt: FlashPreviewPrompt, planAdapter: string | undefined,
   signal: AbortSignal, say: Log, start: number, retries?: number) {
-  const written = new Map<number, string>();
+  const written = new Map<number, { abc: string; language?: string }>();
   const write = async (seed: number) => {
-    const abc = (await flashLane(() => writeFlashScore(manifest.lm, manifest.recipe.depth, prompt, seed, planAdapter, signal, manifest.preview.adapterScale), signal))?.abc;
+    const score = await flashLane(() => writeFlashScore(manifest.lm, manifest.recipe.depth, prompt, seed, planAdapter, signal, manifest.preview.adapterScale), signal);
+    const abc = score?.abc;
     if (!abc?.trim()) throw new Error('The model could not write a score');
-    written.set(seed, abc);
+    const language = score?.flash_plan?.language;
+    written.set(seed, { abc, ...(language ? { language } : {}) });
     return abc;
   };
   const { seed } = await guardFlashScore({ seed: start, lyrics: prompt.lyrics, write, retries,
     training: planAdapter ? readFlashTrainingScores(planAdapter) : null, log: (level, text) => say(level === 'INFO' ? 'info' : 'warn', text) });
   // With no sung words or training scores the guard skips writing altogether.
-  return { seed, abc: written.get(seed) ?? await write(seed) };
+  if (!written.has(seed)) await write(seed);
+  return { seed, ...written.get(seed)! };
 }
 
 /** The caller saves these once it owns the run directory. A fresh Music trainer creates it on load. */
@@ -136,6 +140,12 @@ export async function checkFlashStep(runName: string, step: number, signal: Abor
       if ('error' in sheet) return { seed, vocal: null, instruments: null, late: null, error: sheet.error };
       return { seed, ...compareFollow(followNotes(abc), followNotes(sheet.abc)) };
     });
+    // A run already checked against an older base has no word counts to compare with.
+    for (const [i, song] of songs.entries()) {
+      if (step && !follow.readings[0]?.[i]?.words) continue;
+      const language = prompt.language && !/^(unknown|auto|und)$/i.test(prompt.language) ? prompt.language : song.language;
+      readings[i].words = await checkFlashWords(files[i], temp, prompt.lyrics, language, signal);
+    }
     const latest = readFlashManifest(run.dir)?.follow;
     if (!latest) throw new Error('The run is gone');
     patchFlashManifest(run.dir, { follow: { ...latest, readings: { ...latest.readings, [step]: readings } } });

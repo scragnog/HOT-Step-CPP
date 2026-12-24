@@ -121,7 +121,7 @@ const songFollows = (r: FlashFollowReading): boolean =>
 
 /** What the run folder keeps: the songs every step plays, and each step's readings in the same order ('0' = the base LM). */
 export interface FlashFollowRecord {
-  songs: Array<{ seed: number; abc: string }>;
+  songs: Array<{ seed: number; abc: string; language?: string }>;
   readings: Record<string, FlashFollowReading[]>;
 }
 

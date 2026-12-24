@@ -16,7 +16,7 @@ const sample = (over: Record<string, unknown>) => ({
 }) as any;
 const samples = [
   sample({ sampleId: 'i', filename: 'intro.wav', caption: 'ambient intro', isInstrumental: true }),
-  sample({ sampleId: 's', filename: 'song.wav', tagTitle: 'Song', caption: 'loud rock', lyrics: '[verse]\nla' }),
+  sample({ sampleId: 's', filename: 'song.wav', tagTitle: 'Song', caption: 'loud rock', lyrics: '[verse]\nla', language: 'fr' }),
 ];
 
 test('no track picked: the first sung track\'s caption with Lyric Studio lyrics, else the track\'s own', () => {
@@ -25,9 +25,9 @@ test('no track picked: the first sung track\'s caption with Lyric Studio lyrics,
   assert.deepEqual(resolveFlashPreviewPrompt({ sourceDir: withGen }, samples, {}),
     { songId: 's', title: 'New One', caption: 'loud rock', lyrics: '[chorus]\nnew words', generationId: 7 });
   assert.deepEqual(resolveFlashPreviewPrompt({ sourceDir: withGen }, samples, { lyricsSource: 'dataset' }),
-    { songId: 's', title: 'Song', caption: 'loud rock', lyrics: '[verse]\nla' }, 'dataset lyrics skip the generation');
+    { songId: 's', title: 'Song', caption: 'loud rock', lyrics: '[verse]\nla', language: 'fr' }, 'dataset lyrics keep their language');
   assert.deepEqual(resolveFlashPreviewPrompt({ sourceDir: path.join(root, 'none') }, samples, {}),
-    { songId: 's', title: 'Song', caption: 'loud rock', lyrics: '[verse]\nla' }, 'no generation falls back to the track');
+    { songId: 's', title: 'Song', caption: 'loud rock', lyrics: '[verse]\nla', language: 'fr' }, 'no generation falls back to the track');
   assert.deepEqual(resolveFlashPreviewPrompt({ sourceDir: withGen }, samples, { songId: 'i' }),
     { songId: 'i', title: 'intro.wav', caption: 'ambient intro', lyrics: '[Instrumental]' }, 'a picked track gives both');
 });
