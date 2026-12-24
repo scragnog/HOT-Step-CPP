@@ -351,7 +351,9 @@ interface TrainingState {
   closeDataset(): void;
   loadCapabilities(): Promise<void>;
   loadDatasets(): Promise<void>;
-  openDataset(id: string): Promise<void>;
+  /** A page that can work without the dataset can handle its own error
+   *  instead of replacing the whole studio with the load failure. */
+  openDataset(id: string, onError?: (message: string) => void): Promise<void>;
   createDataset(input: CreateDatasetInput): Promise<string>;
   patchDataset(patch: PatchDatasetInput): Promise<void>;
   deleteDataset(id: string): Promise<void>;
@@ -588,7 +590,7 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
     }
   },
 
-  openDataset: async (id) => {
+  openDataset: async (id, onError) => {
     const worker = get().trainingWorker;
     const seq = ++openSeq;
     // The newest open (or a close) owns the selection; an older read that
@@ -638,7 +640,10 @@ export const useTrainingStore = create<TrainingState>((set, get) => ({
         set({ activeJobId: null });
       }
     } catch (err) {
-      if (!superseded()) set({ error: errMessage(err), loading: false });
+      if (superseded()) return;
+      const message = errMessage(err);
+      set({ error: onError ? null : message, loading: false });
+      onError?.(message);
     }
   },
 

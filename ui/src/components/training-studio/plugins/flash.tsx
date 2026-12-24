@@ -52,28 +52,31 @@ function FlashPage({ context }: { context: TrainingRenderContext }) {
   </div>;
 }
 
-/** Every dataset's Flash runs, newest first: a Train multiple batch spreads them over datasets, and a
- *  worker's runs land here by the mirror. Opening one opens its dataset, so its ladder and Use this
- *  rung act on the open dataset as everywhere else. */
+/** Review reads local runs, including mirrored ones. Only Score check
+ *  needs the matching dataset open, and it only runs on this PC. */
 // eslint-disable-next-line react-refresh/only-export-components -- The registry exports the plug-in; the page is private to it.
 function FlashReviewPage({ context }: { context: TrainingRenderContext }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const openDataset = useTrainingStore(s => s.openDataset);
-  const error = useTrainingStore(s => s.error);
+  const worker = useTrainingStore(s => s.trainingWorker);
+  const [openError, setOpenError] = useState('');
   const query = useQuery(trainingQueries.flashReview());
   const rows = query.data?.rows ?? [];
   const [picked, setPicked] = useState({ datasetId: '', run: '' });
-  const mine = rows.filter(r => r.datasetId === context.datasetId);
-  const selected = picked.datasetId === context.datasetId && mine.some(r => r.run === picked.run) ? picked.run : mine[0]?.run ?? '';
+  const selected = rows.find(r => r.datasetId === picked.datasetId && r.run === picked.run)
+    ?? rows.find(r => r.datasetId === context.datasetId);
   const open = (r: FlashReviewRow) => {
     setPicked({ datasetId: r.datasetId, run: r.run });
-    if (r.datasetId !== context.datasetId || useTrainingStore.getState().loading) void openDataset(r.datasetId);
+    setOpenError('');
+    if (worker === null && (r.datasetId !== context.datasetId || useTrainingStore.getState().loading)) {
+      void openDataset(r.datasetId, setOpenError);
+    }
   };
   // A fresh pick also scrolls a second click on the same run. The ladder
   // renders nothing until its query answers, so wait for the first child.
   const reveal = useCallback((node: HTMLDivElement | null) => {
-    if (!node || picked.datasetId !== context.datasetId || picked.run !== selected) return;
+    if (!node || picked.datasetId !== selected?.datasetId || picked.run !== selected?.run) return;
     if (node.firstElementChild) return node.scrollIntoView({ block: 'start' });
     const observer = new MutationObserver(() => {
       observer.disconnect();
@@ -81,7 +84,7 @@ function FlashReviewPage({ context }: { context: TrainingRenderContext }) {
     });
     observer.observe(node, { childList: true });
     return () => observer.disconnect();
-  }, [picked, context.datasetId, selected]);
+  }, [picked, selected?.datasetId, selected?.run]);
   return <div className="flex flex-col gap-4">
     <TrainingReviewHeader title={t('trainingStudio.review.title', 'Awaiting review')}
       description={t('trainingStudio.flash.reviewIntroAll', 'Every Flash run, newest first. Choose one to listen to its saved rungs, score them blind and pick one.')}
@@ -94,7 +97,7 @@ function FlashReviewPage({ context }: { context: TrainingRenderContext }) {
       : rows.length === 0
         ? <p className="text-xs text-zinc-500">{t('trainingStudio.flash.noRunsAll', 'No Flash runs yet. Train one on the Train page.')}</p>
         : <div className="flex flex-col gap-2">{rows.map(r => <div key={`${r.datasetId}:${r.run}`}
-            className={r.datasetId === context.datasetId && r.run === selected ? 'rounded-lg ring-1 ring-amber-500/50' : ''}>
+            className={r === selected ? 'rounded-lg ring-1 ring-amber-500/50' : ''}>
           <TrainingReviewRunRow onOpen={() => open(r)}>
             <span className="flex flex-col max-[1023px]:min-w-0 min-[1024px]:min-w-[220px]">
               <span className="font-semibold text-sm text-zinc-800 dark:text-zinc-100">{r.datasetName}</span>
@@ -109,12 +112,12 @@ function FlashReviewPage({ context }: { context: TrainingRenderContext }) {
             {(r.finished || r.reviewed) && <span className="text-[11px] text-zinc-500">{r.finished ? t('trainingStudio.flash.reviewFinished', 'Rung picked') : t('trainingStudio.flash.reviewReviewed', 'Reviewed')}</span>}
             <span className="text-[11px] text-emerald-600 dark:text-emerald-400">{t(`trainingStudio.flash.runState.${r.state}`, r.state)}</span>
           </TrainingReviewRunRow>
-          {error && picked.datasetId === r.datasetId && picked.run === r.run && r.datasetId !== context.datasetId &&
-            <p role="alert" className="mt-1 text-xs text-red-500">{error}</p>}
         </div>)}
         </div>}
-    {context.datasetId && selected && <div ref={reveal}>
-      <FlashCheckpointLadder key={`${context.datasetId}:${selected}`} datasetId={context.datasetId} run={selected} />
+    {selected && <div ref={reveal}>
+      <FlashCheckpointLadder key={`${selected.datasetId}:${selected.run}`} datasetId={selected.datasetId} run={selected.run}
+        picker={openError && selected.datasetId === picked.datasetId && selected.datasetId !== context.datasetId &&
+          <p role="alert" className="mt-1 text-xs text-red-500">{openError}</p>} />
     </div>}
   </div>;
 }

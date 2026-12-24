@@ -62,6 +62,7 @@ export function FlashFollowSummary({ follow }: { follow: FlashFollowResult }) {
 export function FlashFollowPanel({ ladder, blind }: { ladder: FlashLadderResponse; blind: boolean }) {
   const { t } = useTranslation();
   const worker = useTrainingStore(s => s.trainingWorker);
+  const datasetOpen = useTrainingStore(s => s.selectedDatasetId === ladder.dataset.id);
   const start = useTrainingStore(s => s.startFlashFollow);
   const cancel = useTrainingStore(s => s.cancelJob);
   const storeError = useTrainingStore(s => s.error);
@@ -89,7 +90,7 @@ export function FlashFollowPanel({ ladder, blind }: { ladder: FlashLadderRespons
             : blind || !step ? t('trainingStudio.flash.followChecking', 'Checking {{n}} of {{total}}', { n: Math.min(check.done + 1, check.total), total: check.total })
               : t('trainingStudio.flash.followCheckingStep', 'Checking step {{step}} ({{n}} of {{total}})', { step, n: Math.min(check.done + 1, check.total), total: check.total })}</span>
         <button type="button" className={BUTTON} onClick={() => void cancel()}><Square size={11} />{t('trainingStudio.flash.followStop', 'Stop the check')}</button>
-      </> : !followProblem && (left > 0 || !follow) && worker === null && <button type="button" className={BUTTON} disabled={busy}
+      </> : !followProblem && (left > 0 || !follow) && worker === null && <button type="button" className={BUTTON} disabled={busy || !datasetOpen}
         onClick={() => { setAsked(true); void start(ladder.run); }}><Check size={12} />{follow?.steps.length
           ? t('trainingStudio.flash.followRest', 'Check the other {{n}} steps', { n: left })
           : t('trainingStudio.flash.followStart', 'Check which steps follow the score')}</button>}

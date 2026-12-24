@@ -390,9 +390,13 @@ other. Older previews without a saved score show **No score saved**.
 The **Review** tab lists every Flash run with a saved rung, for every dataset,
 newest first, so the runs of a Train multiple batch are all in one place. Each row
 names its dataset, its LM and DiT rungs and its state, and a run copied from a
-training worker says which one. Click a row to open its dataset and jump to the
-checkpoint ladder below the list. Click the selected row again to return to its
-previews. If the dataset fails to open, Review shows the error.
+training worker says which one. Click a row to jump to its checkpoint ladder
+below the list. Click the selected row again to return to its previews.
+
+Review reads the previews on this PC, even when **Train on** points to a worker
+that doesn't have the dataset. With **This PC** selected, Review also opens the
+dataset for **Score check**. If that fails, the ladder shows the error and you
+can still listen to the saved previews.
 
 The ladder is YuE2's listening test. Rungs are lettered blindly so step order does
 not show; score each one for **likeness** and **corruption**, add notes and an
