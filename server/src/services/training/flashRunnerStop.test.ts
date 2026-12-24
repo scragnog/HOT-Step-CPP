@@ -134,7 +134,7 @@ async function previewEngine(t: TestContext, write = (seed: number) => seed === 
   setEngineReady(true, 'fixture');
   _setEvictionBackends(() => []);
   t.after(() => { setEngineReady(false, ''); _setEvictionBackends(null); });
-  const requests: Array<{ seed: number; score_only?: boolean; score?: string; dit_lora?: string; plan_lora?: string; lora_plan_scale?: number }> = [];
+  const requests: Array<{ seed: number; cases?: Array<{ seed: number }>; score_only?: boolean; score?: string; dit_lora?: string; plan_lora?: string; lora_plan_scale?: number }> = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
     const u = new URL(url);
     if (u.pathname === '/flash/synth') {
@@ -143,10 +143,15 @@ async function previewEngine(t: TestContext, write = (seed: number) => seed === 
     }
     if (u.searchParams.has('result')) return new Response('RIFF');
     const req = requests[Number(u.searchParams.get('id')) - 1];
+    if (req.cases) return Response.json({ status: 'done', flash_plan: { cases: req.cases.map(({ seed }) => ({ abc: write(seed), language })) } });
     return Response.json({ status: 'done', abc: req.score ?? write(req.seed), flash_plan: { language } });
   });
   return requests;
 }
+
+/** Every score the engine was asked for, in order. One job can hold several. */
+const scoreSeeds = (requests: Awaited<ReturnType<typeof previewEngine>>) =>
+  requests.filter(r => r.score_only).flatMap(r => r.cases?.map(c => c.seed) ?? [r.seed]);
 
 test('Whisper scores the same takes as the note test, preserving preview metadata and the mark on failure', async t => {
   const requests = await previewEngine(t, () => sung, 'fr');
@@ -185,7 +190,9 @@ test('parallel DiT previews play the first checked song, including a replacement
   assert.deepEqual(takes.map(p => p.seed), [1424275, 1424275]);
   const follow = runs.readFlashManifest(runDir)!.follow!;
   assert.deepEqual(follow.songs, [{ seed: 1424275, abc: sung }, { seed: 1424276, abc: sung }]);
-  assert.deepEqual(requests.filter(r => r.score_only).map(r => r.seed), [424242, 1424275, 424243, 1424276]);
+  // Both first attempts together, then four rewrites a song.
+  const rewrites = (seed: number) => [1, 2, 3, 4].map(k => seed + k * 1_000_033);
+  assert.deepEqual(scoreSeeds(requests), [424242, 424243, ...rewrites(424242), ...rewrites(424243)]);
   assert.ok(requests.filter(r => !r.score_only).every(r => r.score === sung && r.dit_lora && r.lora_plan_scale === 0));
   const marks = follow.songs.map(({ seed }) => ({ seed, vocal: 0.94, instruments: 0.9, late: null }));
   runs.patchFlashManifest(runDir, { follow: { ...follow, readings: { 0: marks, 10: marks } } });
@@ -282,7 +289,7 @@ test('without SheetSage2 the rung still plays the fallback, but silent songs can
   const manifest = { ...previewRun(run), recipe: train.resolveFlashRecipe({ steps: 10, saveEvery: 10, stopOn: 'target', scoreStop: false }) };
   assert.equal(flashFollowProblem(lm), 'transcriber');
   await go({ run, runDir, resume: false, manifest, previewMode: 'parallel' });
-  assert.equal(requests.filter(r => r.score_only).length, 20);
+  assert.equal(scoreSeeds(requests).length, 20);
   assert.equal(requests.at(-1)?.score, silent);
   await assert.rejects(checkFlashStep(run, 0, new AbortController().signal, () => {}), /Neither saved score has singing/);
   assert.deepEqual(runs.readFlashManifest(runDir)!.follow?.readings, {});
