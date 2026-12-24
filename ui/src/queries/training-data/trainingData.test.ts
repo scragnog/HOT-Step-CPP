@@ -366,12 +366,14 @@ test('a scan preview goes to the worker captured when it was asked for', async (
   assert.deepEqual(server.calls, [`${A}/scan-preview?path=x&recursive=1`]);
 });
 
-test('the Flash status keeps polling while a cancelled trainer is still saving (activeRun set), then stops', () => {
+test('an idle Flash view discovers worker runs and polls faster through the last save or copy', () => {
   const interval = trainingQueries.flashStatus(null, 'ds1', false).refetchInterval as (q: { state: { data: unknown; status: string; errorUpdateCount: number } }) => number | false;
   const at = (data: unknown) => interval({ state: { data, status: 'success', errorUpdateCount: 0 } });
-  assert.equal(at({ activeRun: null }), false, 'idle: no polling');
-  assert.notEqual(at({ activeRun: 'run-1' }), false, 'the job reads cancelled but the server still holds the run');
-  assert.equal(at(undefined), false);
+  const idle = at({ activeRun: null, remoteActive: false });
+  const copying = at({ activeRun: null, remoteActive: true });
+  assert.ok(idle && copying && idle > copying, 'keep checking for a worker even without a local job');
+  assert.equal(at({ activeRun: 'run-1' }), copying, 'the job reads cancelled but the server still holds the run');
+  assert.equal(at({ activeRun: null, remoteActive: false }), idle);
   const busy = trainingQueries.flashStatus(null, 'ds1', true).refetchInterval as typeof interval;
   assert.notEqual(busy({ state: { data: { activeRun: null }, status: 'success', errorUpdateCount: 0 } }), false, 'a live job polls');
 });

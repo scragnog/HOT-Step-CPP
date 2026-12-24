@@ -22,7 +22,7 @@ import * as repo from './datasetsRepo.js';
 import { isInside, trainingBaseDir } from './paths.js';
 import { getWorker, listWorkers, workerFetch, workerJson, type FlashMirrorRun, type MirrorFile, type MirrorRun, type Mm3MirrorRun, type WorkerInfo } from './trainingWorkers.js';
 import { flashDitRunDir, flashRunDir } from './flashTrain.js';
-import { flashMirrorLive, patchFlashManifest, readFlashManifest } from './flashRuns.js';
+import { flashManifestPath, flashMirrorLive, readFlashManifest, writeFlashManifest } from './flashRuns.js';
 import { mm3AdapterRoot, readMm3Run, readMm3RunManifest } from './mm3Runs.js';
 import { checkpointRecords, deleteYue2AitkRun, findYue2AitkRun, freeYue2RunDirectory, listAllYue2AitkRuns, moveYue2AitkRun, recordYue2AitkRun, withYue2RunLock, yue2RunFinished,
   type Yue2AitkRunRecord } from './yue2AitkRuns.js';
@@ -153,7 +153,7 @@ function sweepPartials(output: string): void {
 /** Download one file to a unique .part, hashing as it streams, and rename it
  *  into place only when it matches the worker's x-sha256. One retry. With
  *  `expect`, the file must still be the revision the worker listed (same
- *  mtime), else nothing lands and the error carries `stale`. */
+ *  mtime and digest), else nothing lands and the error carries `stale`. */
 async function fetchVerified(w: WorkerInfo, url: string, dest: string, expect?: MirrorFile): Promise<LedgerEntry> {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   let lastError = '';
@@ -164,13 +164,17 @@ async function fetchVerified(w: WorkerInfo, url: string, dest: string, expect?: 
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       const want = r.headers.get('x-sha256');
       const mtimeMs = Number(r.headers.get('x-mtime'));
-      if (expect && mtimeMs !== expect.mtimeMs) { void r.body.cancel(); throw Object.assign(new Error('changed since it was listed'), { stale: true }); }
+      if (expect && (mtimeMs !== expect.mtimeMs || want !== expect.sha256)) {
+        void r.body.cancel();
+        throw Object.assign(new Error('changed since it was listed'), { stale: true });
+      }
       const hash = createHash('sha256');
       let size = 0;
       const tap = new Transform({ transform(chunk: Buffer, _enc, done) { hash.update(chunk); size += chunk.length; done(null, chunk); } });
       await pipeline(Readable.fromWeb(r.body as any), tap, fs.createWriteStream(part));
       const sha256 = hash.digest('hex');
       if (!want || sha256 !== want) throw new Error('checksum mismatch');
+      if (expect && size !== expect.size) throw new Error('manifest size mismatch');
       fs.renameSync(part, dest);
       return { size, mtimeMs, sha256 };
     } catch (err) {
@@ -550,40 +554,59 @@ async function mirrorFlashRuns(w: WorkerInfo, st: WorkerState, errors: string[])
     .flatMap(b => b.items.filter(i => i.status === 'pending' || i.status === 'running').map(i => i.datasetId)));
   const liveRuns = reply.runs!.filter(r => r.live);
   for (const r of liveRuns) datasets.add(r.datasetId);
-  flashMirrorLive.set(w.name, { runs: new Set(liveRuns.map(r => r.run)), datasets });
-  let runs = 0, active = datasets.size > 0;
+  // Training can end before the last download. Keep refreshing through that pass and any retry,
+  // without reporting a completed run as still training.
+  const refreshing = new Set([...datasets, ...(flashMirrorLive.get(w.name)?.datasets ?? [])]);
+  const live = { runs: new Set(liveRuns.map(r => r.run)), datasets: refreshing };
+  flashMirrorLive.set(w.name, live);
+  let runs = 0;
   for (const run of reply.runs!) {
     if (!SAFE_NAME.test(run.run) || /^\.+$/.test(run.run) || run.run.includes('.interrupted-')) { errors.push(`${w.name} sent an unsafe Flash run name: ${run.run}`); continue; }
     if (!repo.getDataset(run.datasetId)) continue;
     // The lock deleteFlashRun takes (flashLadder.ts lockOf): a delete never races a pass.
-    const r = await withYue2RunLock(`flash:${run.run}`, () => mirrorFlashRun(w, st, errors, run));
+    const r = await withYue2RunLock(`flash:${run.run}`, () => mirrorFlashRun(w, st, errors, run, refreshing));
     if (r.counted) runs++;
-    if (r.active) active = true;
+    if (r.active) datasets.add(run.datasetId);
   }
-  return { runs, active };
+  live.datasets = datasets;
+  return { runs, active: datasets.size > 0 };
 }
 
-/** Run folders and their previews folders are plain folders here: a symlink or junction in
- *  their place could send a write outside the adapters folder. */
-function refuseLinks(...dirs: string[]): void {
-  for (const d of dirs.flatMap(d => [d, path.join(d, 'previews')])) {
-    let link = false;
-    try { link = fs.lstatSync(d).isSymbolicLink(); } catch { /* not there yet */ }
-    if (link) throw new Error(`${d} is a link; not mirrored into it`);
+function linkedMetadata(file: string): boolean {
+  const st = fs.lstatSync(file, { throwIfNoEntry: false });
+  return !!st && (!st.isFile() || st.nlink !== 1);
+}
+
+/** A linked folder or metadata file could redirect a read or write outside the run. */
+function refuseLinks(dir: string, ditDir: string): void {
+  for (const d of [dir, ditDir, path.join(dir, 'plan'), path.join(dir, 'music')]) {
+    for (const folder of [d, path.join(d, 'previews')]) {
+      const st = fs.lstatSync(folder, { throwIfNoEntry: false });
+      if (st && !st.isDirectory()) throw new Error(`${folder} is a link or invalid folder`);
+    }
+  }
+  for (const file of [ledgerPath(dir), flashManifestPath(dir), `${flashManifestPath(dir)}.part`]) {
+    if (linkedMetadata(file)) throw new Error(`${file} is a link or invalid file`);
   }
 }
 
 /** The worker a Flash run was mirrored from, or null when it was trained here. */
 export function flashRunOrigin(run: string): string | null {
+  if (linkedMetadata(flashRecordsPath())) return null;
   return readMm3Records(flashRecordsPath()).find(r => r.run === run && !r.discarded)?.worker ?? null;
 }
 
 /** One worker run, under its lock. */
-async function mirrorFlashRun(w: WorkerInfo, st: WorkerState, errors: string[], run: FlashMirrorRun): Promise<{ counted: boolean; active: boolean }> {
+async function mirrorFlashRun(w: WorkerInfo, st: WorkerState, errors: string[], run: FlashMirrorRun, refreshing: Set<string>): Promise<{ counted: boolean; active: boolean }> {
   const skip = { counted: false, active: false };
   const records = flashRecordsPath();
+  if (linkedMetadata(records)) { errors.push(`${records} is a link or invalid file`); return skip; }
   let rec = readMm3Records(records).find(r => r.worker === w.name && r.run === run.run);
   if (rec?.discarded) return skip;
+  if (!run.files.find(f => f.rel === 'hotstep-run.json')?.sha256) {
+    errors.push(`${run.run}: missing Flash manifest checksum. Update ${w.name}.`);
+    return skip;
+  }
   const dir = flashRunDir(run.run), ditDir = flashDitRunDir(run.run);
   if (!rec) {
     if (fs.existsSync(dir) || fs.existsSync(ditDir)) { errors.push(`${run.run}: a Flash run of that name was trained here; not mirrored`); return skip; }
@@ -606,8 +629,10 @@ async function mirrorFlashRun(w: WorkerInfo, st: WorkerState, errors: string[], 
     errors.push(`${run.run}: refused ${f.rel}`); return false;
   });
   // As MM3: a file copied before and missing now was cleaned up here and stays gone.
-  const current = (f: MirrorFile) => ledger[f.rel]?.mtimeMs === f.mtimeMs && ledger[f.rel]?.size === f.size;
+  const current = (f: MirrorFile) => ledger[f.rel]?.mtimeMs === f.mtimeMs && ledger[f.rel]?.size === f.size
+    && (!f.sha256 || f.sha256 === ledger[f.rel].sha256);
   const todo = files.filter(f => !current(f) && !(ledger[f.rel] && localSize(local(f.rel)) < 0)).sort((a, b) => a.size - b.size);
+  if (todo.length) refreshing.add(run.datasetId);
   // The manifest last: the run lists here, and can read finished, only once its rungs are in.
   const m = todo.findIndex(f => f.rel === 'hotstep-run.json');
   if (m >= 0) todo.push(...todo.splice(m, 1));
@@ -627,10 +652,18 @@ async function mirrorFlashRun(w: WorkerInfo, st: WorkerState, errors: string[], 
       // before this pass has its last rung or take.
       ledger[f.rel] = await fetchVerified(w, `/api/training/worker/flash-mirror-file?run=${encodeURIComponent(run.run)}&rel=${encodeURIComponent(f.rel)}`, dest,
         f.rel === 'hotstep-run.json' ? f : undefined);
-      if (stored?.blindLabels) keepLocalBlindLabels(dest, stored.blindLabels);
-      // A score check may have run on either PC: keep the one that got further.
-      const checked = (m: typeof stored) => Object.keys(m?.follow?.readings ?? {}).length;
-      if (stored && checked(stored) > checked(readFlashManifest(dir))) patchFlashManifest(dir, { follow: stored.follow });
+      if (stored) {
+        // Preserve local letters and whichever PC checked more scores, using the same guarded reader.
+        const incoming = readFlashManifest(dir);
+        if (!incoming) throw new Error('Cannot read the copied Flash manifest');
+        const checked = (m: typeof incoming) => Object.keys(m.follow?.readings ?? {}).length;
+        const keepFollow = checked(stored) > checked(incoming);
+        if (stored.blindLabels || keepFollow) {
+          if (stored.blindLabels) incoming.blindLabels = { ...incoming.blindLabels, ...stored.blindLabels };
+          if (keepFollow) incoming.follow = stored.follow;
+          writeFlashManifest(dir, incoming);
+        }
+      }
       writeLedger(dir, ledger);
       st.status.pendingFiles--; st.status.pendingBytes -= f.size;
     } catch (err) {

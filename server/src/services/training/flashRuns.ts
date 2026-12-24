@@ -71,10 +71,25 @@ export const flashManifestPath = (dir: string) => path.join(dir, 'hotstep-run.js
 /** The manifest, or null. A reader that arrives while a writer is swapping the file in (Windows replaces
  *  by delete and rename) gets one more try, so a run never drops out of a listing for a moment. */
 export function readFlashManifest(dir: string): FlashRunManifest | null {
+  return readFlashManifestSnapshot(dir)?.manifest ?? null;
+}
+
+/** The worker inventories and serves this same buffer. The runner may replace the path at any time. */
+export function readFlashManifestSnapshot(dir: string) {
+  const file = flashManifestPath(dir);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const m = JSON.parse(fs.readFileSync(flashManifestPath(dir), 'utf8')) as FlashRunManifest;
-      return m && m.version === 1 && m.recipe ? m : null;
+      if (!fs.lstatSync(dir).isDirectory()) return null;
+      const listed = fs.lstatSync(file);
+      if (!listed.isFile() || listed.nlink !== 1) return null;
+      const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      try {
+        const st = fs.fstatSync(fd);
+        if (st.dev !== listed.dev || st.ino !== listed.ino || st.nlink !== 1) continue;
+        const bytes = fs.readFileSync(fd);
+        const manifest = JSON.parse(bytes.toString('utf8')) as FlashRunManifest;
+        return manifest?.version === 1 && manifest.recipe ? { manifest, bytes, mtimeMs: Math.round(st.mtimeMs) } : null;
+      } finally { fs.closeSync(fd); }
     } catch (err: any) {
       if (attempt === 0 && (err?.code === 'ENOENT' || err?.code === 'EBUSY' || err?.code === 'EPERM')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);
       else return null;
@@ -266,7 +281,7 @@ export function listFlashRunsByDataset(): Map<string, FlashRunInfo[]> {
 }
 
 /** Per training worker, as its last mirror pass saw it (yue2Mirror.ts): the runs it is
- *  training, and the datasets its Flash batch is still preparing or training. A mirrored
+ *  training, and the datasets still queued, training or copying back. A mirrored
  *  run has no job here, so without this it reads stopped or failed. */
 export const flashMirrorLive = new Map<string, { runs: Set<string>; datasets: Set<string> }>();
 export const flashRunLiveOnWorker = (run: string) => [...flashMirrorLive.values()].some(s => s.runs.has(run));

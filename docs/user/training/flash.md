@@ -336,15 +336,15 @@ run still trains on this PC only.
   have). The app then reads the worker's own Flash status and fails that dataset
   if the worker cannot train Flash, lacks the selected LM or a Training Pack file (the DiT training
   weights too when DiT is on), or lacks the latent encoder its preparation would
-  need. A dataset joins a Flash batch already running there only if that batch
-  has the same recipe. Otherwise the dataset joins the
-  worker's Flash batch: Prepare where needed, then training, with the same
-  recipe. The worker uses its own GPU choice.
+  need. The worker prepares each dataset if needed, then trains it on its own GPU.
+  To add datasets while the batch is being sent or running, use the same
+  recipe. For a different recipe, wait for the batch to finish.
 - As each rung saves on the worker, its LM and DiT adapters and its preview
   takes are copied back here into `flash-lm-adapters/` and `flash-dit-adapters/`,
   checked by checksum. A rung is copied once its save has finished, and the run
   appears in this dataset's runs once its rungs are here. While the worker trains
-  it, the run shows as running.
+  it, the run shows as running. You can leave **Train** open. It checks for new
+  worker runs and refreshes until the last files arrive.
 - Resume states stay on the worker, since a state only resumes on the GPU that
   wrote it. A mirrored run cannot be resumed here; a stopped one continues on
   the worker through its batch. The worker keeps its copy of each run, about

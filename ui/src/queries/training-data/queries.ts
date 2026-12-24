@@ -18,7 +18,7 @@ import { adapterApi } from '@/services/api';
 import { apiClient } from '@/services/httpClient';
 import { browseOptions } from '@/queries/shell-queue/settings';
 import type { LmSize } from '@/services/trainingApi';
-import { pollWhile } from '@/queries/contract';
+import { ACTIVE_POLL_MS, pollWhile } from '@/queries/contract';
 import type { FlashReviewRow, FlashStatusResponse } from '../../../../server/src/contracts/flashTraining';
 import type { AbcScoresStatus } from '../../../../server/src/contracts/abcScores';
 import type { HeartmulaPreviewListResponse, HeartmulaStatusResponse } from '../../../../server/src/contracts/heartmulaTraining';
@@ -215,8 +215,12 @@ export const trainingQueries = {
     queryFn: ({ signal }) => api.getFlashStatus(id, { signal }),
     staleTime: 0,
     // A cancelled trainer is still saving after the job reads cancelled: poll until the server clears activeRun.
-    // A training worker's runs land here by the mirror with no job here: poll while one may arrive.
-    refetchInterval: pollWhile<FlashStatusResponse>(data => busy || !!data?.activeRun || !!data?.remoteActive),
+    // A worker can start without any local job. Check idle views at the mirror's 15 s cadence.
+    refetchInterval: query => {
+      const data = query.state.data;
+      const active = busy || data?.activeRun || data?.remoteActive;
+      return pollWhile<FlashStatusResponse>(() => true, active ? ACTIVE_POLL_MS : 15_000)(query);
+    },
   }),
   /** Flash Review: every dataset's runs (this PC's, mirrored ones included). Polls while one trains. */
   flashReview: () => queryOptions({

@@ -112,7 +112,7 @@ workerRouter.get('/flash-mirror', (_req: Request, res: Response) => {
 /** GET /api/training/worker/yue2-mirror-file?jobId=&rel= (and mm3- or flash-mirror-file?run=&rel=)
  *  — one manifest entry, with its sha256 in x-sha256 and the mtime it was
  *  served at in x-mtime. HEAD returns the same headers without the body. */
-const mirrorFileRoute = (find: (req: Request) => ReturnType<typeof workerMirrorFile>) => async (req: Request, res: Response) => {
+const mirrorFileRoute = (find: (req: Request) => ReturnType<typeof workerMirrorFile | typeof workerFlashMirrorFile>) => async (req: Request, res: Response) => {
   try {
     const f = await find(req);
     res.setHeader('content-type', 'application/octet-stream');
@@ -121,6 +121,7 @@ const mirrorFileRoute = (find: (req: Request) => ReturnType<typeof workerMirrorF
     res.setHeader('x-mtime', String(f.mtimeMs));
     // HEAD (the mirror checking a file it already holds): the hash, no body.
     if (!f.size || req.method === 'HEAD') { res.end(); return; }
+    if ('bytes' in f) { res.end(f.bytes); return; }
     await pipeline(fs.createReadStream(f.abs, { start: 0, end: f.size - 1 }), res);
   } catch (err) { if (!res.headersSent) fail(res, err); else res.destroy(); }
 };

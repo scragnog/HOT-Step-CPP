@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { createHash } from 'node:crypto';
+import express from 'express';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flash-worker-'));
 process.env.DATA_DIR = path.join(root, 'data');
@@ -84,12 +85,54 @@ test('the worker offers Flash runs of pushed datasets: complete rungs and takes,
   fs.rmSync(path.join(root, 'adapters'), { recursive: true, force: true });
 });
 
+test('the worker never takes a dataset id from a linked manifest', async () => {
+  const run = 'linked-20261216-230001';
+  dataset('ds-linked', 'linked', path.join(workerDatasetsDir(), 'linked'));
+  const outside = path.join(root, 'outside.json');
+  put(outside, manifest(run, 'ds-linked'));
+  put(path.join(flashRunDir(run), 'songs.json'), '[]');
+  fs.linkSync(outside, path.join(flashRunDir(run), 'hotstep-run.json'));
+  assert.equal(workerFlashMirrorManifest().some(r => r.run === run), false);
+  await assert.rejects(workerFlashMirrorFile(run, 'songs.json'), /Run not found/);
+});
+
+test('the Flash manifest response uses the bytes hashed before the route sends the headers', async () => {
+  const { workerRouter } = await import('../../routes/workers.js');
+  const run = 'snapshot-20261216-230002';
+  dataset('ds-snapshot', 'snapshot', path.join(workerDatasetsDir(), 'snapshot'));
+  const file = path.join(flashRunDir(run), 'hotstep-run.json');
+  const original = manifest(run, 'ds-snapshot');
+  put(file, original);
+  const entry = workerFlashMirrorManifest().find(r => r.run === run)!.files[0];
+  const app = express();
+  app.use((_req, res, next) => {
+    const set = res.setHeader.bind(res);
+    res.setHeader = (name, value) => {
+      if (name === 'x-mtime') put(file, original.replace('running', 'stopped'));
+      return set(name, value);
+    };
+    next();
+  });
+  app.use(workerRouter);
+  const server = http.createServer(app);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as any).port}/flash-mirror-file?run=${run}&rel=hotstep-run.json`);
+    assert.equal(await response.text(), original);
+    assert.equal(response.headers.get('x-sha256'), sha(Buffer.from(original)));
+    assert.equal(response.headers.get('x-sha256'), entry.sha256);
+    assert.equal(Number(response.headers.get('x-mtime')), entry.mtimeMs);
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
 // ── Controller: copying a Flash run back ────────────────────────────────────
 
 type FakeFile = { buf: Buffer; mtimeMs: number };
 interface FakeFlash { run: string; datasetId: string; live: boolean; files: Record<string, FakeFile> }
 
-async function fakeWorker(runs: FakeFlash[], fail = new Set<string>(), served: { mtime?: Record<string, number>; batches?: unknown[] } = {}) {
+async function fakeWorker(runs: FakeFlash[], fail = new Set<string>(), served: {
+  mtime?: Record<string, number>; batches?: unknown[]; onGet?: (rel: string) => void; legacy?: boolean;
+} = {}) {
   const gets: string[] = [];
   const server = http.createServer((req, res) => {
     const u = new URL(req.url!, 'http://x');
@@ -98,13 +141,15 @@ async function fakeWorker(runs: FakeFlash[], fail = new Set<string>(), served: {
     if (u.pathname === '/api/training/yue2-batch') { res.end(JSON.stringify({ batches: served.batches ?? [] })); return; }
     if (u.pathname === '/api/training/worker/flash-mirror') {
       res.end(JSON.stringify({ runs: runs.map(r => ({ run: r.run, datasetId: r.datasetId, live: r.live,
-        files: Object.entries(r.files).map(([rel, f]) => ({ rel, size: f.buf.length, mtimeMs: f.mtimeMs })) })) }));
+        files: Object.entries(r.files).map(([rel, f]) => ({ rel, size: f.buf.length, mtimeMs: f.mtimeMs,
+          sha256: !served.legacy && rel === 'hotstep-run.json' ? sha(f.buf) : undefined })) })) }));
       return;
     }
     if (u.pathname === '/api/training/worker/flash-mirror-file') {
       const rel = u.searchParams.get('rel')!;
       const f = runs.find(r => r.run === u.searchParams.get('run'))?.files[rel];
       gets.push(rel);
+      served.onGet?.(rel);
       if (!f || fail.has(rel)) { res.statusCode = 500; res.end('{}'); return; }
       res.setHeader('content-type', 'application/octet-stream');
       res.setHeader('x-sha256', sha(f.buf));
@@ -163,13 +208,15 @@ test('a Flash worker run lands in both adapter folders, manifest last, reads run
     // A blind letter given here survives the worker's next manifest; the run ends there.
     const dir = flashRunDir(name);
     const local = JSON.parse(fs.readFileSync(path.join(dir, 'hotstep-run.json'), 'utf8'));
-    fs.writeFileSync(path.join(dir, 'hotstep-run.json'), JSON.stringify({ ...local, blindLabels: { 10: 'B' } }));
+    const follow = { readings: { 10: { step: 10 } } };
+    fs.writeFileSync(path.join(dir, 'hotstep-run.json'), JSON.stringify({ ...local, blindLabels: { 10: 'B' }, follow }));
     run.files['hotstep-run.json'] = file(manifest(name, 'ds-album', { outcome: 'finished' }), 2000);
     run.live = false;
     await syncYue2Mirror(w);
     const merged = JSON.parse(fs.readFileSync(path.join(dir, 'hotstep-run.json'), 'utf8'));
     assert.equal(merged.outcome, 'finished');
     assert.deepEqual(merged.blindLabels, { 10: 'B' });
+    assert.deepEqual(merged.follow, follow);
     assert.equal(flashRunLiveOnWorker(name), false);
 
     // Deleted here: both folders go and no later pass brings them back.
@@ -257,6 +304,17 @@ test('a Flash dispatch checks the worker after the push and sends the batch with
     await until();
     assert.deepEqual(batches.at(-1), { datasetIds: ['ds-ok'], recipe: { lm, recipe: {} } });
 
+    // Two more submissions before the first push finishes, before we have a batch id.
+    batches.length = 0;
+    const input = { family: 'flash' as const, lyricTiming: false, recipe: { trainDit: true, preview: { songId: 'x' }, prepare: { gpuUuid: 'a' } } };
+    startDispatch(w, { ...input, datasetIds: ['ds-ok'] });
+    const rejected = startDispatch(w, { ...input, datasetIds: ['ds-other'], recipe: { ...input.recipe, trainDit: false } });
+    startDispatch(w, { ...input, datasetIds: ['ds-join'], recipe: { prepare: { gpuUuid: 'b' }, preview: { songId: 'y' }, trainDit: true } });
+    await until();
+    assert.match('error' in rejected ? rejected.error : '', /another recipe/);
+    assert.deepEqual(getDispatch(w.name)!.items.map(i => i.datasetId), ['ds-ok', 'ds-join']);
+    assert.deepEqual(batches.at(-1), { to: '/api/training/yue2-batch/b1/items', datasetIds: ['ds-join'] });
+
     // Someone else's running Flash batch: joined only with the same recipe.
     batches.length = 0;
     foreign = { trainDit: true, recipe: { steps: 40, saveEvery: 10 } };
@@ -301,6 +359,74 @@ test('a manifest newer than the listed rungs waits for the next pass; live state
     assert.equal(flashRunLiveOnWorker(name), false);
   } finally { fake.close(); }
 });
+
+test('a worker without manifest checksums cannot start a partial Flash copy', async () => {
+  const name = 'legacy-20261216-233000';
+  dataset('ds-legacy', 'legacy', path.join(root, 'src', 'legacy'));
+  const files = { 'hotstep-run.json': file(manifest(name, 'ds-legacy')), 'songs.json': file('[]') };
+  const fake = await fakeWorker([{ run: name, datasetId: 'ds-legacy', live: false, files }], new Set(), { legacy: true });
+  try {
+    const status = await syncYue2Mirror({ name: 'LegacyW', url: fake.url });
+    assert.match(status.lastError ?? '', /missing Flash manifest checksum/);
+    assert.deepEqual(fake.gets, []);
+    assert.equal(fs.existsSync(flashRunDir(name)), false);
+  } finally { fake.close(); }
+});
+
+test('the final copy stays active and a changed manifest with identical size and mtime waits for a new listing', async () => {
+  const name = 'copy-20261216-233001';
+  const id = 'ds-copy';
+  dataset(id, 'copy', path.join(root, 'src', 'copy'));
+  const rel = 'hotstep-run.json';
+  const run: FakeFlash = { run: name, datasetId: id, live: true, files: { [rel]: file(manifest(name, id)) } };
+  const during: boolean[] = [];
+  const fake = await fakeWorker([run], new Set(), { onGet: () => {
+    if (run.live) return;
+    during.push(flashDatasetOnWorker(id));
+    if (during.length === 1) run.files[rel].buf = Buffer.from(manifest(name, id, { outcome: 'finished' }));
+  } });
+  const w = { name: 'CopyW', url: fake.url };
+  try {
+    await syncYue2Mirror(w);
+    run.live = false;
+    run.files[rel] = file(manifest(name, id, { outcome: 'finished', createdAt: 2 }), 2000);
+    const stale = await syncYue2Mirror(w);
+    assert.equal(stale.pendingFiles, 1);
+    assert.equal(readFlashRun(name)?.manifest.outcome, undefined);
+    assert.equal(flashDatasetOnWorker(id), true);
+    await syncYue2Mirror(w);
+    assert.deepEqual(during, [true, true]);
+    assert.equal(flashDatasetOnWorker(id), false);
+    assert.equal(readFlashRun(name)?.manifest.outcome, 'finished');
+    // The ledger must also distinguish equal timestamps on successive passes.
+    run.files[rel] = file(manifest(name, id, { outcome: 'finished', createdAt: 3 }), 2000);
+    await syncYue2Mirror(w);
+    assert.equal(readFlashRun(name)?.manifest.createdAt, 3);
+  } finally { fake.close(); }
+});
+
+for (const rel of ['.mirror.json', 'hotstep-run.json', 'flash-mirror.json']) {
+  test(`the controller refuses a linked ${rel} before reading or copying`, async () => {
+    const id = rel.split('.')[0] || 'ledger';
+    const name = `${id}-20261216-233002`;
+    dataset(id, id, path.join(root, 'src', id));
+    const files = { 'hotstep-run.json': file(manifest(name, id)) };
+    const fake = await fakeWorker([{ run: name, datasetId: id, live: false, files }]);
+    const w = { name: id, url: fake.url };
+    const dest = path.join(rel === 'flash-mirror.json' ? process.env.TRAINING_DIR! : flashRunDir(name), rel);
+    const outside = path.join(root, id + '.json');
+    try {
+      await syncYue2Mirror(w);
+      fs.renameSync(dest, outside);
+      fs.linkSync(outside, dest);
+      fake.gets.length = 0;
+      files['hotstep-run.json'].mtimeMs++;
+      const status = await syncYue2Mirror(w);
+      assert.match(status.lastError ?? '', /link/);
+      assert.deepEqual(fake.gets, []);
+    } finally { fake.close(); fs.rmSync(outside, { force: true }); }
+  });
+}
 
 test('a linked run folder here is refused and nothing is written through it', async () => {
   const name = 'album-20261216-234000';

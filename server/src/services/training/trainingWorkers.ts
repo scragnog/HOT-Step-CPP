@@ -31,7 +31,7 @@ import { samplesMissingYue2Caption } from './yue2CaptionJob.js';
 import { countMm3Captions } from './mm3Train.js';
 import { mm3AdapterRoot, readMm3RunManifest } from './mm3Runs.js';
 import { flashAdapterRoot, flashDitRunDir, flashRunDir } from './flashTrain.js';
-import { readFlashManifest } from './flashRuns.js';
+import { flashManifestPath, readFlashManifestSnapshot } from './flashRuns.js';
 import { flashLatentEncoderFor, flashPreparationNeeded, type FlashStatusResponse } from '../../contracts/flashTraining.js';
 import type { TrainingDatasetRow } from './types.js';
 import { deleteYue2AitkRun, jointRunForAdapter, listAllYue2AitkRuns, yue2RunFinished, type Yue2AitkRunRecord } from './yue2AitkRuns.js';
@@ -201,7 +201,7 @@ export function workerAdapterFile(rel: string): string {
 // by file as it lands: the manifest says what exists, the file route serves
 // one entry of it, the delete route drops the worker's copy once mirrored.
 
-export interface MirrorFile { rel: string; size: number; mtimeMs: number }
+export interface MirrorFile { rel: string; size: number; mtimeMs: number; sha256?: string }
 export interface MirrorRun {
   jobId: string; datasetId: string; datasetSlug: string;
   /** Basename of the run's output folder on the worker. */
@@ -370,24 +370,23 @@ const FLASH_ADAPTER = /^adapter-step(\d{6,})\.safetensors$/;
  *  trainer writes the adapter in place, then renames its state in) and each
  *  take whose record has landed (the WAV is written first). Never
  *  state-step*.bin: its device hash refuses a resume on another GPU. */
-function flashMirrorFiles(lmDir: string, ditDir: string): MirrorFile[] {
-  const out: MirrorFile[] = [];
+function flashMirrorFiles(lmDir: string, ditDir: string, manifest: MirrorFile): MirrorFile[] {
+  const out: MirrorFile[] = [manifest];
   // Links are never followed: a run folder, its previews folder or a file that is a symlink or
   // junction is left out, so nothing outside the run folders can be listed or served.
   const isLink = (p: string) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
-  const scan = (dir: string, prefix: string, before: string[] = []) => {
+  const scan = (dir: string, prefix: string) => {
     if (isLink(dir)) return;
     const add = (rel: string) => {
       try {
         const st = fs.lstatSync(path.join(dir, ...rel.split('/')));
-        if (st.isFile()) out.push({ rel: prefix + rel, size: st.size, mtimeMs: Math.round(st.mtimeMs) });
+        if (st.isFile() && st.nlink === 1) out.push({ rel: prefix + rel, size: st.size, mtimeMs: Math.round(st.mtimeMs) });
       } catch { /* gone meanwhile */ }
     };
     const names = (sub: string) => {
       if (sub && isLink(path.join(dir, sub))) return [];
       try { return fs.readdirSync(path.join(dir, sub)).filter(n => MM3_FILE.test(n)); } catch { return []; }
     };
-    for (const n of before) add(n);
     const top = names('');
     for (const n of ['songs.json', 'training-scores.json', 'train_log.jsonl', 'train-console.log']) if (top.includes(n)) add(n);
     for (const n of top) { const m = FLASH_ADAPTER.exec(n); if (m && top.includes(`state-step${m[1]}.bin`)) add(n); }
@@ -396,21 +395,25 @@ function flashMirrorFiles(lmDir: string, ditDir: string): MirrorFile[] {
   };
   // The manifest is read before any folder is listed: the runner marks a run finished only after
   // its last rung and take are written, so a listed manifest is never newer than the listed rungs.
-  scan(lmDir, '', ['hotstep-run.json']);
+  scan(lmDir, '');
   scan(path.join(lmDir, 'plan'), 'plan/');
   scan(path.join(lmDir, 'music'), 'music/');
   scan(ditDir, 'dit/');
   return out;
 }
 
-function pushedFlashRun(run: string): { lmDir: string; ditDir: string; datasetId: string } | null {
+function pushedFlashRun(run: string) {
   // A DiT stage that restarted without a state keeps the old folder as <run>.interrupted-<uuid>.
   if (!MM3_FILE.test(run) || run.includes('.interrupted-')) return null;
   let lmDir: string, ditDir: string;
   try { lmDir = flashRunDir(run); ditDir = flashDitRunDir(run); } catch { return null; }
-  const datasetId = readFlashManifest(lmDir)?.datasetId;
-  const ds = datasetId ? repo.getDataset(datasetId) : undefined;
-  return ds && isInside(workerDatasetsDir(), ds.sourceDir) ? { lmDir, ditDir, datasetId: ds.id } : null;
+  const snapshot = readFlashManifestSnapshot(lmDir);
+  if (!snapshot?.manifest.datasetId) return null;
+  const ds = repo.getDataset(snapshot.manifest.datasetId);
+  if (!ds || !isInside(workerDatasetsDir(), ds.sourceDir)) return null;
+  const { bytes, mtimeMs } = snapshot;
+  const manifest = { rel: 'hotstep-run.json', size: bytes.length, mtimeMs, sha256: createHash('sha256').update(bytes).digest('hex') };
+  return { lmDir, ditDir, datasetId: ds.id, manifest, bytes };
 }
 
 export function workerFlashMirrorManifest(): FlashMirrorRun[] {
@@ -422,15 +425,16 @@ export function workerFlashMirrorManifest(): FlashMirrorRun[] {
     // Live: its flash-train job (LM, then DiT, with their takes) is queued or running.
     const job = queue.activeJobForDataset(found.datasetId);
     const live = job?.kind === 'flash-train' && (job.opts as { run?: string } | undefined)?.run === run;
-    return [{ run, datasetId: found.datasetId, live, files: flashMirrorFiles(found.lmDir, found.ditDir) }];
+    return [{ run, datasetId: found.datasetId, live, files: flashMirrorFiles(found.lmDir, found.ditDir, found.manifest) }];
   });
 }
 
 /** One manifest entry of one Flash run; `rel` is matched against the list. */
-export async function workerFlashMirrorFile(run: string, rel: string): Promise<{ abs: string; size: number; mtimeMs: number; sha256: string }> {
+export async function workerFlashMirrorFile(run: string, rel: string) {
   const found = pushedFlashRun(run);
   if (!found) throw Object.assign(new Error('Run not found'), { status: 404 });
-  if (!flashMirrorFiles(found.lmDir, found.ditDir).some(f => f.rel === rel)) throw Object.assign(new Error('Not a mirrored file of this run'), { status: 404 });
+  if (rel === found.manifest.rel) return { ...found.manifest, abs: flashManifestPath(found.lmDir), bytes: found.bytes };
+  if (!flashMirrorFiles(found.lmDir, found.ditDir, found.manifest).some(f => f.rel === rel)) throw Object.assign(new Error('Not a mirrored file of this run'), { status: 404 });
   const base = rel.startsWith('dit/') ? found.ditDir : found.lmDir;
   const abs = path.join(base, ...(rel.startsWith('dit/') ? rel.slice(4) : rel).split('/'));
   // The listing skips links; this re-checks the resolved path in case one appeared since.
@@ -590,6 +594,9 @@ export function startDispatch(w: WorkerInfo, input: DispatchInput): DispatchStat
   if (live?.running) {
     // Joined items take the live dispatch's recipe and batch, so a family mix would train with the wrong one.
     if (live.family !== family) return { error: `A ${familyName(live.family)} dispatch to ${w.name} is still sending; start this one when it finishes` };
+    if (family === 'flash' && !sameFlashRecipe(flashBatchRecipe(live.input.recipe), input.recipe)) {
+      return { error: `A Flash dispatch to ${w.name} is still sending with another recipe. Use that recipe or wait for the batch to finish.` };
+    }
     for (const item of items) if (!live.items.some(i => i.datasetId === item.datasetId && i.status !== 'failed')) live.items.push(item);
     return getDispatch(w.name)!;
   }
@@ -670,14 +677,18 @@ function checkMm3Sendable(ds: TrainingDatasetRow): void {
   if (c.total > 0 && c.captioned === 0) throw new Error(`None of its ${c.total} tracks has a MiniMax-Music3 caption; make them in the Enhance panel first`);
 }
 
-/** The recipe a Flash batch stores for this body: the worker's /flash-batch drops resumeRun and
- *  the preview track. Compared key-order free. */
-export function sameFlashRecipe(stored: Record<string, unknown> | undefined, sent: Record<string, unknown>): boolean {
-  const { resumeRun: _resume, ...rest } = sent;
+/** Apply the dispatch and /flash-batch omissions to an outgoing submission. */
+function flashBatchRecipe(input: Record<string, unknown>) {
+  const { resumeRun: _resume, ...rest } = withoutGpu(input);
   const preview = rest.preview && typeof rest.preview === 'object' ? (({ songId: _song, ...p }) => p)(rest.preview as Record<string, unknown>) : rest.preview;
+  return { ...rest, ...(preview !== undefined ? { preview } : {}) };
+}
+
+export function sameFlashRecipe(stored: Record<string, unknown> | undefined, sent: Record<string, unknown>): boolean {
+  if (!stored) return false;
   const canon = (v: unknown): unknown => Array.isArray(v) ? v.map(canon)
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => a < b ? -1 : 1).map(([k, x]) => [k, canon(x)])) : v;
-  return JSON.stringify(canon(stored ?? {})) === JSON.stringify(canon({ ...rest, ...(preview !== undefined ? { preview } : {}) }));
+  return JSON.stringify(canon(stored)) === JSON.stringify(canon(flashBatchRecipe(sent)));
 }
 
 /** A GPU UUID names a card on this machine; the worker throws on it. */
@@ -708,7 +719,7 @@ async function queueOnWorker(w: WorkerInfo, state: DispatchState & { input: Disp
   if (!active) throw new Error(`${w.name}: batch start refused and no active batch to join`);
   if ((active.family ?? 'yue2') !== state.family) throw new Error(`${w.name} is running a ${familyName(active.family)} batch; send this once it finishes`);
   // A joined item trains with the running batch's recipe, so the one preflight checked must be it.
-  if (state.family === 'flash' && !sameFlashRecipe(active.recipe, withoutGpu(recipe))) {
+  if (state.family === 'flash' && !sameFlashRecipe(active.recipe, recipe)) {
     throw new Error(`${w.name} is running a Flash batch with another recipe; send this once it finishes, or with that recipe`);
   }
   await workerJson(w, `/api/training/yue2-batch/${encodeURIComponent(active.id)}/items`, jsonInit('POST', { datasetIds: [datasetId] }));
