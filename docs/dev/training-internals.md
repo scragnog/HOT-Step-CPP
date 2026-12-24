@@ -938,6 +938,17 @@ songs, with the base LM first. Two marks in a row other than `follows` stop the 
 row. A reason the test cannot answer is kept as `scoreStopBlocked`, and the LM trains to its budget. The stop writes
 `lmStop: <step>`.
 
+**Recipes tried for following the score at higher steps** (HOTSTEP-1776, 1800, 1801 and the batches of 24 December). None is a
+default. Strict passes are out of 16 songs on two albums; likeness is the audio meter's gain over the base LM.
+
+- *Replay* (album songs mixed with songs the base LM played from written scores): 14 passes, the same as step 200 of the
+  default recipe, but likeness fell from +0.24 and +0.29 to +0.12 and +0.10 with replay at 20% of the rows, and to +0.10 and
+  +0.17 at half. All arms used one training seed.
+- *Always with the score* (`abcDropout: 0`): at step 2000, 13 passes on one training seed and 10 on another. With the score
+  test choosing the stop, nine albums last followed at 2000 (three), 1400, 800, 400 (three) and 200. On the three albums
+  trained both ways, it reached 2000, 800 and 400, against 400, 400 and 600 for the default 0.5. Whether the later steps
+  sound more like the artist has not been tested by ear.
+
 What the DiT does then is `recipe.ditScoreStop` (HOTSTEP-1793): on for new runs with `scoreStop`, absent (off) on older ones.
 On, `stopLm` records `dit.withLm: <step>` with `dit.state: 'finished'`, and the run ends there. It does so only when the DiT has
 training left; one that had levelled off or reached `ditSteps` keeps its own stop and gets no `withLm`. Both modes have brought
