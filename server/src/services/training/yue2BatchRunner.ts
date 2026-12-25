@@ -37,6 +37,7 @@ import { readMm3Run, resolveMm3RunDir, type Mm3RunSummary } from './mm3Runs.js';
 import { applyMm3Preset, MM3_LM_DEFAULTS, mm3CodesDir } from './mm3Train.js';
 import type { FlashBatchRecipe, FlashRunSummary } from '../../contracts/flashTraining.js';
 import { buildSamples } from './datasetScan.js';
+import { adapterDiskShortfall, BATCH_MIN_FREE_BYTES, DISK_FULL } from './diskSpace.js';
 import { flashRunSummary, readFlashRun } from './flashRuns.js';
 
 export type Yue2BatchStage = 'prepare' | 'captions' | 'cache' | 'codes' | 'sheet' | 'stems' | 'align' | 'train' | 'refine' | 'nar' | 'finish';
@@ -360,6 +361,20 @@ export function pauseBatch(id: string): 'ok' | 'not_found' | 'not_active' {
   return 'ok';
 }
 
+/** Put an item's unfinished stages back in the queue. */
+function requeue(item: Yue2BatchItem): void {
+  item.status = 'pending'; item.currentStage = null;
+  for (const s of item.stages) if (s.status !== 'done') { if (s.jobId && s.stage === 'train') s.resumeJobId = s.jobId; s.status = 'pending'; s.jobId = ''; s.error = null; s.startedAt = null; s.finishedAt = null; }
+}
+
+/** The adapter drive is full: keep this item queued and pause, or every item after it fails the same way. */
+function holdForDisk(state: BatchState, item: Yue2BatchItem, message: string): void {
+  requeue(item);
+  item.error = message; state.pauseRequested = true;
+  console.warn(`[Training] yue2 batch ${state.id} paused at ${item.name}: ${message}`);
+  persist(state);
+}
+
 /** Resume keeps every done stage done and re-runs the rest, failures included. */
 export function resumeBatch(id: string): 'ok' | 'not_found' | 'busy' {
   const live = batches.get(id);
@@ -370,8 +385,7 @@ export function resumeBatch(id: string): 'ok' | 'not_found' | 'busy' {
   if (hasActiveBatch() || hasActivePipeline() || batchRunsElsewhere(id)) return 'busy';
   for (const item of snap.items) {
     if (item.status === 'done') continue;
-    item.status = 'pending'; item.currentStage = null; item.error = null;
-    for (const s of item.stages) if (s.status !== 'done') { if (s.jobId && s.stage === 'train') s.resumeJobId = s.jobId; s.status = 'pending'; s.jobId = ''; s.error = null; s.startedAt = null; s.finishedAt = null; }
+    requeue(item); item.error = null;
   }
   const state: BatchState = { ...snap, status: 'running', finishedAt: null, pauseRequested: false, currentDatasetId: null, cancelRequested: false };
   batches.set(state.id, state);
@@ -382,11 +396,13 @@ export function resumeBatch(id: string): 'ok' | 'not_found' | 'busy' {
 
 export function cancelBatch(id: string): boolean {
   const state = batches.get(id);
+  // Dismissing a failed batch: its loop has ended, so only the record changes.
+  if (state?.status === 'failed') { state.status = 'cancelled'; persist(state); return true; }
   if (!state) {
     const snap = getBatch(id);
     if (!snap) return false;
     if (batchRunsElsewhere(id)) return true;   // its own loop owns the file; the route answers 409
-    if (isActive(snap.status)) { snap.status = 'cancelled'; snap.finishedAt = Date.now(); const s = { ...snap, cancelRequested: false }; batches.set(id, s); persist(s); }
+    if (isActive(snap.status) || snap.status === 'failed') { snap.status = 'cancelled'; snap.finishedAt = Date.now(); const s = { ...snap, cancelRequested: false }; batches.set(id, s); persist(s); }
     return true;
   }
   state.cancelRequested = true;
@@ -503,10 +519,12 @@ const STAGE_PATH: Record<Yue2BatchStage, string> = {
 
 async function runBatch(state: BatchState): Promise<void> {
   for (const item of state.items) {
-    await waitWhilePaused(state);
-    if (state.cancelRequested) break;
-    if (item.status === 'done') continue;
-    await runItem(state, item);
+    // An item held for a full drive is still pending: run it again after Resume.
+    do {
+      await waitWhilePaused(state);
+      if (state.cancelRequested || item.status === 'done') break;
+      await runItem(state, item);
+    } while (item.status === 'pending');
   }
   state.currentDatasetId = null;
   state.status = state.cancelRequested ? 'cancelled'
@@ -524,6 +542,11 @@ async function waitWhilePaused(state: BatchState): Promise<void> {
 }
 
 async function runItem(state: BatchState, item: Yue2BatchItem): Promise<void> {
+  // Flash is sized from its recipe by the flash-train route. A finish-only item frees space.
+  if (state.family !== 'flash' && item.stages.some(s => s.stage !== 'finish')) {
+    const full = adapterDiskShortfall(BATCH_MIN_FREE_BYTES);
+    if (full) return holdForDisk(state, item, full);
+  }
   item.status = 'running'; item.error = null; state.currentDatasetId = item.datasetId; persist(state);
   if (state.clearCache && !item.refineRun && item.stages.every(s => s.status === 'pending' && !s.jobId)) {
     try {
@@ -563,6 +586,7 @@ async function runItem(state: BatchState, item: Yue2BatchItem): Promise<void> {
     }
     // TS narrowed result.status at the loop head; the stage ran since then.
     const outcome = (result as { status: Yue2BatchItemStatus }).status;
+    if (outcome === 'failed' && result.error?.startsWith(DISK_FULL)) return holdForDisk(state, item, result.error);
     if (outcome !== 'done') {
       item.status = outcome === 'cancelled' ? 'cancelled' : 'failed';
       item.error = result.error;

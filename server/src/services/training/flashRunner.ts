@@ -48,6 +48,7 @@ import {
   flashAdapterSteps, flashDitAdapterAt, flashMusicDir, flashPlanAdapter, flashStateSteps, lossAt, quarantineFlashFutureSteps, patchFlashManifest, readFlashLog, readFlashManifest, writeFlashManifest,
   type FlashPlanMeterPrompt, type FlashPlanPhase, type FlashPreviewPrompt, type FlashRunManifest,
 } from './flashRuns.js';
+import { plainDiskError } from './diskSpace.js';
 import type { TrainingDatasetRow, TrainingSample } from './types.js';
 import { datasetGenerationLyrics } from './yue2JointTrainRunner.js';
 import { log, restartEngineForJob, runYue2AceTrain, stopEngineForJob, YUE2_IDLE_MS, type RelayState } from './yue2TrainRunner.js';
@@ -1059,7 +1060,7 @@ export async function runFlashTrainJob(job: TrainingJob): Promise<void> {
     // Renders queued beside training are still writing into the run: let them land before the job is released,
     // or a late save could outlive a delete of the run.
     await previewChain.catch(() => undefined);
-    if (ownsRun && fs.existsSync(dir)) patchFlashManifest(dir, { outcome: isCancelled(job) ? 'stopped' : 'failed', ...(isCancelled(job) ? {} : { error: message }) });
+    if (ownsRun && fs.existsSync(dir)) patchFlashManifest(dir, { outcome: isCancelled(job) ? 'stopped' : 'failed', ...(isCancelled(job) ? {} : { error: plainDiskError(message) }) });
     if (!isCancelled(job)) finishJob(job, 'failed', message);
   } finally {
     active = false;

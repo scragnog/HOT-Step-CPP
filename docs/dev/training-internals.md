@@ -526,6 +526,13 @@ record with finished work kept. `GET /yue2-batch` and `GET`/`DELETE
 and `/resume` change a running one, and `POST /yue2-batch/finish` finishes scored
 ladders.
 
+A full adapter drive pauses the queue (`diskSpace.ts`). `flash-train` refuses a
+run that will not fit, sized from its recipe; the runner asks for 5 GB before a
+YuE2, HeartMuLa or MM3 item; and `finishJob` rewrites a write failure on a
+nearly full drive. All three messages start `Disk full:`, which the runner holds
+on: the item goes back to `pending` and the batch to `paused`. `/resume` also
+retries a `failed` batch, and `DELETE` retires one.
+
 The native cache preparation command reuses complete full-song caches:
 
 ```text

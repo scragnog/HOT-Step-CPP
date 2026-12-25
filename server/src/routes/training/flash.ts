@@ -18,6 +18,7 @@ import { flashRunLiveOnWorker, flashRunSummary, flashStateSteps, listFlashRunsBy
 import { flashRunOrigin } from '../../services/training/yue2Mirror.js';
 import { yue2ReviewComplete, yue2RunFinished } from '../../services/training/yue2AitkRuns.js';
 import { flashStatus, flashTrainability } from '../../services/training/flashStatus.js';
+import { adapterDiskShortfall, flashDiskNeed } from '../../services/training/diskSpace.js';
 import type { FlashPrepareJobOpts, FlashTrainJobOpts } from '../../services/training/flashRunner.js';
 import {
   FLASH_STOCK_LM, flashPreviewMode, flashRunDir, flashTrainingLms, missingFlashPrepareModels, newFlashRunName, resolveFlashPreview, resolveFlashRecipe, resumePreview, resumeRecipe,
@@ -175,6 +176,9 @@ export function mountFlashTrainingRoutes(router: Router): void {
       if (err instanceof TrainingOperationFailure) throw err;
       throw bad(err instanceof Error ? err.message : String(err));
     }
+    const from = opts.resume ? readFlashRun(run)?.stateSteps.at(-1) ?? 0 : 0;
+    const full = adapterDiskShortfall(flashDiskNeed(opts.manifest.recipe, !!opts.manifest.dit, from));
+    if (full) throw conflict(full);
     const job = queue.startFlashTrainJob(ds.id, opts);
     const started: FlashTrainStarted = { jobId: job.id, run, previewMode: opts.previewMode };
     res.status(202).json({ ...started, job: queue.toSummary(job) });

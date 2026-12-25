@@ -54,9 +54,9 @@ export const Yue2BatchPanel: React.FC = () => {
   const setPhase = useTrainingStore(s => s.setPhase);
   const selectedDatasetId = useTrainingStore(s => s.selectedDatasetId);
 
-  // Only a running or paused batch has anything to act on; a finished one
-  // (done, failed, cancelled) is history and its datasets say how it went.
-  const batch = batches.find(isActive);
+  // A running or paused batch, else the newest one if it failed: Resume retries
+  // its failed datasets. Older and finished batches are history.
+  const batch = batches.find(isActive) ?? (batches[0]?.status === 'failed' ? batches[0] : undefined);
   const runningJobId = batch?.items.find(i => i.status === 'running')?.stages.find(s => s.status === 'running')?.jobId || '';
   const jobQuery = useRunJob(worker, runningJobId);
   const job = jobQuery.data ?? null;
@@ -101,7 +101,7 @@ export const Yue2BatchPanel: React.FC = () => {
           />
           {batch.status === 'running' && <button type="button" onClick={() => void pause(batch.id)} className="flex items-center gap-1 text-zinc-600 dark:text-zinc-300 hover:underline"><Pause size={12} />{batch.pauseRequested ? t('trainingStudio.yue2.batch.pausing', 'Pausing after this stage…') : t('common.pause', 'Pause')}</button>}
           {batch.status !== 'running' && <button type="button" onClick={() => void resume(batch.id)} className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline"><Play size={12} />{t('common.resume', 'Resume')}</button>}
-          <button type="button" onClick={() => void cancel(batch.id)} className="flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline"><StopCircle size={12} />{t('common.cancel', 'Cancel')}</button>
+          <button type="button" onClick={() => void cancel(batch.id)} className="flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline"><StopCircle size={12} />{batch.status === 'failed' ? t('common.dismiss', 'Dismiss') : t('common.cancel', 'Cancel')}</button>
         </div>
       </div>
       {batch.family === 'mm3' && Object.keys(recipe).length > 0 && <p className="text-[11px] text-zinc-500">

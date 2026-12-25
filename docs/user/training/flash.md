@@ -322,7 +322,15 @@ reason in the batch panel, and the batch moves on to the next one. While the
 batch runs, **Train multiple…** adds more datasets to the end of its queue. The
 batch survives a page reload. After a server restart it waits as paused; resume
 it from the batch panel, and an interrupted run continues from its last saved
-state.
+state. A batch that ends with failed datasets stays in the panel: **Resume**
+tries those again, and **Dismiss** clears it.
+
+A run keeps an adapter and a resume state at every save, so allow about 1.3 GB
+a save at rank 64 with DiT on, plus 2 GB. A run that would not fit on the drive
+holding the adapters is refused. In a batch, the batch pauses instead and keeps
+the remaining datasets queued, with the drive and its free space shown under the
+dataset. The same happens if the drive fills during a run. Free some space, then
+press **Resume**.
 
 ### Run on a training worker
 

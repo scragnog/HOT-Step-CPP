@@ -30,6 +30,7 @@ import { pushLog } from '../../routes/logs.js';
 import { closeTrainingLog, logTraining } from '../logger.js';
 import { config } from '../../config.js';
 import { jobsDir } from './paths.js';
+import { plainDiskError } from './diskSpace.js';
 import { claim, describeOwner, foreignClaim, isMine, owner, ownerAlive, release, type Owner } from '../instance.js';
 import { buildSamples, loadSidecarMetadata, sampleFromParts } from './datasetScan.js';
 import { mergeFields, writeSidecar } from './sidecarIO.js';
@@ -703,14 +704,14 @@ export function releaseJobCleanup(job: TrainingJob): void {
 export function finishJob(job: TrainingJob, status: TrainingJobStatus, error?: string): void {
   if (job.status === 'cancelled') return;   // a cancel already closed the stream
   job.status = status;
-  job.error = error ?? null;
+  job.error = error ? plainDiskError(error) : null;
   job.finishedAt = Date.now();
   job.currentSampleId = null;
   // Nothing is pending or processing once the job is over — including the rows
   // a failure never reached.
   clearTransientStatuses(job.datasetId, job.sampleIds);
   emitJob(job);
-  pushEvent(job, { type: 'status', status, ...(error ? { error } : {}) });
+  pushEvent(job, { type: 'status', status, ...(job.error ? { error: job.error } : {}) });
   persistMeta(job);
   endStream(job);
   releaseIfIdle(job);
