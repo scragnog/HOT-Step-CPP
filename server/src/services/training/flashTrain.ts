@@ -127,6 +127,10 @@ export function resolveFlashRecipe(input: unknown, prepared?: { tokens: number; 
   passPreset: FlashPassPreset = 'balanced'): FlashRecipe {
   const b = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
   const window = num(b, 'window', FLASH_RECIPE_DEFAULTS.window);
+  const historyDropout = b.historyDropout === undefined ? FLASH_RECIPE_DEFAULTS.historyDropout : b.historyDropout;
+  if (typeof historyDropout !== 'number' || !(historyDropout >= 0 && historyDropout < 1)) {
+    throw new Error('historyDropout must be a number from 0 to below 1');
+  }
   const scoreEvery = num(b, 'scoreEvery', FLASH_RECIPE_DEFAULTS.scoreEvery);
   if (scoreEvery === 1) throw new Error('scoreEvery must be 0 (off) or at least 2, so music steps remain');
   const defaultSteps = prepared && prepared.tokens > 0
@@ -168,7 +172,7 @@ export function resolveFlashRecipe(input: unknown, prepared?: { tokens: number; 
     alpha: num(b, 'alpha', FLASH_RECIPE_DEFAULTS.alpha), adapterType, lokrDim, lokrFactor,
     learningRate: num(b, 'learningRate', FLASH_RECIPE_DEFAULTS.learningRate), weightDecay: num(b, 'weightDecay', FLASH_RECIPE_DEFAULTS.weightDecay),
     warmup: num(b, 'warmup', FLASH_RECIPE_DEFAULTS.warmup), window, depth, seed: num(b, 'seed', FLASH_RECIPE_DEFAULTS.seed), holdout, targets,
-    abcDropout: num(b, 'abcDropout', FLASH_RECIPE_DEFAULTS.abcDropout), scoreEvery, stopOn,
+    abcDropout: num(b, 'abcDropout', FLASH_RECIPE_DEFAULTS.abcDropout), historyDropout, scoreEvery, stopOn,
     ...(stopOn === 'target' ? { scoreStop, ...(scoreStop ? { ditScoreStop } : {}) } : {}),
     ...ditStepsOf(b, steps),
   };
@@ -214,7 +218,8 @@ export function resumeRecipe(stored: FlashRecipe, asked: Partial<Record<keyof Fl
   if (ditScoreStop !== undefined && typeof ditScoreStop !== 'boolean') throw new Error('ditScoreStop must be true or false');
   const { ditSteps: _s, ditSaveEvery: _e, ...rest } = stored;
   const pick = (key: 'ditSteps' | 'ditSaveEvery') => asked && key in asked ? asked[key] : stored[key];
-  return { ...rest, steps, saveEvery, ...(stored.scoreStop && ditScoreStop !== undefined ? { ditScoreStop } : {}), ...ditStepsOf({ ditSteps: pick('ditSteps'), ditSaveEvery: pick('ditSaveEvery') }, steps) };
+  return { ...rest, steps, saveEvery, historyDropout: stored.historyDropout ?? 0,
+    ...(stored.scoreStop && ditScoreStop !== undefined ? { ditScoreStop } : {}), ...ditStepsOf({ ditSteps: pick('ditSteps'), ditSaveEvery: pick('ditSaveEvery') }, steps) };
 }
 
 /** Why a joint run cannot resume with `ditSteps`, or undefined. The DiT's state sits at the LM's step, or behind it
@@ -319,6 +324,7 @@ export function buildFlashTrainArgs(o: {
     '--depth', String(r.depth), '--seed', String(r.seed),
     '--abc-dropout', String(r.abcDropout ?? FLASH_LEGACY_ABC_SETTINGS.abcDropout), '--score-every', String(r.scoreEvery ?? FLASH_LEGACY_ABC_SETTINGS.scoreEvery), '--stats-every', '10'];
   args.push(...flashAdapterArgs(r));
+  if (!o.planScore && r.historyDropout) args.push('--history-dropout', String(r.historyDropout));
   if (o.trigger) args.push('--trigger', o.trigger);
   if (r.targets === 'soft') args.push('--soft');
   if (o.resumeState) args.push('--resume', o.resumeState);

@@ -18,7 +18,7 @@ import { Yue2SplitChart } from '@/components/training-studio/charts/Yue2SplitCha
 import { TrainingEtaLine } from '@/components/training-studio/charts/TrainingEtaLine';
 import {
   FLASH_FIELDS, flashActivePreset, flashAdapterBytes, flashChanged, flashDefaults, flashHotRecipe, flashOldEdits, flashPlanScoreDefault, flashParallelNeedGb,
-  flashPresetEdits, flashPresetLoad, flashPresetSnapshot, flashRecipeError, flashRecipeOf, flashTrainRequest, type FlashEdits, type FlashNumericKey,
+  flashPresetEdits, flashPresetLoad, flashPresetSnapshot, flashPreviousEdits, flashRecipeError, flashRecipeOf, flashTrainRequest, type FlashEdits, type FlashNumericKey,
 } from '@/components/training-studio/lib/flashRecipe';
 import { trainingRunEta } from '@/components/training-studio/lib/trainingRunEta';
 import { ChangedSettingsRow, readStored, useNamedPresets, UserPresetRow } from '@/components/training-studio/lib/trainingUserPresets';
@@ -43,7 +43,7 @@ const INPUT = 'w-full px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 border b
 const BUTTON = 'px-4 py-2 rounded-lg text-xs font-semibold bg-amber-500 text-black hover:bg-amber-400 disabled:opacity-40 flex items-center gap-2';
 const FIELD = Object.fromEntries(FLASH_FIELDS.map(f => [f.key, f])) as Record<FlashNumericKey, typeof FLASH_FIELDS[number]>;
 /** Shown first; the rest sit under Advanced. */
-const ADVANCED: FlashNumericKey[] = ['weightDecay', 'warmup', 'window', 'seed', 'holdout', 'abcDropout', 'scoreEvery'];
+const ADVANCED: FlashNumericKey[] = ['weightDecay', 'warmup', 'window', 'seed', 'holdout', 'historyDropout', 'abcDropout', 'scoreEvery'];
 /** What a saved preset must not carry over: nothing is per machine in this form. */
 const NO_EXCLUDED: ReadonlySet<string> = new Set();
 
@@ -52,8 +52,8 @@ type PreviewEdits = Partial<FlashPreviewOptions>;
 export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const { t } = useTranslation();
   const { status, datasetId, busy, training } = view;
-  // Null until this form is first edited: `hs-flash-edits` held changes from Balanced, the starting point before HOT-Approved.
-  const [formEdits, setFormEdits] = usePersistedState<FlashEdits | null>(`hs-flash-form:${datasetId}`, null);
+  // Until the first edit, read the previous form with the defaults it was saved against.
+  const [formEdits, setFormEdits] = usePersistedState<FlashEdits | null>(`hs-flash-form-v2:${datasetId}`, null);
   const [previewEdits, setPreviewEdits] = usePersistedState<PreviewEdits>(`hs-flash-preview-edits:${datasetId}`, {});
   const [gpuUuid, setGpuUuid] = usePersistedState<string>(`hs-flash-gpu:${datasetId}`, '');
   const [lmPick, setLmPick] = useState('');
@@ -119,7 +119,11 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const resuming = !!saved;
   const jointResume = saved?.dit?.mode === 'together';
   const stored = active ?? saved;
-  const newEdits = (previous: FlashEdits | null) => previous ?? flashOldEdits(status, readStored(`hs-flash-edits:${datasetId}`, {}));
+  const newEdits = (previous: FlashEdits | null) => {
+    if (previous) return previous;
+    const old = readStored<FlashEdits | null>(`hs-flash-form:${datasetId}`, null);
+    return old ? flashPreviousEdits(old) : flashOldEdits(status, readStored(`hs-flash-edits:${datasetId}`, {}));
+  };
   const edits = resuming ? resumeEdits : newEdits(formEdits);
   const setEdits = (next: (previous: FlashEdits) => FlashEdits) => resuming ? setResumeEdits(next) : setFormEdits(previous => next(newEdits(previous)));
   const recipe: FlashRecipe = active?.recipe ?? (resuming
@@ -356,7 +360,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
 
       <div className="mt-4">
         <ParamLabel label={t('trainingStudio.yue2.method.preset', 'Preset')} className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
-          info={t('trainingStudio.flash.presetInfo', 'HOT-Approved is where a new form starts: LoRA at rank 64, up to 2,000 steps, Plan & score, Train DiT with both models together if the GPU has room, and the Target stop rule with both stops on. Fast, Balanced and Thorough set a budget in passes over the prepared album.')} />
+          info={t('trainingStudio.flash.presetInfo', 'HOT-Approved starts with rank 64 LoRA, history dropout 0.5 and up to 1,400 steps. Plan & score, Train DiT and both Target stops are on. The models train together if the GPU has room. Fast, Balanced and Thorough set a budget in passes over the prepared album.')} />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-2">
           {FLASH_PRESET_IDS.map(id => <TrainingPresetChoice key={id} disabled={recipeLocked} selected={activePreset === id}
             onClick={() => pickPreset(id)}>

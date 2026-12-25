@@ -35,6 +35,8 @@ export const FLASH_FIELDS: ReadonlyArray<{ key: FlashNumericKey; label: string; 
     info: 'Seed for which songs and offsets each step draws, and the adapter start. Keep it fixed when comparing recipes.' },
   { key: 'holdout', label: 'Hold-out songs', min: 0, max: 100, step: 1,
     info: 'Songs kept out of training to read a held-out loss at every save, so you can see when the LM stops improving on music it has not memorised. The default holds out 1 on an album of 5 or more songs; 0 trains on every song. Each held-out song is one fewer to learn from, and on two real albums the held-out loss ranked rungs the opposite way to the ear, so listen as well.' },
+  { key: 'historyDropout', label: 'History dropout', min: 0, max: 1 - Number.EPSILON / 2, step: 0.05,
+    info: 'Hides part of the earlier music during training so the adapter memorises less and keeps more words. Set 0 to turn it off, or use a value below 1.' },
   { key: 'abcDropout', label: 'ABC dropout', min: 0, max: 1, step: 0.05,
     info: "Chance a song with an ABC score trains without it on a music step. A song with no score always trains without one. The default 0.5 trains with the score on half of those music steps. Only a dataset prepared with ABC sidecars has scores." },
   { key: 'scoreEvery', label: 'Score step every', min: 0, max: 1000, step: 1,
@@ -46,7 +48,8 @@ export type FlashEdits = Partial<FlashRecipe> & { passPreset?: FlashPassPreset }
 type FormStatus = Pick<FlashStatusResponse, 'defaults' | 'prepared'> & Partial<Pick<FlashStatusResponse, 'usableTracks'>>;
 const HOT_KEYS = Object.keys(FLASH_HOT_APPROVED) as Array<keyof typeof FLASH_HOT_APPROVED>;
 /** What the pass presets were heard with, and every form started from before HOT-Approved was the starting point. */
-const PASS_BASE = { rank: FLASH_RECIPE_DEFAULTS.rank, alpha: FLASH_RECIPE_DEFAULTS.alpha, stopOn: FLASH_RECIPE_DEFAULTS.stopOn };
+const PASS_BASE = { rank: FLASH_RECIPE_DEFAULTS.rank, alpha: FLASH_RECIPE_DEFAULTS.alpha,
+  stopOn: FLASH_RECIPE_DEFAULTS.stopOn, historyDropout: FLASH_RECIPE_DEFAULTS.historyDropout };
 
 /** The form with nothing edited: HOT-Approved. LoKr keeps alpha at its dim, a scale of 1, as HOT-Approved's is for LoRA. */
 export function flashDefaults(status: FormStatus, adapterType?: FlashRecipe['adapterType']): FlashRecipe {
@@ -99,11 +102,21 @@ export function flashPresetLoad(status: FormStatus, settings: FlashEdits): Flash
   return settings.passPreset ? { ...PASS_BASE, ...settings } : { ...PASS_BASE, steps, saveEvery: flashSaveEveryFor(steps), ...settings };
 }
 
-/** The edits a browser kept from before HOT-Approved was the starting point. An untouched form, or one on HOT-Approved as it
- *  was then, is on HOT-Approved now; any other keeps its recipe. */
+// The original preset button wrote exactly these five edits over Balanced.
+const OLD_HOT = { steps: 2000, saveEvery: 200, rank: 64, alpha: 64, adapterType: 'lora' } as const;
+
+/** A browser form based on Balanced. Only an untouched form or the original preset follows today's HOT-Approved. */
 export function flashOldEdits(status: FormStatus, old: FlashEdits): FlashEdits {
-  const wasHot = (['steps', 'saveEvery', 'rank', 'alpha', 'adapterType'] as const).every(key => old[key] === FLASH_HOT_APPROVED[key]);
-  return wasHot || !Object.keys(old).length ? old : flashPresetLoad(status, old);
+  const keys = Object.keys(old);
+  const wasHot = keys.length === Object.keys(OLD_HOT).length
+    && Object.entries(OLD_HOT).every(([key, value]) => old[key as keyof FlashEdits] === value);
+  return wasHot || !keys.length ? {} : flashPresetLoad(status, old);
+}
+
+/** The next browser form stored edits relative to the 2,000-step HOT-Approved recipe. */
+export function flashPreviousEdits(old: FlashEdits): FlashEdits {
+  if (!Object.keys(old).length) return {};
+  return { historyDropout: 0, ...(!old.passPreset && { steps: OLD_HOT.steps }), ...old };
 }
 
 /** Every HOT-Approved setting the recipe holds; Plan & score and the DiT are the form's to add. */

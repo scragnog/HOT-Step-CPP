@@ -1202,6 +1202,26 @@ current corpus and checkpoint files on disk.
   fixed budget. Edits and user presets saved before the switch were changes from Balanced;
   `flashPresetLoad` and `flashOldEdits` fill in what those left out. A preset saved now names every
   HOT-Approved field itself (`flashPresetSnapshot`), so moving the starting point again is safe.
+- **History dropout (HOTSTEP-1839).** HOT-Approved uses `historyDropout: 0.5` and up to
+  1,400 steps with the same target stops. The Music trainer gets `--history-dropout` in
+  both independent and joint training. Plan & score and the DiT do not use it. Pass
+  presets, old saved presets and API requests without the field default to 0. Resume
+  keeps the saved value, with 0 for older states. Flash dispatch requires the worker
+  to run the same commit, so an older worker cannot silently drop the setting.
+
+  Two albums of about 13 songs each were tested with the Music adapter alone. These
+  are the percentages of lyric words heard correctly over eight takes per album at
+  step 1,400. The repeat used a different training seed.
+
+  | Album | No adapter | Dropout off | Dropout 0.5 | Repeat at 0.5 |
+  |---|---:|---:|---:|---:|
+  | A | 84.4% | 36.4% | 62.5% | 61.5% |
+  | B | 74.1% | 30.3% | 55.6% | 57.6% |
+
+  In blind listening, dropout kept about the same likeness as the old recipe at
+  step 1,400 and made the words clearer. Against the old recipe at step 200 it
+  sounded slightly closer to the artist and slightly rougher. Neither test covered
+  the Music and DiT adapters trained together with dropout.
 - **Stop and resume.** The job's cancel writes `STOP` into the run folder once the trainer has
   loaded (the Windows server cannot send Ctrl+C to a child), waits for exit 130 and marks the run
   `stopped`; before `load` it kills the child. `resumeRun` continues from the newest state with

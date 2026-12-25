@@ -108,7 +108,7 @@ Choose a **preset**, check the **Training GPU**, and press **Start training**.
 
 | Preset | What it sets | Heard? |
 |---|---|---|
-| HOT-Approved | LoRA, up to 2000 steps, save every 200, rank 64, alpha 64, and the settings below | Yes, at the full 2,000 steps. That test did not cover the early stops |
+| HOT-Approved | LoRA, up to 1,400 steps, save every 200, rank 64, alpha 64, history dropout 0.5 | Music only, at step 1,400. We haven't heard both adapters trained together with this setting |
 | Fast | 5 passes | Not heard yet |
 | Balanced | 10 passes | Yes: the recipe that beat the base model by ear on two real albums |
 | Thorough | 15 passes | Not heard yet |
@@ -124,8 +124,8 @@ preset brings a changed form back to it. It also sets:
   DiT with Music** on. See [Target mode](#target-mode).
 
 The preset shows as selected only while all of these hold. **Fast**, **Balanced** and
-**Thorough** set the steps and the save interval. They use rank 32, alpha 32 and a fixed
-budget unless you have chosen your own.
+**Thorough** set the steps and the save interval. They use rank 32, alpha 32, a fixed
+budget and no history dropout unless you choose your own settings.
 
 A music pass is the equivalent of training on every prepared music token once.
 Ten passes over a typical 13-song album take about 1,000 music steps. With ABC
@@ -148,7 +148,15 @@ The estimate is for one saved LM adapter. It updates with the adapter type,
 rank, or LoKr dim and factor. When DiT trains alongside, it uses the same
 adapter type and its own alpha. LoRA and DoRA use rank 16 for DiT.
 
-Under **Advanced** you can set weight decay, warm-up, window (tokens per step),
+### Advanced
+
+**History dropout** hides some of the earlier music during training so the Music
+adapter memorises less and keeps more words. HOT-Approved uses 0.5, which hides
+half the music in each training window. Use a value from 0 to just below 1.
+At 0 it's off. It leaves Plan & score and the DiT alone. Older saved presets
+use 0. Resuming a run keeps the value it started with.
+
+Under **Advanced** you can also set weight decay, warm-up, window (tokens per step),
 training seed, hold-out songs, loop depth and targets. **Changed from defaults**
 lists what differs from HOT-Approved, each with its own reset. Equal rank and alpha
 give an adapter scale of 1. Targets are **hard** (the token the audio model picked, the recipe

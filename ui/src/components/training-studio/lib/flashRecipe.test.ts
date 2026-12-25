@@ -17,10 +17,10 @@ const wasDefault = { ...FLASH_RECIPE_DEFAULTS, steps: 994, saveEvery: 250, score
 test('a new form is HOT-Approved, prepared or not, and a click on the preset goes back to it', () => {
   for (const s of [status(), status(null)]) {
     const d = flashDefaults(s);
-    assert.deepEqual([d.steps, d.saveEvery, d.rank, d.alpha, d.adapterType, d.stopOn, d.scoreStop, d.ditScoreStop], [2000, 200, 64, 64, 'lora', 'target', true, true]);
+    assert.deepEqual([d.steps, d.saveEvery, d.rank, d.alpha, d.adapterType, d.stopOn, d.scoreStop, d.ditScoreStop, d.historyDropout], [1400, 200, 64, 64, 'lora', 'target', true, true, 0.5]);
     assert.equal(flashHotRecipe(d), true);
   }
-  const moved: FlashEdits = { steps: 500, saveEvery: 100, rank: 8, alpha: 4, adapterType: 'dora', stopOn: 'budget', scoreStop: false, ditScoreStop: false, planScore: { enabled: false } };
+  const moved: FlashEdits = { steps: 500, saveEvery: 100, rank: 8, alpha: 4, adapterType: 'dora', historyDropout: 0, stopOn: 'budget', scoreStop: false, ditScoreStop: false, planScore: { enabled: false } };
   for (const [key, value] of Object.entries(moved)) if (key !== 'planScore') assert.equal(flashHotRecipe(flashRecipeOf(status(), { [key]: value })), false, key);
   const clicked = flashPresetEdits('hot-approved', { ...moved, learningRate: 1e-4 }, prepared.tokens, 512);
   assert.deepEqual(clicked, { learningRate: 1e-4 }, 'only its own settings move');
@@ -36,6 +36,10 @@ test('the hold-out follows the album, and LoKr keeps its alpha at its dim', () =
 
 test('Fast, Balanced and Thorough are 5, 10 and 15 passes of the recipe they always were, and the form recognises them', () => {
   assert.deepEqual([pass('fast').steps, pass('balanced').steps, pass('thorough').steps], [497, 994, 1491]);
+  for (const id of ['fast', 'balanced', 'thorough'] as const) {
+    assert.equal(flashRecipeOf(status(), pass(id)).historyDropout, 0);
+    assert.equal(flashRecipeOf(status(null), pass(id, {}, 0)).historyDropout, 0);
+  }
   assert.deepEqual(flashRecipeOf(status(), pass('balanced')), wasDefault);
   const r = flashRecipeOf(status(), pass('thorough'));
   assert.equal(flashActivePreset(r, 50_897), 'thorough');
@@ -73,9 +77,14 @@ test('presets and forms saved before HOT-Approved was the starting point keep th
   assert.equal(load({}, status(null)).steps, 1000);
   const oldHot: FlashEdits = { steps: 2000, saveEvery: 200, rank: 64, alpha: 64, adapterType: 'lora' };
   assert.equal(load(oldHot).stopOn, 'budget');
+  assert.equal(load({ ...oldHot, stopOn: 'target' }).historyDropout, 0);
+  assert.equal(load({ passPreset: 'fast' }).historyDropout, 0);
+  assert.equal(load({ historyDropout: 0.3 }).historyDropout, 0.3);
   // A form is not a saved preset: one left untouched or on HOT-Approved is on HOT-Approved as it is now.
   assert.deepEqual(flashOldEdits(status(), {}), {});
   assert.equal(flashHotRecipe(flashRecipeOf(status(), flashOldEdits(status(), oldHot))), true);
+  const edited = flashRecipeOf(status(), flashOldEdits(status(), { ...oldHot, seed: 42 }));
+  assert.deepEqual([edited.steps, edited.historyDropout, edited.seed], [2000, 0, 42]);
   assert.deepEqual(flashRecipeOf(status(), flashOldEdits(status(), { rank: 16 })), { ...wasDefault, rank: 16 });
 });
 
@@ -107,6 +116,8 @@ test('changed-from-defaults lists only what moved, in form order', () => {
 test('validation names the first bad field', () => {
   const ok = flashDefaults(status());
   assert.equal(flashRecipeError(ok, FLASH_PREVIEW_DEFAULTS), null);
+  assert.equal(flashRecipeError({ ...ok, historyDropout: 1 }, FLASH_PREVIEW_DEFAULTS), 'History dropout');
+  assert.equal(flashRecipeError({ ...ok, historyDropout: 0.9999 }, FLASH_PREVIEW_DEFAULTS), null);
   assert.equal(flashRecipeError({ ...ok, rank: 0 }, FLASH_PREVIEW_DEFAULTS), 'Rank');
   assert.equal(flashRecipeError({ ...ok, steps: 100, saveEvery: 250 }, FLASH_PREVIEW_DEFAULTS), 'Save every');
   assert.equal(flashRecipeError(ok, { ...FLASH_PREVIEW_DEFAULTS, adapterScale: 3 }), 'Adapter strength');

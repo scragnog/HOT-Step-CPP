@@ -199,6 +199,33 @@ test('stopOn defaults to budget and a resume keeps the recorded mode', () => {
   assert.throws(() => resumeRecipe(target, { ditScoreStop: 'no' }), /ditScoreStop/);
 });
 
+test('history dropout applies only to Music, alone or together with the DiT', () => {
+  for (const historyDropout of [-0.1, 1, 1.1, NaN, Infinity, '0.5', null]) {
+    assert.throws(() => resolveFlashRecipe({ historyDropout }), /historyDropout/);
+  }
+  assert.equal(resolveFlashRecipe({ historyDropout: 0.9999 }).historyDropout, 0.9999);
+  const recipe = resolveFlashRecipe({ historyDropout: 0.5 });
+  const opts = { lm: 'lm', dit: 'dit', corpus: 'c', out: 'o', recipe };
+  const flag = '--history-dropout';
+  for (const jointDit of [undefined, { model: 'dit', out: 'd' }]) {
+    const args = buildFlashTrainArgs({ ...opts, jointDit });
+    assert.equal(args[args.indexOf(flag) + 1], '0.5');
+  }
+  assert.equal(buildFlashTrainArgs({ ...opts, planScore: true }).includes(flag), false);
+  assert.equal(buildFlashDitTrainArgs(opts).includes(flag), false);
+});
+
+test('resume keeps the saved history dropout and an older state resumes with it off', () => {
+  const saved = resolveFlashRecipe({ historyDropout: 0.25 });
+  const { historyDropout: _dropout, ...old } = saved;
+  assert.equal(resolveFlashRecipe({}).historyDropout, 0);
+  assert.equal(resumeRecipe(saved, { historyDropout: 0 }).historyDropout, 0.25);
+  const recipe = resumeRecipe(old, { historyDropout: 0.5 });
+  assert.equal(recipe.historyDropout, 0);
+  const args = buildFlashTrainArgs({ lm: 'lm', corpus: 'c', out: 'o', recipe, resumeState: 'state.bin' });
+  assert.equal(args.includes('--history-dropout'), false);
+});
+
 test('a recipe without stopOn builds the original trainer argv byte for byte', () => {
   const { stopOn: _stopOn, ...legacy } = FLASH_RECIPE_DEFAULTS;
   const options = { lm: 'lm.gguf', corpus: 'corpus', out: 'run', recipe: legacy };

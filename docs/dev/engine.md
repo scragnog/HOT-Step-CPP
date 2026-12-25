@@ -409,9 +409,9 @@ draw their song from their own hash stream and print and log as `plan` / `plan_l
 held-out songs add `plan_ce`. Neither flag changes a run that does not set it, and both enter
 the state's identity line only when set.
 
-`--history-dropout p` (0 to below 1, default 0) is an experiment to make an adapter read its
-score. In training the true earlier music is in the context and already says what comes next, so
-the score adds little. With the flag, a music step replaces the fraction p of its window's input
+`--history-dropout p` (0 to below 1, default 0) makes it harder for the Music adapter to
+memorise the training songs. HOT-Approved passes 0.5 to the LM trainer, including when
+it trains alongside the DiT. A music step replaces the fraction p of its window's input
 tokens with random music tokens, in spans of 25 to 200 (1 to 8 s) with at least one clean token
 between them, which caps the share at 25/26; inside a span the lyrics and the score are the guide
 that is left. The targets, the detached prefix (earlier music included),
@@ -419,6 +419,7 @@ score and plan steps and the held-out loss stay clean. The spans come from their
 so runs that differ only in p train the same music windows in the same order. The training loss
 is higher with it, since part of the input is noise: compare runs on the held-out numbers. A
 run without the flag is unchanged, and a state resumes only with the p it was saved with.
+With dropout on, the `history` field on each music step reports the fraction actually replaced.
 
 `flash-corpus` takes an optional `lora` path and `lora_scale` per prompt line, so
 one prompt list renders the base model and every saved adapter with the same
