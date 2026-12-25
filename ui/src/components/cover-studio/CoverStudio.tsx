@@ -1,3 +1,4 @@
+import { coverRefusal } from './coverCompatibility';
 // CoverStudio.tsx — Main Cover Studio orchestrator
 // Composes: SourcePanel, ArtistSettingsPanel
 
@@ -275,6 +276,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   const [coverTempoMode, setCoverTempoMode] = useState<'free' | 'source' | 'set'>(() => restore('coverTempoMode', 'free'));
   const [coverBpm, setCoverBpm] = useState(() => restore('coverBpm', 120));
   const [coverKeyShift, setCoverKeyShift] = useState(() => restore('coverKeyShift', 0));
+  const [flashKeyShift, setFlashKeyShift] = useState(() => restore('flashKeyShift', 0));
   const [vocalOctave, setVocalOctave] = useState(() => restore('flashVocalOctave', 0));
   const [coverCfgScale, setCoverCfgScale] = useState(() => restore('coverCfgScale', 1));
   const [coverGuide, setCoverGuide] = useState<CoverGuideState>(() => ({ ...COVER_GUIDE_DEFAULT, ...restore('coverGuide', {}) }));
@@ -492,6 +494,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   useEffect(() => { persist('coverTempoMode', coverTempoMode); }, [coverTempoMode]);
   useEffect(() => { persist('coverBpm', coverBpm); }, [coverBpm]);
   useEffect(() => { persist('coverKeyShift', coverKeyShift); }, [coverKeyShift]);
+  useEffect(() => { persist('flashKeyShift', flashKeyShift); }, [flashKeyShift]);
   useEffect(() => { persist('flashVocalOctave', vocalOctave); }, [vocalOctave]);
   useEffect(() => { persist('coverCfgScale', coverCfgScale); }, [coverCfgScale]);
   useEffect(() => { persist('coverGuide', coverGuide); }, [coverGuide]);
@@ -507,7 +510,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   const hasCover = !!(sourceFileName || sourceAudioUrl || sourceLatentUrl || songTitle || songArtist || lyrics ||
     sheetAbc || docAbc || buildSessionId || artistCaption || mm3Cover.plank);
   const draft = useStudioDraftMirror('cover', token, { 'cover-studio-mm3Cover': mm3Cover, 'cover-studio-leadSheetSource': leadSheetSource, 'cover-studio-dettatoRepair': dettatoRepair, 'cover-studio-sheetScoreSource': sheetScoreSource, 'cover-studio-chordQuality': chordQuality, 'cover-studio-heartmulaTags': heartmulaTags, 'cover-studio-heartmulaSeed': heartmulaSeed, 'cover-studio-sa3Transform': sa3Transform, 'cover-studio-sa3Seed': sa3Seed, 'cover-studio-sa3Adapter': sa3Adapter, 'cover-studio-sourceFileName': sourceFileName, 'cover-studio-sourceAudioUrl': sourceAudioUrl, 'cover-studio-sourceAssetId': sourceAssetId, 'cover-studio-sourceSongId': sourceSongId, 'cover-studio-metadata': metadata, 'cover-studio-analysis': analysis, 'cover-studio-songArtist': songArtist, 'cover-studio-songTitle': songTitle, 'cover-studio-lyrics': lyrics, 'cover-studio-lyricsSource': lyricsSource, 'cover-studio-datasetAnalysis': datasetAnalysis, 'cover-studio-selectedArtistId': selectedArtistId, 'cover-studio-selectedPreset': selectedPreset, 'cover-studio-artistCaption': artistCaption, 'cover-studio-audioCoverStrength': audioCoverStrength, 'cover-studio-coverNoiseStrength': coverNoiseStrength, 'cover-studio-coverNoiseMethod': coverNoiseMethod, 'cover-studio-tempoScale': tempoScale, 'cover-studio-pitchShift': pitchShift, 'cover-studio-bpmCorrection': bpmCorrection, 'cover-studio-bpmOverride': bpmOverride, 'cover-studio-keyOverride': keyOverride, 'cover-studio-noFsq': noFsq, 'cover-studio-coverInstrumental': instrumental, 'cover-studio-sourceLatentUrl': sourceLatentUrl, 'cover-studio-coverVocalLanguage': vocalLanguage, 'cover-studio-coverTimbreOverride': timbreOverridePath, 'cover-studio-sepLevel': sepLevel,
-    'cover-studio-sourceMode': sourceMode, 'cover-studio-advancedMode': advancedMode, 'cover-studio-pairMode': renderMode, 'cover-studio-yue2Ar': yue2Ar, 'cover-studio-yue2Nar': yue2Nar, 'cover-studio-coverVoices': coverVoices, 'cover-studio-keepChords': keepChords, 'cover-studio-instrumentalMode': instrumentalMode, 'cover-studio-coverTempoMode': coverTempoMode, 'cover-studio-coverBpm': coverBpm, 'cover-studio-coverKeyShift': coverKeyShift, 'cover-studio-flashVocalOctave': vocalOctave, 'cover-studio-coverCfgScale': coverCfgScale, 'cover-studio-coverGuide': coverGuide, 'cover-studio-coverLyricSchedule': coverLyricSchedule, 'cover-studio-captionMode': captionMode, 'cover-studio-sheetAbc': sheetAbc, 'cover-studio-scoreSections': scoreSections, ...prep.draftFields, 'cover-studio-scoreTempoScale': scoreTempoScale, 'cover-studio-sheetAudioUrl': sheetAudioUrl, 'cover-studio-approvedSheet': approvedSheet, 'cover-studio-selectedYue2ArtistId': selectedYue2ArtistId, 'cover-studio-selectedYue2LyricsSetId': selectedYue2LyricsSetId, 'cover-studio-coveringBand': coveringBand, 'cover-studio-buildMode': buildMode, 'cover-studio-buildSessionId': buildSessionId, 'cover-studio-buildLyricsDraft': buildLyricsDraft },
+    'cover-studio-sourceMode': sourceMode, 'cover-studio-advancedMode': advancedMode, 'cover-studio-pairMode': renderMode, 'cover-studio-yue2Ar': yue2Ar, 'cover-studio-yue2Nar': yue2Nar, 'cover-studio-coverVoices': coverVoices, 'cover-studio-keepChords': keepChords, 'cover-studio-instrumentalMode': instrumentalMode, 'cover-studio-coverTempoMode': coverTempoMode, 'cover-studio-coverBpm': coverBpm, 'cover-studio-coverKeyShift': coverKeyShift, 'cover-studio-flashKeyShift': flashKeyShift, 'cover-studio-flashVocalOctave': vocalOctave, 'cover-studio-coverCfgScale': coverCfgScale, 'cover-studio-coverGuide': coverGuide, 'cover-studio-coverLyricSchedule': coverLyricSchedule, 'cover-studio-captionMode': captionMode, 'cover-studio-sheetAbc': sheetAbc, 'cover-studio-scoreSections': scoreSections, ...prep.draftFields, 'cover-studio-scoreTempoScale': scoreTempoScale, 'cover-studio-sheetAudioUrl': sheetAudioUrl, 'cover-studio-approvedSheet': approvedSheet, 'cover-studio-selectedYue2ArtistId': selectedYue2ArtistId, 'cover-studio-selectedYue2LyricsSetId': selectedYue2LyricsSetId, 'cover-studio-coveringBand': coveringBand, 'cover-studio-buildMode': buildMode, 'cover-studio-buildSessionId': buildSessionId, 'cover-studio-buildLyricsDraft': buildLyricsDraft },
     { ...(backendId ? { backendId } : {}), ...(sourceAssetId ? { sourceAssetId } : {}), ...(sourceSongId ? { sourceSongId } : {}) }, hasCover);
   const resetCoverActivity = () => {
     coverOpenRef.current++;
@@ -528,7 +531,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   // Loading a draft sets the same state the controls edit. Its uploaded source
   // gets a fresh cover-draft from the stored analysis (no re-analysis, no job
   // beyond opening the source); nothing is generated.
-  const applyDraft = (body: { fields: Record<string, unknown> }) => {
+  const applyDraft = (body: { backendId?: string; fields: Record<string, unknown> }) => {
     const f = body.fields;
     resetCoverActivity();
     clearStems();
@@ -564,43 +567,44 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     setLyrics(savedLyrics);
     setLyricsSource(f['cover-studio-lyricsSource'] === 'dataset-sidecar' ? 'dataset-sidecar' : null);
     setDatasetAnalysis(f['cover-studio-datasetAnalysis'] === true);
-    if (Object.hasOwn(f, 'cover-studio-selectedArtistId')) setSelectedArtistId(f['cover-studio-selectedArtistId'] as never);
-    if (Object.hasOwn(f, 'cover-studio-selectedPreset')) setSelectedPreset(f['cover-studio-selectedPreset'] as never);
+    setSelectedArtistId((f['cover-studio-selectedArtistId'] ?? null) as never);
+    setSelectedPreset((f['cover-studio-selectedPreset'] ?? null) as never);
     setArtistCaption((f['cover-studio-artistCaption'] as string) ?? '');
-    if (Object.hasOwn(f, 'cover-studio-audioCoverStrength')) setAudioCoverStrength(f['cover-studio-audioCoverStrength'] as never);
-    if (Object.hasOwn(f, 'cover-studio-coverNoiseStrength')) setCoverNoiseStrength(f['cover-studio-coverNoiseStrength'] as never);
-    if (Object.hasOwn(f, 'cover-studio-coverNoiseMethod')) setCoverNoiseMethod(f['cover-studio-coverNoiseMethod'] as never);
-    if (Object.hasOwn(f, 'cover-studio-tempoScale')) setTempoScale(f['cover-studio-tempoScale'] as never);
-    if (Object.hasOwn(f, 'cover-studio-pitchShift')) setPitchShift(f['cover-studio-pitchShift'] as never);
+    setAudioCoverStrength((f['cover-studio-audioCoverStrength'] ?? 0.5) as never);
+    setCoverNoiseStrength((f['cover-studio-coverNoiseStrength'] ?? 0) as never);
+    setCoverNoiseMethod((f['cover-studio-coverNoiseMethod'] ?? '') as never);
+    setTempoScale((f['cover-studio-tempoScale'] ?? 1) as never);
+    setPitchShift((f['cover-studio-pitchShift'] ?? 0) as never);
     setBpmCorrection((f['cover-studio-bpmCorrection'] as number) ?? 1);
     setBpmOverride((f['cover-studio-bpmOverride'] as number) ?? null);
     setKeyOverride((f['cover-studio-keyOverride'] as string) ?? null);
-    if (Object.hasOwn(f, 'cover-studio-noFsq')) setNoFsq(f['cover-studio-noFsq'] as never);
+    setNoFsq((f['cover-studio-noFsq'] ?? false) as never);
     setInstrumental(f['cover-studio-coverInstrumental'] === true);
     setSourceLatentUrl((f['cover-studio-sourceLatentUrl'] as string) ?? '');
-    if (Object.hasOwn(f, 'cover-studio-coverVocalLanguage')) setVocalLanguage(f['cover-studio-coverVocalLanguage'] as never);
-    if (Object.hasOwn(f, 'cover-studio-coverTimbreOverride')) setTimbreOverridePath(f['cover-studio-coverTimbreOverride'] as never);
-    if (Object.hasOwn(f, 'cover-studio-sepLevel')) setSepLevel(f['cover-studio-sepLevel'] as never);
+    setVocalLanguage((f['cover-studio-coverVocalLanguage'] ?? 'en') as never);
+    setTimbreOverridePath((f['cover-studio-coverTimbreOverride'] ?? '') as never);
+    setSepLevel((f['cover-studio-sepLevel'] ?? 1) as never);
     setAdvancedMode(f['cover-studio-advancedMode'] === true);
-    if (Object.hasOwn(f, 'cover-studio-pairMode')) {
+    {
       const mode = f['cover-studio-pairMode'];
       modeChosen.current = true;
       setRenderMode(mode === 'pair' ? 'custom' : mode === 'artist' || mode === 'custom' ? mode : 'base');
     }
-    if (Object.hasOwn(f, 'cover-studio-yue2Ar')) setYue2Ar(f['cover-studio-yue2Ar'] as never);
-    if (Object.hasOwn(f, 'cover-studio-yue2Nar')) setYue2Nar(f['cover-studio-yue2Nar'] as never);
-    if (Object.hasOwn(f, 'cover-studio-coverVoices')) setCoverVoices(f['cover-studio-coverVoices'] as never);
-    if (Object.hasOwn(f, 'cover-studio-keepChords')) setKeepChords(f['cover-studio-keepChords'] as never);
-    if (Object.hasOwn(f, 'cover-studio-instrumentalMode')) setInstrumentalMode(f['cover-studio-instrumentalMode'] as never);
-    if (Object.hasOwn(f, 'cover-studio-coverTempoMode')) setCoverTempoMode(f['cover-studio-coverTempoMode'] as never);
-    if (Object.hasOwn(f, 'cover-studio-coverBpm')) setCoverBpm(f['cover-studio-coverBpm'] as never);
-    if (Object.hasOwn(f, 'cover-studio-coverKeyShift')) setCoverKeyShift(f['cover-studio-coverKeyShift'] as never);
+    setYue2Ar((f['cover-studio-yue2Ar'] ?? '') as never);
+    setYue2Nar((f['cover-studio-yue2Nar'] ?? '') as never);
+    setCoverVoices((f['cover-studio-coverVoices'] ?? 'both') as never);
+    setKeepChords((f['cover-studio-keepChords'] ?? false) as never);
+    setInstrumentalMode((f['cover-studio-instrumentalMode'] ?? 'overlap') as never);
+    setCoverTempoMode((f['cover-studio-coverTempoMode'] ?? 'free') as never);
+    setCoverBpm((f['cover-studio-coverBpm'] ?? 120) as never);
+    setCoverKeyShift((f['cover-studio-coverKeyShift'] ?? 0) as never);
+    setFlashKeyShift((f['cover-studio-flashKeyShift'] ?? (body.backendId === 'flash' ? f['cover-studio-coverKeyShift'] : 0) ?? 0) as never);
     const octave = f['cover-studio-flashVocalOctave'];
     setVocalOctave(typeof octave === 'number' && Number.isInteger(octave) && Math.abs(octave) <= 2 ? octave : 0);
-    if (Object.hasOwn(f, 'cover-studio-coverCfgScale')) setCoverCfgScale(f['cover-studio-coverCfgScale'] as never);
-    if (Object.hasOwn(f, 'cover-studio-coverGuide')) setCoverGuide({ ...COVER_GUIDE_DEFAULT, ...(f['cover-studio-coverGuide'] as object) });
-    if (Object.hasOwn(f, 'cover-studio-coverLyricSchedule')) setCoverLyricSchedule(f['cover-studio-coverLyricSchedule'] as never);
-    if (Object.hasOwn(f, 'cover-studio-captionMode')) setCaptionMode(f['cover-studio-captionMode'] as never);
+    setCoverCfgScale((f['cover-studio-coverCfgScale'] ?? 1) as never);
+    setCoverGuide({ ...COVER_GUIDE_DEFAULT, ...((f['cover-studio-coverGuide'] ?? {}) as object) });
+    setCoverLyricSchedule((f['cover-studio-coverLyricSchedule'] ?? 'off') as never);
+    setCaptionMode((f['cover-studio-captionMode'] ?? 'custom') as never);
     const savedPrepare = f[PREPARE_DRAFT_KEY] as PrepareV2 | undefined;
     const savedAbc = (f['cover-studio-sheetAbc'] as string) ?? savedPrepare?.abc ?? '';
     setSheetAbc(savedAbc);
@@ -615,8 +619,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     setScoreTempoScale((f['cover-studio-scoreTempoScale'] as typeof scoreTempoScale) ?? { abc: '', factor: 1 });
     setSheetAudioUrl((f['cover-studio-sheetAudioUrl'] as string) ?? '');
     setApprovedSheet((f['cover-studio-approvedSheet'] as typeof approvedSheet) ?? null);
-    if (Object.hasOwn(f, 'cover-studio-selectedYue2ArtistId')) setSelectedYue2ArtistId(f['cover-studio-selectedYue2ArtistId'] as never);
-    if (Object.hasOwn(f, 'cover-studio-selectedYue2LyricsSetId')) setSelectedYue2LyricsSetId(f['cover-studio-selectedYue2LyricsSetId'] as never);
+    setSelectedYue2ArtistId((f['cover-studio-selectedYue2ArtistId'] ?? null) as never);
+    setSelectedYue2LyricsSetId((f['cover-studio-selectedYue2LyricsSetId'] ?? null) as never);
     setCoveringBand((f['cover-studio-coveringBand'] as string) ?? '');
     setBuildMode((f['cover-studio-buildMode'] ?? false) as never);
     setBuildSessionId((f['cover-studio-buildSessionId'] ?? '') as never);
@@ -1512,7 +1516,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
         triggerUseFilename: settings.triggerUseFilename,
         triggerPlacement: settings.triggerPlacement || 'prepend',
         voices: coverVoices, keepChords, tempoMode: coverTempoMode, coverBpm,
-        keyShift: coverKeyShift, ...(flashMode ? { vocalOctave } : {}), cfgScale: coverCfgScale, lyricSchedule: coverLyricSchedule,
+        keyShift: flashMode ? flashKeyShift : coverKeyShift, ...(flashMode ? { vocalOctave } : {}), cfgScale: coverCfgScale, lyricSchedule: coverLyricSchedule,
         lmAdapterAr: activeYue2Ar, lmAdapterNar: activeYue2Nar,
         pairMode: renderMode === 'base' ? 'base' : 'pair',
         yue2Pick: yue2PickAtEnqueue(null, { lmAdapterAr: activeYue2Ar, lmAdapterNar: activeYue2Nar, lmAdapterArScale: clampCoverAr(coverArStrength) }),
@@ -1603,7 +1607,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   // A build starts from the confirmed pair, so a lyrics draft written before its first session has nowhere to go
   // (the server refuses lyrics that differ from the confirmed ones); the session's own lyrics are edited after it starts.
   const buildLyrics = renderInstrumental || yue2Mode ? null : draftText(buildLyricsDraft, buildLyricsSource);
-  const build = useYue2Build(token, buildSessionId, setBuildSessionId, { text: buildLyrics,
+  const build = useYue2Build(yue2Mode ? token : null, yue2Mode ? buildSessionId : '', setBuildSessionId, { text: buildLyrics,
     set: text => setBuildLyricsDraft(text === null || text === lyrics ? null : { source: buildLyricsSource, text }) });
   const buildSession = build.session && build.session.id === buildSessionId ? build.session : null;
   const nextBuild = buildNext(buildSession);
@@ -1822,8 +1826,10 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     setMm3Cover(restoreMm3Cover(null));
   }, t('cover.projects.resetPrompt', 'Start a new cover and discard the unsaved changes to this cover?'));
 
-  const refuseCover = (body: { backendId?: string }) => {
-    if (!body.backendId || body.backendId === backendId) return '';
+  const refuseCover = (body: { backendId?: string; fields: Record<string, unknown> }) => {
+    const reason = coverRefusal(backendId, body);
+    if (reason === 'musicxml') return t('cover.projects.scoreOnlyYue2', 'MusicXML covers without a recording can only be rendered in YuE2.');
+    if (!reason) return '';
     const engine = useBackendStore.getState().backends.find(item => item.id === body.backendId)?.displayName ?? body.backendId;
     return t('cover.projects.switchEngine', 'Select {{engine}} before opening this cover.', { engine });
   };
@@ -1941,15 +1947,15 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
             disabled={sheetPreparing || sourceChanging} label={t('cover.dettatoRepair', 'Evidence repairer')}
             info={t('cover.dettatoRepairInfo', 'The second dettato pass drops stray notes and tightens note times. On by default; applies to the next transcription. Turn it off to use the notes from the first pass as they are.')} />}
           {readinessQuery.isError && <QueryError error={readinessQuery.error} onRetry={() => void readinessQuery.refetch()} />}
-          {(!flashMode || sourceMode === 'musicxml') && <div className="flex gap-2" role="group" aria-label={t('cover.sourceMode.label')}>
+          {(yue2Mode || (!leadSheetMode && !flashMode) || sourceMode === 'musicxml') && <div className="flex gap-2" role="group" aria-label={t('cover.sourceMode.label')}>
             <button type="button" onClick={() => selectSourceMode('audio')} aria-pressed={sourceMode === 'audio'}
               className={`rounded-lg px-3 py-1.5 text-xs ${sourceMode === 'audio' ? 'bg-cyan-500/20 text-cyan-700 dark:text-cyan-300' : 'text-zinc-600 dark:text-zinc-400'}`}>
               {t('cover.sourceMode.audio')}</button>
-            {!flashMode && <button type="button" onClick={() => selectSourceMode('musicxml')} aria-pressed={sourceMode === 'musicxml'}
+            {!flashMode && !heartmulaMode && <button type="button" onClick={() => selectSourceMode('musicxml')} aria-pressed={sourceMode === 'musicxml'}
               className={`rounded-lg px-3 py-1.5 text-xs ${sourceMode === 'musicxml' ? 'bg-cyan-500/20 text-cyan-700 dark:text-cyan-300' : 'text-zinc-600 dark:text-zinc-400'}`}>
               {t('cover.sourceMode.musicxml')}</button>}
           </div>}
-          {!flashMode && sourceMode === 'musicxml' && <MusicXmlImport key={sourceKey} abc={sheetAbc} disabled={sheetPreparing}
+          {!flashMode && !heartmulaMode && sourceMode === 'musicxml' && <MusicXmlImport key={sourceKey} abc={sheetAbc} disabled={sheetPreparing}
             onAbcChange={(value, imported) => { sheetRequestRef.current++; setSheetAbc(value); setApprovedSheet(null);
               setScoreSections([]); setSheetScoreSource(null);
               coverOpenRef.current++;
@@ -2195,7 +2201,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
               className="w-full rounded-lg border border-zinc-300 dark:border-white/10 bg-white dark:bg-black/20 p-2 text-sm text-zinc-900 dark:text-white" />
           </label>
           <EditableSlider label={t('cover.flash.keyShift', 'Key shift')} min={-12} max={12} step={1}
-            value={coverKeyShift} onChange={setCoverKeyShift}
+            value={flashKeyShift} onChange={setFlashKeyShift}
             tooltip={t('cover.flash.keyShiftInfo', 'Move the whole score up or down by semitones.')} />
           <div className="space-y-2">
             <ParamLabel label={t('cover.flash.vocalOctave', 'Vocal octave')}

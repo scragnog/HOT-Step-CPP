@@ -1402,6 +1402,8 @@
     "cover.projects.deletePrompt": "Delete '{{name}}' from saved covers?",
     "cover.projects.resetPrompt": "Start a new cover and discard the unsaved changes to this cover?",
     "cover.projects.switchEngine": "Select {{engine}} before opening this cover.",
+    "cover.projects.scoreOnlyYue2": "MusicXML covers without a recording can only be rendered in YuE2.",
+    "cover.projects.savedEngine": "Saved from {{engine}}",
     "cover.projects.actionFailed": "Could not update the saved cover. {{message}}",
     "cover.prepare.step.structure": "1. Fix structure",
     "cover.prepare.step.lyrics": "2. Assign lyrics",

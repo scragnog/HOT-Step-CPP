@@ -10,6 +10,7 @@ import { draftNameKey, studioDraftName, type CoverDraftControl } from '@/service
 import { formatDateTime } from '@/utils/format/dateUtils';
 import { errorMessage } from '@/utils/format/errorMessage';
 import { exportPrepare, structureConfirmed, type PrepareV2 } from '@/utils/lyrics/yue2Prepare';
+import { useBackendStore } from '@/stores/backendStore';
 import { PREPARE_DRAFT_KEY, PREPARE_STEP_KEY } from './build/useYue2Prepare';
 
 const button = 'inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-300 px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-100 focus-visible:ring-2 focus-visible:ring-pink-500 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/10';
@@ -38,6 +39,7 @@ export function SavedCovers({ control, signedIn, locked, complete, onNew, apply,
   refuse: (body: StudioDraftBody) => string;
 }) {
   const { t } = useTranslation();
+  const backends = useBackendStore(s => s.backends);
   const listId = useId();
   const [expanded, setExpanded] = useState(false);
   const [name, setName] = useState('');
@@ -127,6 +129,7 @@ export function SavedCovers({ control, signedIn, locked, complete, onNew, apply,
                   <div className="truncate font-semibold" title={label}>{label}</div>
                   <div className="mt-0.5 flex flex-wrap gap-x-2 text-zinc-600 dark:text-zinc-400">
                     <span className="break-all">{source}</span>
+                    {document.body.backendId && <span>{t('cover.projects.savedEngine', 'Saved from {{engine}}', { engine: backends.find(item => item.id === document.body.backendId)?.displayName ?? document.body.backendId })}</span>}
                     <span>{formatDateTime(document.updatedAt)}</span>
                     <span>{steps[lastStep(document.body)]}</span>
                   </div>

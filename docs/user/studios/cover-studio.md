@@ -76,8 +76,7 @@ When the length cap cuts the song, its last 1.5 seconds fade out. The approved A
 Chord roots and slash chords accept ASCII or Unicode flats and sharps, including
 the symbols produced by SheetSage2 score parsing.
 HeartMuLa uses the same confirmed score/lyrics checks as YuE2, with no YuE2
-Build controls. Score-only imports can be prepared and saved, but submission
-currently needs the workflow draft created by uploading source audio.
+Build controls. HeartMuLa needs a source recording. MusicXML-only covers can be opened and rendered in YuE2.
 
 The MuLaCover card in Model Manager and Cover Studio shows **CC BY-NC 4.0**:
 weights and outputs are for non-commercial use. MuLaCover is a separate model
@@ -222,9 +221,10 @@ the mode and its sliders, launder settings, and the semantic bias when Match is 
    If you switched the source, the first save clears results tied to the old
    source. When prompted, press **Save** again to include the current source results.
 
-   **Saved covers** shows the source, last modified date and last step for each
-   cover. Open a cover to return to its saved Prepare step or to Build.
-   Select the saved cover's engine first if Cover Studio asks. Reupload an
+   **Saved covers** shows the source, engine, last modified date and last step for each
+   cover. YuE2, HeartMuLa and Flash can open each other's recording-based covers,
+   keeping their settings and any YuE2 Build session. MusicXML-only covers open
+   in YuE2. Other engines require the engine the cover was saved from. Reupload an
    uploaded source if its file is missing. **Rename** changes the name.
    **Duplicate** copies the saved preparation and settings. The copy starts
    its own section build, with its own takes. **Delete** asks for confirmation
