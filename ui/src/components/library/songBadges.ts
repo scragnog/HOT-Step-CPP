@@ -1,4 +1,5 @@
 import type { Song } from '@/types';
+import i18n from '@/i18n';
 import { songBackend } from '@/components/details/songFacts';
 
 export interface SongBadge {
@@ -12,8 +13,12 @@ function params(song: Song): Record<string, any> {
 
 export function coverTag(song: Song): string {
   const gp = params(song);
-  return (gp.source === 'cover-studio' || (songBackend(song) === 'yue2' && gp.yue2Cover)) && typeof gp.artistName === 'string'
-    ? gp.artistName.trim() : '';
+  const backend = songBackend(song);
+  const isCover = gp.source === 'cover-studio' || (backend === 'yue2' && gp.yue2Cover)
+    || (backend === 'flash' && !gp.source && gp.flashCover?.sourceId);
+  if (!isCover) return '';
+  const artist = typeof gp.artistName === 'string' ? gp.artistName.trim() : '';
+  return artist || i18n.t('library.coverStudio', 'Cover Studio');
 }
 
 /** Read only the selected backend's parameters; global panels retain other backends' values. */

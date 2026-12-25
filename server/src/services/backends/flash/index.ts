@@ -770,7 +770,11 @@ async function finishJob(
       quality = scoreRawTracks([audioUrl], log)[0];
     }
     ctx.signal.throwIfAborted();
+    const { submission } = ctx.envelope;
     const stored = {
+      source: firstText(submission, ['source']) || undefined,
+      artistName: firstText(submission, ['artistName']) || undefined,
+      sourceArtist: firstText(submission, ['sourceArtist']) || undefined,
       backend: 'flash', caption: wire.caption, lyrics: wire.lyrics, seed: wire.seed, randomSeed: false,
       duration: wire.duration, ...knobs, flashAbc: wire.abc, flashStream: wire.stream, flashPlan: plan, flashScore: abc ?? '',
       flashLm: models?.lm || wire.lm || undefined, flashDit: models?.dit || wire.dit || undefined,

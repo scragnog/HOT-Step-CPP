@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../../config.js';
+import { closeDb, getDb, initDb } from '../../db/database.js';
+import { engineBootStatus, engineReady, setEngineReady } from '../../engineState.js';
+import { flashBackend } from '../backends/flash/index.js';
+import type { GenerationContext } from '../backends/types.js';
+import { encodeWav } from '../generation/audioLevel.js';
+import { buildEnvelope } from '../generation/envelope.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
@@ -381,6 +387,51 @@ test('audio content change through cover-source clears approval even with the sa
   assert.equal(data.sha256, 'sha');
   assert.equal(data.approvedAbc, '');
   assert.equal(data.analysis, null);
+});
+
+test('Flash saves the studio source and cover artists in the Library row', async t => {
+  const root = fs.mkdtempSync(path.resolve('.test-flash-library-'));
+  const previous = { dir: config.data.dir, ready: engineReady, status: engineBootStatus };
+  t.after(() => {
+    closeDb();
+    config.data.dir = previous.dir;
+    setEngineReady(previous.ready, previous.status);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  config.data.dir = root;
+  initDb();
+  getDb().prepare('INSERT INTO users (id, username) VALUES (?, ?)').run('owner', 'owner');
+  setEngineReady(true, 'Flash test');
+  const wav = encodeWav({ sampleRate: 48000, numChannels: 1, channels: [new Float32Array(48000)], sourceFormat: 's16' }, 's16');
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === '/flash/props') return Response.json({ lm: ['lm.gguf'], dit: ['dit.gguf'], decoder: ['decoder.gguf'] });
+    if (pathname === '/flash/synth') return Response.json({ job_id: 'flash-test' });
+    if (pathname === '/job' && searchParams.has('result')) return new Response(new Uint8Array(wav));
+    if (pathname === '/job') return Response.json({ status: 'done', flash_plan: { bpm: 120, keyscale: 'C', timesignature: '4/4' } });
+    assert.fail('Unexpected engine request ' + pathname);
+  });
+
+  async function save(id: string, request: Record<string, unknown>) {
+    const params = { ...request, backendOverride: 'flash', flashStream: false, postProcessingEnabled: false };
+    const envelope = buildEnvelope(params, 'owner', id, Date.now());
+    const ctx = { envelope, signal: new AbortController().signal, attempt: { effective: {}, engineJobIds: [] },
+      hooks: { onEngineJob() {} }, pollUntilDone: async () => {} } as unknown as GenerationContext;
+    const outcome = await flashBackend.generate({ id, userId: 'owner', envelope, params, status: 'pending',
+      attempts: [], createdAt: Date.now() }, ctx);
+    const row = getDb().prepare('SELECT generation_params FROM songs WHERE id = ?').get(outcome.songIds[0]) as { generation_params: string };
+    return JSON.parse(row.generation_params);
+  }
+
+  const cover = effectiveCoverRequest({ ...input, expectedBackend: 'flash' }, {
+    assetId: 'asset', sha256: 'sha', metadata: { artist: '', title: '', album: '', duration: 23 },
+    approvedAbc: 'X:1\nM:4/4\nL:1/8\nQ:1/4=120\nK:C\nV:Vocal\nC8|',
+  }, '/references/source.wav');
+  const saved = await save('cover', cover);
+  const lyric = await save('lyric', { caption: 'Piano', source: 'lyric-studio' });
+  assert.equal(saved.flashCover.sourceId, '/references/source.wav');
+  assert.deepEqual([saved.source, saved.artistName, saved.sourceArtist, lyric.source],
+    ['cover-studio', input.targetArtistName, input.artistName, 'lyric-studio']);
 });
 
 test('source replacement refreshes metadata and Flash probes a missing duration', async () => {

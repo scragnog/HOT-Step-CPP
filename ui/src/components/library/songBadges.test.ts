@@ -35,6 +35,15 @@ test('cover tag requires cover provenance and supports database field spelling',
   assert.equal(coverTag(song('ace', { artistName: 'stale tag', yue2Cover: { sourceId: 'stale' } })), '');
 });
 
+test('covers without an artist keep a marker, including older Flash covers', () => {
+  const flashCover = { sourceId: '/references/source.wav' };
+  assert.equal(coverTag(song('flash', { source: 'cover-studio', artistName: ' take 2 ' })), 'take 2');
+  assert.equal(coverTag(song('heartmula', { source: 'cover-studio', artistName: ' ' })), 'Cover Studio');
+  assert.equal(coverTag(song('flash', { flashCover })), 'Cover Studio');
+  assert.equal(coverTag(song('flash', { flashScore: 'score', source: 'lyric-studio' })), '');
+  assert.equal(coverTag(song('ace', { flashCover })), '');
+});
+
 test('MM3 and SA3 use their own request values, including zero and unity', () => {
   assert.deepEqual(buildSongBadges(song('minimax-m3', { mm3Request: { cfg_flow: 1.7 },
     mm3LmAdapter: 'adapter', mm3LmAdapterScale: 1 })), [{ label: 'cfg', value: '1.7' }, { label: 'scale', value: '1' }]);

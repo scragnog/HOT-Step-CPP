@@ -191,6 +191,7 @@ export function effectiveCoverRequest(i: CoverRenderInput, d: CoverDraft, url: s
       const flash = Object.fromEntries(Object.entries(e).filter(([key]) => key.startsWith('flash')));
       return { ...shared, ...flash, backend: 'flash', expectedBackend: 'flash', taskType: 'cover',
         customMode: true, ...scoreMetadata, source: 'cover-studio', title: coverTitle(i),
+        artistName: i.targetArtistName || i.artistName, sourceArtist: i.artistName,
         caption: i.caption, style: i.caption, lyrics: i.instrumental ? '' : i.lyrics, instrumental: i.instrumental,
         duration: Math.min(seconds, 600), batchSize: 1,
         ...(i.seed !== undefined ? { seed: i.seed, randomSeed: i.seed < 0 } : {}),
