@@ -108,7 +108,7 @@ test('HeartMuLa contract, queued picks, validation, persistence, cancellation an
       rejectPick = false;
       for (const bad of [
         {caption: ''}, {tags: []}, {lyrics: 123}, {duration: 241}, {duration: 0}, {duration: -2}, {duration: '-1'}, {duration: NaN},
-        {seed: -1}, {seed: Number.MAX_SAFE_INTEGER + 1}, {seed: '18446744073709551616'},
+        {seed: -2}, {seed: -2, randomSeed: true}, {seed: Number.MAX_SAFE_INTEGER + 1}, {seed: '18446744073709551616'},
         {heartmulaNoiseSeed: -2}, {heartmulaTopK: 1.2}, {heartmulaTemperature: 0},
         {heartmulaCfgScale: 11}, {heartmulaCodecSteps: 101}, {heartmulaCodecGuidance: 0},
         {heartmulaAdapterStrength: 3}, {heartmulaAdapter: '../escape.gguf'}, {heartmulaAdapter: 'fixture.safetensors'},
@@ -127,6 +127,14 @@ test('HeartMuLa contract, queued picks, validation, persistence, cancellation an
       assert.deepEqual([coverWire.variant, coverWire.global_type, coverWire.local_type, coverWire.adapter, coverWire.duration_s, coverWire.topk],
         ['MuLaCover', '', '', '', 1, 250]);
       assert.equal(coverWire.rolls, rolls);
+      const coverSeed = (seed, randomSeed) => heartmulaBackend.resolveRequest({
+        ...raw, taskType: 'cover', heartmulaCover: rolls, seed, randomSeed,
+      }).options;
+      for (const wire of [coverSeed(-1, true), coverSeed(-1), coverSeed(5, true)]) {
+        assert.equal(Object.hasOwn(wire, 'seed'), false);
+        assert.equal(wire.noise_seed, 17);
+      }
+      assert.equal(coverSeed(0, false).seed, 0);
       const coverDuration = (length, bpm, context_mask = Array(length).fill(0), duration = -1) =>
         heartmulaBackend.resolveRequest({...raw, taskType: 'cover', duration,
           heartmulaCover: {...rolls, length, bpm, context_mask}}).options.duration_s;

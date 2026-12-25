@@ -71,7 +71,7 @@ export function mapHeartmulaRequest(params: Readonly<Record<string, unknown>>, m
     adapter_scale_late: number(params.heartmulaAdapterScaleLate, 'adapter late scale', 1, 0, 2),
     adapter_rebase: number(params.heartmulaAdapterRebase, 'adapter re-base strength', 0.75, 0, 1),
   } : {};
-  const mainSeed = seed(params.seed, 'seed');
+  const mainSeed = params.seed === -1 ? undefined : seed(params.seed, 'seed');
   const noiseSeed = seed(params.heartmulaNoiseSeed, 'noise seed');
   let coverDuration = HEARTMULA_COVER_MAX_DURATION_S;
   if (cover) {
