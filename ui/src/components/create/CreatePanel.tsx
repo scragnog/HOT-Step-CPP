@@ -16,6 +16,8 @@ import { generateApi } from '@/services/api';
 import { Yue2ScorePreviewModal, type Yue2ScorePreviewData } from './Yue2ScorePreviewModal';
 import { requestedScoreKey } from './scoreTransforms';
 import { ContentSection } from './ContentSection';
+import type { StylePreset } from './stylePresetData';
+import { queueStylePool } from './stylePool';
 import { Yue2Continuation } from './Yue2Continuation';
 import { FlashCodesChip } from './FlashCodesChip';
 import type { Yue2Continuation as ContinuationSection } from '../../../../server/src/contracts/yue2Continuation';
@@ -649,7 +651,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     : { autoExpand, loraTrigger: coreCaps?.loraTrigger === false ? '' : loraTrigger, beatIntro, introBars };
 
   /** The content params a render would send, as Generate assembles them. */
-  const assembleParams = () => {
+  const assembleParams = (forPool = false) => {
     // Wildcard auto-expand: reproducible from the DiT seed when it's locked,
     // fresh randomness when the seed is random anyway
     const wcSeed = gpRandomSeed ? randomWildcardSeed() : Number(gpSeed);
@@ -664,7 +666,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     }, { mm3Mode, yue2Active: activeBackendId === YUE2_BACKEND_ID,
       durationMax: useBackendStore.getState().capabilities[activeBackendId]?.core.duration.max,
       resolvedCaption, resolvedLyrics });
-    if (yue2Ui && !yue2CotOff && yue2Abc.trim()) {
+    // A mismatch decision belongs to the caption the user reviewed.
+    if (!forPool && yue2Ui && !yue2CotOff && yue2Abc.trim()) {
       const choice = mismatchAllowed ? { side: 'mismatch allowed', semitones: 0 }
         : scoreResolution && scoreResolution.abc === yue2Abc && scoreResolution.key === keyScale
           && scoreResolution.bpm === bpm ? scoreResolution : undefined;
@@ -675,12 +678,30 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   };
   if (paramsRef) paramsRef.current = assembleParams;
 
-  const handleGenerate = () => {
-    if (mismatchActive && !mismatchAllowed) return;
+  // A supplied lead sheet, continuation or Flash codes bypass the planner.
+  const previewFirst = yue2Mode && !continuation && !yue2FlashCodes && yue2PreviewScore && !yue2AbcSupplied;
+  const invalidContinuation = yue2Ui && !!continuation && (!continuation.sourceAudioUrl || !Number.isFinite(continuation.start)
+    || !Number.isFinite(continuation.end) || continuation.start < 0 || continuation.end <= continuation.start
+    || continuation.end - continuation.start > 30 || Math.floor(continuation.end * 25) <= Math.floor(continuation.start * 25));
+
+  const queueBlockReason = (pool: readonly StylePreset[]) => {
+    if (previewFirst) return t('stylePresets.preview', 'Turn off "Preview the score first" to queue presets.');
+    if (invalidContinuation) return t('stylePresets.continuation', 'Choose a valid recording section to queue presets.');
+    if (yue2Ui && !yue2CotOff && !yue2FlashCodes && yue2AbcSupplied) {
+      const conflict = pool.find(p => yue2Mismatch(yue2Abc, keyScale, bpm, p.value, yue2IncludeTail, yue2ScoreTempo).differs);
+      if (conflict) return t('stylePresets.mismatch', 'Check the key and tempo against the lead sheet for {{name}}.', { name: conflict.label });
+    }
+    return '';
+  };
+
+  const handleGenerate = (pool?: readonly StylePreset[]) => {
+    if (pool) {
+      if (pool.length && !queueBlockReason(pool)) queueStylePool(pool, assembleParams(true), onGenerate);
+      return;
+    }
+    if (invalidContinuation || (mismatchActive && !mismatchAllowed)) return;
     const params = assembleParams();
-    // A pasted lead sheet (#181) is the score; previewing would plan a new one
-    // and throw it away.
-    if (yue2Mode && !continuation && !yue2FlashCodes && yue2PreviewScore && !yue2AbcSupplied) {
+    if (previewFirst) {
       void planScore(params, false);
       return;
     }
@@ -831,6 +852,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
         onScroll={(e) => { if (e.currentTarget.scrollLeft !== 0) e.currentTarget.scrollLeft = 0; }}
       >
         <ContentSection
+          stylePool={{ onQueue: handleGenerate, queueBlockReason }}
           caption={caption} onCaptionChange={value => {
             setCaption(value);
             setMm3Composition(null);
@@ -981,10 +1003,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
         )}
         <button
           className="w-full flex items-center justify-center gap-2 py-3 rounded-xl font-semibold text-sm transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 hover:shadow-lg hover:shadow-pink-500/20 text-white"
-          onClick={handleGenerate}
-          disabled={mismatchActive && !mismatchAllowed || (yue2Ui ? !!continuation && (!continuation.sourceAudioUrl || !Number.isFinite(continuation.start)
-            || !Number.isFinite(continuation.end) || continuation.start < 0 || continuation.end <= continuation.start
-            || continuation.end - continuation.start > 30 || Math.floor(continuation.end * 25) <= Math.floor(continuation.start * 25))
+          onClick={() => handleGenerate()}
+          disabled={mismatchActive && !mismatchAllowed || (yue2Ui ? invalidContinuation
             : !caption.trim() && (!vocalsAvailable || (!lyrics.trim() && !instrumental)))}
         >
           {activeJobCount > 0 ? (

@@ -160,7 +160,7 @@ Full manual control of caption, lyrics and music parameters. Flash supports opti
 |---|---|
 | Style and lyrics | Caption, section-tagged lyrics, negative prompt, instrumental toggle and song info. Tiers Lab offers searchable arrangement-note suggestions. |
 | Wildcards | `{a\|b\|c}` syntax in caption and lyrics, expanded in place or at generate time from the seed. |
-| Style presets | Built-in ensemble descriptions and named, server-saved user presets shared by both Create layouts, with rename, overwrite and delete. |
+| Style presets | Both Create layouts share built-in and server-saved presets. In [Classic Custom-Gen](docs/user/studios/create.md), pick a random style from a saved pool or queue one job per preset. |
 | Drafts | Autosaves the form. In YuE2, Save updates the loaded named draft and Save as makes a named snapshot. See [Create](docs/user/studios/create.md). |
 | Style genre picker | A Genres button beside Presets adds a genre from the built-in dictionary to the end of the caption, so styles can be stacked. |
 | LoRA trigger box | Prepends a trigger word for adapters that do not record one, without repeating it on reuse. |

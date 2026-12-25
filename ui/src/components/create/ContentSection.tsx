@@ -10,6 +10,7 @@ import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { Fold } from '@/components/shared/controls/Fold';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { StylePresetSelect } from './StylePresetSelect';
+import { StylePresetPool, type StylePresetPoolProps } from './StylePresetPool';
 import { StyleGenreSelect } from './StyleGenreSelect';
 import { useBackendStore } from '../../stores/backendStore';
 import { useCapabilities } from '../../hooks/useCapabilities';
@@ -20,6 +21,7 @@ const HEARTMULA_TAG_WORD_LIMIT = 60;
 interface ContentSectionProps {
   caption: string;
   onCaptionChange: (v: string) => void;
+  stylePool: Omit<StylePresetPoolProps, 'onCaptionChange'>;
   lyrics: string;
   onLyricsChange: (v: string) => void;
   instrumental: boolean;
@@ -57,7 +59,7 @@ interface ContentSectionProps {
 }
 
 export const ContentSection: React.FC<ContentSectionProps> = ({
-  caption, onCaptionChange, lyrics, onLyricsChange,
+  caption, onCaptionChange, stylePool, lyrics, onLyricsChange,
   instrumental, onInstrumentalChange,
   title, onTitleChange, artist, onArtistChange, subject, onSubjectChange,
   negativePrompt, onNegativePromptChange,
@@ -163,6 +165,7 @@ export const ContentSection: React.FC<ContentSectionProps> = ({
 
       </div>
 
+      {!captionReadOnly && !tagsMode && <StylePresetPool {...stylePool} onCaptionChange={onCaptionChange} />}
       {afterStyle}
 
       {/* LoRA trigger word + Beat intro/outro — compose-time caption helpers */}

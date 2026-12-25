@@ -87,6 +87,17 @@ sidebar, see [Backends](../backends.md).
 11. The song appears in the Generations list beside the panel and in [Library](library.md) once
     it finishes, tagged as having come from Custom-Gen.
 
+To compare arrangements in Classic, open **Preset pool** below Style Description.
+Choose styles from **My presets** and **Built-in presets**. **Random from pool**
+replaces the text in the box. **Add to queue** shows how many jobs it will submit
+and leaves the box alone. Each job gets the same lyrics and settings, including the
+engine batch size. The preset supplies the entire style, without the LoRA prefix,
+Beat I/O text or a composed MM3 caption.
+
+On YuE2, turn off **Preview the score first** for a pool that needs planning.
+If you supply a lead sheet, check that the key and tempo match every selected
+preset. A conflict blocks the whole pool and names the preset to check.
+
 The form's content, metadata and caption-source choices (MiniMax-Music3 track pick, YuE2
 dataset and track pick) also save to a server draft, together with the active backend. Saving
 and **Load saved draft** follow the same rules as Cover and Repaint. If another editor changes
@@ -107,6 +118,7 @@ open.
 |---|---|
 | Style Description | The starting caption. MiniMax-Music3 uses the separate MM3 caption when one is filled in. Supports `{a|b|c}` wildcards. The `{·} expand` button resolves them once in place. `auto` resolves them at Generate time using the DiT seed or a fresh draw when the seed is randomised. YuE2 omits `auto`. Drag the bottom edge to resize the box, like Lyrics. A locked MiniMax-Music3 or YuE2 caption source shows its dataset caption here and makes the field read-only. |
 | Presets | A button at the right of the Style Description title that opens built-in ensemble descriptions and your saved presets. Use Manage presets to save the current Style Description under a name, rename it, overwrite it with the current text, or delete it. Saved presets are shared by both Create layouts and stored on the server across browser sessions. Picking one writes it into the Style Description, replacing what was there; typing in the box afterwards clears the selection. Hidden while a caption source is locked. Handy with a lead sheet, where the melody and chords are already fixed and only the arrangement is left to say. |
+| Preset pool (Classic) | Pick a random style or queue one job per selected preset. This browser remembers the selection. Hidden for locked captions and HeartMuLa tags. |
 | Genres | A second small button beside Presets that opens a searchable list of the built-in genres (the same dictionary Insta-Gen uses, grouped by family in the hint line). Picking one adds it to the end of the Style Description as ", Genre" instead of replacing the text, so several can be stacked; a genre already in the box is skipped. Hidden while a caption source is locked and in HeartMuLa tags mode. |
 | LoRA | A trigger word prepended to the style description before it is sent, for adapters that need one typed rather than embedded in the file. If the description already starts with that complete trigger, for example on a reused song, it is not added a second time. Not shown on YuE2: a YuE2 adapter without an embedded trigger takes one in the Adapters dropdown instead (see [Adapters](../adapters.md)). |
 | Beat I/O | Appends a request for a clean percussive intro and outro (1, 2, 4 or 8 bars) to the style description, for DJ mixing. Not shown on YuE2. |
