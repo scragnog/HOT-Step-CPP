@@ -12,8 +12,8 @@ const auth = (await import('./auth.js')).default;
 const songs = (await import('./songs.js')).default;
 
 const columns = ['audio_url', 'mastered_audio_url', 'noadapter_audio_url', 'latent_url',
-  'kick_stem_url', 'snare_stem_url', 'hihat_stem_url'];
-const suffixes = ['.wav', '_mastered.wav', '_noadapter.wav', '.latent', '_kick.wav', '_snare.wav', '_hihat.wav'];
+  'kick_stem_url', 'snare_stem_url', 'hihat_stem_url', 'disco_data_url'];
+const suffixes = ['.wav', '_mastered.wav', '_noadapter.wav', '.latent', '_kick.wav', '_snare.wav', '_hihat.wav', '_disco.json'];
 const sidecars = ['.lrc', '.lyrics.json', '.flash-codes.json', '.score.abc', '.semantic.json', '.yue2-request.json'];
 
 test('every delete route removes all of a song\'s files and no other song\'s', async () => {
@@ -51,8 +51,14 @@ test('every delete route removes all of a song\'s files and no other song\'s', a
       ['POST', '/songs/bulk-delete', { ids: ['take'] }],
       ['DELETE', '/songs'],
     ];
+    const setCover = (url: string, ...ids: string[]) => {
+      for (const id of ids) db.prepare('UPDATE songs SET cover_url = ? WHERE id = ?').run(url, id);
+    };
+    const exists = (file: string) => fs.existsSync(path.join(config.data.audioDir, file));
     for (const [method, url, body] of routes) {
       addSong('take', user.id);
+      fs.writeFileSync(path.join(config.data.audioDir, 'own-cover.png'), 'x');
+      setCover('/audio/own-cover.png', 'take');
       // A sidecar that cannot be unlinked must not fail the delete.
       const stuck = path.join(config.data.audioDir, 'take.score.abc');
       fs.rmSync(stuck);
@@ -72,6 +78,42 @@ test('every delete route removes all of a song\'s files and no other song\'s', a
     const response = await fetch(`${base}/songs/take`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
     assert.equal(response.status, 200);
     assert.deepEqual(fs.readdirSync(config.data.audioDir).sort(), [...kept].sort());
+
+    const call = async (method: string, url: string, body?: unknown) => {
+      const res = await fetch(base + url, { method, body: body ? JSON.stringify(body) : undefined,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
+      assert.equal(res.status, 200, `${method} ${url}`);
+    };
+    const cover = path.join(config.data.audioDir, 'batch-cover.png');
+
+    // A batch of takes shares one cover: it goes with the last song using it.
+    addSong('one', user.id);
+    addSong('two', user.id);
+    fs.writeFileSync(cover, 'x');
+    setCover('/audio/batch-cover.png', 'one', 'two');
+    await call('DELETE', '/songs/one');
+    assert.ok(exists('batch-cover.png'));
+    await call('POST', '/songs/bulk-delete', { ids: ['two'] });
+    assert.ok(!exists('batch-cover.png'));
+
+    // Delete-all leaves a cover another user's song still shows.
+    addSong('one', user.id);
+    fs.writeFileSync(cover, 'x');
+    setCover('/audio/batch-cover.png', 'one', 'take-2');
+    await call('DELETE', '/songs');
+    assert.ok(exists('batch-cover.png'));
+
+    // A remote cover is not a local file, whatever its last segment says.
+    addSong('one', user.id);
+    setCover('https://example.invalid/take-2.wav', 'one');
+    await call('DELETE', '/songs/one');
+    assert.ok(exists('take-2.wav'));
+
+    // A cover that cannot be unlinked must not fail the delete.
+    addSong('one', user.id);
+    fs.mkdirSync(path.join(config.data.audioDir, 'stuck-cover.png'));
+    setCover('/audio/stuck-cover.png', 'one');
+    await call('DELETE', '/songs/one');
   } finally {
     await new Promise(resolve => server.close(resolve));
     database.closeDb();

@@ -33,10 +33,10 @@ const router = Router();
 
 /** The songs columns deleteSongFiles reads. A query feeding it must select all of them. */
 const SONG_FILE_COLUMNS = 'audio_url, mastered_audio_url, noadapter_audio_url, latent_url, '
-  + 'kick_stem_url, snare_stem_url, hihat_stem_url';
+  + 'kick_stem_url, snare_stem_url, hihat_stem_url, disco_data_url';
 
 /**
- * Delete a song's files: audio variants, latent, drum stems, and the sidecars
+ * Delete a song's files: audio variants, latent, drum stems, disco data and the sidecars
  * written beside the BASE render (same stem, so one pass covers every variant).
  */
 function deleteSongFiles(song: Record<string, string | null>): void {
@@ -52,6 +52,24 @@ function deleteSongFiles(song: Record<string, string | null>): void {
     try {
       fs.rmSync(path.join(config.data.audioDir, stem + ext), { force: true });
     } catch { /* best effort: never fail a delete over a sidecar */ }
+  }
+}
+
+/**
+ * Call after the rows are deleted. A batch of takes can share one cover, so it
+ * goes only when no remaining song uses it.
+ */
+function deleteUnusedCovers(deleted: Record<string, string | null>[]): void {
+  try {
+    const used = new Set(getDb().prepare('SELECT cover_url FROM songs').pluck().all());
+    for (const url of new Set(deleted.map(s => s.cover_url))) {
+      if (!url?.startsWith('/audio/') || used.has(url)) continue;
+      try {
+        fs.rmSync(path.join(config.data.audioDir, path.basename(url)), { force: true });
+      } catch { /* best effort: never fail a delete over a cover */ }
+    }
+  } catch (err) {
+    console.warn('[Songs] Cover cleanup failed:', err);
   }
 }
 
@@ -386,6 +404,7 @@ router.delete('/:id', (req, res) => {
   deleteSongFiles(song);
 
   getDb().prepare('DELETE FROM songs WHERE id = ?').run(req.params.id);
+  deleteUnusedCovers([song]);
   cleanupDeletedSongs([req.params.id]);
 
   // Cascade to Lireek DB — remove matching audio_generation records
@@ -399,11 +418,12 @@ router.delete('/', (req, res) => {
   const userId = getUserId(req);
   if (!userId) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
-  const songs = getDb().prepare(`SELECT id, ${SONG_FILE_COLUMNS} FROM songs WHERE user_id = ?`).all(userId) as any[];
+  const songs = getDb().prepare(`SELECT id, cover_url, ${SONG_FILE_COLUMNS} FROM songs WHERE user_id = ?`).all(userId) as any[];
   songs.forEach(deleteSongFiles);
   const allIds = songs.map((s: any) => s.id);
 
   const result = getDb().prepare('DELETE FROM songs WHERE user_id = ?').run(userId);
+  deleteUnusedCovers(songs);
   cleanupDeletedSongs(allIds);
 
   // Cascade to Lireek DB
@@ -426,7 +446,7 @@ router.post('/bulk-delete', (req, res) => {
   // Fetch all matching songs to get file paths
   const placeholders = ids.map(() => '?').join(',');
   const songs = getDb()
-    .prepare(`SELECT id, ${SONG_FILE_COLUMNS} FROM songs WHERE id IN (${placeholders}) AND user_id = ?`)
+    .prepare(`SELECT id, cover_url, ${SONG_FILE_COLUMNS} FROM songs WHERE id IN (${placeholders}) AND user_id = ?`)
     .all(...ids, userId) as any[];
 
   songs.forEach(deleteSongFiles);
@@ -435,6 +455,7 @@ router.post('/bulk-delete', (req, res) => {
   const result = getDb()
     .prepare(`DELETE FROM songs WHERE id IN (${placeholders}) AND user_id = ?`)
     .run(...ids, userId);
+  deleteUnusedCovers(songs);
   cleanupDeletedSongs(ids.filter((id: string) => !getDb().prepare('SELECT 1 FROM songs WHERE id = ?').get(id)));
 
   console.log(`[Songs] Bulk deleted ${result.changes}/${ids.length} songs`);
