@@ -214,7 +214,8 @@ you prepared it with this switch off, Start uses SheetSage2 to write them. With
 **Re-rank music tokens** on it then prepares the dataset again, because the scores
 change which tokens are picked; with it off it adds them to the existing music
 tokens and DiT latents. A song SheetSage2 could not transcribe is not tried again
-until you press Prepare. This phase shows its progress on the Train card.
+until you press Prepare. If SheetSage2 itself fails, the next Start tries the
+missing scores again. This phase shows its progress on the Train card.
 **Stop preparation** keeps the scores already written, and the next Start picks
 up with the remaining tracks.
 

@@ -70,6 +70,7 @@ const ABC = 'X:1\nK:C\nC D E F|';
 const calls: string[] = [];
 let noScores = false;
 let failTrack = '';
+let sheetCrash = false;
 let stopAfterFirst = false;
 let stopRerank = false;
 let sheetTargets: string[] = [];
@@ -87,6 +88,12 @@ function spawnTrainer(exe: string, args: string[], options: Parameters<typeof cp
       const say = (event: object | string) => child.stdout.write((typeof event === 'string' ? event : JSON.stringify(event)) + '\n');
       if (args[0] === 'yue2-sheet') {
         calls.push('scores');
+        if (sheetCrash) {
+          child.stderr.write('[yue2-sheet] FATAL cannot load the model\n');
+          child.stdout.end(); child.stderr.end();
+          setImmediate(() => child.emit('close', 1, null));
+          return;
+        }
         const file = arg('--manifest');
         const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
         sheetTargets = manifest.sources.map((row: { name: string }) => row.name);
@@ -344,6 +351,33 @@ test('turning Plan & score on writes the scores a corpus was made without, and a
   assert.deepEqual([sheetTargets, scoresAtRerank], [['track1.wav', 'track2.wav'], 2]);
   assert.deepEqual([(await status())?.scoredSongs, (await status())?.scoresPending, (await status())?.stale], [2, undefined, false]);
   assert.deepEqual(await start(reranked), ['plan', 'music'], 'a song that could not be transcribed is not tried on every start');
+});
+
+test('scores that a crashed SheetSage2 never tried are written by the next Start', async () => {
+  for (const rerank of [undefined, false]) {
+    const id = `sheet-crash-${rerank}`;
+    const { dir, status } = await fixture(id, { tracks: 2 });
+    touch(path.join(dir, 'track0.abc'), ABC);
+    const start = async (enabled: boolean) => {
+      const { run, job } = await train(id, { ...request, recipe: { ...request.recipe, rerank, planScore: { enabled } } });
+      assert.equal(job.status, 'done', job.error ?? undefined);
+      fs.rmSync(flashRunDir(run), { recursive: true });
+      return [...calls].sort();
+    };
+    const wrote = rerank === false ? ['music', 'plan', 'scores'] : ['music', 'plan', 'prepare', 'rerank', 'scores'];
+    const counts = async () => [(await status())?.scoredSongs, (await status())?.scoresPending, (await status())?.stale];
+    sheetCrash = true;
+    try {
+      // The first Start prepares the dataset; the second finds a corpus that only lacks the score.
+      assert.deepEqual(await start(true), [...new Set([...wrote, 'prepare'])].sort());
+      assert.deepEqual(await counts(), [1, true, false]);
+      assert.deepEqual(await start(true), wrote);
+      assert.deepEqual(await counts(), [1, true, false]);
+    } finally { sheetCrash = false; }
+    assert.deepEqual(await start(true), wrote);
+    assert.deepEqual([sheetTargets, await counts()], [['track1.wav'], [2, undefined, false]]);
+    assert.deepEqual(await start(true), ['music', 'plan']);
+  }
 });
 
 test('a corpus made without SheetSage2 gets its scores once it is installed', async () => {

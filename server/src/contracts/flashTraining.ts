@@ -345,7 +345,7 @@ export const flashRerankDiffers = (prepared: Pick<FlashPreparedCorpus, 'rerank'>
   (prepared.rerank ?? 0) !== (rerank ? FLASH_RERANK_STRENGTH : 0);
 
 /** The work a new run needs before it can train. Re-ranking reads the scores, so new scores mean new tokens.
- *  A song whose transcription failed is not tried again: only `scoresPending` asks for the missing scores. */
+ *  A song a finished pass could not transcribe is not tried again: only `scoresPending` asks for the missing scores. */
 export function flashPreparationNeeded(prepared: FlashPreparedCorpus | null, trainDit: boolean, planScore: boolean, rerank: boolean): 'full' | 'scores' | undefined {
   if (!prepared?.songs || prepared.stale || (trainDit && !prepared.latentEncoderId) || flashRerankDiffers(prepared, rerank)) return 'full';
   if (planScore && (!prepared.hasAbc || prepared.scoresPending)) return rerank ? 'full' : 'scores';
@@ -361,7 +361,7 @@ export interface FlashPreparedCorpus {
   hasAbc: boolean;
   /** Number of corpus songs with a lead sheet; absent on older servers. */
   scoredSongs?: number;
-  /** Songs without a score that no finished pass has tried: it was stopped, turned off or had no transcriber. */
+  /** Songs without a score that no finished pass has tried: it was stopped, failed, turned off or had no transcriber. */
   scoresPending?: boolean;
   /** Encoder registry id when every song has a latent from the same encoder. */
   latentEncoderId?: string;

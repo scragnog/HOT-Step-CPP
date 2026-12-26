@@ -239,8 +239,8 @@ async function prepareFlashCorpus(job: TrainingJob, ds: TrainingDatasetRow, opts
         if (rerankLm) await rerankFlashCorpus(job, out, rerankLm, list.count, opts.gpuUuid);
       }
       if (!stopped() && list) {
-        // Without a transcriber pass, a later run that wants the scores still has them to write.
-        writeFlashSource(ds.slug, list.source, trigger, !sheet && list.source.some(row => !row.abc), out);
+        // Without a transcriber pass that ran to its end, a later run that wants the scores still has them to write.
+        writeFlashSource(ds.slug, list.source, trigger, !sheet || scoreProblem !== undefined, out);
         const corpus = flashCorpusDir(ds.slug);
         const previous = corpus + '-previous-' + randomUUID();
         const replacing = fs.existsSync(corpus);
@@ -286,7 +286,7 @@ async function prepareFlashScores(job: TrainingJob, ds: TrainingDatasetRow, samp
         scoreProblem = err instanceof Error ? err.message : String(err);
         log(job, 'warn', `Writing ABC scores ended early. ${scoreProblem}`);
       } finally {
-        const merged = updateFlashCorpusScores(ds.slug, samples, isCancelled(job));
+        const merged = updateFlashCorpusScores(ds.slug, samples, isCancelled(job) || scoreProblem !== undefined);
         if (merged) log(job, 'info', `Added ${merged} new lead sheet(s) to the prepared corpus.`);
       }
     } finally {

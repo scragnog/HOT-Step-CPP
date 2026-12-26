@@ -120,10 +120,11 @@ function sourceRows(samples: TrainingSample[], scoreOf: (s: TrainingSample) => s
   });
 }
 
-/** `rows`: writeFlashDatasetJson's `source`, the fingerprint from before the run. */
-export function writeFlashSource(slug: string, rows: SourceRow[], trigger = '', scoresPending = false, dir = flashCorpusDir(slug)): void {
+/** `rows`: writeFlashDatasetJson's `source`, the fingerprint from before the run.
+ *  `unfinished`: no transcriber pass ran to its end, so a song without a score still has it to come. */
+export function writeFlashSource(slug: string, rows: SourceRow[], trigger = '', unfinished = false, dir = flashCorpusDir(slug)): void {
   const source: Source = { version: 1, preparedAt: new Date().toISOString(), samples: rows, ...(trigger ? { trigger } : {}),
-    ...(scoresPending ? { scoresPending: true } : {}) };
+    ...(unfinished && rows.some(row => !row.abc) ? { scoresPending: true } : {}) };
   const file = path.join(dir, 'source.json');
   fs.writeFileSync(`${file}.part`, JSON.stringify(source), 'utf8');
   fs.renameSync(`${file}.part`, file);
@@ -163,12 +164,12 @@ export function mergeFlashCorpusScores(slug: string, samples: TrainingSample[], 
   return merged;
 }
 
-/** Add new scores against the original fingerprint, including when Stop cut the pass short. */
-export function updateFlashCorpusScores(slug: string, samples: TrainingSample[], pending: boolean): number {
+/** Add new scores against the original fingerprint, including when Stop or a crash cut the pass short. */
+export function updateFlashCorpusScores(slug: string, samples: TrainingSample[], unfinished: boolean): number {
   const source = readSource(slug);
   if (!source) throw new Error('The prepared Flash corpus has no source record');
   const added = mergeFlashCorpusScores(slug, samples, source.samples);
-  writeFlashSource(slug, source.samples, source.trigger, pending);
+  writeFlashSource(slug, source.samples, source.trigger, unfinished);
   return added;
 }
 
