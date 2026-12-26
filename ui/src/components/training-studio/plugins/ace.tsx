@@ -113,9 +113,11 @@ export const AceTrainingPage: React.FC = () => {
   const ditJobActive = jobKind === 'train-dit' && jobActive;
 
   // The adapter defaults to the dataset's own slug (L12), re-seeded whenever a
-  // different dataset is opened.
+  // different dataset is opened. Only a name the user typed picks the ladder's run.
   const slug = detail?.slug ?? '';
+  const [ditNameTyped, setDitNameTyped] = useState(false);
   useEffect(() => {
+    setDitNameTyped(false);
     if (slug) setForm(f => ({ ...f, adapterName: slug }));
     if (slug) setDitForm(f => ({ ...f, adapterName: slug }));
   }, [slug]);
@@ -140,7 +142,11 @@ export const AceTrainingPage: React.FC = () => {
   const statusPending = lmQuery.isPending || lmSize !== debounced.lmSize || adapterName !== debounced.adapterName;
   const ditStatusPending = ditQuery.isPending || ditAdapterName !== debounced.ditAdapterName;
   const patchForm = (patch: Partial<TrainLmFormState>) => setForm(f => ({ ...f, ...patch }));
-  const patchDitForm = (patch: Partial<TrainDitFormState>) => setDitForm(f => ({ ...f, ...patch }));
+  const patchDitForm = (patch: Partial<TrainDitFormState>) => {
+    // Method and adapter-type swaps resend the name unchanged; that is not typing.
+    if (patch.adapterName !== undefined && patch.adapterName !== ditForm.adapterName) setDitNameTyped(true);
+    setDitForm(f => ({ ...f, ...patch }));
+  };
 
   const handleStart = async () => {
     setStarting(true);
@@ -696,7 +702,7 @@ export const AceTrainingPage: React.FC = () => {
         </div>
       )}
 
-      {selectedDatasetId && <AceDitPreviewPanel datasetId={selectedDatasetId} run={trainDitStatus?.adapterDir} worker={trainingWorker} jobActive={ditJobActive} />}
+      {selectedDatasetId && <AceDitPreviewPanel datasetId={selectedDatasetId} adapterName={ditNameTyped ? debounced.ditAdapterName.trim() : undefined} worker={trainingWorker} jobActive={ditJobActive} />}
 
       {/* ── DiT done state ───────────────────────────────────────────────── */}
       {ditStatus?.adapterExists && (

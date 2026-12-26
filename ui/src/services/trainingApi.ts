@@ -1930,8 +1930,8 @@ export interface AceDitPreviewList {
 }
 
 /** A DiT run's preview takes; `run` omitted = the training job's, else the newest run. */
-export function getDitPreviews(id: string, run?: string, opts?: TrainingReadOptions): Promise<AceDitPreviewList> {
-  return request(`/datasets/${encodeURIComponent(id)}/dit-previews${run ? `?run=${encodeURIComponent(run)}` : ''}`, undefined, opts);
+export function getDitPreviews(id: string, adapterName?: string, opts?: TrainingReadOptions): Promise<AceDitPreviewList> {
+  return request(`/datasets/${encodeURIComponent(id)}/dit-previews${adapterName ? `?adapterName=${encodeURIComponent(adapterName)}` : ''}`, undefined, opts);
 }
 
 /** One more take of a checkpoint (step 0 = base, final = the shipped adapter). */

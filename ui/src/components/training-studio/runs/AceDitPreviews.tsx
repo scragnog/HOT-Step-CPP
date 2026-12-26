@@ -108,8 +108,9 @@ export const AceDitPreviewSettings: React.FC<{
 };
 
 /** The run's checkpoint ladder: base, each previewed step, the shipped adapter. */
-/** `run` is the form's adapter run; while a DiT job trains, the server shows that job's run instead. */
-export const AceDitPreviewPanel: React.FC<{ datasetId: string; run?: string; worker?: string | null; jobActive: boolean }> = ({ datasetId, run, worker, jobActive }) => {
+/** `adapterName` is set only when the user typed one; otherwise the server shows
+ *  the newest run trained from the dataset. While a DiT job trains, its run shows. */
+export const AceDitPreviewPanel: React.FC<{ datasetId: string; adapterName?: string; worker?: string | null; jobActive: boolean }> = ({ datasetId, adapterName, worker, jobActive }) => {
   const { t } = useTranslation();
   const [err, setErr] = useState('');
   const [track, setTrack] = useState('');
@@ -117,8 +118,9 @@ export const AceDitPreviewPanel: React.FC<{ datasetId: string; run?: string; wor
   const [random, setRandom] = useState(false);
   const [every, setEvery] = useState('');
   const client = useQueryClient();
-  const asked = jobActive ? undefined : run || undefined;
-  const key = ['ace-dit-previews', worker ?? null, datasetId, asked ?? null];
+  const asked = jobActive ? undefined : adapterName || undefined;
+  // jobActive is in the key so the list is read again when the run ends.
+  const key = ['ace-dit-previews', worker ?? null, datasetId, asked ?? null, jobActive];
   const q = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => getDitPreviews(datasetId, asked, { worker, signal }),

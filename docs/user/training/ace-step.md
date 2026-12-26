@@ -113,7 +113,7 @@ Take 1 of every checkpoint uses the preview seed, so checkpoints compare like fo
 
 On most cards training pauses for each preview: the trainer saves its full state, the engine renders, and training resumes exactly where it stopped, on the same loss curve. A card with 48 GB of VRAM or more renders alongside training instead. Each pause costs the engine restart and the render, so a short interval slows the run down; change it while the run trains with "Preview every" above the ladder.
 
-The takes play in the checkpoint ladder under the training chart. After the run, "Render more" renders another take of any checkpoint, the base or the saved adapter, with a track and seed you choose, or a random seed.
+The takes play in the checkpoint ladder under the training chart. After the run, "Render more" renders another take of any checkpoint, the base or the saved adapter, with a track and seed you choose, or a random seed. The ladder stays on that run when it finishes, after a page reload and after a restart: it shows the newest run trained from the dataset, whatever the adapter was called. Type another adapter's name in the Sound LoRA form to see that adapter's latest run.
 
 ## Picking a checkpoint
 

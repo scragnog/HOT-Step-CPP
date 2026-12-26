@@ -13,7 +13,8 @@
 import fs from 'fs';
 import path from 'path';
 import { config } from '../../config.js';
-import { ditShorthand, latestRunDir, newRunDir } from './adapterLayout.js';
+import { ditShorthand, hasWeights, latestRunDir, newRunDir } from './adapterLayout.js';
+import { slugify } from './paths.js';
 import { tensorsRoot } from './aceTrain.js';
 import {
   newestVariantKey, safeAdapterName, variantDitModel, variantExists,
@@ -68,6 +69,47 @@ export function adapterDitDirFor(name: string, ditModel: string): string {
   const legacy = path.join(adapterDitRoot(), safeAdapterName(name));
   if (fs.existsSync(path.join(legacy, 'adapter_config.json'))) return legacy;
   return ditArtistDirFor(name, ditModel);  // nothing trained yet
+}
+
+/** The dataset slug a run's log says its tensors came from, or ''. */
+function runDataset(dir: string): string {
+  try {
+    const log = JSON.parse(fs.readFileSync(path.join(dir, 'dit_train_log.json'), 'utf-8')) as { config?: { tensors?: unknown } };
+    // <training>/tensors/<slug>/<variant>, written on whichever OS trained it.
+    return str(log.config?.tensors).split(/[\\/]+/).filter(Boolean).at(-2) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The newest DiT run trained from this dataset, or with `adapterName` that
+ * adapter's newest run; '' when there is none. Read off the run folders, so it
+ * holds whatever the adapter was called and whichever base the dataset has
+ * been preprocessed for since.
+ */
+export function latestDitRun(slug: string, adapterName?: string): string {
+  const root = adapterDitRoot();
+  const dirs = (dir: string): string[] => {
+    try {
+      return fs.readdirSync(dir, { withFileTypes: true })
+        .filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => e.name);
+    } catch { return []; }
+  };
+  const runs: Array<{ stamp: string; dir: string }> = [];
+  for (const base of dirs(root).filter(n => n.startsWith('dit-'))) {
+    for (const name of dirs(path.join(root, base))) {
+      if (adapterName && name !== adapterName) continue;
+      for (const stamp of dirs(path.join(root, base, name))) {
+        if (!/-calibrated$/i.test(stamp)) runs.push({ stamp, dir: path.join(root, base, name, stamp) });
+      }
+    }
+  }
+  runs.sort((a, b) => b.stamp.localeCompare(a.stamp));
+  const mine = adapterName
+    ? (dir: string) => hasWeights(dir) || fs.existsSync(path.join(dir, 'previews'))
+    : (dir: string) => runDataset(dir) === slugify(slug);
+  return runs.find(r => mine(r.dir))?.dir ?? '';
 }
 
 /** `.safetensors` files in a variant dir. The sidecars (preprocess_meta.json,

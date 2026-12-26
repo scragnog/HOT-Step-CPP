@@ -223,7 +223,7 @@ import {
   safeAdapterName, variantDitModel, variantExists,
 } from '../services/training/trainLmStatus.js';
 import {
-  adapterDitRoot, ditRunDirFor, readTrainDitStatus,
+  adapterDitRoot, ditRunDirFor, latestDitRun, readTrainDitStatus,
 } from '../services/training/trainDitStatus.js';
 import {
   ACE_DIT_PREVIEW_DEFAULTS, aceDitCheckpointDir, aceDitCheckpointSteps, aceDitPreviewAudioPath, listAceDitPreviews,
@@ -7213,8 +7213,9 @@ router.get('/datasets/:id/train-dit', async (req: Request, res: Response) => {
 // track and seed), serve the audio, and change a running job's interval.
 
 /** A DiT run dir: the asked one if it sits under the adapters root, else the
- *  dataset's training job's, else its newest trained run. */
-function ditPreviewRun(ds: TrainingDatasetRow, asked: unknown): string | null {
+ *  dataset's training job's, else the named adapter's newest run, else the
+ *  newest run trained from this dataset under any name. */
+function ditPreviewRun(ds: TrainingDatasetRow, asked: unknown, adapterName?: unknown): string | null {
   const root = path.resolve(adapterDitRoot());
   if (typeof asked === 'string' && asked.trim()) {
     const dir = path.resolve(asked.trim());
@@ -7223,8 +7224,8 @@ function ditPreviewRun(ds: TrainingDatasetRow, asked: unknown): string | null {
   }
   const active = queue.activeJobForDataset(ds.id);
   if (active?.kind === 'train-dit') return (active.opts as { adapterDir?: string }).adapterDir ?? null;
-  const st = readTrainDitStatus(ds, {});
-  return st.adapterExists ? st.adapterDir : null;
+  const name = typeof adapterName === 'string' ? adapterName.trim() : '';
+  return (name && latestDitRun(ds.slug, name)) || latestDitRun(ds.slug) || null;
 }
 
 function ditPreviewList(ds: TrainingDatasetRow, run: string | null) {
@@ -7245,7 +7246,7 @@ router.get('/datasets/:id/dit-previews', (req: Request, res: Response) => {
   const ds = repo.getDataset(String(req.params.id));
   if (!ds) { res.status(404).json({ error: 'Dataset not found' }); return; }
   try {
-    const run = ditPreviewRun(ds, req.query.run);
+    const run = ditPreviewRun(ds, req.query.run, req.query.adapterName);
     if (req.query.run && !run) { res.status(404).json({ error: 'DiT run not found' }); return; }
     res.json(ditPreviewList(ds, run));
   } catch (err: any) { res.status(500).json({ error: err.message }); }
