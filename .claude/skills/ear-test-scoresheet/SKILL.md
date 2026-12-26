@@ -113,10 +113,13 @@ lay the groups side by side, and read the trend, not single rungs.
 
 ## What the first study taught (read before interpreting)
 
-- **Renders are not reproducible from the seed.** The same checkpoints and
-  seed through `/api/generate` gave different songs of different lengths.
-  Every rung is a fresh take, so plan two renders per rung when a decision
-  rests on it.
+- **A YuE2 seed repeats only when the song renders alone.** With
+  `randomSeed: false`, the same seed, settings and checkpoints give the same
+  WAV bit for bit, and such songs never join a queue batch. Batch Size above 1
+  renders songs together, which writes a different song from the same seed. The
+  first study got different songs from one seed; the cause was not traced.
+  Another checkpoint is still a fresh take whatever the seed, so plan two
+  renders per rung when a decision rests on it.
 - **The user's scoring noise is about ±1 per criterion.** Measured by putting the
   same combination in two rounds without saying so. Treat a difference under
   ~0.5 on a series average as noise. A single low rung between two good ones

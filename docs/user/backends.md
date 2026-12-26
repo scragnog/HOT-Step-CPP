@@ -223,7 +223,10 @@ What sets it apart:
 - The prompt is freeform: a plain style description plus lyrics. BPM and key are folded
   into the style sentence rather than sent as fields. The language comes from the
   lyrics.
-- Include BPM/key in caption (on by default) controls that tail. Turn it off for an
+- BPM also sets the tempo line of the lead sheet, and the audio follows that line. A fast
+  or slow setting can still be performed at half or double time: at 160, one of three test
+  songs came out at 80. A lead sheet you supply keeps its own tempo.
+- Include BPM/key in caption (on by default) controls both. Turn it off for an
   adapter trained without BPM and key: Song Info BPM and key are left out, and a
   "<bpm> BPM, key of <key>." tail already on the caption (from a dataset caption) is
   removed. Training captions are unchanged.
@@ -333,9 +336,8 @@ What sets it apart:
   between the songs still looking, in roughly the time of two single plans. The first clean
   attempt wins, even when later ones in the same pass are clean as well. Each redraw's seed
   follows from the song's seed, so the same seed and settings replay the same attempts and
-  render the same song, whichever VAE decodes it. Generate songs one at a time for that: songs
-  sent together render as one batch, which can change them slightly. The song keeps the
-  winning attempt's seed, so to repeat a song exactly, reuse the seed you typed. A song whose plan
+  render the same song, whichever VAE decodes it. The song keeps the winning attempt's
+  seed, so to repeat a song exactly, reuse the seed you typed. A song whose plan
   is settled shows "Plan ready, waiting for N other songs"; one that has finished composing
   while the rest of its batch is still going shows "Composed, waiting for N other songs".
 - The re-plan and recompose knobs live in the collapsed **Re-planning** section of the
@@ -358,8 +360,12 @@ What sets it apart:
   running batch from the queue (its X) takes only that song out: the engine stops planning
   or composing it, never recomposes it, leaves it out of the render, and the rest of the
   batch carries on. That holds for the song whose job started the batch too. Batched decoding rounds
-  differently from solo decoding, so a seed rendered in a batch can differ from the same
-  seed rendered alone; the Batch Size setting has always had the same property.
+  differently from solo decoding, so in a batch the same seed writes a different song, and
+  which one depends on the songs beside it. A song with **Random** seed off therefore never
+  joins a queue batch: it renders alone and repeats exactly. That is slower. Two 48-second
+  songs took 28 seconds one after the other and 15 seconds together on an RTX 5090. The
+  Batch Size setting still renders its songs together, so a seed inside it differs from the
+  same seed alone.
 - The plan stage (the app's score pass before the render, and Score preview) waits as long
   as the engine's phase or progress keeps moving, so a cold load of the composer and its
   adapters can take longer than ten minutes. It gives up after five minutes with no change

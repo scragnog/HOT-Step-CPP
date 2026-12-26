@@ -296,6 +296,9 @@ export interface Yue2SynthRequest {
    *  the tag's text. Songs without tags plan freely; ignored under
    *  plan_continue. Engines that support it report props.plan_follow_tags. */
   plan_follow_tags?: boolean;
+  /** Tempo the planner must write its score at, a whole number to 400. The engine
+   *  writes the score's Q: line with it before any note is drawn. */
+  plan_bpm?: number;
   /** Stop after the semantic stage: the result body is the raw codec id
    *  stream as a JSON array. No NAR, no VAE. A planner probe for training. */
   semantic_only?: boolean;
@@ -341,7 +344,7 @@ export interface Yue2SynthRequest {
    *  seeds; everything else comes from the request. Sets the batch size
    *  (1..props.max_lm_batch) and replaces style/lyrics/abc/seed/noise_seed.
    *  Not combinable with lm_batch_size > 1. Tracks come back song-major. */
-  songs?: Array<{ style: string; lyrics?: string; abc?: string; seed?: Yue2Seed; noise_seed?: Yue2Seed }>;
+  songs?: Array<{ style: string; lyrics?: string; abc?: string; seed?: Yue2Seed; noise_seed?: Yue2Seed; plan_bpm?: number }>;
   /** Noise variations per song (NAR noise seeds noise_seed+j), 1..props.max_synth_batch. Omitted at 1. */
   synth_batch_size?: number;
   /** NAR noise seed; defaults to `seed`. Set from a track's echoed noise_seed to replay one variation. */

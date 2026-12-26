@@ -84,6 +84,7 @@ struct Yue2SongSpec {
     bool        seed_present       = false;
     uint64_t    noise_seed         = 0;
     bool        noise_seed_present = false;
+    int         plan_bpm           = 0;  // Yue2Request::plan_bpm for this song
 };
 
 // C6 lyric schedule (yue2-lyric-schedule.h): one entry per timed score
@@ -140,6 +141,10 @@ struct Yue2Request {
     // tag order, each labelled with the tag's own text ("% Verse 1"). A song
     // whose lyrics have no tags plans freely. Ignored under plan_continue.
     bool        plan_follow_tags = false;
+    // Tempo of the planned score, 0 = the planner's own. The planner's "Q:" line
+    // is written with this number before it draws a note, so the melody is
+    // composed for the tempo. Ignored under plan_continue and with a supplied abc.
+    int         plan_bpm = 0;
     // Stop after the semantic stage: the result is the raw codec id stream as
     // a JSON array, no NAR, no VAE, no audio. A training-time probe of the
     // planner (the AR half) alone.
@@ -301,6 +306,21 @@ static bool yue2_req_num(yyjson_val * root, const char * key, double * out, bool
     return true;
 }
 
+// plan_bpm on the request or a "songs" entry: a whole number, 0 = planner's own.
+static bool yue2_req_plan_bpm(yyjson_val * root, int * out, std::string * err) {
+    double num = 0;
+    bool   present;
+    if (!yue2_req_num(root, "plan_bpm", &num, &present, err)) {
+        return false;
+    }
+    if (present && (num < 0 || num > 400 || num != (double) (int) num)) {
+        if (err) *err = "\"plan_bpm\" must be a whole number from 0 to 400";
+        return false;
+    }
+    if (present) *out = (int) num;
+    return true;
+}
+
 // A uint64 seed, exact: a JSON non-negative integer, or a decimal string (the
 // Node side sends strings past 2^53, which a double cannot hold).
 static bool yue2_req_seed(yyjson_val * root, const char * key, uint64_t * out, bool * present, std::string * err) {
@@ -428,11 +448,11 @@ static std::string yue2_plan_label_kind(const std::string & tag) {
     return kind;
 }
 
-// plan_follow_tags: where in `add` (bytes about to join `text`) a line opens
-// with '%', which starts a section, or npos.
-static size_t yue2_plan_label_at(const std::string & text, const std::string & add) {
+// Where in `add` (bytes about to join `text`) a line opens with `mark`, or npos:
+// '%' starts a section (plan_follow_tags), 'Q' is the tempo line (plan_bpm).
+static size_t yue2_plan_label_at(const std::string & text, const std::string & add, char mark = '%') {
     for (size_t i = 0; i < add.size(); i++) {
-        if (add[i] != '%') continue;
+        if (add[i] != mark) continue;
         const bool line_start = i > 0 ? add[i - 1] == '\n' : text.empty() || text.back() == '\n';
         if (line_start) return i;
     }
@@ -530,6 +550,10 @@ static bool yue2_parse_request(const std::string & body, Yue2Request * out, std:
             return false;
         }
         out->plan_follow_tags = yyjson_is_bool(v) && yyjson_get_bool(v);
+    }
+    if (!yue2_req_plan_bpm(root, &out->plan_bpm, err)) {
+        yyjson_doc_free(doc);
+        return false;
     }
     if (out->plan_continue && !out->plan_only) {
         if (err) {
@@ -724,6 +748,10 @@ static bool yue2_parse_request(const std::string & body, Yue2Request * out, std:
             }
             if (sp) {
                 spec.noise_seed_present = true;
+            }
+            if (!yue2_req_plan_bpm(sv, &spec.plan_bpm, err)) {
+                yyjson_doc_free(doc);
+                return false;
             }
             out->songs.push_back(std::move(spec));
         }

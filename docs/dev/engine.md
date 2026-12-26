@@ -1963,7 +1963,10 @@ probe), or by `ABC_END` once every tag has a section; an `ABC_END` drawn early b
 tag's label line instead. The replacement ids are queued and fed one per step, so the lockstep
 batch keeps its shape. After the loop the label lines are rewritten to the tags' own text and
 the score is re-encoded, so the result and the composer's `abc_ids` both carry `% Verse 1`. The
-same test covers the tag reader, the kind map and the label detector. During the semantic stage, `GET /job` carries `songs_done`, a bitmask
+same test covers the tag reader, the kind map and the label detector. `plan_bpm` uses the same
+queue: a token that opens a line with `Q` is replaced by the whole `Q:1/4=<bpm>` line. The style
+sentence alone put the planned tempo within 4% of the request on 21 of 56 base-model plans (0 of
+16 at 160 and 180, where it writes half time); forced, all 56 match and the audio follows. During the semantic stage, `GET /job` carries `songs_done`, a bitmask
 of the batch's songs that have ended and are waiting on the rest (0 in every other stage and
 family). Once composing ends it also carries `nar_render`: `lane` when the render went to the NAR lane,
 `inline` when `yue2_overlap_ok` kept it on the work thread. The server hands its GPU lane to the

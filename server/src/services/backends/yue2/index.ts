@@ -1001,7 +1001,8 @@ async function capabilities(): Promise<BackendCapabilities> {
         label: 'Batch Queued Songs',
         hint: 'When several YuE2 songs are waiting with the same settings and adapters, render them '
             + 'together in one pass (up to the engine\'s batch ceiling). More songs per minute; each '
-            + 'song finishes when its batch does. Off renders every job on its own.',
+            + 'song finishes when its batch does. A song with Random seed off always renders alone, so '
+            + 'its seed repeats exactly. Off renders every job on its own.',
         default: true,
       },
       {
@@ -1110,7 +1111,8 @@ async function capabilities(): Promise<BackendCapabilities> {
         label: 'Include BPM/key in caption',
         hint: 'On (the default) the style sentence ends with the trained "<bpm> BPM, key of <key>." '
             + 'tail, taken from Song Info or the dataset caption. Turn it off for an adapter trained '
-            + 'without BPM and key: the tail is left out and any tail on the caption is removed.',
+            + 'without BPM and key: the tail is left out, any tail on the caption is removed, and the '
+            + 'planner picks the tempo.',
         default: true,
       },
       {

@@ -223,6 +223,7 @@ struct Yue2SongState {
     std::string          lyrics;
     std::string          abc_text;        // supplied score, when this song brought one
     bool                 abc_given = false;
+    int                  plan_bpm  = 0;   // tempo forced into this song's plan, 0 = the planner's own
     std::vector<int32_t> abc_ids;
     std::string          score_abc;
     std::vector<int32_t> prefix_ids;   // the positive semantic prompt (what NAR prefixes with)
@@ -448,6 +449,7 @@ static bool yue2_run_plan_stage(Yue2Model & m, const BPETokenizer & tok, const Y
                 continue;
             }
             const bool tagged = follow && !tags[(size_t) p].empty();
+            const bool paced  = sg.plan_bpm > 0 && !req.plan_continue;
             int64_t    tok_id;
             if (forced_at[(size_t) p] < forced[(size_t) p].size()) {
                 tok_id = forced[(size_t) p][forced_at[(size_t) p]++];
@@ -456,16 +458,20 @@ static bool yue2_run_plan_stage(Yue2Model & m, const BPETokenizer & tok, const Y
                 tok_id = base + yue2_sample_row(logits.data() + (size_t) p * (size_t) W, W, sp, YUE2_ABC_END, 0,
                                                 YUE2_EOD, history[(size_t) p], (int64_t) history[(size_t) p].size(), /*legacy_off=*/false,
                                                 base, sg.rng, &surv_ids, &surv_vals);
-                if (tagged) {
+                if (tagged || paced) {
                     const std::vector<std::string> & tg = tags[(size_t) p];
                     const std::string & t   = text[(size_t) p];
                     size_t &            k   = opened[(size_t) p];
                     const bool          end = tok_id == YUE2_ABC_END;
                     const std::string   add = end ? std::string() : yue2_bpe_decode(&tok, { (int32_t) tok_id });
-                    const size_t        at  = end ? std::string::npos : yue2_plan_label_at(t, add);
+                    const size_t        at  = end || !tagged ? std::string::npos : yue2_plan_label_at(t, add);
+                    const size_t        q_at = end || !paced ? std::string::npos : yue2_plan_label_at(t, add, 'Q');
                     std::string         put;
                     bool                stop = false;
-                    if (end && k < tg.size()) {
+                    if (q_at != std::string::npos) {
+                        // plan_bpm: the tempo line, whole, in place of the one being drawn.
+                        put = add.substr(0, q_at) + "Q:1/4=" + std::to_string(sg.plan_bpm) + "\n";
+                    } else if (end && k < tg.size()) {
                         put = (t.empty() || t.back() == '\n' ? "" : "\n") + std::string("% ") + yue2_plan_label_kind(tg[k++]) + "\n";
                     } else if (at != std::string::npos) {
                         put = add.substr(0, at);
@@ -492,7 +498,7 @@ static bool yue2_run_plan_stage(Yue2Model & m, const BPETokenizer & tok, const Y
             }
             history[(size_t) p].push_back((int32_t) tok_id);
             next_ids[(size_t) p] = (int32_t) tok_id;
-            if (tagged) text[(size_t) p] += yue2_bpe_decode(&tok, { (int32_t) tok_id });
+            if (tagged || paced) text[(size_t) p] += yue2_bpe_decode(&tok, { (int32_t) tok_id });
             if (req.plan_continue) {
                 std::string & t    = text[(size_t) p];
                 const size_t  from = t.size();
@@ -1912,12 +1918,14 @@ static bool yue2_pipeline_run_ar(Yue2Model & m, const BPETokenizer & tok, Yue2Re
         sg.lyrics     = req.lyrics;
         sg.abc_text   = req.abc;
         sg.abc_given  = req.abc_provided;
+        sg.plan_bpm   = req.plan_bpm;
         if (!req.songs.empty()) {
             const Yue2SongSpec & spec = req.songs[(size_t) b];
             sg.style     = spec.style;
             sg.lyrics    = spec.lyrics;
             sg.abc_text  = spec.abc;
             sg.abc_given = spec.abc_provided;
+            sg.plan_bpm  = spec.plan_bpm;
             if (spec.seed_present) sg.seed = spec.seed;
             sg.noise_seed = spec.noise_seed_present ? spec.noise_seed : (spec.seed_present ? spec.seed : sg.noise_seed);
         }

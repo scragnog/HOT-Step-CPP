@@ -689,6 +689,13 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
       : 'Follow lyric tags is on, but this engine cannot follow them yet (update it): the planner chooses its own sections.');
   }
 
+  // The slider's tempo goes into the plan as well as the style sentence. The
+  // sentence alone landed within 4% on 21 of 56 plans, and on none at 160 or
+  // 180, where the planner writes half time; the audio follows the score.
+  const bpmAsked = Math.round(Number(params.bpm));
+  const plan_bpm = bpmAsked > 0 && bpmAsked <= 400 && params.yue2CaptionBpmKey !== false && cot !== 'off' && !abc
+    ? bpmAsked : undefined;
+
   // C6 lyric schedule: ties each sung lyric block to its score section's
   // timing. Off by default (2026-10-12: condition strength 1 with the old
   // soft-by-default ruined lyric adherence) — soft (bias, -4) and hard (mask)
@@ -784,6 +791,7 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
     ...(noise_seed !== undefined ? { noise_seed } : {}),
     ...(abc ? { abc } : {}),
     ...(plan_follow_tags ? { plan_follow_tags } : {}),
+    ...(plan_bpm ? { plan_bpm } : {}),
     ...(lyric_schedule ? { lyric_schedule } : {}),
     ...(cfg_scale !== undefined ? { cfg_scale } : {}),
     ...(cfg_lyrics !== undefined ? { cfg_lyrics } : {}),
@@ -1128,6 +1136,7 @@ export async function planYue2Jobs(members: Yue2PreparedJob[], _leadSignal?: Abo
     try {
       plans = await runYue2PlanBatch(live[0].m.req, jobPick(live[0].m.job), draws.map(d => ({
         style: d.p.m.req.style, ...(d.p.m.req.lyrics ? { lyrics: d.p.m.req.lyrics } : {}), seed: d.seed,
+        ...(d.p.m.req.plan_bpm ? { plan_bpm: d.p.m.req.plan_bpm } : {}),
       })), {
         // The lead's signal is one song's X (the cancel route sets its status too): the rest keep
         // planning, and the stage stops only when nobody is left.
@@ -1189,6 +1198,13 @@ export async function planYue2Jobs(members: Yue2PreparedJob[], _leadSignal?: Abo
   }
 }
 
+/** Whether a queued job may join (or lead) a batch. A song whose seed the user
+ *  fixed renders alone: batched decoding rounds differently, so its melody
+ *  would depend on what else happened to be queued. */
+export function yue2MayShareBatch(params: any): boolean {
+  return params?.yue2Coalesce !== false && (!!params?.randomSeed || yue2Seed(params?.seed) === undefined);
+}
+
 /** Everything about a request except the song itself. Two queued jobs whose
  *  keys match can share one AR batch: same cot, guidance, samplers, NAR
  *  settings and adapters, differing only in prompt, score and seeds. */
@@ -1197,7 +1213,7 @@ export function yue2CoalesceKey(job: GenerationJob, req: Yue2SynthRequest): stri
   // A lyric schedule maps spans of one exact prompt, so scheduled jobs share
   // a batch only when style, lyrics and score are identical too.
   const own = req.lyric_schedule ? ['seed', 'noise_seed', 'lm_batch_size', 'songs']
-    : ['style', 'lyrics', 'abc', 'seed', 'noise_seed', 'lm_batch_size', 'songs'];
+    : ['style', 'lyrics', 'abc', 'plan_bpm', 'seed', 'noise_seed', 'lm_batch_size', 'songs'];
   for (const k of own) delete shared[k];
   const ordered = Object.fromEntries(Object.keys(shared).sort().map(k => [k, shared[k]]));
   // The guide is added after this key is taken (prepareYue2Job), so a cover
@@ -1215,6 +1231,7 @@ function yue2SongEntries(p: Yue2PreparedJob): NonNullable<Yue2SynthRequest['song
     style: p.req.style,
     ...(p.req.lyrics ? { lyrics: p.req.lyrics } : {}),
     ...(p.req.abc ? { abc: p.req.abc } : {}),
+    ...(p.req.plan_bpm ? { plan_bpm: p.req.plan_bpm } : {}),
     ...(p.req.seed !== undefined ? { seed: yue2SeedPlus(p.req.seed, i) } : {}),
     ...(p.req.noise_seed !== undefined ? { noise_seed: yue2SeedPlus(p.req.noise_seed, i) } : {}),
   }));
@@ -1293,7 +1310,7 @@ export async function runYue2Generation(job: GenerationJob, deps: Yue2Generation
   const props = yue2PropsCached() ?? (await yue2Props()).props;
   const maxSongs = Math.max(1, Number(props?.max_lm_batch) || 1);
   let songsSoFar = Math.max(1, lead.req.lm_batch_size ?? 1);
-  if (!lead.req.codec_ids?.length && job.params.yue2Coalesce !== false && deps.pendingJobs && songsSoFar < maxSongs && (job.status as string) !== 'cancelled') {
+  if (!lead.req.codec_ids?.length && yue2MayShareBatch(job.params) && deps.pendingJobs && songsSoFar < maxSongs && (job.status as string) !== 'cancelled') {
     const key = yue2CoalesceKey(job, lead.req);
     // Songs queued together arrive milliseconds apart, and with auto-replan
     // off this job reaches here before its siblings have been posted. A short
@@ -1306,7 +1323,7 @@ export async function runYue2Generation(job: GenerationJob, deps: Yue2Generation
     const claimed: Array<{ cand: GenerationJob; need: number }> = [];
     for (const cand of deps.pendingJobs()) {
       if (songsSoFar >= maxSongs) break;
-      if (cand.status !== 'pending' || cand.coalescedInto || cand.params?.yue2Coalesce === false) continue;
+      if (cand.status !== 'pending' || cand.coalescedInto || !yue2MayShareBatch(cand.params)) continue;
       if (cand.envelope.options?.yue2?.yue2Continuation) continue;
       let mapped: Yue2ParamMapping;
       try { mapped = mapYue2Params(cand.params, jobPick(cand)); } catch { continue; }
@@ -1372,7 +1389,7 @@ export async function runYue2Generation(job: GenerationJob, deps: Yue2Generation
   // ── Submit ──
   const req: Yue2SynthRequest = members.length === 1 ? lead.req : (() => {
     const shared: Yue2SynthRequest = { ...lead.req };
-    delete shared.lyrics; delete shared.abc; delete shared.seed; delete shared.noise_seed; delete shared.lm_batch_size;
+    delete shared.lyrics; delete shared.abc; delete shared.plan_bpm; delete shared.seed; delete shared.noise_seed; delete shared.lm_batch_size;
     return { ...shared, songs: members.flatMap(yue2SongEntries) };
   })();
   if (members.length > 1) {
@@ -2086,7 +2103,7 @@ export async function waitYue2PlanJob(jobId: string, opts: Yue2PlanWaitOpts = {}
 async function runYue2PlanBatch(req: Yue2SynthRequest, pick: Yue2PersistedSelection, songs: NonNullable<Yue2SynthRequest['songs']>, wait: Yue2PlanWaitOpts = {}): Promise<Array<{ abc: string; end_reason: string }>> {
   // Planner strength: the score is written under its own adapter load.
   const planReq: Yue2SynthRequest = { ...req, plan_only: true, songs, lm_adapter: yue2AdapterWire(yue2PlanStackFrom(pick.adapters)) };
-  for (const k of ['lyrics', 'abc', 'seed', 'noise_seed', 'lm_batch_size', 'synth_batch_size'] as const) delete planReq[k];
+  for (const k of ['lyrics', 'abc', 'plan_bpm', 'seed', 'noise_seed', 'lm_batch_size', 'synth_batch_size'] as const) delete planReq[k];
   const sub = await yue2Synth(planReq);
   await waitYue2PlanJob(sub.job_id, wait);
   const tracks = (await yue2FinalDetail(sub.job_id)).tracks ?? [];

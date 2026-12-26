@@ -146,8 +146,26 @@ static void test_follow_tags() {
     CHECK(yue2_plan_label_at("", "%") == 0);
 }
 
+// plan_bpm: the accepted range, per request and per song, and where the tempo line opens.
+static void test_plan_bpm() {
+    Yue2Request r;
+    CHECK(parses(R"({"style":"pop","cot":"full","plan_bpm":160})", &r) && r.plan_bpm == 160);
+    Yue2Request plain;
+    CHECK(parses(R"({"style":"pop","cot":"full"})", &plain) && plain.plan_bpm == 0);
+    CHECK(parses(R"({"cot":"full","songs":[{"style":"a","plan_bpm":80},{"style":"b"}]})", &r));
+    CHECK(r.songs.size() == 2 && r.songs[0].plan_bpm == 80 && r.songs[1].plan_bpm == 0);
+    for (const char * bad : { "-1", "401", "99.5", "\"120\"" }) {
+        CHECK(!parses(std::string(R"({"style":"pop","cot":"full","plan_bpm":)") + bad + "}"));
+        CHECK(!parses(std::string(R"({"cot":"full","songs":[{"style":"a","plan_bpm":)") + bad + "}]}"));
+    }
+    CHECK(yue2_plan_label_at("L:1/16\n", "Q", 'Q') == 0);
+    CHECK(yue2_plan_label_at("L:1/16", "\nQ:", 'Q') == 1);
+    CHECK(yue2_plan_label_at("T:", "Q", 'Q') == std::string::npos);  // a title, not the tempo line
+}
+
 int main() {
     test_parse();
+    test_plan_bpm();
     test_stop();
     test_follow_tags();
     const int tok = test_tokenizer();

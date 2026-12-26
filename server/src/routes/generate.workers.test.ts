@@ -274,3 +274,24 @@ test('batching: a follower whose own turn ends first is recorded when its batch 
     onGenerate = undefined;
   }
 });
+
+test('a failed job retries with a new seed only when the seed was random', async () => {
+  const seeds: Record<string, unknown[]> = {};
+  onGenerate = async job => {
+    (seeds[job.id] ??= []).push(job.params.seed);
+    if (seeds[job.id].length === 1) throw new Error('engine fell over');
+    job.status = 'succeeded';
+    return done;
+  };
+  try {
+    const start = async (extra: Record<string, unknown>) => {
+      const r = await gen.submitGeneration({ caption: 'test', lyrics: '[Instrumental]', duration: 30, backendOverride: 'ace', seed: 77, ...extra }, 'user-1');
+      assert.equal(r.ok, true, JSON.stringify(r));
+      return (r as { jobId: string }).jobId;
+    };
+    const fixed = await start({ randomSeed: false }), random = await start({ randomSeed: true });
+    await until(() => seeds[fixed]?.length === 2 && seeds[random]?.length === 2, 'both jobs to retry');
+    assert.deepEqual(seeds[fixed], [77, 77], 'a fixed seed was replaced on retry');
+    assert.notEqual(seeds[random][1], 77);
+  } finally { onGenerate = undefined; }
+});
