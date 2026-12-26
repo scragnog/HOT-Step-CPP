@@ -235,6 +235,10 @@ the mode and its sliders, launder settings, and the semantic bias when Match is 
    its own section build, with its own takes. **Delete** asks for confirmation
    before removing the saved entry.
 
+   During transcription you can open a saved cover or choose **New cover**.
+   If you have unsaved edits, you can still back out. Going ahead cancels
+   transcription. **Save** and **Save as** stay unavailable while it runs.
+
    **New cover** clears the source, score and lyrics and returns to Prepare.
    Your engine, adapter and voice choices carry over. If you have unsaved
    work, Cover Studio asks before clearing the form. When a render saves
@@ -309,9 +313,10 @@ Cover Studio draft to resume the workflow.
    the YuE2 cover request. In MusicXML mode, choose a `.musicxml`, `.xml` or `.mxl` file
    of up to 8 MB, select a part when prompted, and review conversion warnings. Switching modes
    clears the previous source and its Prepare confirmations.
-2. For Source Audio, transcription starts by itself once the recording has
-   loaded (after the upload, the analysis and the dataset lookup, which can supply
-   a score of its own). SheetSage2 writes the melody and detected chords into ABC,
+2. Uploading a recording or sending one from Library starts transcription
+   after analysis and the dataset lookup, unless the dataset supplies a score.
+   Returning to the studio or opening a saved cover does not start transcription.
+   SheetSage2 writes the melody and detected chords into ABC,
    or SheetSage2-Refined when it is chosen in the YuE2 **Models** dropdown (it adds
    odd meters, slash and tension chords and, with **Keys with modes**, keys such as
    D Dorian; the key shift keeps the mode).

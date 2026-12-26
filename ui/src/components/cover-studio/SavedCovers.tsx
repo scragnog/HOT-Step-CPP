@@ -29,10 +29,11 @@ function lastStep(body: StudioDraftBody) {
   return 'prepare';
 }
 
-export function SavedCovers({ control, signedIn, locked, complete, onNew, apply, refuse }: {
+export function SavedCovers({ control, signedIn, locked, saveLocked, complete, onNew, apply, refuse }: {
   control: CoverDraftControl;
   signedIn: boolean;
   locked: boolean;
+  saveLocked: boolean;
   complete: boolean;
   onNew: () => boolean;
   apply: (body: StudioDraftBody) => void;
@@ -58,6 +59,7 @@ export function SavedCovers({ control, signedIn, locked, complete, onNew, apply,
       setBusy(false);
     }
   };
+  const canSave = signedIn && !busy && !locked && !saveLocked;
   const nameLabel = t('cover.projects.name', 'Cover name');
   const steps = {
     prepare: t('cover.projects.prepare', 'Prepare'),
@@ -84,20 +86,20 @@ export function SavedCovers({ control, signedIn, locked, complete, onNew, apply,
           disabled={!signedIn || busy} onClick={() => setExpanded(open => !open)}>
           <FolderOpen size={14} aria-hidden />{t('cover.projects.savedCovers', 'Saved covers')}
         </button>
-        <button type="button" className={button} disabled={busy || locked || !signedIn || !control.named?.dirty}
+        <button type="button" className={button} disabled={!canSave || !control.named?.dirty}
           onClick={() => void run(async () => { await control.save(); })}>
           {t('common.save', 'Save')}
         </button>
         <form className="flex min-w-0 items-center gap-2" onSubmit={event => {
           event.preventDefault();
-          if (!busy && !locked && signedIn && name.trim()) void run(async () => {
+          if (canSave && name.trim()) void run(async () => {
             if (await control.saveAs(name)) setName('');
           });
         }}>
-          <input value={name} onChange={event => setName(event.target.value)} disabled={busy || locked || !signedIn}
+          <input value={name} onChange={event => setName(event.target.value)} disabled={!canSave}
             aria-label={nameLabel} placeholder={nameLabel}
             className="w-36 min-w-0 rounded-lg border border-zinc-300 bg-transparent px-2.5 py-1.5 text-xs dark:border-white/10" />
-          <button className={button} disabled={busy || locked || !signedIn || !name.trim()}>{t('studioDrafts.saveAs', 'Save as')}</button>
+          <button className={button} disabled={!canSave || !name.trim()}>{t('studioDrafts.saveAs', 'Save as')}</button>
         </form>
         {control.named && <span role="status" className="flex min-w-0 items-center gap-1.5 text-xs">
           <span className="truncate font-medium" title={control.named.name}>{control.named.name}</span>

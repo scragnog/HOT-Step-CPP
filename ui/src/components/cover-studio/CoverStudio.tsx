@@ -302,7 +302,9 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   const [sheetJobId, setSheetJobId] = useState('');
   const sheetJobRef = useRef('');
   const sheetRequestRef = useRef(0);
-  const [sheetPreparing, setSheetPreparing] = useState(false);
+  const [sheetActivity, setSheetActivity] = useState<'transcribe' | 'approve' | null>(null);
+  const sheetPreparing = sheetActivity !== null;
+  const [pendingTranscription, setPendingTranscription] = useState<number | null>(null);
   const [sheetError, setSheetError] = useState('');
   const [sheetAbc, setSheetAbc] = useState(() => restore('sheetAbc', ''));
   const [scoreSections, setScoreSections] = useState<Yue2ScoreSection[]>(() => restore('scoreSections', []));
@@ -391,7 +393,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     if (skipSourceResetRef.current) { skipSourceResetRef.current = false; return; }
     sheetRequestRef.current += 1;
     setApprovedSheet(null); setSheetAbc(''); setScoreSections([]);
-    setSheetAudioUrl(''); setSheetError(''); setSheetJob(null); setSheetPreparing(false);
+    setSheetAudioUrl(''); setSheetError(''); setSheetJob(null); setSheetActivity(null);
     setSheetScoreSource(null); setChordQuality(null);
     if (sheetJobRef.current && token) void yue2CoverApi.cancel(sheetJobRef.current).catch(() => {});
     sheetJobRef.current = ''; setSheetJobId('');
@@ -521,8 +523,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     captionRequestRef.current++;
     presetRequestRef.current++;
     if (captionJobRef.current && token) void workflowApi.cancel(captionJobRef.current).catch(() => {});
-    if (coverWorkflowJobRef.current && token) void workflowApi.cancel(coverWorkflowJobRef.current).catch(() => {});
-    clearSheetActivity();
+    handleCancelSheet(true);
     setBgCaptionPending(false);
     setHeartmulaErrorOf(null);
     setCompletedSource(null);
@@ -751,7 +752,9 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     const storedKey = s.key_scale || gpData.keyScale;
     void (async () => {
       const dataset = await lookupDatasetMetadata({ songId: String(s.id) });
-      if (sourceLookupRef.current !== lookup || applyDatasetMetadata(dataset || { matched: false }, lyricEdit, instrumentalEdit)) return;
+      if (sourceLookupRef.current !== lookup) return;
+      if (leadSheetMode && !dataset?.abc) setPendingTranscription(lookup);
+      if (applyDatasetMetadata(dataset || { matched: false }, lyricEdit, instrumentalEdit)) return;
       if (!useDetectedDetails) return;
       if (storedBpm && storedKey) {
         setAnalysis({ bpm: Number(storedBpm), key: String(storedKey), scale: String(storedKey).split(' ')[1] });
@@ -833,6 +836,10 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     const { job } = existing && choice
       ? await coverWorkflowApi.source(existing.documentId, existing.revision, choice, assetId)
       : await coverWorkflowApi.open(assetId, cached, choice);
+    if (sourceLookupRef.current !== lookup) {
+      void workflowApi.cancel(job.id).catch(() => {});
+      return null;
+    }
     coverWorkflowJobRef.current = job.id;
     try {
       const done = await waitForCoverJob(job.id, () => sourceLookupRef.current !== lookup);
@@ -897,7 +904,9 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
         } : undefined, choice, existing);
         if (useDetectedDetails && opened?.analysis) setAnalysis(opened.analysis);
         const dataset = await lookupDatasetMetadata({ sourceAudioUrl: d.audio_url });
-        if (sourceLookupRef.current === lookup && dataset) applyDatasetMetadata(dataset, lyricEdit, instrumentalEdit);
+        if (sourceLookupRef.current !== lookup) return;
+        if (leadSheetMode && !dataset?.abc) setPendingTranscription(lookup);
+        if (dataset) applyDatasetMetadata(dataset, lyricEdit, instrumentalEdit);
       } catch (err) {
         // Transport failures already toast via the global handler; surface only
         // domain errors (a failed cover-draft job throws a plain Error).
@@ -932,6 +941,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
 
       const dataset = await lookupDatasetMetadata({ sourceAudioUrl: audioUrl });
       if (sourceLookupRef.current !== lookup) return;
+      if (leadSheetMode && !dataset?.abc) setPendingTranscription(lookup);
       if (dataset && applyDatasetMetadata(dataset, lyricEdit, instrumentalEdit)) return;
 
       // 3. Essentia analysis
@@ -1128,10 +1138,10 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     captionMut.mutate({ artistId: selectedArtistId, provider, model });
   };
 
-  const prepareYue2Source = async (): Promise<{ sourceAudioUrl?: string; songId?: string; audioUrl: string; assetId?: string }> => {
+  const prepareYue2Source = async (wait = (id: string) => waitForCoverJob(id, () => false)): Promise<{ sourceAudioUrl?: string; songId?: string; audioUrl: string; assetId?: string }> => {
     if (!useOriginalRecording && advancedMode && sepStems?.length && sepJobId) {
       const { job } = await coverWorkflowApi.stems(sepJobId, stemControls.map(c => ({ index: c.index, volume: c.volume, muted: c.muted })));
-      const mixed = (await waitForCoverJob(job.id, () => false)).result as { assetId: string; audioUrl: string };
+      const mixed = (await wait(job.id)).result as { assetId: string; audioUrl: string };
       return { sourceAudioUrl: mixed.audioUrl, audioUrl: mixed.audioUrl, assetId: mixed.assetId };
     }
     if (sourceSongId) return { songId: sourceSongId, audioUrl: sourceAudioUrl };
@@ -1146,15 +1156,23 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     const key = sourceKey;
     const request = ++sheetRequestRef.current;
     let workflowId = '';
-    setSheetError(''); setSheetPreparing(true);
+    const stale = () => sourceKeyRef.current !== key || sheetRequestRef.current !== request;
+    const wait = (id: string) => {
+      // Submission may finish after another cover has already started a job.
+      if (stale()) {
+        void workflowApi.cancel(id).catch(() => {});
+        throw new Error('Cover operation cancelled');
+      }
+      workflowId = id;
+      coverWorkflowJobRef.current = id;
+      return waitForCoverJob(id, stale);
+    };
+    setSheetError(''); setSheetActivity('transcribe'); setPendingTranscription(null);
     try {
       if (coverDraftId && coverDraftRevision && (!advancedMode || useOriginalRecording)) {
         const { job } = await coverWorkflowApi.transcribe(coverDraftId, coverDraftRevision, !!sheetAbc, dettatoRepair);
-        workflowId = job.id;
-        coverWorkflowJobRef.current = job.id;
-        const done = await waitForCoverJob(job.id, () =>
-          sourceKeyRef.current !== key || sheetRequestRef.current !== request);
-        if (sourceKeyRef.current !== key || sheetRequestRef.current !== request) return;
+        const done = await wait(job.id);
+        if (stale()) return;
         const result = done.result as CoverDraftResult;
         setCoverDraftRevision(result.revision);
         const score = leadSheetScoreUpdate(result);
@@ -1164,32 +1182,29 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
         setSheetAudioUrl(sourceAudioUrl);
         return;
       }
-      const source = await prepareYue2Source();
-      if (sourceKeyRef.current !== key || sheetRequestRef.current !== request) return;
+      const source = await prepareYue2Source(wait);
+      if (stale()) return;
       // Library and stem-mix sources need an asset before the same stored-source workflow can run.
       let assetId = source.assetId;
       if (!assetId) {
         const audio = await apiClient.get<Blob>(source.audioUrl, { baseURL: '', responseType: 'blob' });
-        if (sourceKeyRef.current !== key || sheetRequestRef.current !== request) return;
+        if (stale()) return;
         const uploaded = await uploadMut.mutateAsync({ path: '/upload/audio', files: [{ field: 'audio', file: audio,
           name: source.audioUrl.split('/').pop() || 'cover-source.wav' }] });
         assetId = uploaded.asset_id;
       }
-      if (sourceKeyRef.current !== key || sheetRequestRef.current !== request) return;
+      if (stale()) return;
       if (!assetId) throw new Error('Source upload did not return an asset');
       const opened = await coverWorkflowApi.open(assetId, undefined, selectedSource);
-      workflowId = opened.job.id;
-      coverWorkflowJobRef.current = workflowId;
-      const initial = await waitForCoverJob(workflowId, () => sourceKeyRef.current !== key || sheetRequestRef.current !== request);
-      if (sourceKeyRef.current !== key || sheetRequestRef.current !== request) return;
+      const initial = await wait(opened.job.id);
+      if (stale()) return;
       const draft = initial.result as CoverDraftResult;
       sourceHydratedRef.current = draft.documentId;
       setCoverDraftId(draft.documentId); setCoverDraftRevision(draft.revision);
       setLeadSheetSource(draft.leadSheetSource);
       const { job } = await coverWorkflowApi.transcribe(draft.documentId, draft.revision, !!sheetAbc, dettatoRepair);
-      workflowId = job.id; coverWorkflowJobRef.current = workflowId;
-      const done = await waitForCoverJob(workflowId, () => sourceKeyRef.current !== key || sheetRequestRef.current !== request);
-      if (sourceKeyRef.current !== key || sheetRequestRef.current !== request) return;
+      const done = await wait(job.id);
+      if (stale()) return;
       const result = done.result as CoverDraftResult;
       setCoverDraftRevision(result.revision);
       const score = leadSheetScoreUpdate(result);
@@ -1200,35 +1215,32 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     } catch (err: any) { if (sourceKeyRef.current === key && sheetRequestRef.current === request) setSheetError(err.message); }
     finally {
       if (workflowId && coverWorkflowJobRef.current === workflowId) coverWorkflowJobRef.current = '';
-      if (sheetRequestRef.current === request) setSheetPreparing(false);
+      if (sheetRequestRef.current === request) setSheetActivity(null);
     }
   };
 
-  // A newly loaded recording is transcribed by itself, once: there is nothing
-  // else to do with it first. It waits for the upload, the analysis and the
-  // dataset lookup (which may bring a score of its own), and never runs for
-  // the source a page load restores.
-  const autoTranscribedRef = useRef(sourceKey);
+  // Only an upload or a Library send requests transcription. Restoring a
+  // draft or changing the engine or mixer can also change the source key.
   useEffect(() => {
-    if (autoTranscribedRef.current === sourceKey) return;
+    if (pendingTranscription !== sourceLookupRef.current) return;
     if (!leadSheetMode || !token || sourceMode !== 'audio' || !sourceAudioUrl || isUploading || isAnalyzing || sourceChanging) return;
     if (sheetAbc.trim() || sheetPreparing || sheetJobId || !readiness?.ready) return;
     if (sourceAssetId && (!coverDraftId || !coverDraftRevision)) return;
-    autoTranscribedRef.current = sourceKey;
     void handleTranscribe();
   }); // Every render: it acts once per source, when that source is ready.
 
-  const handleCancelSheet = async () => {
-    sheetRequestRef.current += 1;
-    if (coverWorkflowJobRef.current && token) {
-      const id = coverWorkflowJobRef.current;
-      coverWorkflowJobRef.current = '';
-      await workflowApi.cancel(id).catch(() => {});
-    }
+  const handleCancelSheet = (silent = false) => {
+    // Invalidate even a same-source response before starting any network cancellation.
+    sheetRequestRef.current++;
+    setPendingTranscription(null);
+    const workflowId = coverWorkflowJobRef.current;
+    coverWorkflowJobRef.current = '';
     const id = sheetJobRef.current;
-    sheetJobRef.current = ''; setSheetJobId(''); setSheetPreparing(false);
-    setSheetJob(null); setSheetError('Transcription cancelled');
-    if (id && token) try { await yue2CoverApi.cancel(id); } catch (err: any) { setSheetError(err.message); }
+    sheetJobRef.current = '';
+    setSheetJobId(''); setSheetActivity(null); setSheetJob(null);
+    setSheetError(silent ? '' : 'Transcription cancelled');
+    if (workflowId && token) void workflowApi.cancel(workflowId).catch(() => {});
+    if (id && token) void yue2CoverApi.cancel(id).catch(() => {});
   };
 
   const handleApproveSheet = async () => {
@@ -1243,7 +1255,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     }
     const key = sourceKey;
     const request = ++sheetRequestRef.current;
-    setSheetError(''); setSheetPreparing(true);
+    setSheetError(''); setSheetActivity('approve');
     try {
       // Advanced mode's draft is the stem mix's, made when the score was transcribed (sheetAudioUrl is that mix).
       if (coverDraftId && coverDraftRevision && (!advancedMode || useOriginalRecording || sheetAudioUrl)) {
@@ -1281,7 +1293,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
       setScoreSections(result.sections || []);
       setSheetAudioUrl(source.audioUrl);
     } catch (err: any) { if (sourceKeyRef.current === key && sheetRequestRef.current === request) setSheetError(err.message); }
-    finally { if (sheetRequestRef.current === request) setSheetPreparing(false); }
+    finally { if (sheetRequestRef.current === request) setSheetActivity(null); }
   };
 
   // The score change, as the Prepare document's edits make it: the rest of the
@@ -1291,7 +1303,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     // Keep approval across syllable moves, undo and redo. The workflow draft
     // gets the final w: lines once, at submission.
     if (withoutAlignment(sheetAbc) === withoutAlignment(value)) return;
-    sheetRequestRef.current += 1; setSheetPreparing(false);
+    sheetRequestRef.current += 1; setSheetActivity(null);
     setScoreSections([]); setSheetScoreSource(null); setApprovedSheet(null);
   };
 
@@ -1795,22 +1807,14 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     sourceLookupRef.current++;
     captionRequestRef.current++;
     if (captionJobRef.current && token) void workflowApi.cancel(captionJobRef.current).catch(() => {});
-    if (coverWorkflowJobRef.current && token) void workflowApi.cancel(coverWorkflowJobRef.current).catch(() => {});
+    handleCancelSheet(true);
     setCompletedSource(null);
     clearSourceFields();
-  };
-
-  const clearSheetActivity = () => {
-    sheetRequestRef.current++;
-    if (sheetJobRef.current && token) void yue2CoverApi.cancel(sheetJobRef.current).catch(() => {});
-    sheetJobRef.current = ''; setSheetJobId(''); setSheetJob(null); setSheetPreparing(false);
-    setSheetError('');
   };
 
   const selectSourceMode = (mode: 'audio' | 'musicxml') => {
     if (mode === sourceMode) return;
     handleClearSource();
-    clearSheetActivity();
     setApprovedSheet(null); setSheetAbc(''); setScoreSections([]); setSheetAudioUrl('');
     setSourceMode(mode);
   };
@@ -1934,7 +1938,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
                 ? 'border-pink-500 text-pink-700 dark:text-pink-300' : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'}`}>{label}</button>)}
         </div>}
         <SavedCovers control={draft} signedIn={!!token}
-          locked={sourceChanging || isUploading || isGenerating || sheetPreparing || scoreDetailsSaving || build.busy}
+          locked={sourceChanging || (isUploading && sheetActivity !== 'transcribe') || isGenerating || sheetActivity === 'approve' || scoreDetailsSaving || build.busy}
+          saveLocked={sheetPreparing}
           complete={completedSource === sourceKey} onNew={newCover} apply={applyDraft} refuse={refuseCover} />
       </div>
       {yue2Mode && buildMode && renderBuildPage()}
@@ -2177,7 +2182,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
             highlightBars={prep.step === 'structure' ? scoreHighlight : null}
             play={scorePlay} onPlaying={onScorePlaying}
             scoreSource={sheetScoreSource} chordQuality={chordQuality} onSection={index => setActiveSectionOf({ abc: sheetAbc, index })}
-            onTranscribe={handleTranscribe} onCancel={handleCancelSheet}
+            onTranscribe={handleTranscribe} onCancel={() => handleCancelSheet()}
           />}
 
           {showMixer && sepStems && sepJobId && (
