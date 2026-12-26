@@ -1216,8 +1216,12 @@ current corpus and checkpoint files on disk.
   `steps` to ten passes and validates every field (`resolveFlashRecipe`).
 - **Two sets of defaults (HOTSTEP-1793).** The Train form starts from `FLASH_HOT_APPROVED`
   (`flashDefaults` in the UI's `flashRecipe.ts`). HOT-Approved uses LoKr dim 128 and factor 4
-  for both trainers. Music uses alpha 128. The DiT keeps alpha 16, so its factored sites
-  use scale 0.125. `flashDiskNeed` counts each LoKr adapter with `flashAdapterBytes` and
+  for both trainers. Music uses alpha 128. `resolveFlashRecipe` saves `ditAlpha` equal to the
+  LoKr dim on every new LoKr run, so the DiT trains at scale 1 as LoRA's 16/16 does. It goes to
+  `flash-dit-train --alpha`, or `flash-lm-train --dit-alpha` in a joint run. LoRA, DoRA and LoKr
+  runs from before the field have none and train at 16. The DiT state's identity line holds the
+  alpha, so a resume keeps the stored value and never works it out from the dim.
+  `flashDiskNeed` counts each LoKr adapter with `flashAdapterBytes` and
   reserves three more copies for the resume state.
   `FLASH_RECIPE_DEFAULTS` stays what a stored run or an API request falls back to: rank 32 and a
   fixed budget. The pass presets still use LoRA at rank 32 and alpha 32. `flashPresetLoad`

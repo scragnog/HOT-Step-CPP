@@ -25,7 +25,7 @@ interface DitState extends RelayState { loaded: boolean; pausedAt: number; resum
 export interface FlashDitStageOptions {
   out: string; corpus: string; dit: string; lm: string; lmAdapter: string; planAdapter?: string; trigger?: string;
   prompt?: FlashPreviewPrompt; preview: FlashPreviewOptions & FlashPreviewSong; depth: number; gpuUuid?: string;
-  recipe: Pick<FlashRecipe, 'steps' | 'saveEvery'>; target: number;
+  recipe: Pick<FlashRecipe, 'steps' | 'saveEvery' | 'adapterType' | 'lokrDim' | 'lokrFactor' | 'ditAlpha'>; target: number;
   /** The LM rung this stage serves: its preview is keyed by it, so a rung past the DiT's stop renders with the DiT it kept. Default `target`. */
   lmStep?: number;
   /** Target mode: the trainer pauses at each of its own saves and this reads the loss there. True once the DiT is to stop at that step. */

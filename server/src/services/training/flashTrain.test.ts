@@ -313,6 +313,29 @@ test('adapter recipes validate and reach both trainer commands', () => {
   assert.deepEqual(resumeRecipe(saved, { adapterType: 'dora', lokrDim: 32, lokrFactor: 8 }), saved);
 });
 
+test('new LoKr runs train the DiT at alpha = dim in both modes; LoRA, DoRA and older LoKr runs keep 16', () => {
+  const model = { lm: 'lm', dit: 'dit', corpus: 'corpus', out: 'out' };
+  const at = (args: string[], flag: string) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+  const alphas = (recipe: Parameters<typeof buildFlashTrainArgs>[0]['recipe']) => ({
+    independent: at(buildFlashDitTrainArgs({ ...model, recipe }), '--alpha'),
+    joint: at(buildFlashTrainArgs({ ...model, recipe, jointDit: { model: 'dit', out: 'd' } }), '--dit-alpha'),
+    musicOnly: at(buildFlashTrainArgs({ ...model, recipe }), '--dit-alpha'),
+  });
+  const lokr = resolveFlashRecipe({ adapterType: 'lokr', lokrDim: 128, lokrFactor: 4, alpha: 64 });
+  assert.deepEqual(alphas(lokr), { independent: '128', joint: '128', musicOnly: undefined });
+  for (const adapterType of ['lora', 'dora']) {
+    const recipe = resolveFlashRecipe({ adapterType, rank: 64, alpha: 64 });
+    assert.equal('ditAlpha' in recipe, false);
+    assert.deepEqual(alphas(recipe), { independent: '16', joint: undefined, musicOnly: undefined });
+  }
+  // The DiT state is tied to its alpha: a resume keeps the stored one, and a run from before the field trained at 16.
+  assert.deepEqual(alphas(resumeRecipe(lokr, { steps: 2000, ditAlpha: 16 })), alphas(lokr));
+  const { ditAlpha: _alpha, ...older } = lokr;
+  const resumed = resumeRecipe(older, { steps: 2000, ditAlpha: 128 });
+  assert.equal('ditAlpha' in resumed, false);
+  assert.deepEqual(alphas(resumed), { independent: '16', joint: undefined, musicOnly: undefined });
+});
+
 test('both Flash trainers receive the trigger as one argument when set', () => {
   const options = { dit: 'd', lm: 'l', corpus: 'c', out: 'o', recipe: FLASH_RECIPE_DEFAULTS };
   for (const build of [buildFlashTrainArgs, buildFlashDitTrainArgs]) {

@@ -359,6 +359,7 @@ ace-train flash-lm-train --lm lm.gguf --corpus DIR --out DIR [--match <caption t
     [--window 512] [--chunk 1024] [--depth 2] [--soft] [--abc-dropout 0.5]
     [--score-every 5] [--score-window 256] [--score-only] [--plan-every N]
     [--history-dropout 0] [--device CUDA0] [--pause-at N] [--resume DIR/state-stepNNNNNN.bin]
+    [--dit dit.gguf --dit-out DIR [--dit-resume DIR/state-stepNNNNNN.bin] [--dit-steps N] [--dit-alpha 16]]
 ```
 
 Each step trains one window of `--window` music tokens at a random offset in one

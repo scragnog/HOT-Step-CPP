@@ -152,7 +152,8 @@ count yet, the card shows that the budget will be set after Prepare.
 
 - **LoKr** is the default on HOT-Approved. **LoKr dim** sets the capacity and
   **LoKr factor** controls how weights are split. Music and DiT both use dim 128
-  and factor 4. Music uses alpha 128 and the DiT uses alpha 16.
+  and factor 4. Music uses alpha 128. The DiT's alpha always equals the dim, a scale of 1
+  as with LoRA. A LoKr run from an earlier version resumes at its original DiT alpha of 16.
 - **LoRA** uses a low-rank pair. Rank sets its capacity. Switching a fresh form
   to LoRA or DoRA gives Music rank 64 and alpha 64.
 - **DoRA** adds a learned magnitude per output row. It requires alpha above
@@ -160,7 +161,7 @@ count yet, the card shows that the budget will be set after Prepare.
 
 The estimate is for one saved LM adapter. It updates with the adapter type,
 rank, or LoKr dim and factor. When DiT trains alongside, it uses the same
-adapter type and its own alpha. LoRA and DoRA use rank 16 for DiT.
+adapter type and its own alpha. LoRA and DoRA use rank 16 and alpha 16 for DiT.
 
 ### Advanced
 

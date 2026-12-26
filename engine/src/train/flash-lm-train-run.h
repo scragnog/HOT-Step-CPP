@@ -99,6 +99,8 @@
 // events carry "total":N, and later saves and events name that last DiT adapter and state. A
 // resume may name another N: the DiT is done when N is at or below its state's step. A DiT state
 // behind the LM's (the DiT had stopped) resumes only when N is at or below that step.
+// --dit-alpha A (default 16, flash-dit-train's) is the DiT adapter's own alpha; --alpha is the LM's.
+// The DiT state names it, so a resume passes the value the run started with.
 // --stats-every N (0, the default, adds nothing) adds to every lm and score event the window's
 // "prefix" (tokens before it) and to lm events "abc" (trained after its score), and every Nth
 // step "grad_norm" (global L2 norm of the step's gradient) and "adapter_norm" (of every
@@ -508,6 +510,7 @@ struct FlashTrainArgs {
     std::string lm, corpus, out, match, resume, device, trigger;
     std::string dit, dit_out, dit_resume;  // --dit: train a DiT adapter beside the LM one
     int         dit_steps = 0;             // --dit-steps: the DiT's last step (0: --steps)
+    float       dit_alpha = 0.0f;          // --dit-alpha: the DiT adapter's alpha (0: flash-dit-train's 16)
     int         holdout = 3, rank = 16, steps = 2000, save_every = 250, warmup = 50, window = 512, chunk = 1024;
     int         depth = 2, pause_at = 0, score_every = 5, score_window = 256, stats_every = 0, plan_every = 0;
     int         lokr_dim = 0, lokr_factor = 8;  // lokr_dim 0: --rank
@@ -528,7 +531,7 @@ static void flash_train_usage() {
             "         [--device <name>] [--pause-at N] [--resume <state-stepN.bin>] [--stats-every N]\n"
             "         [--adapter-type lora|lokr|dora] [--lokr-dim N] [--lokr-factor 8] [--trigger <phrase>]\n"
             "         [--dit <dit.gguf> --dit-out <dir> [--dit-resume <dit state-stepN.bin>]\n"
-            "         [--dit-steps N]]\n"
+            "         [--dit-steps N] [--dit-alpha 16]]\n"
             "  --match keeps the songs whose caption contains the text; the last --holdout of them\n"
             "  by id stay out of training and are listed in <out>/songs.json for the listening test;\n"
             "  their cross-entropy prints at the start and at every save.\n"
@@ -555,7 +558,7 @@ static void flash_train_usage() {
             "  LoKr shape, trigger and --stats-every. Its files go to --dit-out as flash-dit-train writes\n"
             "  them; a resume names both states (--resume, --dit-resume, of one step), and --dit-out\n"
             "  defaults to the DiT state's folder. --dit-steps N stops the DiT at step N (default --steps),\n"
-            "  with a paired save there, while the LM goes on.\n");
+            "  with a paired save there, while the LM goes on. --dit-alpha is the DiT adapter's alpha.\n");
 }
 
 // --adapter-type as a FlashAdapterKind, or -1.
@@ -664,6 +667,7 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         else if (!strcmp(k, "--dit-out")) g.dit_out = next(k);
         else if (!strcmp(k, "--dit-resume")) g.dit_resume = next(k);
         else if (!strcmp(k, "--dit-steps")) g.dit_steps = atoi(next(k));
+        else if (!strcmp(k, "--dit-alpha")) g.dit_alpha = (float) atof(next(k));
         else {
             fprintf(stderr, "flash-lm-train: unknown argument %s\n", k);
             flash_train_usage();
@@ -695,7 +699,8 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         g.plan_every == 1 ||
         flash_train_adapter_kind(g.adapter_type) < 0 || g.lokr_dim < 0 || g.lokr_dim > 65536 ||
         g.lokr_factor == 0 || g.lokr_factor < -1 || g.lokr_factor > 65536 ||
-        g.dit_steps < 0 || g.dit_steps > g.steps || (g.dit_steps > 0 && g.dit.empty())) {
+        g.dit_steps < 0 || g.dit_steps > g.steps || (g.dit_steps > 0 && g.dit.empty()) ||
+        !(g.dit_alpha >= 0.0f) || (g.dit_alpha > 0.0f && g.dit.empty())) {
         flash_train_usage();
         return 2;
     }
@@ -707,7 +712,8 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         return 2;
     }
     // --dit: the DiT adapter trained beside this one. Its recipe is flash-dit-train's defaults
-    // (the app's FLASH_DIT_RECIPE); the rest follows this run, the LoKr dim as resolved here.
+    // (the app's FLASH_DIT_RECIPE) but for --dit-alpha; the rest follows this run, the LoKr dim as
+    // resolved here.
     FlashDitSession dit;
     const int       dit_stop = g.dit_steps > 0 ? g.dit_steps : g.steps;  // the DiT's last step
     if (!g.dit.empty()) {
@@ -726,6 +732,9 @@ static int cmd_flash_lm_train(int argc, char ** argv) {
         d.adapter_type   = g.adapter_type;
         d.lokr_dim       = dim;
         d.lokr_factor    = g.lokr_factor;
+        if (g.dit_alpha > 0.0f) {
+            d.alpha = g.dit_alpha;
+        }
     }
     // Both folders are claimed before either is locked, the shallower one first: a claim makes
     // its folder's parents, so with one folder inside the other the inner one first would make

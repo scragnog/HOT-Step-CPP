@@ -8,7 +8,7 @@ import {
   type FlashPassPreset, type FlashPresetId, type FlashPreviewOptions, type FlashRecipe, type FlashStatusResponse, type FlashTrainRequest,
 } from '../../../../../server/src/contracts/flashTraining';
 
-export type FlashNumericKey = Exclude<keyof FlashRecipe, 'targets' | 'rerank' | 'depth' | 'adapterType' | 'planScore' | 'stopOn' | 'scoreStop' | 'ditScoreStop' | 'ditSteps' | 'ditSaveEvery'>;
+export type FlashNumericKey = Exclude<keyof FlashRecipe, 'targets' | 'rerank' | 'depth' | 'adapterType' | 'planScore' | 'stopOn' | 'scoreStop' | 'ditScoreStop' | 'ditSteps' | 'ditSaveEvery' | 'ditAlpha'>;
 
 /** Every numeric flag `flash-lm-train` has. The server stays authoritative; these bounds only stop typos. */
 export const FLASH_FIELDS: ReadonlyArray<{ key: FlashNumericKey; label: string; info: string; min: number; max: number; step: number }> = [

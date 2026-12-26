@@ -177,6 +177,7 @@ export function resolveFlashRecipe(input: unknown, prepared?: { tokens: number; 
     abcDropout: num(b, 'abcDropout', FLASH_RECIPE_DEFAULTS.abcDropout), historyDropout, scoreEvery, stopOn,
     ...(stopOn === 'target' ? { scoreStop, ...(scoreStop ? { ditScoreStop } : {}) } : {}),
     ...ditStepsOf(b, steps),
+    ...(adapterType === 'lokr' ? { ditAlpha: lokrDim } : {}),
   };
 }
 
@@ -337,6 +338,7 @@ export function buildFlashTrainArgs(o: {
     args.push('--dit', o.jointDit.model, '--dit-out', o.jointDit.out);
     if (o.jointDit.resumeState) args.push('--dit-resume', o.jointDit.resumeState);
     if (r.ditSteps && r.ditSteps < r.steps) args.push('--dit-steps', String(r.ditSteps));
+    if (r.ditAlpha) args.push('--dit-alpha', String(r.ditAlpha));
   }
   if (o.planScore) args.push('--score-only', '--score-window', '8192', '--plan-every', String(FLASH_PLAN_EVERY));
   if (o.pauseAt) args.push('--pause-at', String(o.pauseAt));
@@ -353,10 +355,10 @@ export function flashPlanRecipe(scoredSongs: number, music: FlashRecipe): FlashR
 
 export const FLASH_DIT_RECIPE = { rank: 16, alpha: 16, learningRate: 0.0001, weightDecay: 0, warmup: 50, steps: 2000, saveEvery: 250, window: 768, accum: 1, seed: 1 } as const;
 
-export function buildFlashDitTrainArgs(o: { dit: string; lm: string; corpus: string; out: string; recipe?: Pick<FlashRecipe, 'steps' | 'saveEvery'> & FlashAdapterRecipe; resumeState?: string; pauseAt?: number; trigger?: string }): string[] {
+export function buildFlashDitTrainArgs(o: { dit: string; lm: string; corpus: string; out: string; recipe?: Pick<FlashRecipe, 'steps' | 'saveEvery' | 'ditAlpha'> & FlashAdapterRecipe; resumeState?: string; pauseAt?: number; trigger?: string }): string[] {
   const r = FLASH_DIT_RECIPE;
   const args = ['flash-dit-train', '--dit', o.dit, '--lm', o.lm, '--corpus', o.corpus, '--out', o.out,
-    '--rank', String(r.rank), '--alpha', String(r.alpha), '--lr', String(r.learningRate), '--wd', String(r.weightDecay),
+    '--rank', String(r.rank), '--alpha', String(o.recipe?.ditAlpha ?? r.alpha), '--lr', String(r.learningRate), '--wd', String(r.weightDecay),
     '--warmup', String(r.warmup), '--steps', String(o.recipe?.steps ?? r.steps), '--save-every', String(o.recipe?.saveEvery ?? r.saveEvery), '--window', String(r.window),
     '--accum', String(r.accum), '--seed', String(r.seed), '--stats-every', '10', ...flashAdapterArgs(o.recipe)];
   if (o.trigger) args.push('--trigger', o.trigger);

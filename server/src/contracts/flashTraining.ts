@@ -147,9 +147,12 @@ export interface FlashRecipe {
   ditSteps?: number;
   /** Independent mode only: the DiT trainer's own save interval. Absent: `saveEvery`. */
   ditSaveEvery?: number;
+  /** The DiT adapter's alpha. New LoKr runs get their dim, a scale of 1 as LoRA's 16/16 has. Absent: 16, which LoRA and
+   *  DoRA use and older LoKr runs started with. The DiT's state is tied to it, so a resume keeps what is stored. */
+  ditAlpha?: number;
 }
 
-export const FLASH_RECIPE_DEFAULTS: Required<Omit<FlashRecipe, 'planScore' | 'scoreStop' | 'ditScoreStop' | 'ditSteps' | 'ditSaveEvery'>> = {
+export const FLASH_RECIPE_DEFAULTS: Required<Omit<FlashRecipe, 'planScore' | 'scoreStop' | 'ditScoreStop' | 'ditSteps' | 'ditSaveEvery' | 'ditAlpha'>> = {
   steps: 1000, saveEvery: 250, rank: 32, alpha: 32, learningRate: 8e-5, weightDecay: 0,
   adapterType: 'lora', lokrDim: 32, lokrFactor: 8,
   warmup: 25, window: 512, depth: 2, seed: 1, holdout: 1, targets: 'hard', rerank: true, abcDropout: 0.5, historyDropout: 0, scoreEvery: 5, stopOn: 'budget',
