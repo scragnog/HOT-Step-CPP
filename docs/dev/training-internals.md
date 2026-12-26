@@ -1187,7 +1187,12 @@ current corpus and checkpoint files on disk.
   default, `FLASH_RERANK_STRENGTH` 3) is the switch, and Prepare on its own reads it from the saved
   Train form. `readFlashCorpus` reports the strength from the manifest rows.
   `flashPreparationNeeded` asks for a full Prepare when it differs from the setting, and when a
-  re-ranked corpus needs scores, as new scores mean new tokens. A stopped score pass is not merged
+  re-ranked corpus needs scores, as new scores mean new tokens. It needs them when it has none, or
+  when `source.json` says `scoresPending`: some songs have no score and no finished pass has tried them
+  (stopped, Plan & score off, or no SheetSage2). A failed transcription leaves no mark, so it does not
+  cost a Prepare on every start. `mergeFlashCorpusScores` also sets the plan's tempo (`plan_bpm` and the
+  `bpm:` line of `plan_text`) to the merged score's, as `writeFlashDatasetJson` does for a score it finds;
+  a model-written caption was still written under the measured tempo. A stopped score pass is not merged
   into a re-ranked corpus. Runs saved without `rerank` count as off, and a resume is refused while the
   corpus has the other setting. Batches carry it in the recipe, and Flash dispatch needs the
   worker on the same commit, so an older worker cannot drop it.

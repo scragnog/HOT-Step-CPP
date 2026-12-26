@@ -159,6 +159,40 @@ test('scores transcribed beside the prepare are merged into the corpus, which th
   assert.equal(mergeFlashCorpusScores('fixture-side', samples, list.source), 0);
 });
 
+test('a merged score sets the plan tempo that a song with its score already written gets', async () => {
+  const { writeFlashDatasetJson, mergeFlashCorpusScores } = await import('./flashPrepare.js');
+  const { flashCorpusDir } = await import('./flashTrain.js');
+  const samples = ['model', 'fields', 'no-bpm', 'no-tempo'].map(id => {
+    const audioPath = path.join(root, `tempo-${id}.flac`);
+    fs.writeFileSync(audioPath, 'audio');
+    return { sampleId: id, relPath: '', audioPath, filename: '', sidecarPath: '', sidecarExists: false,
+      fileMissing: false, caption: 'Test caption', genre: '', bpm: id === 'no-bpm' ? null : 162.3, key: '',
+      signature: '4/4', language: '', isInstrumental: true, lyrics: '', customTag: '',
+      repeat: 1, promptOverride: null, excluded: false, labelStatus: 'unlabeled',
+      error: null, hasAudioCodes: false, sources: {}, duration: 100, sizeBytes: 0,
+      tagArtist: '', tagTitle: '', tagAlbum: '', labeledAt: '' } satisfies TrainingSample;
+  });
+  const { source } = writeFlashDatasetJson('fixture-tempo', samples);
+  const plan = (bpm: string) => `<think>\n${bpm}caption: Fast, at 162\n  bpm: a wrapped line\nduration: 100\n</think>`;
+  const file = path.join(flashCorpusDir('fixture-tempo'), 'manifest.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, [
+    { plan_bpm: '162', plan_text: plan('bpm: 162\n') }, { plan_bpm: '162' }, { plan_bpm: '', plan_text: plan('') },
+    { plan_bpm: '162', plan_text: plan('bpm: 162\n') },
+  ].map((row, i) => JSON.stringify({ id: `a0${i + 1}`, n_tokens: 100, audio: samples[i].audioPath, ...row }) + '\n').join(''));
+  for (const s of samples) {
+    fs.writeFileSync(s.audioPath.replace('.flac', '.abc'), `X:1\n${s.sampleId === 'no-tempo' ? '' : 'Q:1/4=80\n'}K:C\nC4|\n`);
+  }
+  assert.equal(mergeFlashCorpusScores('fixture-tempo', samples, source), 4);
+  const rows = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  // The same songs prepared after their scores were written.
+  const after = JSON.parse(fs.readFileSync(writeFlashDatasetJson('fixture-tempo', samples).file, 'utf8')).samples as Array<{ bpm: number; abc: string }>;
+  assert.deepEqual(rows.map(row => row.plan_bpm), after.map(row => String(row.bpm)));
+  assert.deepEqual(rows.map(row => row.plan_bpm), ['81', '81', '80', '162']);
+  assert.deepEqual(rows.map(row => row.abc), after.map(row => row.abc));
+  assert.deepEqual(rows.map(row => row.plan_text), [plan('bpm: 81\n'), undefined, plan('bpm: 80\n'), plan('bpm: 162\n')]);
+});
+
 test('sheet manifest selects only usable tracks without sidecars and distinguishes duplicate names', async () => {
   const { writeFlashSheetManifest, writeFlashDatasetJson, saveFlashSheetSidecars } = await import('./flashPrepare.js');
   const { seedAbcManifestFromSidecars } = await import('./yue2Sheet.js');

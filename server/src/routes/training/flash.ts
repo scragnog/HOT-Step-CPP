@@ -12,7 +12,7 @@ import { buildSamples } from '../../services/training/datasetScan.js';
 import * as queue from '../../services/training/labelingQueue.js';
 import { hasActivePipeline } from '../../services/training/pipelineRunner.js';
 import { trainingOp, TrainingOperationFailure } from '../../services/training/operations.js';
-import { flashPrepared, flashScore, flashUsableSamples, readFlashCorpusTrigger } from '../../services/training/flashPrepare.js';
+import { flashPrepared, flashScore, flashUsableSamples, missingFlashSheetModels, readFlashCorpusTrigger } from '../../services/training/flashPrepare.js';
 import { deleteFlashRun, flashLadder, flashPreviewScore, renderFlashLadderTake, setFlashReviewComplete, startFlashFollow } from '../../services/training/flashLadder.js';
 import { flashRunLiveOnWorker, flashRunSummary, flashStateSteps, listFlashRunsByDataset, readFlashRun } from '../../services/training/flashRuns.js';
 import { flashRunOrigin } from '../../services/training/yue2Mirror.js';
@@ -24,7 +24,6 @@ import {
   FLASH_STOCK_LM, flashPreviewMode, flashRunDir, flashTrainingLms, missingFlashPrepareModels, newFlashRunName, resolveFlashPreview, resolveFlashRecipe, resumePreview, resumeRecipe,
   flashCorpusDir, flashJointDitResumeProblem, flashLatentEncoders, resolveFlashDitModel, resolveFlashTrainModels, flashDitRunDir,
 } from '../../services/training/flashTrain.js';
-import { missingYue2SheetModels } from '../../services/training/yue2Sheet.js';
 import type { TrainingDatasetRow } from '../../services/training/types.js';
 
 const bad = (error: string) => new TrainingOperationFailure(400, { error });
@@ -142,9 +141,10 @@ export function mountFlashTrainingRoutes(router: Router): void {
         const passPreset = b.passPreset as FlashPassPreset | undefined;
         const wantsPlan = (input.planScore as { enabled?: unknown } | undefined)?.enabled === true;
         const rerank = input.rerank !== false;
-        const need = flashPreparationNeeded(prepared, b.trainDit === true, wantsPlan, rerank);
+        const noSheet = wantsPlan ? missingFlashSheetModels(samples) : [];
+        const need = flashPreparationNeeded(prepared, b.trainDit === true, wantsPlan && !noSheet.length, rerank);
         const recipe = resolveFlashRecipe(input, need === 'full' || !prepared ? null : { ...prepared, hasAbc: prepared.hasAbc || wantsPlan }, undefined, passPreset);
-        if (!batch && wantsPlan && need && !usable.some(sample => !!flashScore(sample)) && missingYue2SheetModels().length) {
+        if (!batch && noSheet.length && !usable.some(sample => !!flashScore(sample))) {
           throw conflict('Plan & score needs ABC scores. Install SheetSage2 from Models to write them.');
         }
         const encoders = flashLatentEncoders();

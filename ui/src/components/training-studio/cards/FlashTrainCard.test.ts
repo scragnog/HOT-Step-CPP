@@ -24,15 +24,15 @@ Object.assign(globalThis, { window, document, IS_REACT_ACT_ENVIRONMENT: true });
 await i18n.use(initReactI18next).init({ lng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
 /** A card for a scored, prepared album; `click` presses a preset, a switch or a button by its label. */
-async function open({ hasAbc = true, vramMb = 32_768, old = {}, previous, batch = false, unprepared = false, missingSheetModels = [] }: { hasAbc?: boolean; vramMb?: number; old?: Record<string, unknown>; previous?: Record<string, unknown>; batch?: boolean; unprepared?: boolean; missingSheetModels?: string[] } = {}) {
+async function open({ hasAbc = true, vramMb = 32_768, old = {}, previous, batch = false, unprepared = false, scoresPending = false, missingSheetModels = [] }: { hasAbc?: boolean; vramMb?: number; old?: Record<string, unknown>; previous?: Record<string, unknown>; batch?: boolean; unprepared?: boolean; scoresPending?: boolean; missingSheetModels?: string[] } = {}) {
   stored.clear();
   stored.set('hs-flash-edits:one', JSON.stringify(old));
   if (previous) stored.set('hs-flash-form:one', JSON.stringify(previous));
   const status: FlashStatusResponse = {
     trainable: true, engineBackend: 'cuda', missingModels: [], lmModels: [{ filename: 'flash-lm-bf16.gguf', name: 'Flash LM' }],
     latentEncoders: [{ id: 'flash-latent-encoder-ms2-f16', name: 'E', installed: true }],
-    usableTracks: 13, tracksWithScores: hasAbc ? 13 : 0, missingSheetModels,
-    prepared: unprepared ? null : { songs: 13, tokens: 50_897, hasTopK: true, hasAbc, latentEncoderId: 'e', rerank: FLASH_RERANK_STRENGTH, preparedAt: 'T', stale: false },
+    usableTracks: 13, tracksWithScores: hasAbc ? scoresPending ? 12 : 13 : 0, missingSheetModels,
+    prepared: unprepared ? null : { songs: 13, tokens: 50_897, hasTopK: true, hasAbc, latentEncoderId: 'e', rerank: FLASH_RERANK_STRENGTH, preparedAt: 'T', stale: false, ...(scoresPending ? { scoresPending } : {}) },
     defaults: FLASH_RECIPE_DEFAULTS, previewDefaults: FLASH_PREVIEW_DEFAULTS, parallel: { minVramMb: 20_480, vramMb, supported: true },
     runs: [], activeRun: null, remoteActive: false, ditModelInstalled: true, previewSongs: [],
   };
@@ -139,6 +139,19 @@ test('without SheetSage2, Start asks a single run to install it and lets a batch
   assert.deepEqual(sent.recipe.planScore, { enabled: true });
   assert.deepEqual([sent.trainDit, sent.ditMode], [true, 'together']);
   await batch.close();
+});
+
+test('a corpus that still lacks some scores is prepared again only when something can write them', async () => {
+  const card = await open({ scoresPending: true });
+  assert.match(card.text(), /Start prepares the dataset and writes any missing ABC scores/);
+  await card.click('Plan & score');
+  assert.doesNotMatch(card.text(), /Start prepares/);
+  await card.close();
+
+  const without = await open({ scoresPending: true, missingSheetModels: ['SheetSage2'] });
+  assert.doesNotMatch(without.text(), /Start prepares|Install SheetSage2/);
+  assert.ok(await without.start());
+  await without.close();
 });
 
 test('a never-prepared dataset can use the fixed budget or defer a pass-based budget', async () => {

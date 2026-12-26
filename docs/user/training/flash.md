@@ -209,14 +209,18 @@ only. A batch can run on a training worker, see
 ### Plan & score
 
 **Plan & score** trains a separate adapter before Music and starts on in a new
-form. If the prepared corpus has no ABC scores, Start uses SheetSage2 to write
-them, then adds them to the existing music tokens and DiT latents. This phase
-shows its progress on the Train card. **Stop preparation** keeps the scores
-already written, and the next Start picks up with the remaining tracks.
+form. If songs in the prepared corpus still need an ABC score, for example because
+you prepared it with this switch off, Start uses SheetSage2 to write them. With
+**Re-rank music tokens** on it then prepares the dataset again, because the scores
+change which tokens are picked; with it off it adds them to the existing music
+tokens and DiT latents. A song SheetSage2 could not transcribe is not tried again
+until you press Prepare. This phase shows its progress on the Train card.
+**Stop preparation** keeps the scores already written, and the next Start picks
+up with the remaining tracks.
 
 A single run needs at least one usable scored song outside the hold-out. The
-card asks you to install SheetSage2 if it needs to write scores and the model is
-missing. If transcription yields no usable score, the job stops with an error.
+card asks you to install SheetSage2 if no song has a score and the model is
+missing; with some scores already there, it trains on those. If transcription yields no usable score, the job stops with an error.
 A saved preset that turns Plan & score off keeps it off. This phase trains the
 written plan and whole ABC scores, with a fixed budget of
 about 20 score passes per scored training song. Music then runs with the recipe

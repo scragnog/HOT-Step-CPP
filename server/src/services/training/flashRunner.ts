@@ -39,7 +39,7 @@ import { relayFlashDitStep, runFlashDitStage } from './flashDitRunner.js';
 import { flashDitTargetAt, parseFlashDitLog } from './flashDitPlateau.js';
 import { flashFollowResult, flashFollowStops } from './flashFollow.js';
 import { checkFlashStep, flashFollowProblem, followSongs, guardedFlashSong } from './flashFollowCheck.js';
-import { flashPrepared, flashScore, flashUsableSamples, updateFlashCorpusScores, flashScoredTrainingSongs, mergeFlashCorpusScores, saveFlashTrainingScores, readFlashCorpusTrigger, writeFlashDatasetJson, writeFlashSource, writeFlashSheetManifest, saveFlashSheetSidecars } from './flashPrepare.js';
+import { flashPrepared, flashUsableSamples, missingFlashSheetModels, updateFlashCorpusScores, flashScoredTrainingSongs, mergeFlashCorpusScores, saveFlashTrainingScores, readFlashCorpusTrigger, writeFlashDatasetJson, writeFlashSource, writeFlashSheetManifest, saveFlashSheetSidecars } from './flashPrepare.js';
 import { buildYue2SheetArgs, missingYue2SheetModels, readYue2AbcStatus, seedAbcManifestFromSidecars } from './yue2Sheet.js';
 import {
   fixedFlashSong, flashTakeDone, renderFlashTake, resolveFlashPreviewPrompt, savedFlashSong, saveFlashTake, writeFlashScores, type FlashPreviewSong, type FlashTake,
@@ -239,7 +239,8 @@ async function prepareFlashCorpus(job: TrainingJob, ds: TrainingDatasetRow, opts
         if (rerankLm) await rerankFlashCorpus(job, out, rerankLm, list.count, opts.gpuUuid);
       }
       if (!stopped() && list) {
-        writeFlashSource(ds.slug, list.source, trigger, false, out);
+        // Without a transcriber pass, a later run that wants the scores still has them to write.
+        writeFlashSource(ds.slug, list.source, trigger, !sheet && list.source.some(row => !row.abc), out);
         const corpus = flashCorpusDir(ds.slug);
         const previous = corpus + '-previous-' + randomUUID();
         const replacing = fs.existsSync(corpus);
@@ -333,8 +334,8 @@ async function prepareFlashTraining(job: TrainingJob, opts: FlashTrainJobOpts): 
   if (!flashUsableSamples(samples).length) throw new Error('The dataset has no usable track. Each track needs audio on disk and a caption.');
   let prepared = flashPrepared(ds.slug, samples, ds.customTag);
   const wantsPlan = (fresh.recipe.planScore as FlashRecipe['planScore'])?.enabled === true;
-  // No score and nothing to write one with: preparing again would not add any.
-  const noSheet = wantsPlan && !flashUsableSamples(samples).some(s => flashScore(s)) ? missingYue2SheetModels() : [];
+  // Nothing to write the missing scores with: preparing again would not add any.
+  const noSheet = wantsPlan ? missingFlashSheetModels(samples) : [];
   const need = flashPreparationNeeded(prepared, !!opts.manifest.dit, wantsPlan && !noSheet.length, fresh.prepare.rerank === true);
   const scoreProblem = need === 'full'
     // A stopped pass must not add scores to a re-ranked corpus: its tokens were picked without them.

@@ -69,6 +69,7 @@ after(async () => {
 const ABC = 'X:1\nK:C\nC D E F|';
 const calls: string[] = [];
 let noScores = false;
+let failTrack = '';
 let stopAfterFirst = false;
 let stopRerank = false;
 let sheetTargets: string[] = [];
@@ -90,7 +91,7 @@ function spawnTrainer(exe: string, args: string[], options: Parameters<typeof cp
         const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
         sheetTargets = manifest.sources.map((row: { name: string }) => row.name);
         for (const [i, row] of manifest.sources.entries()) {
-          if (noScores) row.abc_error = 'fixture could not transcribe';
+          if (noScores || row.name === failTrack) row.abc_error = 'fixture could not transcribe';
           else row.abc = ABC;
           fs.writeFileSync(file, JSON.stringify(manifest));
           say(`[yue2-sheet] ${i + 1}/${manifest.sources.length} ${noScores ? 'FAIL' : 'ok'} track`);
@@ -319,6 +320,47 @@ test('a new run re-ranks the tokens by default, after the scores are in, and reb
   assert.deepEqual(calls, ['prepare', 'plan', 'music']);
   assert.equal(readFlashRun(off.run)?.manifest.recipe.rerank, false);
   assert.equal((await status())?.rerank, undefined);
+});
+
+test('turning Plan & score on writes the scores a corpus was made without, and asks for each song only once', async () => {
+  const id = 'plan-later';
+  const { dir, status } = await fixture(id, { tracks: 3 });
+  touch(path.join(dir, 'track0.abc'), ABC);
+  const off = { ...reranked, recipe: { ...reranked.recipe, planScore: { enabled: false } } };
+  const start = async (body: Record<string, unknown>) => {
+    const { run, job } = await train(id, body);
+    assert.equal(job.status, 'done', job.error ?? undefined);
+    fs.rmSync(flashRunDir(run), { recursive: true });
+    return [...calls];
+  };
+  assert.deepEqual(await start(off), ['prepare', 'rerank', 'music']);
+  assert.deepEqual([(await status())?.scoredSongs, (await status())?.scoresPending], [1, true]);
+  assert.deepEqual(await start(off), ['music'], 'without Plan & score the missing scores are no reason to prepare');
+  // Nothing can write the scores: train on the one there is, and do not prepare for nothing.
+  fs.unlinkSync(sheetModel);
+  try { assert.deepEqual(await start(reranked), ['plan', 'music']); } finally { touch(sheetModel); }
+  failTrack = 'track1.wav';
+  try { assert.deepEqual((await start(reranked)).sort(), ['music', 'plan', 'prepare', 'rerank', 'scores']); } finally { failTrack = ''; }
+  assert.deepEqual([sheetTargets, scoresAtRerank], [['track1.wav', 'track2.wav'], 2]);
+  assert.deepEqual([(await status())?.scoredSongs, (await status())?.scoresPending, (await status())?.stale], [2, undefined, false]);
+  assert.deepEqual(await start(reranked), ['plan', 'music'], 'a song that could not be transcribed is not tried on every start');
+});
+
+test('a corpus made without SheetSage2 gets its scores once it is installed', async () => {
+  const id = 'sheet-later';
+  const { dir, status } = await fixture(id, { tracks: 2 });
+  touch(path.join(dir, 'track0.abc'), ABC);
+  fs.unlinkSync(sheetModel);
+  try {
+    const { run, job } = await train(id, reranked);
+    assert.equal(job.status, 'done', job.error ?? undefined);
+    assert.deepEqual(calls, ['prepare', 'rerank', 'plan', 'music']);
+    assert.equal((await status())?.scoresPending, true);
+    fs.rmSync(flashRunDir(run), { recursive: true });
+  } finally { touch(sheetModel); }
+  await train(id, reranked);
+  assert.deepEqual([...calls].sort(), ['music', 'plan', 'prepare', 'rerank', 'scores']);
+  assert.deepEqual([(await status())?.scoredSongs, (await status())?.scoresPending], [2, undefined]);
 });
 
 test('Stop during re-ranking keeps the corpus that was there', async () => {

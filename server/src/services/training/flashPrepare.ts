@@ -11,7 +11,7 @@ import path from 'node:path';
 import type { FlashPreparedCorpus, FlashRecipe } from '../../contracts/flashTraining.js';
 import crypto from 'node:crypto';
 import { abcTempo, readAbcSidecar, withAbcTempo } from './abcSidecar.js';
-import { saveAbcManifestSidecars } from './yue2Sheet.js';
+import { missingYue2SheetModels, saveAbcManifestSidecars } from './yue2Sheet.js';
 import { normalizeKeyscale, normalizeTimeSignature } from './metadataVocab.js';
 import { datasetDir } from './paths.js';
 import { flashCorpusDir } from './flashTrain.js';
@@ -21,6 +21,10 @@ import type { TrainingSample } from './types.js';
 /** Samples flash-prepare will use: not excluded, audio on disk, and some caption. */
 export const flashUsableSamples = (samples: TrainingSample[]): TrainingSample[] =>
   samples.filter(s => !s.excluded && !s.fileMissing && flashCaption(s));
+
+/** What to install before the songs without a score can get one; nothing when every song has one. */
+export const missingFlashSheetModels = (samples: TrainingSample[]): string[] =>
+  flashUsableSamples(samples).some(s => !flashScore(s)) ? missingYue2SheetModels() : [];
 
 /** A private SheetSage manifest for only the songs without a score. Unique latent
  * keys let the YuE2 runner distinguish files with the same basename. */
@@ -125,9 +129,14 @@ export function writeFlashSource(slug: string, rows: SourceRow[], trigger = '', 
   fs.renameSync(`${file}.part`, file);
 }
 
+/** A plan the model wrote (`plan_text`) with its tempo line set to `bpm`. */
+const withPlanTempo = (plan: string, bpm: number): string => /^bpm:/m.test(plan)
+  ? plan.replace(/^bpm:.*$/m, `bpm: ${bpm}`) : plan.replace('<think>', `<think>\nbpm: ${bpm}`);
+
 /** Lead sheets transcribed beside flash-prepare land after it read dataset.json. Copy each new score
  *  into its manifest row, as flash-prepare would have, and its hash into `rows` (the fingerprint
- *  writeFlashSource stores), so the corpus carries the scores and does not read as stale.
+ *  writeFlashSource stores), so the corpus carries the scores and does not read as stale. The plan
+ *  takes the score's tempo, as writeFlashDatasetJson gives a song that already has its score.
  *  A row that already has a score keeps it. Returns how many rows gained one. */
 export function mergeFlashCorpusScores(slug: string, samples: TrainingSample[], rows: SourceRow[], dir = flashCorpusDir(slug)): number {
   const key = (file: string) => path.resolve(file).toLowerCase();
@@ -136,14 +145,16 @@ export function mergeFlashCorpusScores(slug: string, samples: TrainingSample[], 
   let merged = 0;
   const lines = fs.readFileSync(file, 'utf8').split('\n').map(line => {
     if (!line.trim()) return line;
-    const row = JSON.parse(line) as { audio?: string; abc?: string };
+    const row = JSON.parse(line) as { audio?: string; abc?: string; plan_text?: string };
     const s = row.audio && !row.abc ? byAudio.get(key(row.audio)) : undefined;
     const abc = s ? flashScore(s) : '';
     if (!s || !abc) return line;
     merged++;
     const source = rows.find(r => r.id === s.sampleId);
     if (source) source.abc = crypto.createHash('sha1').update(abc).digest('hex');
-    return JSON.stringify({ ...row, abc });
+    const bpm = abcTempo(abc);
+    return JSON.stringify({ ...row, abc, ...(bpm === null ? {} : { plan_bpm: String(bpm) }),
+      ...(bpm === null || !row.plan_text ? {} : { plan_text: withPlanTempo(row.plan_text, bpm) }) });
   });
   if (merged) {
     fs.writeFileSync(`${file}.part`, lines.join('\n'), 'utf8');

@@ -174,7 +174,9 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const lmMissing = !!lm && !lmInstalled;
   const canUseLm = lmInstalled || (!lm && (resuming || remote));
   const planEnabled = recipe.planScore?.enabled ?? planDefault;
-  const preparation = !batch && !stored ? flashPreparationNeeded(status.prepared, trainDit, planEnabled, recipe.rerank === true) : undefined;
+  // Without SheetSage2, Plan & score trains on the scores there are.
+  const writesScores = planEnabled && !(status.tracksWithScores && status.missingSheetModels?.length);
+  const preparation = !batch && !stored ? flashPreparationNeeded(status.prepared, trainDit, writesScores, recipe.rerank === true) : undefined;
   const encoderId = flashLatentEncoderFor(status.latentEncoders);
   const encoderInstalled = status.latentEncoders.some(e => e.id === encoderId && e.installed);
   const preparationBlock = !batch && !stored && status.usableTracks === 0
@@ -554,7 +556,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
       <p className="text-[11px] text-zinc-500 mt-1">{t('trainingStudio.flash.adapterFolder', 'Adapters are saved in your global adapters folder under flash-lm-adapters/, one folder per run, and appear in the Flash LM adapter picker.')}</p>
       {!busy && preparation && !preparationBlock && <p role="status" className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
         {preparation === 'scores' ? t('trainingStudio.flash.prepareScoresFirst', 'Start writes ABC scores first, then trains.')
-          : planEnabled && (!status.prepared?.hasAbc || status.prepared.stale)
+          : writesScores && (!status.prepared?.hasAbc || status.prepared.stale || status.prepared.scoresPending)
             ? t('trainingStudio.flash.prepareWithScoresFirst', 'Start prepares the dataset and writes any missing ABC scores before training.')
             : t('trainingStudio.flash.prepareDatasetFirst', 'Start prepares the dataset first, then trains.')}
       </p>}
