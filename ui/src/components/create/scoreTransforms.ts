@@ -5,7 +5,8 @@ import { abcSectionMarks, lyricAlignmentBlocks, sectionAtChar } from '../../util
 
 export { transposeAbc };
 
-type LyricEvent = { el_type: string; startChar: number; pitches?: Array<{ endTie?: boolean }>; rest?: unknown; lyric?: Array<{ syllable: string; divider: string }> };
+type Slurs = { startSlur?: unknown[]; endSlur?: unknown[] };
+type LyricEvent = Slurs & { el_type: string; startChar: number; pitches?: Array<Slurs & { endTie?: boolean }>; rest?: unknown; lyric?: Array<{ syllable: string; divider: string }> };
 const isAttack = (event: LyricEvent) => event.el_type === 'note' && !!event.pitches?.length && !event.pitches.every(p => p.endTie);
 
 export function requestedScoreKey(key: string | undefined, caption: string | undefined): string {
@@ -43,7 +44,25 @@ function syllables(text: string): string[] {
     let offset = 0;
     const estimated = (shadow.match(/[^a1]*(?:a+|1)(?:[^a1]*(?=[^a1]*[a1])|[^a1]*$)/g) ?? [shadow])
       .map(part => { const original = safe.slice(offset, offset + part.length); offset += part.length; return original; });
-    const parts = explicit.length > 1 ? explicit : estimated;
+    let parts = explicit.length > 1 ? explicit : estimated;
+    if (explicit.length <= 1 && /\p{Script=Cyrillic}/u.test(safe)) {
+      const vowels = [...safe.matchAll(/[аеиоуыэюяіїє]/gi)].map(match => match.index!);
+      const boundaries: number[] = [];
+      for (let i = 1; i < vowels.length; i++) {
+        const begin = vowels[i - 1] + 1, end = vowels[i];
+        let onset = begin;
+        if (/й/i.test(safe[onset] ?? '')) onset++;
+        // Count consonants without treating soft signs as separate consonants.
+        const letters = [...safe.slice(onset, end).matchAll(/[бвгґджзклмнпрстфхцчшщ]/gi)];
+        if (letters.length > 1) {
+          onset += letters[0].index! + 1;
+          if (/[ьъ]/i.test(safe[onset] ?? '')) onset++;
+        }
+        boundaries.push(onset);
+      }
+      parts = boundaries.map((end, i) => safe.slice(i ? boundaries[i - 1] : 0, end));
+      parts.push(safe.slice(boundaries.at(-1) ?? 0));
+    }
     if (explicit.length === 1 && parts.length > 1 && /^e[.!?,;:]*$/i.test(parts[parts.length - 1])) parts[parts.length - 2] += parts.pop();
     return parts.map((part, i) => part + (i < parts.length - 1 ? '-' : ''));
   });
@@ -74,23 +93,38 @@ export function alignLyrics(abc: string, lyrics: string) {
     .sort((a, b) => a.index - b.index).map(({ label, index }) => `${index + 1}. ${label}`);
   const tune = abcjs.parseOnly(normalized)[0] as any;
   if (!tune) throw new Error('Could not parse the score.');
-  const notes = new Map<number, boolean>();
+  const notes = new Map<number, LyricEvent>();
   for (const line of tune.lines ?? []) for (const staff of line.staff ?? [])
     for (const voice of staff.voices ?? []) for (const event of voice)
-      if (event.el_type === 'note' && event.pitches?.length && event.startChar >= 0)
-        notes.set(event.startChar, !isAttack(event));
+      if (event.el_type === 'note' && event.startChar >= 0)
+        notes.set(event.startChar, event);
   let offset = 0, section = -1, active = '';
+  let slurDepth = 0, held = false;
   const aligned = new Set<number>();
   const out: string[] = [];
   for (const line of normalized.split('\n')) {
-    if (marks[section + 1]?.offset === offset) section++;
+    if (marks[section + 1]?.offset === offset) { section++; slurDepth = 0; held = false; }
     const voice = /^\s*V:\s*(\S+)/i.exec(line);
     if (voice) active = voice[1].toLowerCase();
     out.push(line);
     const block = matched[section];
-    if (block?.length && active === 'vocal' && !voice && !/^\s*(?:[A-Za-z]:|%)/.test(line)) {
+    if (block && active === 'vocal' && !voice && !/^\s*(?:[A-Za-z]:|%)/.test(line)) {
       const starts = [...notes].filter(([pos]) => pos >= offset && pos < offset + line.length).sort((a, b) => a[0] - b[0]);
-      const words = starts.map(([, tied]) => tied ? '*' : block.shift() ?? '*');
+      let rests = 0;
+      const words = starts.flatMap(([, event]) => {
+        if (!event.pitches?.length) { rests++; return []; }
+        const count = (kind: 'startSlur' | 'endSlur') => event[kind]?.length ?? Math.max(0, ...(event.pitches ?? []).map(p => p[kind]?.length ?? 0));
+        const opening = count('startSlur'), closing = count('endSlur');
+        let word: string;
+        if (!isAttack(event)) word = '*';
+        else if (slurDepth > 0) word = held ? '_' : '*';
+        else { word = block.shift() ?? '*'; held = word !== '*'; }
+        slurDepth = Math.max(0, slurDepth + opening - closing);
+        if (!slurDepth) held = false;
+        const output = word === '_' || word === '*' ? [...Array(rests).fill('*'), word] : [word];
+        rests = 0;
+        return output;
+      });
       if (words.some(word => word !== '*')) {
         aligned.add(section);
         out.push(`w:${words.join(' ')}`);

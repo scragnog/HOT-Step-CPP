@@ -151,3 +151,42 @@ test('estimates Cyrillic and accented Latin syllables while retaining English sp
     assert.equal(tokens.join('').replaceAll('-', ''), word);
   }
 });
+
+test('splits Cyrillic consonants at estimated syllable boundaries', () => {
+  const score = 'X:1\nV:Vocal\nK:C\n% Verse\nV:Vocal\nC D E F G A B c|\n';
+  for (const [word, expected] of [['Добрий','Доб- рий'], ['вечір','ве- чір'], ['тобі','то- бі'], ['пане','па- не'], ['господарю','гос- по- да- рю'], ['Радуйся','Ра- дуй- ся'], ['земле','зем- ле'], ['Божий','Бо- жий'], ['сьогодні','сьо- год- ні'], ["п'ять", "п'ять"], ['walking','walk- ing'], ['ве-чір','ве- чір']]) {
+    const line = /^w:(.*)$/m.exec(alignLyrics(score, `[Verse]\n${word}`).abc)![1];
+    assert.equal(line.replace(/(?: \*)+$/, ''), expected, word);
+  }
+});
+
+test('holds nested slurs across source lines and counts overflow', () => {
+  const score = 'X:1\nL:1/4\nK:C\n% Verse\nV:Vocal\n(C (D E)|\nF) G A B c|\n';
+  const result = alignLyrics(score, '[Verse]\nдо-ре мі фа соль ля сі');
+  assert.match(result.abc, /\(C \(D E\)\|\nw:до- _ _\nF\) G A B c\|\nw:_ ре мі фа соль/);
+  assert.equal(result.remaining, 2);
+});
+
+test('aligns the reported slur and keeps the following syllable after it', () => {
+  const score = 'X:1\nL:1/4\nK:C\n% Verse\nV:Vocal\nF2F2 E2E2 (A2GF)E2|\n';
+  const result = alignLyrics(score, '[Verse]\nДобрий вечір тобі');
+  assert.match(result.abc, /w:Доб- рий ве- чір то- _ _ бі/);
+  assert.equal(result.remaining, 0);
+});
+
+test('holds a chord slur and allows dragging the following syllable into slack', () => {
+  const score = 'X:1\nL:1/4\nK:C\n% Verse\nV:Vocal\n([CE] [DF]) G A B|\n';
+  const result = alignLyrics(score, '[Verse]\nla da');
+  assert.match(result.abc, /w:la _ da \* \*/);
+  const hit = lyricAttachments(result.abc).find(item => item.text === 'da')!;
+  const edited = moveLyric(result.abc, hit.char, 0, 1, 'single');
+  assert.equal(edited.message, undefined);
+  assert.match(edited.abc, /w:la _ \* da/);
+});
+
+test('skips tied notes and rests while holding a slur', () => {
+  const score = 'X:1\nL:1/4\nK:C\n% Verse\nV:Vocal\n(C- C z D) E|\n';
+  const result = alignLyrics(score, '[Verse]\nla da');
+  assert.match(result.abc, /w:la \* \* _ da/);
+  assert.deepEqual(lyricAttachments(result.abc).map(item => item.text), ['la', 'da']);
+});
