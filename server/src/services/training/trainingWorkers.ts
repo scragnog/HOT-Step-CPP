@@ -657,7 +657,7 @@ async function checkFlashOnWorker(w: WorkerInfo, datasetId: string, recipe: Reco
   if (recipe.lm !== undefined && !s.lmModels?.some(model => model.filename === recipe.lm)) {
     throw new Error(`${w.name} does not have the selected Flash training LM ${recipe.lm} installed`);
   }
-  const prepares = flashPreparationNeeded(s.prepared, recipe.trainDit === true, false) === 'full';
+  const prepares = flashPreparationNeeded(s.prepared, recipe.trainDit === true, false, (recipe.recipe as { rerank?: boolean } | undefined)?.rerank !== false) === 'full';
   const missing = (s.missingModels ?? []).filter(file => prepares || file === 'flash-lm-bf16');
   if (missing.length) throw new Error(`${w.name} is missing Flash training files: ${missing.join(', ')}`);
   if (recipe.trainDit && !s.ditModelInstalled) throw new Error(`${w.name} has no Flash DiT training weights (flash-dit-bf16); install the Flash DiT Training Pack there, or turn DiT off`);

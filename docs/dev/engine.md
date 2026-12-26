@@ -211,6 +211,7 @@ at `dd00bae` (Apache-2.0); each header names its reference file.
 | `flash-dit-train-graph.h` | DiT LoRA training: the 24 backbone layers from ops with a backward pass (the conv's padding and the refiner's concat become ACC, exact unmasked attention, reversed delta layers as GET_ROWS around the causal scan), the refiner read with its gradient into the query, the flow loss, the per-layer walker and its `supports_op` probe. Text towers and the backbone input stay frozen. Matmuls run strict F32: F16 compute underflows the flow loss's gradients |
 | `flash-token-head.h` | The Flash token head: MERT features to music tokens. `yue2-tok-head.h`'s graph and loader with the exact GELU, a learned softmax mix over several MERT blocks (done on the host) and `train_head.py`'s windows (stride 384, each window's middle kept, no padding). Weights from `tools/flash-head/convert_head.py` |
 | `flash-prepare-run.h` | `ace-train flash-prepare`, below |
+| `flash-rerank-run.h` | `ace-train flash-rerank`, below |
 | `train/flash-dit-train-run.h` | `ace-train flash-dit-train`: one song window, flow time and noise per accumulated step, AdamW, adapters saved every `--save-every` steps ([Flash DiT LoRA training](#flash-dit-lora-training)) |
 
 Streaming (`stream: true` on `/flash/synth`, the "Play While Rendering" toggle in
@@ -325,6 +326,20 @@ the MS2 port's trunk cosine is at least .9999999 per clip (the reference's own C
 Preparing the 12 songs with MS2 peaks about 0.7 GB above tokens only and 0.8 GB below Roman V2 on
 an RTX 5090, and its encode costs about 1.3 s per 32 s song, against 0.4 s for Roman V2: most of
 it is the CPU feature work. `engine/tools/flash-encoder/ms2-parity.py` runs the comparison.
+
+`ace-train flash-rerank --lm <flash-lm.gguf> --corpus DIR [--strength 3]` then has the base Flash LM
+choose between the head's 8 tokens per frame. It reads the song's music prefix (caption, lyrics, plan
+and score, as the trainer rebuilds it) and then its own earlier picks. Each frame takes the candidate
+with the highest `log p_head + strength * logit_LM`, which is fed back, so the LM never sees a token
+that was not picked. That makes it one decode per frame: 176 tokens/s on an RTX 4090, 248 on an RTX
+5090. At strength 3 about 73% of the tokens change. It writes `rerank/<id>.npy` and
+`rerank/<id>.{ids,probs}.npy` (the same 8 candidates by joint probability, the pick in column 0),
+then replaces `manifest.jsonl` once, with the three paths repointed and the strength in each row's
+`rerank`. A run stopped early leaves the corpus as it was, the head's own files stay, and a corpus
+that already has `rerank` is refused. It is a command of its own for two reasons: the scores can land
+in the manifest after `flash-prepare` ends, and `flash-prepare` turns TF32 off for MERT while the LM
+runs here as it does at generation. The picks depend on the GPU: an RTX 4090 and an RTX 5090 agreed
+on 90% of one song's tokens, because one near tie changes everything the LM reads after it.
 
 The native token path replaces `engine/tools/flash-encoder/prepare_album.py` for the LM. On two albums its manifests
 match the script's field for field and 97.7% of its tokens equal the script's. The rest are near
@@ -2507,6 +2522,7 @@ for the tensor format, generation warning and CPU regression check.
 | `yue2-batch-check` | CPU self-check of the AR sequence layouts the joint trainer builds, no model needed |
 | `heartmula-prepare` | Sample list (audio, tags, lyrics) to HeartCodec codes and prompt ids, one sample per track, none cut ([HeartMuLa training](#heartmula-training)) |
 | `flash-prepare` | Labelled album folder to Flash LM training tokens and optional DiT latents ([Flash album preparation](#flash-album-preparation), [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
+| `flash-rerank` | The base Flash LM picks among the head's top 8 tokens per frame of a `flash-prepare` corpus, in place ([Flash album preparation](#flash-album-preparation), [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `flash-lm-train` | Train an ACE Music Flash LM LoRA on `flash-corpus` songs ([Flash LM LoRA training](#flash-lm-lora-training); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `flash-dit-train` | Train an ACE Music Flash DiT LoRA on songs with exact tokens and latents ([Flash DiT LoRA training](#flash-dit-lora-training); [flags](../../engine/docs/ARCHITECTURE.md#ace-train-reference)) |
 | `heartmula-train` | Train a HeartMuLa backbone LoRA from a prepared cache; `--stop-after` and `--resume` drive checkpoint previews; `--eval` scores the base or adapters on held-out samples instead ([HeartMuLa training](#heartmula-training)) |

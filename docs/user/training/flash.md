@@ -92,6 +92,16 @@ tokens prepared, and says when the dataset changed since: prepare again after an
 edit to the audio, captions, lyrics, scores or dataset trigger. Preparing again replaces the earlier
 tokens.
 
+Last, the base Flash LM goes through the head's eight guesses for each frame and picks the
+one that fits the song best, reading the prompt, the score and the tokens it has picked so far.
+Music and the DiT both train on those picks. In our tests, adapters trained on them kept
+more of the words. It adds about six minutes for a 43-minute album on an RTX 4090, and
+the job shows how many songs are done. If you stop it, the tokens you had before stay.
+**Re-rank music tokens**, under **Advanced** on the Train card, turns this off. Prepare
+follows that switch too, and a dataset prepared with the other setting has to be prepared
+again. Start does that for you, including for datasets prepared before this step existed.
+It needs an installed Flash LM and uses the stock one when you have it.
+
 **Model-written plans** is on by default. It uses the base Flash LM to write each
 song's plan description and keeps the dataset's tempo, key, time signature and
 duration when available. It requires an installed Flash LM and a running engine.
@@ -120,6 +130,7 @@ preset brings a changed form back to it. It also sets:
 - **Train DiT** on, with **Train both models together**. On a GPU without room for both
   models, and on a training worker, it uses **Train both models independently**. For a
   worker with 20 GB of VRAM or more you can pick together yourself.
+- **Re-rank music tokens** on. See [Prepare](#prepare).
 - **Stop rule** on **Target**, with **Stop Music when it loses the score** and **Stop the
   DiT with Music** on. See [Target mode](#target-mode).
 
@@ -159,8 +170,8 @@ use 0. Resuming a run keeps the value it started with.
 Under **Advanced** you can also set weight decay, warm-up, window (tokens per step),
 training seed, hold-out songs, loop depth and targets. **Changed from defaults**
 lists what differs from HOT-Approved, each with its own reset. Equal rank and alpha
-give an adapter scale of 1. Targets are **hard** (the token the audio model picked, the recipe
-that passed) or **soft** (its top eight guesses, which lost the listening test).
+give an adapter scale of 1. Targets are **hard** (the one token picked for each frame, the recipe
+that passed) or **soft** (the top eight guesses, which lost the listening test).
 Hold-out is 1 by default on an album of five songs or more, and 0 on a smaller one.
 The held-out song (the last by id) does not train; at every save the trainer reads
 its loss, so the curve shows when the LM stops improving on music it has not

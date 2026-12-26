@@ -3,7 +3,7 @@
 import { Database, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { flashLatentEncoderFor } from '../../../../../server/src/contracts/flashTraining';
+import { flashLatentEncoderFor, flashRerankDiffers } from '../../../../../server/src/contracts/flashTraining';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import type { FlashPrepareRequest, FlashStatusResponse } from '../../../../../server/src/contracts/flashTraining';
@@ -11,12 +11,13 @@ import { JobProgress } from '@/components/training-studio/panels/JobProgress';
 import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
 import { Yue2StageCard } from './Yue2StageCard';
 
-export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedReason, onPrepare }: {
+export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedReason, rerank, onPrepare }: {
   datasetId: string;
   status: FlashStatusResponse;
   busy: boolean;
   preparing: boolean;
   blockedReason?: string;
+  rerank: boolean;
   onPrepare: (request?: FlashPrepareRequest) => void;
 }) {
   const { t } = useTranslation();
@@ -30,14 +31,16 @@ export function FlashPrepareCard({ datasetId, status, busy, preparing, blockedRe
   const job = useActiveTrainingJob();
   const mine = job?.kind === 'flash-prepare' && job.datasetId === datasetId;
   const p = status.prepared;
-  const ready = !!p && !p.stale && p.songs > 0;
+  const redo = !p ? '' : p.stale ? t('trainingStudio.flash.stale', 'dataset changed since: prepare again')
+    : flashRerankDiffers(p, rerank) ? t('trainingStudio.flash.rerankStale', 're-ranking setting changed: prepare again') : '';
+  const ready = !!p && !redo && p.songs > 0;
   return <Yue2StageCard icon={<Database size={16} className="text-amber-500" />}
     title={t('trainingStudio.flash.prepare', 'Music tokens')}
     done={ready}
     action={<div className="flex items-center gap-3 flex-wrap">
       <p className="text-xs text-zinc-500" aria-live="polite">
         {p ? t('trainingStudio.flash.prepareCounts', '{{songs}} song(s) · {{tokens}} tokens{{stale}}', {
-          songs: p.songs, tokens: p.tokens.toLocaleString(), stale: p.stale ? ` · ${t('trainingStudio.flash.stale', 'dataset changed since: prepare again')}` : '' })
+          songs: p.songs, tokens: p.tokens.toLocaleString(), stale: redo && ` · ${redo}` })
           : t('trainingStudio.flash.notPrepared', 'Not prepared yet')}
       </p>
       {blockedReason && <p className="text-xs text-amber-600 dark:text-amber-400">{blockedReason}</p>}

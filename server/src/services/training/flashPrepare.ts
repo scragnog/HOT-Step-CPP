@@ -180,13 +180,14 @@ export function readFlashCorpus(slug: string): Omit<FlashPreparedCorpus, 'stale'
   let manifest: string;
   try { manifest = fs.readFileSync(path.join(dir, 'manifest.jsonl'), 'utf8'); } catch { return null; }
   let songs = 0, tokens = 0, topk = 0, latentEncoderId: string | undefined;
-  let allLatents = true, scoredSongs = 0;
+  let allLatents = true, scoredSongs = 0, rerank = Infinity;
   for (const line of manifest.split('\n')) {
     if (!line.trim()) continue;
     try {
-      const row = JSON.parse(line) as { n_tokens?: number; topk_ids?: string; latents?: string; latent_encoder?: string; abc?: unknown };
+      const row = JSON.parse(line) as { n_tokens?: number; topk_ids?: string; latents?: string; latent_encoder?: string; abc?: unknown; rerank?: number };
       songs++; tokens += Number(row.n_tokens) || 0;
       if (typeof row.abc === 'string' && row.abc.trim()) scoredSongs++;
+      rerank = Math.min(rerank, Number(row.rerank) || 0);
       if (row.topk_ids && fs.existsSync(path.join(dir, row.topk_ids))) topk++;
       if (!row.latent_encoder || !row.latents || !fs.existsSync(path.join(dir, row.latents))) allLatents = false;
       else if (latentEncoderId && latentEncoderId !== row.latent_encoder) allLatents = false;
@@ -197,7 +198,7 @@ export function readFlashCorpus(slug: string): Omit<FlashPreparedCorpus, 'stale'
   const source = readSource(slug);
   const preparedAt = source?.preparedAt ?? fs.statSync(path.join(dir, 'manifest.jsonl')).mtime.toISOString();
   return { songs, tokens, hasTopK: topk === songs, hasAbc: scoredSongs > 0, scoredSongs, preparedAt,
-    ...(source?.scoresPending ? { scoresPending: true } : {}), ...(allLatents && latentEncoderId ? { latentEncoderId } : {}) };
+    ...(source?.scoresPending ? { scoresPending: true } : {}), ...(allLatents && latentEncoderId ? { latentEncoderId } : {}), ...(rerank ? { rerank } : {}) };
 }
 
 /** Match the trainer's id-ordered hold-out before counting whole-score passes. */

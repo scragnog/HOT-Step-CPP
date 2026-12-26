@@ -23,7 +23,7 @@ import { execFile } from 'node:child_process';
 import * as abcEval from '../../../../tools/flash-abc-eval/features.mjs';
 import { config } from '../../config.js';
 import { buildGpuEnv, selectedGpuFreeMB } from '../gpuDevices.js';
-import { FLASH_DEFAULT_LATENT_ENCODER, flashPreparationNeeded, type FlashPassPreset, type FlashDitTarget, type FlashPlanMeterPoint, type FlashPrepareRequest, type FlashPreviewOptions, type FlashRecipe, type FlashFollowMark, type FlashScoreStopBlock } from '../../contracts/flashTraining.js';
+import { FLASH_DEFAULT_LATENT_ENCODER, FLASH_RERANK_STRENGTH, flashPreparationNeeded, type FlashPassPreset, type FlashDitTarget, type FlashPlanMeterPoint, type FlashPrepareRequest, type FlashPreviewOptions, type FlashRecipe, type FlashFollowMark, type FlashScoreStopBlock } from '../../contracts/flashTraining.js';
 import { MELODY, longestShared, type MelodyVoice } from '../backends/flash/abcCopy.js';
 import { flashBackend, flashLmScore } from '../backends/flash/index.js';
 import { runOnGpuLane } from '../generation/gpuLane.js';
@@ -32,14 +32,14 @@ import { getDataset, listDatasets } from './datasetsRepo.js';
 import { buildSamples } from './datasetScan.js';
 import { datasetDir } from './paths.js';
 import {
-  buildFlashPrepareArgs, buildFlashTrainArgs, chooseFlashPlanRung, flashAdapterFile, flashCorpusDir, flashJointDitResumeProblem, flashPlanRecipe, flashStateFile, missingFlashPrepareModels, nextFlashPause,
+  buildFlashPrepareArgs, buildFlashRerankArgs, buildFlashTrainArgs, chooseFlashPlanRung, flashAdapterFile, flashCorpusDir, flashJointDitResumeProblem, flashPlanRecipe, flashStateFile, missingFlashPrepareModels, nextFlashPause,
   FLASH_STOCK_LM, flashTrainingLms, resolveFlashTrainModels, flashLatentEncoders, flashRegistryPath, flashDitRunDir, resolveFlashDitModel, resolveFlashRecipe, flashStepStats,
 } from './flashTrain.js';
 import { relayFlashDitStep, runFlashDitStage } from './flashDitRunner.js';
 import { flashDitTargetAt, parseFlashDitLog } from './flashDitPlateau.js';
 import { flashFollowResult, flashFollowStops } from './flashFollow.js';
 import { checkFlashStep, flashFollowProblem, followSongs, guardedFlashSong } from './flashFollowCheck.js';
-import { flashPrepared, flashUsableSamples, updateFlashCorpusScores, flashScoredTrainingSongs, mergeFlashCorpusScores, saveFlashTrainingScores, readFlashCorpusTrigger, writeFlashDatasetJson, writeFlashSource, writeFlashSheetManifest, saveFlashSheetSidecars } from './flashPrepare.js';
+import { flashPrepared, flashScore, flashUsableSamples, updateFlashCorpusScores, flashScoredTrainingSongs, mergeFlashCorpusScores, saveFlashTrainingScores, readFlashCorpusTrigger, writeFlashDatasetJson, writeFlashSource, writeFlashSheetManifest, saveFlashSheetSidecars } from './flashPrepare.js';
 import { buildYue2SheetArgs, missingYue2SheetModels, readYue2AbcStatus, seedAbcManifestFromSidecars } from './yue2Sheet.js';
 import {
   fixedFlashSong, flashTakeDone, renderFlashTake, resolveFlashPreviewPrompt, savedFlashSong, saveFlashTake, writeFlashScores, type FlashPreviewSong, type FlashTake,
@@ -61,6 +61,9 @@ export type FlashPrepareJobOpts = FlashPrepareRequest;
 /** `[flash-prepare] a01 12345 tokens (MERT …) 246.8 s audio in 9.1 s`, one per song. */
 const RE_SONG = /^\[flash-prepare\]\s+(a\d+)\s+(\d+)\s+tokens/;
 const RE_FATAL_PREPARE = /^\[flash-prepare\]\s+(?!a\d+\s+\d+\s+tokens)(.+)$/;
+/** `[flash-rerank] a01 1500/6299 (song 1 of 13)` as it goes, `[flash-rerank] a01 6299 tokens, … (song 1 of 13 done)` per song. */
+const RE_RERANK = /^\[flash-rerank\]\s+(a\d+)\s.*\(song (\d+) of (\d+)( done)?\)$/;
+const RE_FATAL_RERANK = /^\[flash-rerank\]\s+(.*\bcannot\b.*|.*\bfailed\b.*)$/;
 
 // ponytail: one measured pair (RTX 5090, three four-minute songs, model-written plans, MS2 latents): 11.7 GB
 // peak together (lead sheets 7.2 GB, tokens 4.9 GB). 16 GB leaves room for longer songs; refit if one runs out.
@@ -105,6 +108,24 @@ async function transcribeFlashSheets(job: TrainingJob, ds: TrainingDatasetRow, s
   }
 }
 
+/** The base Flash LM re-ranks the tokens of the corpus in `dir`, whose manifest already has every score.
+ *  Its own process, with TF32 as the GPU has it: only MERT and the head need it off. */
+async function rerankFlashCorpus(job: TrainingJob, dir: string, lm: string, songs: number, gpuUuid?: string): Promise<void> {
+  log(job, 'info', `Re-ranking the music tokens of ${songs} song(s) with the base Flash LM (strength ${FLASH_RERANK_STRENGTH}).`);
+  const progress = (done: number) => { job.phase = 'reranking'; job.done = done; job.total = songs; emitProgress(job); };
+  const run = runYue2AceTrain(job, 'flash-prepare', buildFlashRerankArgs({ lm, corpus: dir }), YUE2_IDLE_MS, () => null, (line, s) => {
+    let m: RegExpExecArray | null;
+    if ((m = RE_RERANK.exec(line))) {
+      job.currentSampleId = m[1];
+      progress(m[4] ? Number(m[2]) : Number(m[2]) - 1);
+      if (m[4]) log(job, 'info', line.replace('[flash-rerank] ', ''));
+    } else if ((m = RE_FATAL_RERANK.exec(line))) s.fatalMessage ||= m[1];
+  }, { fatalMessage: '', doneSeen: false, lastStep: 0, totalSteps: 0 }, buildGpuEnv(process.env, gpuUuid).env, 'held', [0], false);
+  // The pass shows as started while the LM loads.
+  job.currentSampleId = null; progress(0);
+  await run;
+}
+
 const missingSheetMessage = (files: string[]) => `SheetSage2 is not installed. Install it from Models (${files.join(', ')}).`;
 
 async function prepareFlashCorpus(job: TrainingJob, ds: TrainingDatasetRow, opts: FlashPrepareJobOpts,
@@ -115,6 +136,9 @@ async function prepareFlashCorpus(job: TrainingJob, ds: TrainingDatasetRow, opts
   if (missing.length) throw new Error(`Flash training models are missing: ${missing.join(', ')}`);
   if (opts.latentEncoderId && !flashLatentEncoders().some(e => e.id === opts.latentEncoderId && e.installed)) throw new Error('Selected Flash latent encoder is not installed');
   if (opts.latentEncoderId === FLASH_DEFAULT_LATENT_ENCODER && !models.decoder) throw new Error('MS2 needs the Flash decoder, install flash-decoder-f16');
+  // The stock LM when it is installed, whichever one trains: one corpus serves every training LM.
+  const rerankLm = opts.rerank ? flashTrainingLms()[0]?.file : undefined;
+  if (opts.rerank && !rerankLm) throw new Error('Re-ranking the music tokens needs a Flash LM. Install one from Models.');
   let planLm: string | undefined;
   if (opts.modelWrittenPlans) {
     // Use the same installed selection and fallback as checkpoint previews.
@@ -212,6 +236,9 @@ async function prepareFlashCorpus(job: TrainingJob, ds: TrainingDatasetRow, opts
       if (!stopped() && list) {
         const merged = mergeFlashCorpusScores(ds.slug, samples, list.source, out);
         if (merged) log(job, 'info', `Added ${merged} new lead sheet(s) to the music tokens.`);
+        if (rerankLm) await rerankFlashCorpus(job, out, rerankLm, list.count, opts.gpuUuid);
+      }
+      if (!stopped() && list) {
         writeFlashSource(ds.slug, list.source, trigger, false, out);
         const corpus = flashCorpusDir(ds.slug);
         const previous = corpus + '-previous-' + randomUUID();
@@ -306,10 +333,14 @@ async function prepareFlashTraining(job: TrainingJob, opts: FlashTrainJobOpts): 
   if (!flashUsableSamples(samples).length) throw new Error('The dataset has no usable track. Each track needs audio on disk and a caption.');
   let prepared = flashPrepared(ds.slug, samples, ds.customTag);
   const wantsPlan = (fresh.recipe.planScore as FlashRecipe['planScore'])?.enabled === true;
-  const need = flashPreparationNeeded(prepared, !!opts.manifest.dit, wantsPlan);
+  // No score and nothing to write one with: preparing again would not add any.
+  const noSheet = wantsPlan && !flashUsableSamples(samples).some(s => flashScore(s)) ? missingYue2SheetModels() : [];
+  const need = flashPreparationNeeded(prepared, !!opts.manifest.dit, wantsPlan && !noSheet.length, fresh.prepare.rerank === true);
   const scoreProblem = need === 'full'
-    ? await prepareFlashCorpus(job, ds, fresh.prepare, wantsPlan ? 'auto' : 'off', !!prepared && !prepared.stale)
-    : need === 'scores' ? await prepareFlashScores(job, ds, samples, opts.gpuUuid) : undefined;
+    // A stopped pass must not add scores to a re-ranked corpus: its tokens were picked without them.
+    ? await prepareFlashCorpus(job, ds, fresh.prepare, wantsPlan ? 'auto' : 'off', !!prepared && !prepared.stale && !prepared.rerank)
+    : need === 'scores' ? await prepareFlashScores(job, ds, samples, opts.gpuUuid)
+    : noSheet.length ? missingSheetMessage(noSheet) : undefined;
   if (isCancelled(job)) return;
   if (need) prepared = flashPrepared(ds.slug, await buildSamples(ds), ds.customTag);
   if (!prepared || prepared.stale) throw new Error('The dataset changed during Prepare. Start training again to prepare the updated tracks.');

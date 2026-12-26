@@ -1,4 +1,4 @@
-"""Data for flash-fuse (token fusion).
+"""Data for `ace-train flash-rerank` (token fusion).
 
   topk  songs -> <out>/manifest.jsonl, tokens/<id>.npy, topk/<id>.{ids,probs}.npy: the token head's
         top --k per frame (prepare_album.predict_topk). With --truth the tokens are the true ones (corpus

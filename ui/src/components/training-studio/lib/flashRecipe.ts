@@ -7,7 +7,7 @@ import {
   type FlashPassPreset, type FlashPresetId, type FlashPreviewOptions, type FlashRecipe, type FlashStatusResponse, type FlashTrainRequest,
 } from '../../../../../server/src/contracts/flashTraining';
 
-export type FlashNumericKey = Exclude<keyof FlashRecipe, 'targets' | 'depth' | 'adapterType' | 'planScore' | 'stopOn' | 'scoreStop' | 'ditScoreStop' | 'ditSteps' | 'ditSaveEvery'>;
+export type FlashNumericKey = Exclude<keyof FlashRecipe, 'targets' | 'rerank' | 'depth' | 'adapterType' | 'planScore' | 'stopOn' | 'scoreStop' | 'ditScoreStop' | 'ditSteps' | 'ditSaveEvery'>;
 
 /** Every numeric flag `flash-lm-train` has. The server stays authoritative; these bounds only stop typos. */
 export const FLASH_FIELDS: ReadonlyArray<{ key: FlashNumericKey; label: string; info: string; min: number; max: number; step: number }> = [
@@ -44,6 +44,9 @@ export const FLASH_FIELDS: ReadonlyArray<{ key: FlashNumericKey; label: string; 
 ];
 
 export type FlashEdits = Partial<FlashRecipe> & { passPreset?: FlashPassPreset };
+
+/** Where the browser keeps a dataset's Train form. Prepare reads the re-ranking switch from it. */
+export const flashFormKey = (datasetId: string): string => `hs-flash-form-v2:${datasetId}`;
 
 type FormStatus = Pick<FlashStatusResponse, 'defaults' | 'prepared'> & Partial<Pick<FlashStatusResponse, 'usableTracks'>>;
 const HOT_KEYS = Object.keys(FLASH_HOT_APPROVED) as Array<keyof typeof FLASH_HOT_APPROVED>;
@@ -174,6 +177,7 @@ export function flashChanged(recipe: FlashRecipe, defaults: FlashRecipe): Array<
   const keys: Array<keyof FlashRecipe> = ['adapterType', ...FLASH_FIELDS.filter(f => adapterFieldApplies(recipe, f.key)).map(f => f.key), 'depth', 'targets'];
   const changed: Array<[keyof FlashRecipe, unknown]> = keys
     .filter(key => recipe[key] !== undefined && recipe[key] !== defaults[key]).map(key => [key, recipe[key]]);
+  if (recipe.rerank === false) changed.push(['rerank', false]);
   for (const key of ['ditSteps', 'ditSaveEvery'] as const) if (recipe[key] !== undefined) changed.push([key, recipe[key]]);
   if (recipe.stopOn && recipe.stopOn !== (defaults.stopOn ?? FLASH_RECIPE_DEFAULTS.stopOn)) changed.push(['stopOn', recipe.stopOn]);
   if (recipe.stopOn === 'target' && recipe.scoreStop === false) changed.push(['scoreStop', false]);

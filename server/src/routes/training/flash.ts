@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response, Router } from 'express';
-import { FLASH_DEFAULT_LATENT_ENCODER, FLASH_JOINT_TRAIN_MIN_VRAM_MB, FLASH_PRESET_PASSES, flashJointTrainingFits, flashLatentEncoderFor, flashPreparationNeeded, type FlashPassPreset, type FlashDitMode, type FlashReviewRow, type FlashTrainStarted } from '../../contracts/flashTraining.js';
+import { FLASH_DEFAULT_LATENT_ENCODER, FLASH_JOINT_TRAIN_MIN_VRAM_MB, FLASH_PRESET_PASSES, flashJointTrainingFits, flashLatentEncoderFor, flashPreparationNeeded, flashRerankDiffers, type FlashPassPreset, type FlashDitMode, type FlashReviewRow, type FlashTrainStarted } from '../../contracts/flashTraining.js';
 import { selectedGpuMemoryMB } from '../../services/gpuDevices.js';
 import * as repo from '../../services/training/datasetsRepo.js';
 import { buildSamples } from '../../services/training/datasetScan.js';
@@ -76,8 +76,9 @@ export function mountFlashTrainingRoutes(router: Router): void {
     const b = object(req.body, 'Options');
     if (b.latentEncoderId !== undefined && (typeof b.latentEncoderId !== 'string' || !flashLatentEncoders().some(e => e.id === b.latentEncoderId && e.installed))) throw bad('Selected Flash latent encoder is not installed');
     if (b.modelWrittenPlans !== undefined && typeof b.modelWrittenPlans !== 'boolean') throw bad('modelWrittenPlans must be a boolean');
+    if (b.rerank !== undefined && typeof b.rerank !== 'boolean') throw bad('rerank must be a boolean');
     const opts: FlashPrepareJobOpts = {
-      gpuUuid: gpuUuidOf(b), latentEncoderId: b.latentEncoderId as string | undefined, modelWrittenPlans: b.modelWrittenPlans,
+      gpuUuid: gpuUuidOf(b), latentEncoderId: b.latentEncoderId as string | undefined, modelWrittenPlans: b.modelWrittenPlans, rerank: b.rerank !== false,
     };
     admit(ds, 'prepare');
     const job = queue.startFlashPrepareJob(ds.id, opts);
@@ -108,6 +109,7 @@ export function mountFlashTrainingRoutes(router: Router): void {
         if (!lms.some(model => model.filename === lm)) throw conflict(`Install ${lm} to resume this run`);
         if (!stored.stateSteps.length && (!stored.manifest.phases || stored.steps.length)) throw conflict('That run has no saved state to resume from');
         if (stored.manifest.dit && (!prepared || prepared.stale || prepared.latentEncoderId !== stored.manifest.dit.encoderId)) throw conflict('The prepared DiT latents changed; restore the original corpus before resuming');
+        if (prepared && flashRerankDiffers(prepared, stored.manifest.recipe.rerank === true)) throw conflict('The dataset was prepared again with the other re-ranking setting. Prepare it with the setting this run used, or start a new run.');
         if (stored.manifest.dit && !resolveFlashDitModel()) throw conflict('Install the Flash DiT Training Pack first');
         if (stored.manifest.dit && fs.existsSync(flashDitRunDir(stored.run))) {
           const requested = object(b.recipe, 'recipe');
@@ -139,7 +141,8 @@ export function mountFlashTrainingRoutes(router: Router): void {
         if (b.passPreset !== undefined && (typeof b.passPreset !== 'string' || !Object.hasOwn(FLASH_PRESET_PASSES, b.passPreset))) throw bad('passPreset must be fast, balanced or thorough');
         const passPreset = b.passPreset as FlashPassPreset | undefined;
         const wantsPlan = (input.planScore as { enabled?: unknown } | undefined)?.enabled === true;
-        const need = flashPreparationNeeded(prepared, b.trainDit === true, wantsPlan);
+        const rerank = input.rerank !== false;
+        const need = flashPreparationNeeded(prepared, b.trainDit === true, wantsPlan, rerank);
         const recipe = resolveFlashRecipe(input, need === 'full' || !prepared ? null : { ...prepared, hasAbc: prepared.hasAbc || wantsPlan }, undefined, passPreset);
         if (!batch && wantsPlan && need && !usable.some(sample => !!flashScore(sample)) && missingYue2SheetModels().length) {
           throw conflict('Plan & score needs ABC scores. Install SheetSage2 from Models to write them.');
@@ -166,7 +169,7 @@ export function mountFlashTrainingRoutes(router: Router): void {
           : 'The selected Flash training LM is not installed');
         opts = {
           run, runDir: flashRunDir(run), resume: false, previewMode, gpuUuid,
-          fresh: { recipe: input, passPreset, batch, prepare: { gpuUuid: prepareGpuUuid, latentEncoderId: encoderId, modelWrittenPlans: prepare.modelWrittenPlans !== false } },
+          fresh: { recipe: input, passPreset, batch, prepare: { gpuUuid: prepareGpuUuid, latentEncoderId: encoderId, modelWrittenPlans: prepare.modelWrittenPlans !== false, rerank } },
           manifest: { version: 1, run, datasetId: ds.id, datasetSlug: ds.slug, datasetName: ds.name, createdAt: Date.now(), recipe, preview,
             previewMode, lm: lm.filename,
             ...(ditMode ? { dit: { encoderId: prepared?.latentEncoderId ?? encoderId!, mode: ditMode, state: 'pending' as const } } : {}) },

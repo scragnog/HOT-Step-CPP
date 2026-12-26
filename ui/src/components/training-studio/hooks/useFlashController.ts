@@ -8,11 +8,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { FlashPrepareRequest, FlashStatusResponse, FlashTrainRequest } from '../../../../../server/src/contracts/flashTraining';
+import { FLASH_HOT_APPROVED, type FlashPrepareRequest, type FlashStatusResponse, type FlashTrainRequest } from '../../../../../server/src/contracts/flashTraining';
 import { queryManager } from '@/queries/invalidation';
 import { trainingQueries } from '@/queries/training-data/queries';
 import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
 import { useTrainingStore } from '@/stores/trainingStore';
+import { flashFormKey, type FlashEdits } from '@/components/training-studio/lib/flashRecipe';
+import { readStored } from '@/components/training-studio/lib/trainingUserPresets';
 import type { TrainingRenderContext } from '@/components/training-studio/lib/trainingPluginTypes';
 
 export interface FlashTrainingView {
@@ -30,6 +32,8 @@ export interface FlashTrainingView {
   trainBlockedReason?: string;
   /** Why Prepare is off, or undefined. */
   prepareBlockedReason?: string;
+  /** The Train card's re-ranking switch: Prepare makes the tokens that card will ask for. */
+  rerank: boolean;
   onPrepare: (request?: FlashPrepareRequest) => void;
   onTrain: (request: FlashTrainRequest) => void;
   /** Stops the job; a training run saves and can be resumed. */
@@ -57,6 +61,7 @@ export function useFlashController({ datasetId }: TrainingRenderContext): FlashT
     if (wasBusy.current && !busy) void queryManager.invalidate(client, key);
     wasBusy.current = busy;
   }, [busy, client, key]);
+  const rerank = readStored<FlashEdits | null>(flashFormKey(datasetId), null)?.rerank ?? FLASH_HOT_APPROVED.rerank;
   const refresh = () => queryManager.invalidate(client, key);
 
   const remote = worker !== null ? t('trainingStudio.flash.localOnly', 'Flash training runs on this PC only. Set Train on to this PC.') : undefined;
@@ -76,7 +81,8 @@ export function useFlashController({ datasetId }: TrainingRenderContext): FlashT
     training: busy && mine?.kind === 'flash-train',
     trainBlockedReason,
     prepareBlockedReason: trainBlockedReason ?? missing,
-    onPrepare: request => { void startPrepare(request).then(refresh); },
+    rerank,
+    onPrepare: request => { void startPrepare({ ...request, rerank }).then(refresh); },
     onTrain: request => { void startTrain(request).then(refresh); },
     onCancel: () => { void cancel().then(refresh); },
   };

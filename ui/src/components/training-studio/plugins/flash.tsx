@@ -46,7 +46,7 @@ function FlashPage({ context }: { context: TrainingRenderContext }) {
               view.onPrepare({ modelWrittenPlans: true, ...(status.latentEncoders.some(e => e.id === encoderId && e.installed) ? { latentEncoderId: encoderId } : {}) });
             }} />
           <FlashPrepareCard key={view.scopeKey} datasetId={context.datasetId} status={status} busy={view.busy} preparing={view.preparing}
-            blockedReason={view.prepareBlockedReason} onPrepare={view.onPrepare} />
+            blockedReason={view.prepareBlockedReason} rerank={view.rerank} onPrepare={view.onPrepare} />
         </>
         : <FlashTrainCard key={view.scopeKey} view={view} />)}
   </div>;

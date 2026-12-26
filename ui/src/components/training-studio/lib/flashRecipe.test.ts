@@ -111,6 +111,7 @@ test('changed-from-defaults lists only what moved, in form order', () => {
   const r = flashRecipeOf(status(), { rank: 32, targets: 'soft', depth: 3 });
   assert.deepEqual(flashChanged(r, defaults), [['rank', 32], ['depth', 3], ['targets', 'soft']]);
   assert.deepEqual(flashChanged(flashRecipeOf(status(), { stopOn: 'budget' }), defaults), [['stopOn', 'budget']]);
+  assert.deepEqual(flashChanged(flashRecipeOf(status(), { rerank: false }), defaults), [['rerank', false]]);
 });
 
 test('validation names the first bad field', () => {

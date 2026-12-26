@@ -1179,6 +1179,18 @@ current corpus and checkpoint files on disk.
   Models: `flash-token-head-f16.gguf` (registry pack `flash-lm-training`, under `<models>/flash`
   or `<models>`) and the YuE2 tokenizer (`resolveYue2TokenizerModel`). Model-written plans use
   the generation LM selected at prepare time.
+- **Re-ranking (HOTSTEP-1842).** Prepare ends with `flash-rerank` on the scratch corpus
+  ([engine.md](engine.md#flash-album-preparation)), as its own process. It runs after
+  `mergeFlashCorpusScores`, since the LM reads each song's score, and without the
+  `NVIDIA_TF32_OVERRIDE=0` that MERT needs. The LM is the first of `flashTrainingLms`, the stock one when
+  installed, whichever LM trains, because one corpus serves them all. The recipe's `rerank` (on by
+  default, `FLASH_RERANK_STRENGTH` 3) is the switch, and Prepare on its own reads it from the saved
+  Train form. `readFlashCorpus` reports the strength from the manifest rows.
+  `flashPreparationNeeded` asks for a full Prepare when it differs from the setting, and when a
+  re-ranked corpus needs scores, as new scores mean new tokens. A stopped score pass is not merged
+  into a re-ranked corpus. Runs saved without `rerank` count as off, and a resume is refused while the
+  corpus has the other setting. Batches carry it in the recipe, and Flash dispatch needs the
+  worker on the same commit, so an older worker cannot drop it.
 - **Train** (`flash-train`). One run is one folder, `<adapters>/flash-lm-adapters/<run>/`, named
   `<dataset slug>-<yyyymmdd>-<hhmmss>`. The generation picker lists that folder, so every saved
   rung is selectable there. The trainer creates the folder (a fresh `--out` is claimed with one

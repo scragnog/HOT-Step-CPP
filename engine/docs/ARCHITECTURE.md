@@ -1452,6 +1452,17 @@ CUDA or any backend the head and MERT run on; TF32 is turned off before the firs
 | `--plan-lm <file>` | off | Flash LM GGUF that writes each song's plan (no adapter, the dataset's bpm, duration, key and time signature given, its own caption and language). Adds `plan_text`, the plan verbatim, to each manifest row (`flash-lm-train` then uses it as the plan) and fills `plan_*` from it. Plans are written and the LM freed before MERT loads |
 | `--plan-depth <n>` | 2 | Core loop visits for `--plan-lm` |
 
+`ace-train flash-rerank` has the base Flash LM pick each frame's token from the head's top 8 in a
+`flash-prepare` corpus, in place. Run it once the manifest has its scores. It writes the picks and
+their top 8 to `rerank/`, points `manifest.jsonl` at them and records the strength in each row's
+`rerank`; a corpus that has one already is refused.
+
+| Flag | Default | Effect |
+|---|---|---|
+| `--lm <file>` | required | Flash LM GGUF, run without an adapter at 2 core loop visits |
+| `--corpus <dir>` | required | The folder with `manifest.jsonl` and its `topk/` files |
+| `--strength <x>` | 3 | Above 0, up to 100. Each frame takes the candidate with the highest log head probability plus `x` times the LM's logit |
+
 `ace-train flash-lm-train` trains an ACE Music Flash LM adapter (LoRA, DoRA or LoKr) on songs rendered by
 `flash-corpus` (`manifest.jsonl` plus `tokens/<id>.npy`). CLI only, CUDA or any
 backend that passes its `supports_op` probe.

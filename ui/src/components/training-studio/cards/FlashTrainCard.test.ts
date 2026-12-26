@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { parseHTML } from 'linkedom';
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import { FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS, type FlashBatchRecipe, type FlashStatusResponse, type FlashTrainRequest } from '../../../../../server/src/contracts/flashTraining';
+import { FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS, FLASH_RERANK_STRENGTH, type FlashBatchRecipe, type FlashStatusResponse, type FlashTrainRequest } from '../../../../../server/src/contracts/flashTraining';
 
 registerCssStubLoader();
 const stored = new Map<string, string>();
@@ -32,7 +32,7 @@ async function open({ hasAbc = true, vramMb = 32_768, old = {}, previous, batch 
     trainable: true, engineBackend: 'cuda', missingModels: [], lmModels: [{ filename: 'flash-lm-bf16.gguf', name: 'Flash LM' }],
     latentEncoders: [{ id: 'flash-latent-encoder-ms2-f16', name: 'E', installed: true }],
     usableTracks: 13, tracksWithScores: hasAbc ? 13 : 0, missingSheetModels,
-    prepared: unprepared ? null : { songs: 13, tokens: 50_897, hasTopK: true, hasAbc, latentEncoderId: 'e', preparedAt: 'T', stale: false },
+    prepared: unprepared ? null : { songs: 13, tokens: 50_897, hasTopK: true, hasAbc, latentEncoderId: 'e', rerank: FLASH_RERANK_STRENGTH, preparedAt: 'T', stale: false },
     defaults: FLASH_RECIPE_DEFAULTS, previewDefaults: FLASH_PREVIEW_DEFAULTS, parallel: { minVramMb: 20_480, vramMb, supported: true },
     runs: [], activeRun: null, remoteActive: false, ditModelInstalled: true, previewSongs: [],
   };
@@ -46,7 +46,7 @@ async function open({ hasAbc = true, vramMb = 32_768, old = {}, previous, batch 
   document.body.replaceChildren(host);
   const root = createRoot(host);
   await act(async () => { root.render(createElement(QueryClientProvider, { client }, createElement(FlashTrainCard, { view: {
-    scopeKey: 'one', datasetId: 'one', status, loading: false, error: null, busy: false, preparing: false, training: false,
+    scopeKey: 'one', datasetId: 'one', status, loading: false, error: null, busy: false, preparing: false, training: false, rerank: true,
     onPrepare() {}, onTrain: request => { sent = request; }, onCancel() {} } }))); });
   const buttons = () => [...host.querySelectorAll('button')];
   const toggle = (label: string) => [...host.querySelectorAll('[role="switch"]')].find(node => node.parentElement!.textContent!.includes(label));
@@ -70,15 +70,15 @@ async function open({ hasAbc = true, vramMb = 32_768, old = {}, previous, batch 
     close: () => act(async () => root.unmount()),
   };
 }
-const HOT = { steps: 1400, historyDropout: 0.5, saveEvery: 200, rank: 64, alpha: 64, adapterType: 'lora', stopOn: 'target', scoreStop: true, ditScoreStop: true };
-const SWITCHES = ['Plan & score', 'Train DiT', 'Stop Music when it loses the score', 'Stop the DiT with Music'];
+const HOT = { steps: 1400, historyDropout: 0.5, saveEvery: 200, rank: 64, alpha: 64, adapterType: 'lora', rerank: true, stopOn: 'target', scoreStop: true, ditScoreStop: true };
+const SWITCHES = ['Plan & score', 'Train DiT', 'Re-rank music tokens', 'Stop Music when it loses the score', 'Stop the DiT with Music'];
 
 test('a new form is on HOT-Approved; each switch leaves it and a click on the preset brings it all back', async () => {
   const card = await open();
   const opened = await card.start();
   assert.deepEqual(card.selected(), ['HOT-Approved']);
   assert.match(card.text(), /History dropout/);
-  assert.deepEqual(SWITCHES.map(card.toggle), ['true', 'true', 'true', 'true']);
+  assert.deepEqual(SWITCHES.map(card.toggle), ['true', 'true', 'true', 'true', 'true']);
   for (const [key, value] of Object.entries(HOT)) assert.equal(opened!.recipe![key as keyof typeof HOT], value, key);
   assert.deepEqual([opened!.trainDit, opened!.ditMode], [true, 'together']);
   assert.match(card.text(), /none: this form is the recipe defaults/);
@@ -95,6 +95,11 @@ test('a new form is on HOT-Approved; each switch leaves it and a click on the pr
   assert.deepEqual(card.selected(), [], 'independent by choice on a card with room for both');
   await card.click('HOT-Approved');
   assert.deepEqual(await card.start(), opened);
+  await card.click('Re-rank music tokens');
+  assert.equal((await card.start())!.recipe.rerank, false);
+  assert.match(card.text(), /Start prepares the dataset first/, 'the corpus was made with it on');
+  await card.click('Re-rank music tokens');
+  assert.doesNotMatch(card.text(), /Start prepares the dataset/);
   await card.click('Balanced');
   const balanced = (await card.start())!.recipe!;
   assert.deepEqual(card.selected(), ['Balanced']);
@@ -113,7 +118,7 @@ test('a GPU without room for both models trains them independently, still on HOT
 
 test('a new run writes missing scores even after another setting changes', async () => {
   const card = await open({ hasAbc: false });
-  assert.match(card.text(), /Start writes ABC scores first/);
+  assert.match(card.text(), /Start prepares the dataset and writes any missing ABC scores/, 're-ranked tokens are picked again with the scores');
   assert.deepEqual((await card.start())!.recipe.planScore, { enabled: true });
   await card.click('Balanced');
   assert.equal(card.toggle('Plan & score'), 'true');

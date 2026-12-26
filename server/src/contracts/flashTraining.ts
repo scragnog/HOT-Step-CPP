@@ -89,6 +89,10 @@ export function flashJointTrainingFits(vramMb: number | null): boolean {
 
 export type FlashTargets = 'hard' | 'soft';
 
+/** How much the base Flash LM's score counts against the token head's when Prepare re-ranks the music tokens
+ *  (`ace-train flash-rerank --strength`). */
+export const FLASH_RERANK_STRENGTH = 3;
+
 export const FLASH_ADAPTER_TYPES = ['lora', 'lokr', 'dora'] as const;
 export type FlashAdapterType = typeof FLASH_ADAPTER_TYPES[number];
 export const FLASH_LOKR_LIMIT = 65_536;
@@ -117,6 +121,9 @@ export interface FlashRecipe {
   holdout: number;
   /** `soft` passes `--soft` and needs the head's top-8 files from flash-prepare. */
   targets: FlashTargets;
+  /** Train on music tokens the base Flash LM re-ranked in Prepare (FLASH_RERANK_STRENGTH), for Music and the DiT.
+   *  Absent on runs from before it, which trained on the token head's own picks. */
+  rerank?: boolean;
   /** Chance a music step trains a song that has an ABC score without it, as YuE2's ABC dropout.
    *  Default 0.5. A song without a score always trains without one. */
   abcDropout?: number;
@@ -145,7 +152,7 @@ export interface FlashRecipe {
 export const FLASH_RECIPE_DEFAULTS: Required<Omit<FlashRecipe, 'planScore' | 'scoreStop' | 'ditScoreStop' | 'ditSteps' | 'ditSaveEvery'>> = {
   steps: 1000, saveEvery: 250, rank: 32, alpha: 32, learningRate: 8e-5, weightDecay: 0,
   adapterType: 'lora', lokrDim: 32, lokrFactor: 8,
-  warmup: 25, window: 512, depth: 2, seed: 1, holdout: 1, targets: 'hard', abcDropout: 0.5, historyDropout: 0, scoreEvery: 5, stopOn: 'budget',
+  warmup: 25, window: 512, depth: 2, seed: 1, holdout: 1, targets: 'hard', rerank: true, abcDropout: 0.5, historyDropout: 0, scoreEvery: 5, stopOn: 'budget',
 };
 
 export interface FlashPlanMeterPoint {
@@ -218,7 +225,7 @@ export const FLASH_PRESET_PASSES = { fast: 5, balanced: 10, thorough: 15 } as co
 /** The Train form's starting point, and what its preset button goes back to. The form also turns on Plan & score and Train
  *  DiT, in the mode the GPU has room for. Stored runs and API requests still fall back to FLASH_RECIPE_DEFAULTS. */
 export const FLASH_HOT_APPROVED = { steps: 1400, saveEvery: 200, rank: 64, alpha: 64, adapterType: 'lora', historyDropout: 0.5,
-  stopOn: 'target', scoreStop: true, ditScoreStop: true } as const;
+  rerank: true, stopOn: 'target', scoreStop: true, ditScoreStop: true } as const;
 export const FLASH_PRESET_HEARD: Record<FlashPresetId, boolean> = { 'hot-approved': true, fast: false, balanced: true, thorough: false };
 
 /** Steps for a number of passes over `tokens` prepared tokens, clamped to FLASH_STEP_LIMITS. */
@@ -274,6 +281,8 @@ export interface FlashPrepareRequest {
   gpuUuid?: string;
   latentEncoderId?: string;
   modelWrittenPlans?: boolean;
+  /** Re-rank the music tokens with the base Flash LM once the scores are in. On unless false. */
+  rerank?: boolean;
 }
 
 export interface FlashTrainRequest {
@@ -331,10 +340,14 @@ export interface FlashTrainStarted {
 
 // ── Status ───────────────────────────────────────────────────────────────
 
-/** The work a new run needs before it can train. */
-export function flashPreparationNeeded(prepared: FlashPreparedCorpus | null, trainDit: boolean, planScore: boolean): 'full' | 'scores' | undefined {
-  if (!prepared?.songs || prepared.stale || (trainDit && !prepared.latentEncoderId)) return 'full';
-  if (planScore && (!prepared.hasAbc || prepared.scoresPending)) return 'scores';
+/** The corpus was prepared with the other re-ranking setting, or at another strength. */
+export const flashRerankDiffers = (prepared: Pick<FlashPreparedCorpus, 'rerank'>, rerank: boolean): boolean =>
+  (prepared.rerank ?? 0) !== (rerank ? FLASH_RERANK_STRENGTH : 0);
+
+/** The work a new run needs before it can train. Re-ranking reads the scores, so new scores mean new tokens. */
+export function flashPreparationNeeded(prepared: FlashPreparedCorpus | null, trainDit: boolean, planScore: boolean, rerank: boolean): 'full' | 'scores' | undefined {
+  if (!prepared?.songs || prepared.stale || (trainDit && !prepared.latentEncoderId) || flashRerankDiffers(prepared, rerank)) return 'full';
+  if (planScore && (!prepared.hasAbc || prepared.scoresPending)) return rerank ? 'full' : 'scores';
 }
 
 export interface FlashPreparedCorpus {
@@ -351,6 +364,8 @@ export interface FlashPreparedCorpus {
   scoresPending?: boolean;
   /** Encoder registry id when every song has a latent from the same encoder. */
   latentEncoderId?: string;
+  /** The strength every song's tokens were re-ranked at; absent when they are the token head's own picks. */
+  rerank?: number;
   preparedAt: string;
   /** The dataset changed (revision or sample list) after this was prepared. */
   stale: boolean;

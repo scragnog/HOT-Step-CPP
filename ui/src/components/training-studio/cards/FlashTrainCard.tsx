@@ -17,7 +17,7 @@ import { Toggle } from '@/components/shared/controls/Toggle';
 import { Yue2SplitChart } from '@/components/training-studio/charts/Yue2SplitChart';
 import { TrainingEtaLine } from '@/components/training-studio/charts/TrainingEtaLine';
 import {
-  FLASH_FIELDS, flashActivePreset, flashAdapterBytes, flashChanged, flashDefaults, flashHotRecipe, flashOldEdits, flashPlanScoreDefault, flashParallelNeedGb,
+  FLASH_FIELDS, flashActivePreset, flashAdapterBytes, flashChanged, flashDefaults, flashFormKey, flashHotRecipe, flashOldEdits, flashPlanScoreDefault, flashParallelNeedGb,
   flashPresetEdits, flashPresetLoad, flashPresetSnapshot, flashPreviousEdits, flashRecipeError, flashRecipeOf, flashTrainRequest, type FlashEdits, type FlashNumericKey,
 } from '@/components/training-studio/lib/flashRecipe';
 import { trainingRunEta } from '@/components/training-studio/lib/trainingRunEta';
@@ -53,7 +53,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const { t } = useTranslation();
   const { status, datasetId, busy, training } = view;
   // Until the first edit, read the previous form with the defaults it was saved against.
-  const [formEdits, setFormEdits] = usePersistedState<FlashEdits | null>(`hs-flash-form-v2:${datasetId}`, null);
+  const [formEdits, setFormEdits] = usePersistedState<FlashEdits | null>(flashFormKey(datasetId), null);
   const [previewEdits, setPreviewEdits] = usePersistedState<PreviewEdits>(`hs-flash-preview-edits:${datasetId}`, {});
   const [gpuUuid, setGpuUuid] = usePersistedState<string>(`hs-flash-gpu:${datasetId}`, '');
   const [lmPick, setLmPick] = useState('');
@@ -174,7 +174,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const lmMissing = !!lm && !lmInstalled;
   const canUseLm = lmInstalled || (!lm && (resuming || remote));
   const planEnabled = recipe.planScore?.enabled ?? planDefault;
-  const preparation = !batch && !stored ? flashPreparationNeeded(status.prepared, trainDit, planEnabled) : undefined;
+  const preparation = !batch && !stored ? flashPreparationNeeded(status.prepared, trainDit, planEnabled, recipe.rerank === true) : undefined;
   const encoderId = flashLatentEncoderFor(status.latentEncoders);
   const encoderInstalled = status.latentEncoders.some(e => e.id === encoderId && e.installed);
   const preparationBlock = !batch && !stored && status.usableTracks === 0
@@ -290,7 +290,10 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
       phaseLabel = flashCharts.trainer === 'dit' ? t('trainingStudio.assets.dit', 'DiT') : t('trainingStudio.assets.lm', 'LM');
     }
   }
-  if (job && phase === 'score-test') {
+  if (job && phase === 'reranking') {
+    phaseLabel = t('trainingStudio.job.phaseReranking', 'Re-ranking music tokens');
+    progress = job.total ? `${job.done}/${job.total}` : '';
+  } else if (job && phase === 'score-test') {
     phaseLabel = t('trainingStudio.flash.scoreTesting', 'Testing the last save against its score');
     progress = '';
   } else if (job && phase === 'plan-score') {
@@ -406,13 +409,20 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
               options={['1', '2', '3'].map(v => ({ value: v, label: v }))} />
           </PreviewField>
           <PreviewField label={t('trainingStudio.flash.field.targets', 'Targets')}
-            info={t('trainingStudio.flash.field.targetsInfo', "Hard trains on the token the audio model picked at each frame: the recipe that passed. Soft trains on the model's top eight guesses and their weights; it lost the listening test, and needs the top-eight files from Prepare.")}
+            info={t('trainingStudio.flash.field.targetsInfo', "Hard trains on the one token picked for each frame: the recipe that passed. Soft trains on the top eight guesses and their weights; it lost the listening test, and needs the top-eight files from Prepare.")}
             onReset={!recipeLocked && edits.targets !== undefined && edits.targets !== defaults.targets ? () => resetEdit('targets') : undefined}>
             <StyledSelect accent="amber" className="w-full" disabled={recipeLocked} value={recipe.targets}
               onChange={value => setEdit('targets', value === 'soft' ? 'soft' : 'hard')}
               options={[{ value: 'hard', label: t('trainingStudio.flash.targetsHard', 'Hard (the recipe that passed)') },
                 { value: 'soft', label: status.prepared?.hasTopK ? t('trainingStudio.flash.targetsSoft', 'Soft (top eight)') : t('trainingStudio.flash.targetsSoftOff', 'Soft (needs Prepare with top-eight files)'), disabled: !status.prepared?.hasTopK }]} />
           </PreviewField>
+        </div>
+        <div className="mt-3">
+          <Toggle accent="amber" disabled={recipeLocked || dispatching} checked={recipe.rerank === true} defaultValue={!stored}
+            onChange={on => on ? resetEdit('rerank') : setEdit('rerank', false)}
+            label={t('trainingStudio.flash.rerank', 'Re-rank music tokens')}
+            aria-label={t('trainingStudio.flash.rerank', 'Re-rank music tokens')}
+            info={t('trainingStudio.flash.rerankInfo', 'After Prepare guesses the music tokens, the base Flash LM picks the best-fitting guess for every frame. Music and the DiT both train on the result. Adds about six minutes per album to Prepare. Changing this prepares the dataset again.')} />
         </div>
       </details>
 

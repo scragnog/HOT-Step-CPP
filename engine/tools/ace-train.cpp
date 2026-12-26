@@ -71,6 +71,7 @@
 #include "train/flash-lm-train-run.h"   // ACE Music Flash LM LoRA trainer
 #include "train/flash-dit-train-run.h"  // ACE Music Flash DiT LoRA trainer
 #include "flash/flash-prepare-run.h"     // ACE Music Flash: album folder -> LM/DiT training songs
+#include "flash/flash-rerank-run.h"      // ACE Music Flash: those songs' tokens re-ranked by the base LM
 
 #include <chrono>
 #include <cstdarg>
@@ -441,6 +442,8 @@ static void print_usage(void) {
             "                [--latent-encoder <id> --model-registry <json> --models <dir>\n"
             "                 [--decoder <flash-decoder.gguf>: required by MS2] [--no-bass-patch: MS2 trunk only]]\n"
             "                [--plan-lm <flash-lm.gguf> [--plan-depth 2]: the base LM writes each plan].\n"
+            "  flash-rerank   The base Flash LM re-ranks a flash-prepare corpus's music tokens, in place.\n"
+            "                --lm <flash-lm.gguf> --corpus <dir> [--strength 3]. Scores must be in the manifest.\n"
             "  flash-plan-sample  Debugging: write Flash plans as compose() does, with an optional LM adapter,\n"
             "                and print every attempt write_plan rejects. --lm <lm.gguf> --caption <text> [--lora]\n"
             "                [--lyrics] [--bpm] [--duration] [--keyscale] [--timesignature] [--seed] [--takes].\n"
@@ -5123,6 +5126,30 @@ static int cmd_flash_prepare(int argc, char ** argv) {
     return flash_prepare_run(a);
 }
 
+// ─── flash-rerank ───────────────────────────────────────────────────────────
+//
+// flash/flash-rerank-run.h. Its own command, not a step of flash-prepare: the scores are merged into the
+// manifest after that one ends, and it turns TF32 off for MERT, while the LM runs here as at generation.
+static int cmd_flash_rerank(int argc, char ** argv) {
+    FlashRerankArgs a;
+    for (int i = 1; i < argc; i++) {
+        auto next = [&](const char * w) -> const char * {
+            if (i + 1 >= argc) { fprintf(stderr, "ace-train: %s needs a value\n", w); exit(2); }
+            return argv[++i];
+        };
+        if      (!strcmp(argv[i], "--lm"))       a.lm       = next("--lm");
+        else if (!strcmp(argv[i], "--corpus"))   a.corpus   = next("--corpus");
+        else if (!strcmp(argv[i], "--strength")) a.strength = (float) atof(next("--strength"));
+        else { fprintf(stderr, "ace-train flash-rerank: unknown option %s\n", argv[i]); return 2; }
+    }
+    if (a.lm.empty() || a.corpus.empty() || !(a.strength > 0.0f && a.strength <= 100.0f)) {
+        fprintf(stderr, "ace-train flash-rerank: --lm and --corpus are required, and --strength must be above 0, up to 100\n");
+        return 2;
+    }
+    ggml_time_init();
+    return flash_rerank_run(a);
+}
+
 // ─── heartmula-train ────────────────────────────────────────────────────────
 //
 // HeartMuLa backbone LoRA (train/heartmula-train-run.h). TF32 off and the
@@ -7231,6 +7258,9 @@ static int ace_train_main(int argc, char ** argv) {
     }
     if (!strcmp(argv[1], "flash-prepare")) {
         return cmd_flash_prepare(argc - 1, argv + 1);
+    }
+    if (!strcmp(argv[1], "flash-rerank")) {
+        return cmd_flash_rerank(argc - 1, argv + 1);
     }
     if (!strcmp(argv[1], "flash-plan-sample")) {
         return cmd_flash_plan_sample(argc - 1, argv + 1);

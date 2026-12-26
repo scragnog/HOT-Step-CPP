@@ -11,7 +11,7 @@ import { config, PORTABLE_MODE, PROJECT_ROOT } from '../../config.js';
 import {
   FLASH_JOINT_PARALLEL_PREVIEW_MIN_VRAM_MB, type FlashDitMode,
   FLASH_ADAPTER_DIR, FLASH_LOKR_LIMIT, FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS, flashHoldoutFor,
-  FLASH_LEGACY_ABC_SETTINGS, FLASH_PRESET_PASSES, flashLmFamily, flashSaveEveryFor, flashStepsForPasses, flashStepsWithCadence,
+  FLASH_LEGACY_ABC_SETTINGS, FLASH_PRESET_PASSES, FLASH_RERANK_STRENGTH, flashLmFamily, flashSaveEveryFor, flashStepsForPasses, flashStepsWithCadence,
   type FlashPassPreset, type FlashPlanMeterPoint, type FlashPreviewOptions, type FlashRecipe, type FlashTrainingLm,
 } from '../../contracts/flashTraining.js';
 import type { RegistryFileEntry } from '../../contracts/modelManager.js';
@@ -152,6 +152,8 @@ export function resolveFlashRecipe(input: unknown, prepared?: { tokens: number; 
   const lokrDim = adapterType === 'lokr' ? num(b, 'lokrDim', FLASH_RECIPE_DEFAULTS.lokrDim) : FLASH_RECIPE_DEFAULTS.lokrDim;
   const lokrFactor = adapterType === 'lokr' ? num(b, 'lokrFactor', FLASH_RECIPE_DEFAULTS.lokrFactor) : FLASH_RECIPE_DEFAULTS.lokrFactor;
   if (lokrFactor === 0) throw new Error('lokrFactor must be -1 or a positive whole number');
+  const rerank = b.rerank ?? FLASH_RECIPE_DEFAULTS.rerank;
+  if (typeof rerank !== 'boolean') throw new Error('rerank must be true or false');
   const planScore = b.planScore;
   if (planScore !== undefined && (!planScore || typeof planScore !== 'object'
       || typeof (planScore as FlashRecipe['planScore'])?.enabled !== 'boolean')) {
@@ -171,7 +173,7 @@ export function resolveFlashRecipe(input: unknown, prepared?: { tokens: number; 
     steps, saveEvery, rank: adapterType === 'lokr' ? FLASH_RECIPE_DEFAULTS.rank : num(b, 'rank', FLASH_RECIPE_DEFAULTS.rank),
     alpha: num(b, 'alpha', FLASH_RECIPE_DEFAULTS.alpha), adapterType, lokrDim, lokrFactor,
     learningRate: num(b, 'learningRate', FLASH_RECIPE_DEFAULTS.learningRate), weightDecay: num(b, 'weightDecay', FLASH_RECIPE_DEFAULTS.weightDecay),
-    warmup: num(b, 'warmup', FLASH_RECIPE_DEFAULTS.warmup), window, depth, seed: num(b, 'seed', FLASH_RECIPE_DEFAULTS.seed), holdout, targets,
+    warmup: num(b, 'warmup', FLASH_RECIPE_DEFAULTS.warmup), window, depth, seed: num(b, 'seed', FLASH_RECIPE_DEFAULTS.seed), holdout, targets, rerank,
     abcDropout: num(b, 'abcDropout', FLASH_RECIPE_DEFAULTS.abcDropout), historyDropout, scoreEvery, stopOn,
     ...(stopOn === 'target' ? { scoreStop, ...(scoreStop ? { ditScoreStop } : {}) } : {}),
     ...ditStepsOf(b, steps),
@@ -299,6 +301,9 @@ export function buildFlashPrepareArgs(o: { dataset: string; out: string; mert: s
   return args;
 }
 
+export const buildFlashRerankArgs = (o: { lm: string; corpus: string }): string[] =>
+  ['flash-rerank', '--lm', o.lm, '--corpus', o.corpus, '--strength', String(FLASH_RERANK_STRENGTH)];
+
 type FlashAdapterRecipe = Pick<FlashRecipe, 'adapterType' | 'lokrDim' | 'lokrFactor'>;
 
 function flashAdapterArgs(recipe?: FlashAdapterRecipe): string[] {
@@ -343,7 +348,7 @@ const FLASH_PLAN_EVERY = 4;
 export function flashPlanRecipe(scoredSongs: number, music: FlashRecipe): FlashRecipe {
   const steps = flashStepsWithCadence(20 * scoredSongs, FLASH_PLAN_EVERY);
   return { ...FLASH_RECIPE_DEFAULTS, steps, saveEvery: Math.min(50, steps),
-    depth: music.depth, holdout: music.holdout, window: music.window, stopOn: music.stopOn ?? 'budget' };
+    depth: music.depth, holdout: music.holdout, window: music.window, rerank: music.rerank ?? false, stopOn: music.stopOn ?? 'budget' };
 }
 
 export const FLASH_DIT_RECIPE = { rank: 16, alpha: 16, learningRate: 0.0001, weightDecay: 0, warmup: 50, steps: 2000, saveEvery: 250, window: 768, accum: 1, seed: 1 } as const;
