@@ -154,7 +154,7 @@ test('estimates Cyrillic and accented Latin syllables while retaining English sp
 
 test('splits Cyrillic consonants at estimated syllable boundaries', () => {
   const score = 'X:1\nV:Vocal\nK:C\n% Verse\nV:Vocal\nC D E F G A B c|\n';
-  for (const [word, expected] of [['Добрий','Доб- рий'], ['вечір','ве- чір'], ['тобі','то- бі'], ['пане','па- не'], ['господарю','гос- по- да- рю'], ['Радуйся','Ра- дуй- ся'], ['земле','зем- ле'], ['Божий','Бо- жий'], ['сьогодні','сьо- год- ні'], ["п'ять", "п'ять"], ['walking','walk- ing'], ['ве-чір','ве- чір']]) {
+  for (const [word, expected] of [['Добрий','Доб- рий'], ['вечір','ве- чір'], ['тобі','то- бі'], ['пане','па- не'], ['господарю','гос- по- да- рю'], ['Радуйся','Ра- дуй- ся'], ['земле','зем- ле'], ['Божий','Бо- жий'], ['сьогодні','сьо- год- ні'], ['знайомий','зна- йо- мий'], ["п'ять", "п'ять"], ['walking','walk- ing'], ['ве-чір','ве- чір']]) {
     const line = /^w:(.*)$/m.exec(alignLyrics(score, `[Verse]\n${word}`).abc)![1];
     assert.equal(line.replace(/(?: \*)+$/, ''), expected, word);
   }
@@ -189,4 +189,15 @@ test('skips tied notes and rests while holding a slur', () => {
   const result = alignLyrics(score, '[Verse]\nla da');
   assert.match(result.abc, /w:la \* \* _ da/);
   assert.deepEqual(lyricAttachments(result.abc).map(item => item.text), ['la', 'da']);
+});
+
+test('aligns the three reported slurred bars exactly', () => {
+  const score = 'X:1\nL:1/8\nM:4/4\nK:A\n% Verse\nV:Vocal\n"F#m"F2F2"E"E2E2"A"(A2GF)E2z2|\n"Bm"B2c2d2d2"C#"(c2B2A2)G2|\n"F#m"A4"E"(B2d2)"A"c4z4|\n';
+  const result = alignLyrics(score, '[Verse]\nДобрий вечір тобі, пане господарю. Радуйся! Ой');
+  assert.deepEqual(result.abc.match(/^w:.*$/gm), [
+    'w:Доб- рий ве- чір то- _ _ бі,',
+    'w:па- не гос- по- да- _ _ рю.',
+    'w:Ра- дуй- _ ся!',
+  ]);
+  assert.equal(result.remaining, 1);
 });

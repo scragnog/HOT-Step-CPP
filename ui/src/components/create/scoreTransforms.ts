@@ -51,7 +51,7 @@ function syllables(text: string): string[] {
       for (let i = 1; i < vowels.length; i++) {
         const begin = vowels[i - 1] + 1, end = vowels[i];
         let onset = begin;
-        if (/й/i.test(safe[onset] ?? '')) onset++;
+        if (onset + 1 < end && /й/i.test(safe[onset])) onset++;
         // Count consonants without treating soft signs as separate consonants.
         const letters = [...safe.slice(onset, end).matchAll(/[бвгґджзклмнпрстфхцчшщ]/gi)];
         if (letters.length > 1) {
