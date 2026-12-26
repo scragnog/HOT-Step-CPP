@@ -21,7 +21,7 @@ import { useBackendStore } from '@/stores/backendStore';
 import { formatDurationMs, totalEpochMs } from '@/utils/training/trainingEta';
 import { Yue2StageCard } from '@/components/training-studio/cards/Yue2StageCard';
 import { JobProgress } from '@/components/training-studio/panels/JobProgress';
-import { TRAIN_DIT_LOKR_DEFAULTS, TrainDitForm, type TrainDitFormState } from '@/components/training-studio/panels/TrainDitForm';
+import { TRAIN_DIT_LOKR_DEFAULTS, TrainDitForm, ditStepsPerEpoch, type TrainDitFormState } from '@/components/training-studio/panels/TrainDitForm';
 import { TrainingChart } from '@/components/training-studio/charts/TrainingChart';
 import { TrainingRunStats } from '@/components/training-studio/charts/TrainingRunStats';
 import { TRAIN_LM_DEFAULTS, TrainLmForm, type TrainLmFormState } from '@/components/training-studio/panels/TrainLmForm';
@@ -644,6 +644,7 @@ export const AceTrainingPage: React.FC = () => {
           onStart={() => void handleStartDit()}
         />
         {selectedDatasetId && <AceDitPreviewSettings datasetId={selectedDatasetId} value={ditPreview} onChange={setDitPreview}
+          stepsPerEpoch={ditStepsPerEpoch(ditStatus?.sampleCount ?? 0, ditForm.batch, ditForm.gradAccum)}
           disabled={jobActive || ditStarting} />}
       </div>
 

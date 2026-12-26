@@ -368,6 +368,8 @@
     "trainingStudio.aceDit.preview.enable": "Render a preview every N steps",
     "trainingStudio.aceDit.preview.enableInfo": "Renders the base model once, the weights at every Nth optimizer step, and the adapter the run saves. Training pauses for each preview and resumes exactly where it stopped, unless the card can render alongside it.",
     "trainingStudio.aceDit.preview.every": "Preview every (steps)",
+    "trainingStudio.aceDit.preview.epochStep": "Epoch {{e}} · Step {{s}}",
+    "trainingStudio.aceDit.preview.everyEpochs": "every {{n}} epochs",
     "trainingStudio.aceDit.preview.everyInfo": "Optimizer steps between previews. Each pause costs the engine restart and the render, so short intervals slow the run down.",
     "trainingStudio.aceDit.preview.failed": "Failed",
     "trainingStudio.aceDit.preview.final": "Saved adapter",

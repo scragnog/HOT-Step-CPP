@@ -223,7 +223,7 @@ import {
   safeAdapterName, variantDitModel, variantExists,
 } from '../services/training/trainLmStatus.js';
 import {
-  adapterDitRoot, ditRunDirFor, latestDitRun, readTrainDitStatus,
+  adapterDitRoot, ditRunDirFor, ditStepEpochs, latestDitRun, readTrainDitStatus,
 } from '../services/training/trainDitStatus.js';
 import {
   ACE_DIT_PREVIEW_DEFAULTS, aceDitCheckpointDir, aceDitCheckpointSteps, aceDitPreviewAudioPath, listAceDitPreviews,
@@ -7229,12 +7229,14 @@ function ditPreviewRun(ds: TrainingDatasetRow, asked: unknown, adapterName?: unk
 }
 
 function ditPreviewList(ds: TrainingDatasetRow, run: string | null) {
-  if (!run) return { run: null, prompt: null, checkpoints: [], previews: [], live: null };
+  if (!run) return { run: null, prompt: null, checkpoints: [], previews: [], live: null, stepEpochs: {}, priorEpochs: null };
   const active = queue.activeJobForDataset(ds.id);
   const pace = active?.kind === 'train-dit' && (active.opts as { adapterDir?: string }).adapterDir === run ? trainDitLivePace.get(active.id) : undefined;
+  const checkpoints = aceDitCheckpointSteps(run), records = listAceDitPreviews(run);
   return {
-    run, prompt: readAceDitRunPrompt(run), checkpoints: aceDitCheckpointSteps(run),
-    previews: listAceDitPreviews(run).map(({ file, ...p }) => ({ ...p,
+    run, prompt: readAceDitRunPrompt(run), checkpoints,
+    ...ditStepEpochs(run, [...checkpoints, ...records.map(r => r.step)]),
+    previews: records.map(({ file, ...p }) => ({ ...p,
       audioUrl: p.status === 'done' && file && aceDitPreviewAudioPath(run, file)
         ? `/api/training/datasets/${encodeURIComponent(ds.id)}/dit-previews/audio?run=${encodeURIComponent(run)}&file=${encodeURIComponent(file)}`
         : null })),

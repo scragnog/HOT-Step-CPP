@@ -112,6 +112,42 @@ export function latestDitRun(slug: string, adapterName?: string): string {
   return runs.find(r => mine(r.dir))?.dir ?? '';
 }
 
+/**
+ * The epoch each optimizer step of a run falls in, counting the epochs already
+ * in the weights it continued from. Read off its log and those runs' logs; when
+ * any is missing, nothing is labelled, since no epoch beats a wrong one.
+ */
+export function ditStepEpochs(runDir: string, steps: number[]): { stepEpochs: Record<number, number>; priorEpochs: number | null } {
+  const unknown = { stepEpochs: {}, priorEpochs: null };
+  type Log = { config?: Record<string, unknown>; saved_epoch?: unknown; epochs_run?: unknown };
+  const read = (dir: string): Log | null => {
+    try { return JSON.parse(fs.readFileSync(path.join(dir, 'dit_train_log.json'), 'utf-8')) as Log; } catch { return null; }
+  };
+  const cfg = read(runDir)?.config;
+  // The engine's own arithmetic (dit-train-run.h): ceil(n / (batch * gradAccum)).
+  const window = num(cfg?.batch) * num(cfg?.grad_accum);
+  const stepsPerEpoch = window > 0 ? Math.ceil(num(cfg?.samples) / window) : 0;
+  if (stepsPerEpoch < 1) return unknown;
+  let priorEpochs = 0;
+  const seen = new Set<string>();
+  for (let from = str(cfg?.init_adapter); from;) {
+    // The recorded path, else the same run beside this one (adapters folder moved).
+    const dir = fs.existsSync(from) ? from
+      : path.join(path.dirname(runDir), from.split(/[\\/]+/).filter(Boolean).at(-1) ?? '');
+    const log = seen.has(dir) ? null : read(dir);
+    // A continued run starts from the saved weights, not from the last epoch run.
+    const epochs = num(log?.saved_epoch) || num(log?.epochs_run);
+    if (!log || epochs < 1) return unknown;
+    seen.add(dir);
+    priorEpochs += epochs;
+    from = str(log.config?.init_adapter);
+  }
+  return {
+    stepEpochs: Object.fromEntries(steps.filter(s => s > 0).map(s => [s, priorEpochs + Math.ceil(s / stepsPerEpoch)])),
+    priorEpochs,
+  };
+}
+
 /** `.safetensors` files in a variant dir. The sidecars (preprocess_meta.json,
  *  channel_stats.json, lm_codes.jsonl) are excluded by the extension test, not
  *  by name, so a future sidecar cannot silently inflate the count. */

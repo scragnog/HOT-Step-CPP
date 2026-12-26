@@ -1927,9 +1927,13 @@ export interface AceDitPreviewList {
   checkpoints: number[];
   previews: AceDitPreviewRecord[];
   live: { jobId: string; previewEvery: number; parallel: boolean } | null;
+  /** Step to epoch, cumulative over the runs this one continued; empty when unknown. */
+  stepEpochs?: Record<number, number>;
+  priorEpochs?: number | null;
 }
 
-/** A DiT run's preview takes; `run` omitted = the training job's, else the newest run. */
+/** A DiT run's preview takes: the training job's run, else the named adapter's
+ *  newest, else the newest run trained from the dataset. */
 export function getDitPreviews(id: string, adapterName?: string, opts?: TrainingReadOptions): Promise<AceDitPreviewList> {
   return request(`/datasets/${encodeURIComponent(id)}/dit-previews${adapterName ? `?adapterName=${encodeURIComponent(adapterName)}` : ''}`, undefined, opts);
 }

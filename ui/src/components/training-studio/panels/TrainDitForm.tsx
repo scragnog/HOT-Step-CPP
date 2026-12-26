@@ -204,6 +204,11 @@ const DIT_LOKR_TARGET_LOSS: Record<DitQuality, number> = ACE_DIT_LOKR_TARGET_LOS
  *  Thorough keep the dial monotone around it. */
 const DIT_LOKR_EPOCHS: Record<DitQuality, number> = ACE_DIT_LOKR_EPOCHS;
 
+/** Optimizer steps per epoch, the engine's arithmetic (dit-train-run.h); 0
+ *  until the variant reports its songs. */
+export const ditStepsPerEpoch = (songs: number, batch: number, gradAccum: number): number =>
+  songs > 0 ? Math.ceil(songs / Math.max(1, Math.trunc(batch) * Math.trunc(gradAccum))) : 0;
+
 const ALL_STAGES: TrainDitStage[] = ['train', 'export'];
 const QUALITIES: DitQuality[] = ['fast', 'balanced', 'thorough'];
 
@@ -250,7 +255,7 @@ export const TrainDitForm: React.FC<Props> = ({
     const n = Math.max(0, Math.trunc(sampleCount ?? 0));
     if (n === 0) return null;
     const winSongs = Math.max(1, Math.trunc(value.batch) * Math.trunc(value.gradAccum));
-    const steps = Math.max(1, Math.ceil(n / winSongs) * Math.max(1, Math.trunc(value.epochs)));
+    const steps = Math.max(1, ditStepsPerEpoch(n, value.batch, value.gradAccum) * Math.max(1, Math.trunc(value.epochs)));
     let warmup = 0;
     if (value.warmupRatio > 0) {
       warmup = Math.min(Math.max(50, Math.trunc(steps * value.warmupRatio)), Math.trunc(steps / 2));

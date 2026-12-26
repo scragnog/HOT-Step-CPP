@@ -32,7 +32,9 @@ const num = (v: string, lo: number, hi: number, def: number) => {
 /** The train form's "Checkpoint previews" block. */
 export const AceDitPreviewSettings: React.FC<{
   datasetId: string; value: AceDitPreviewOptions; onChange: (next: AceDitPreviewOptions) => void; disabled?: boolean;
-}> = ({ datasetId, value: v, onChange, disabled }) => {
+  /** 0 until the preprocess variant reports its songs. */
+  stepsPerEpoch?: number;
+}> = ({ datasetId, value: v, onChange, disabled, stepsPerEpoch = 0 }) => {
   const { t } = useTranslation();
   const d = ACE_DIT_PREVIEW_DEFAULTS;
   const set = (patch: Partial<AceDitPreviewOptions>) => onChange({ ...v, ...patch });
@@ -53,6 +55,7 @@ export const AceDitPreviewSettings: React.FC<{
         info={t('trainingStudio.aceDit.preview.everyInfo', 'Optimizer steps between previews. Each pause costs the engine restart and the render, so short intervals slow the run down.')}>
         <input className={PREVIEW_INPUT} type="number" min={1} value={v.everySteps} disabled={disabled}
           onChange={e => set({ everySteps: num(e.target.value, 1, 1_000_000, d.everySteps) })} />
+        {stepsPerEpoch > 0 && <span className="text-[11px] text-zinc-500">{t('trainingStudio.aceDit.preview.everyEpochs', 'every {{n}} epochs', { n: Math.round((v.everySteps / stepsPerEpoch) * 10) / 10 })}</span>}
       </PreviewField>
       <PreviewField label={t('trainingStudio.aceDit.preview.seconds', 'Preview length (seconds)')} meta={`default ${d.seconds}`} onReset={reset('seconds')}
         info={t('trainingStudio.aceDit.preview.secondsInfo', 'How long each take is, 10 to 600 seconds.')}>
@@ -158,9 +161,11 @@ export const AceDitPreviewPanel: React.FC<{ datasetId: string; adapterName?: str
   const finals = data.previews.filter(p => p.kind === 'final');
   const points: Array<{ key: string; step: number; final?: boolean; title: string; rows: AceDitPreviewRecord[] }> = [
     ...(data.previews.some(p => p.kind === 'base') ? [{ key: 'base', step: 0, title: t('trainingStudio.aceDit.preview.base', 'Base model'), rows: data.previews.filter(p => p.kind === 'base') }] : []),
-    ...steps.map(s => ({ key: `s${s}`, step: s, title: t('trainingStudio.aceDit.preview.step', 'Step {{s}}', { s }), rows: data.previews.filter(p => p.kind === 'step' && p.step === s) })),
+    ...steps.map(s => ({ key: `s${s}`, step: s, title: data.stepEpochs?.[s]
+      ? t('trainingStudio.aceDit.preview.epochStep', 'Epoch {{e}} · Step {{s}}', { e: data.stepEpochs[s], s })
+      : t('trainingStudio.aceDit.preview.step', 'Step {{s}}', { s }), rows: data.previews.filter(p => p.kind === 'step' && p.step === s) })),
     ...(finals.length || !jobActive ? [{ key: 'final', step: finals[0]?.step ?? 0, final: true, rows: finals,
-      title: finals[0]?.savedEpoch ? t('trainingStudio.aceDit.preview.finalEpoch', 'Saved adapter (epoch {{e}})', { e: finals[0].savedEpoch })
+      title: finals[0]?.savedEpoch ? t('trainingStudio.aceDit.preview.finalEpoch', 'Saved adapter (epoch {{e}})', { e: finals[0].savedEpoch + (data.priorEpochs ?? 0) })
         : t('trainingStudio.aceDit.preview.final', 'Saved adapter') }] : []),
   ];
   const seedOk = random || seedText === '' || (/^[0-9]+$/.test(seedText) && Number(seedText) <= 0xffffffff);

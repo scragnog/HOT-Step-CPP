@@ -109,6 +109,8 @@ The Sound LoRA card has a **Checkpoint previews** block, on by default. While th
 - the weights every N optimizer steps ("Preview every", 200 by default),
 - the adapter the run saves, once it ends (its best epoch, so not always the last step).
 
+The ladder names each checkpoint by epoch and step ("Epoch 350 · Step 2450"), counting the epochs of any run it continued, and the form shows what the preview interval comes to in epochs. Each step preview is rendered from a checkpoint saved at that step, so the two always pair up. A run whose logs don't give the figure (or whose continued-from run was deleted) shows the step alone.
+
 Take 1 of every checkpoint uses the preview seed, so checkpoints compare like for like. "Takes per checkpoint" adds takes with random seeds. The prompt is the preview track's caption and lyrics (the first sung track unless you pick one), with your trigger word added; "Preview lyrics" can take the newest Lyric Studio lyrics for the album instead, so a checkpoint sings a song it never trained on. Overrides replace the caption or lyrics for the whole run.
 
 On most cards training pauses for each preview: the trainer saves its full state, the engine renders, and training resumes exactly where it stopped, on the same loss curve. A card with 48 GB of VRAM or more renders alongside training instead. Each pause costs the engine restart and the render, so a short interval slows the run down; change it while the run trains with "Preview every" above the ladder.

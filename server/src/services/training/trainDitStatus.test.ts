@@ -38,3 +38,19 @@ test('the finished run is found under another adapter name and after a newer pre
   assert.equal(st.latestDitRun('wbmix', 'nothing'), '');
   assert.equal(st.latestDitRun('never-trained'), '');
 });
+
+test('epoch labels: a fresh run, a continued one, and one whose log has no figure', () => {
+  // 25 songs at grad accum 4, batch 1: 7 optimizer steps per epoch.
+  const cfg = { samples: 25, batch: 1, grad_accum: 4 };
+  const fresh = run('dit-base', 'e', '2026-01-01_00-00-00', 'e', cfg, { saved_epoch: 300, epochs_run: 320 });
+  assert.deepEqual(st.ditStepEpochs(fresh, [0, 7, 8, 2450]), { stepEpochs: { 7: 1, 8: 2, 2450: 350 }, priorEpochs: 0 });
+  const resumed = run('dit-base', 'e', '2026-01-02_00-00-00', 'e', { ...cfg, init_adapter: fresh }, { saved_epoch: 50 });
+  assert.deepEqual(st.ditStepEpochs(resumed, [70]), { stepEpochs: { 70: 310 }, priorEpochs: 300 });
+  // A second continuation, its recorded path from before the adapters folder moved.
+  const again = run('dit-base', 'e', '2026-01-03_00-00-00', 'e', { ...cfg, init_adapter: '/old/place/2026-01-02_00-00-00' });
+  assert.equal(st.ditStepEpochs(again, [7]).stepEpochs[7], 351);
+  const old = run('dit-base', 'e', '2026-01-04_00-00-00', 'e');
+  assert.deepEqual(st.ditStepEpochs(old, [7]), { stepEpochs: {}, priorEpochs: null });
+  const orphan = run('dit-base', 'e', '2026-01-05_00-00-00', 'e', { ...cfg, init_adapter: '/gone/run' });
+  assert.deepEqual(st.ditStepEpochs(orphan, [7]), { stepEpochs: {}, priorEpochs: null });
+});
