@@ -50,7 +50,7 @@ const SORT_LABEL: Record<SortKey, [string, string]> = {
   duration: ['library.sort.duration', 'Duration'], rating: ['library.sort.rating', 'Rating'],
 };
 
-function SortControls({ sort, onChange }: { sort: SortSpec; onChange: (s: SortSpec) => void }) {
+function SortControls({ sort, onChange, compact = false }: { sort: SortSpec; onChange: (s: SortSpec) => void; compact?: boolean }) {
   const { t } = useTranslation();
   const label = (k: SortKey) => t(SORT_LABEL[k][0], SORT_LABEL[k][1]);
   const keyOptions = SORT_KEYS.map(k => ({ value: k, label: label(k) }));
@@ -58,14 +58,14 @@ function SortControls({ sort, onChange }: { sort: SortSpec; onChange: (s: SortSp
     ...SORT_KEYS.filter(k => k !== sort.key).map(k => ({ value: k, label: t('library.sort.then', 'then {{key}}', { key: label(k) }) }))];
   return (
     <div className="flex items-center gap-1">
-      <StyledSelect size="sm" value={sort.key} options={keyOptions} className="w-28" aria-label={t('library.sort.by', 'Sort by')}
+      <StyledSelect size="sm" value={sort.key} options={keyOptions} className={compact ? 'w-20 sm:w-28' : 'w-28'} aria-label={t('library.sort.by', 'Sort by')}
         onChange={key => onChange({ ...sort, key, then: sort.then === key ? 'none' : sort.then })} />
       <button
         onClick={() => onChange({ ...sort, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}
         className="px-1.5 py-1 rounded-lg text-xs text-zinc-500 hover:text-zinc-300 hover:bg-white/5 border border-zinc-200 dark:border-white/10 transition-colors"
         title={sort.dir === 'asc' ? t('library.sort.asc', 'Ascending') : t('library.sort.desc', 'Descending')}
       >{sort.dir === 'asc' ? '↑' : '↓'}</button>
-      <StyledSelect size="sm" value={sort.then} options={thenOptions} className="w-36" aria-label={t('library.sort.thenBy', 'Then sort by')}
+      <StyledSelect size="sm" value={sort.then} options={thenOptions} className={compact ? 'w-24 sm:w-36' : 'w-36'} aria-label={t('library.sort.thenBy', 'Then sort by')}
         onChange={then => onChange({ ...sort, then })} />
     </div>
   );
@@ -489,47 +489,65 @@ export const SongList: React.FC<SongListProps> = ({
   const allSelected = selectedIds.size === filteredSongs.length && filteredSongs.length > 0;
   const someSelected = selectedIds.size > 0 && !allSelected;
 
+  // The Library's header sticks to the top. On phones only sort and Select do, so the title,
+  // count, Upload and view toggle are drawn above the stuck bar there and hidden inside it.
+  const wideOnly = showImport ? 'hidden sm:contents' : 'contents';
+  const heading = (
+    <h3 className={`text-lg font-bold truncate min-w-0 ${showImport ? 'text-zinc-900 dark:text-white' : 'text-white'}`}>{title}</h3>
+  );
+  const songCount = (
+    <span className="text-xs text-zinc-500 font-medium">
+      {filteredSongs.length}{showFilters && sourceFilter !== 'all' ? ` / ${songs.length}` : ''} {plural(filteredSongs.length, 'song')}
+    </span>
+  );
+  const importButton = showImport && (
+    <button
+      onClick={openImportTracks}
+      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-pink-500/10 border border-pink-500/20 text-pink-400 hover:bg-pink-500/20 transition-colors"
+      title={t('library.importTooltip', 'Add audio files you already have — they can be post-processed like any render')}
+    >
+      <Upload size={13} />
+      {t('library.import', 'Upload into Library')}
+    </button>
+  );
+  const viewToggle = (
+    <div className="flex items-center rounded-lg border border-zinc-200 dark:border-white/10 overflow-hidden">
+      {([['grid', LayoutGrid], ['list', ListIcon], ['table', Table2]] as const).map(([mode, Icon]) => (
+        <button
+          key={mode}
+          onClick={() => changeViewMode(mode as 'list' | 'grid' | 'table')}
+          className={`p-1.5 transition-colors ${
+            activeViewMode === mode
+              ? 'bg-pink-500/20 text-pink-400'
+              : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/5'
+          }`}
+          title={mode.charAt(0).toUpperCase() + mode.slice(1) + ' view'}
+        >
+          <Icon size={14} />
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className="p-4">
+      {showImport && (
+        <div className="sm:hidden flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="min-w-0">{heading}{songCount}</div>
+          <div className="flex items-center gap-2">{importButton}{viewToggle}</div>
+        </div>
+      )}
+      <div className={showImport ? 'sticky top-0 z-30 flow-root -mt-2 -mx-4 px-4 pt-2 bg-white dark:bg-suno' : ''}>
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3 min-w-0">
-        <h3 className="text-lg font-bold text-white truncate min-w-0">{title}</h3>
+        <div className={wideOnly}>{heading}</div>
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="text-xs text-zinc-500 font-medium">
-            {filteredSongs.length}{showFilters && sourceFilter !== 'all' ? ` / ${songs.length}` : ''} {plural(filteredSongs.length, 'song')}
-          </span>
-
-          {showImport && (
-            <button
-              onClick={openImportTracks}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-pink-500/10 border border-pink-500/20 text-pink-400 hover:bg-pink-500/20 transition-colors"
-              title={t('library.importTooltip', 'Add audio files you already have — they can be post-processed like any render')}
-            >
-              <Upload size={13} />
-              {t('library.import', 'Upload into Library')}
-            </button>
-          )}
+          <div className={wideOnly}>{songCount}{importButton}</div>
 
           {/* Sort: primary key + direction, then a tie-breaker */}
-          <SortControls sort={sort} onChange={setSort} />
+          <SortControls sort={sort} onChange={setSort} compact={showImport} />
 
-          {/* View mode toggle */}
-          <div className="flex items-center rounded-lg border border-zinc-200 dark:border-white/10 overflow-hidden">
-            {([['grid', LayoutGrid], ['list', ListIcon], ['table', Table2]] as const).map(([mode, Icon]) => (
-              <button
-                key={mode}
-                onClick={() => changeViewMode(mode as 'list' | 'grid' | 'table')}
-                className={`p-1.5 transition-colors ${
-                  activeViewMode === mode
-                    ? 'bg-pink-500/20 text-pink-400'
-                    : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/5'
-                }`}
-                title={mode.charAt(0).toUpperCase() + mode.slice(1) + ' view'}
-              >
-                <Icon size={14} />
-              </button>
-            ))}
-          </div>
+          <div className={wideOnly}>{viewToggle}</div>
 
           {!selectionMode ? (
             <button
@@ -550,44 +568,9 @@ export const SongList: React.FC<SongListProps> = ({
         </div>
       </div>
 
-      {/* Source Filter Tabs — only on Library page */}
-      {showFilters && (
-        <div className="flex items-center gap-1.5 mb-4 overflow-x-auto scrollbar-hide">
-          {SOURCE_FILTERS.map(f => {
-            const isActive = sourceFilter === f.id;
-            const count = sourceCounts[f.id] || 0;
-            return (
-              <button
-                key={f.id}
-                onClick={() => { setSourceFilter(f.id); exitSelectionMode(); }}
-                className={`
-                  flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold
-                  border transition-all duration-200 whitespace-nowrap
-                  ${isActive
-                    ? f.color
-                    : 'text-zinc-500 bg-transparent border-transparent hover:text-zinc-700 dark:hover:text-zinc-300 hover:bg-white/5'
-                  }
-                `}
-              >
-                {f.label}
-                {count > 0 && (
-                  <span className={`
-                    min-w-[18px] h-4 px-1 rounded-full text-[10px] font-bold
-                    flex items-center justify-center
-                    ${isActive ? 'bg-white/15' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'}
-                  `}>
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
       {/* Bulk Action Bar */}
       {selectionMode && (
-        <div className="flex items-center gap-2 mb-3 px-3 py-2.5 rounded-xl bg-zinc-100/80 dark:bg-zinc-800/80 border border-zinc-200 dark:border-white/5">
+        <div className={`flex items-center gap-2 mb-3 px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-white/5 bg-zinc-100/80 dark:bg-zinc-800/80 ${showImport ? 'overflow-x-auto whitespace-nowrap' : ''}`}>
           <button
             onClick={allSelected ? deselectAll : selectAll}
             className="p-1 rounded text-zinc-600 dark:text-zinc-400 hover:text-white transition-colors"
@@ -672,6 +655,43 @@ export const SongList: React.FC<SongListProps> = ({
               </button>
             </>
           )}
+        </div>
+      )}
+
+      </div>
+
+      {/* Source Filter Tabs — only on Library page */}
+      {showFilters && (
+        <div className="flex items-center gap-1.5 mb-4 overflow-x-auto scrollbar-hide">
+          {SOURCE_FILTERS.map(f => {
+            const isActive = sourceFilter === f.id;
+            const count = sourceCounts[f.id] || 0;
+            return (
+              <button
+                key={f.id}
+                onClick={() => { setSourceFilter(f.id); exitSelectionMode(); }}
+                className={`
+                  flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold
+                  border transition-all duration-200 whitespace-nowrap
+                  ${isActive
+                    ? f.color
+                    : 'text-zinc-500 bg-transparent border-transparent hover:text-zinc-700 dark:hover:text-zinc-300 hover:bg-white/5'
+                  }
+                `}
+              >
+                {f.label}
+                {count > 0 && (
+                  <span className={`
+                    min-w-[18px] h-4 px-1 rounded-full text-[10px] font-bold
+                    flex items-center justify-center
+                    ${isActive ? 'bg-white/15' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'}
+                  `}>
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
 
