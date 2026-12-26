@@ -31,22 +31,27 @@ import { FLASH_CODES_EXT } from '../services/backends/flash/codes.js';
 
 const router = Router();
 
+/** The songs columns deleteSongFiles reads. A query feeding it must select all of them. */
+const SONG_FILE_COLUMNS = 'audio_url, mastered_audio_url, noadapter_audio_url, latent_url, '
+  + 'kick_stem_url, snare_stem_url, hihat_stem_url';
+
 /**
- * Delete the lyric sidecars (and Flash music codes) that share a render's filename stem.
- *
- * Deleting a song removed its audio variants but left `.lrc` and
- * `.lyrics.json` behind, so every deleted track leaked two orphan files into
- * the audio folder. Sidecars live beside the BASE render, so one stem covers
- * every variant of the song.
+ * Delete a song's files: audio variants, latent, drum stems, and the sidecars
+ * written beside the BASE render (same stem, so one pass covers every variant).
  */
-function deleteLyricSidecars(audioUrl: string | null | undefined): void {
-  if (!audioUrl) return;
-  const stem = path.basename(audioUrl).replace(/\.[^.]+$/, '');
-  for (const ext of ['.lrc', '.lyrics.json', FLASH_CODES_EXT]) {
-    const filepath = path.join(config.data.audioDir, stem + ext);
+function deleteSongFiles(song: Record<string, string | null>): void {
+  for (const column of SONG_FILE_COLUMNS.split(', ')) {
+    const url = song[column];
+    if (!url || url.startsWith('extracting:')) continue;
+    const filepath = path.join(config.data.audioDir, path.basename(url));
+    if (fs.existsSync(filepath)) fs.unlinkSync(filepath);
+  }
+  if (!song.audio_url) return;
+  const stem = path.basename(song.audio_url).replace(/\.[^.]+$/, '');
+  for (const ext of ['.lrc', '.lyrics.json', FLASH_CODES_EXT, '.score.abc', '.semantic.json', '.yue2-request.json']) {
     try {
-      if (fs.existsSync(filepath)) fs.unlinkSync(filepath);
-    } catch { /* best effort — never fail a delete over a sidecar */ }
+      fs.rmSync(path.join(config.data.audioDir, stem + ext), { force: true });
+    } catch { /* best effort: never fail a delete over a sidecar */ }
   }
 }
 
@@ -378,50 +383,7 @@ router.delete('/:id', (req, res) => {
     .get(req.params.id, userId) as any;
   if (!song) { res.status(404).json({ error: 'Song not found' }); return; }
 
-  // Delete audio file if it exists
-  if (song.audio_url) {
-    const filename = path.basename(song.audio_url);
-    const filepath = path.join(config.data.audioDir, filename);
-    if (fs.existsSync(filepath)) {
-      fs.unlinkSync(filepath);
-    }
-  }
-  // Delete mastered audio file if it exists
-  if (song.mastered_audio_url) {
-    const masteredFilename = path.basename(song.mastered_audio_url);
-    const masteredFilepath = path.join(config.data.audioDir, masteredFilename);
-    if (fs.existsSync(masteredFilepath)) {
-      fs.unlinkSync(masteredFilepath);
-    }
-  }
-  // Delete no-adapter reference render if it exists
-  if (song.noadapter_audio_url) {
-    const refFilename = path.basename(song.noadapter_audio_url);
-    const refFilepath = path.join(config.data.audioDir, refFilename);
-    if (fs.existsSync(refFilepath)) {
-      fs.unlinkSync(refFilepath);
-    }
-  }
-  // Delete latent file if it exists
-  if (song.latent_url) {
-    const latentFilename = path.basename(song.latent_url);
-    const latentFilepath = path.join(config.data.audioDir, latentFilename);
-    if (fs.existsSync(latentFilepath)) {
-      fs.unlinkSync(latentFilepath);
-    }
-  }
-  // Delete drum stem files if they exist
-  for (const stemUrl of [song.kick_stem_url, song.snare_stem_url, song.hihat_stem_url]) {
-    if (stemUrl && !stemUrl.startsWith('extracting:')) {
-      const stemFilename = path.basename(stemUrl);
-      const stemFilepath = path.join(config.data.audioDir, stemFilename);
-      if (fs.existsSync(stemFilepath)) {
-        fs.unlinkSync(stemFilepath);
-      }
-    }
-  }
-
-  deleteLyricSidecars(song.audio_url);
+  deleteSongFiles(song);
 
   getDb().prepare('DELETE FROM songs WHERE id = ?').run(req.params.id);
   cleanupDeletedSongs([req.params.id]);
@@ -437,23 +399,9 @@ router.delete('/', (req, res) => {
   const userId = getUserId(req);
   if (!userId) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
-  const songs = getDb().prepare('SELECT audio_url FROM songs WHERE user_id = ?').all(userId) as any[];
-
-  // Delete audio files
-  for (const song of songs) {
-    if (song.audio_url) {
-      const filename = path.basename(song.audio_url);
-      const filepath = path.join(config.data.audioDir, filename);
-      if (fs.existsSync(filepath)) {
-        fs.unlinkSync(filepath);
-      }
-      deleteLyricSidecars(song.audio_url);
-    }
-  }
-
-  // Get all song IDs before deleting (for Lireek cascade)
-  const allSongs = getDb().prepare('SELECT id FROM songs WHERE user_id = ?').all(userId) as any[];
-  const allIds = allSongs.map((s: any) => s.id);
+  const songs = getDb().prepare(`SELECT id, ${SONG_FILE_COLUMNS} FROM songs WHERE user_id = ?`).all(userId) as any[];
+  songs.forEach(deleteSongFiles);
+  const allIds = songs.map((s: any) => s.id);
 
   const result = getDb().prepare('DELETE FROM songs WHERE user_id = ?').run(userId);
   cleanupDeletedSongs(allIds);
@@ -478,25 +426,10 @@ router.post('/bulk-delete', (req, res) => {
   // Fetch all matching songs to get file paths
   const placeholders = ids.map(() => '?').join(',');
   const songs = getDb()
-    .prepare(`SELECT id, audio_url, mastered_audio_url, noadapter_audio_url FROM songs WHERE id IN (${placeholders}) AND user_id = ?`)
+    .prepare(`SELECT id, ${SONG_FILE_COLUMNS} FROM songs WHERE id IN (${placeholders}) AND user_id = ?`)
     .all(...ids, userId) as any[];
 
-  // Delete audio files from disk
-  for (const song of songs) {
-    if (song.audio_url) {
-      const filepath = path.join(config.data.audioDir, path.basename(song.audio_url));
-      if (fs.existsSync(filepath)) fs.unlinkSync(filepath);
-    }
-    if (song.mastered_audio_url) {
-      const filepath = path.join(config.data.audioDir, path.basename(song.mastered_audio_url));
-      if (fs.existsSync(filepath)) fs.unlinkSync(filepath);
-    }
-    if (song.noadapter_audio_url) {
-      const filepath = path.join(config.data.audioDir, path.basename(song.noadapter_audio_url));
-      if (fs.existsSync(filepath)) fs.unlinkSync(filepath);
-    }
-    deleteLyricSidecars(song.audio_url);
-  }
+  songs.forEach(deleteSongFiles);
 
   // Delete from DB
   const result = getDb()
