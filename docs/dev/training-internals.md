@@ -1215,11 +1215,17 @@ current corpus and checkpoint files on disk.
   3,000; Fast, Balanced and Thorough are 5, 10 and 15 passes). The server defaults a missing
   `steps` to ten passes and validates every field (`resolveFlashRecipe`).
 - **Two sets of defaults (HOTSTEP-1793).** The Train form starts from `FLASH_HOT_APPROVED`
-  (`flashDefaults` in the UI's `flashRecipe.ts`), and its edits are changes from that.
+  (`flashDefaults` in the UI's `flashRecipe.ts`). HOT-Approved uses LoKr dim 128 and factor 4
+  for both trainers. Music uses alpha 128. The DiT keeps alpha 16, so its factored sites
+  use scale 0.125. `flashDiskNeed` counts each LoKr adapter with `flashAdapterBytes` and
+  reserves three more copies for the resume state.
   `FLASH_RECIPE_DEFAULTS` stays what a stored run or an API request falls back to: rank 32 and a
-  fixed budget. Edits and user presets saved before the switch were changes from Balanced;
-  `flashPresetLoad` and `flashOldEdits` fill in what those left out. A preset saved now names every
-  HOT-Approved field itself (`flashPresetSnapshot`), so moving the starting point again is safe.
+  fixed budget. The pass presets still use LoRA at rank 32 and alpha 32. `flashPresetLoad`
+  and `flashOldEdits` fill in missing fields from Balanced for the oldest presets and forms.
+  Train and Prepare read v3 form edits through `flashStoredEdits`. Edited v1 and v2 forms
+  keep LoRA 64/64 or their chosen adapter, including the old LoKr defaults of dim 32,
+  factor 8 and alpha 32. Empty forms follow HOT-Approved. `flashPresetSnapshot` saves
+  rank for LoRA and DoRA even though LoKr ignores rank when matching HOT-Approved.
 - **History dropout (HOTSTEP-1839).** HOT-Approved uses `historyDropout: 0.5` and up to
   1,400 steps with the same target stops. The Music trainer gets `--history-dropout` in
   both independent and joint training. Plan & score and the DiT do not use it. Pass
@@ -1227,7 +1233,7 @@ current corpus and checkpoint files on disk.
   keeps the saved value, with 0 for older states. Flash dispatch requires the worker
   to run the same commit, so an older worker cannot silently drop the setting.
 
-  Two albums of about 13 songs each were tested with the Music adapter alone. These
+  The listening tests used rank 64 LoRA for Music alone on two albums of about 13 songs each. These
   are the percentages of lyric words heard correctly over eight takes per album at
   step 1,400. The repeat used a different training seed.
 

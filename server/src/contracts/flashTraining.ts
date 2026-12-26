@@ -1,5 +1,5 @@
 // Flash adapter training contracts shared by the Node server and the React UI
-// (types and constants only). HOTSTEP-1582 (W4), plan: HOTSTEP-1510.
+// and their pure helpers. HOTSTEP-1582 (W4), plan: HOTSTEP-1510.
 //
 // The server half (prepare and train runners, run folders, ladder, scores) and the
 // UI half (Training Studio target `flash`) build on these. Change this file first,
@@ -224,9 +224,44 @@ export type FlashPassPreset = Exclude<FlashPresetId, 'hot-approved'>;
 export const FLASH_PRESET_PASSES = { fast: 5, balanced: 10, thorough: 15 } as const;
 /** The Train form's starting point, and what its preset button goes back to. The form also turns on Plan & score and Train
  *  DiT, in the mode the GPU has room for. Stored runs and API requests still fall back to FLASH_RECIPE_DEFAULTS. */
-export const FLASH_HOT_APPROVED = { steps: 1400, saveEvery: 200, rank: 64, alpha: 64, adapterType: 'lora', historyDropout: 0.5,
+export const FLASH_HOT_APPROVED = { steps: 1400, saveEvery: 200, lokrDim: 128, lokrFactor: 4, alpha: 128, adapterType: 'lokr', historyDropout: 0.5,
   rerank: true, stopOn: 'target', scoreStop: true, ditScoreStop: true } as const;
-export const FLASH_PRESET_HEARD: Record<FlashPresetId, boolean> = { 'hot-approved': true, fast: false, balanced: true, thorough: false };
+export const FLASH_PRESET_HEARD: Record<FlashPresetId, boolean> = { 'hot-approved': false, fast: false, balanced: true, thorough: false };
+
+/** Flash LM and DiT projections. Both have 18 delta and six attention layers. Loop visits share weights. */
+const FLASH_MLP = [[2048, 6144], [2048, 6144], [6144, 2048]];
+const FLASH_LM_DELTA = [[2048, 8192], [2048, 32], [2048, 2048], ...FLASH_MLP];
+const FLASH_DIT_DELTA = [[2048, 6144], [2048, 2048], [2048, 16], [2048, 16], [2048, 2048], ...FLASH_MLP];
+const FLASH_ATTN = [[2048, 4096], [2048, 512], [2048, 512], [2048, 2048], ...FLASH_MLP];
+
+/** The smaller factor selected by the trainer's LyCORIS rule in lokr-common.h. */
+function smallerLokrFactor(size: number, factor: number): number {
+  if (factor > 0 && size % factor === 0) return Math.min(factor, size / factor);
+  let divisor = Math.floor(Math.min(Math.sqrt(size), factor < 0 ? size : factor));
+  while (size % divisor !== 0) divisor--;
+  return divisor;
+}
+
+/** F32 payload of one saved adapter, excluding the safetensors header. */
+export function flashAdapterBytes(recipe: Pick<FlashRecipe, 'rank' | 'adapterType' | 'lokrDim' | 'lokrFactor'>, model: 'lm' | 'dit' = 'lm'): number | null {
+  const { rank, adapterType, lokrDim = FLASH_RECIPE_DEFAULTS.lokrDim, lokrFactor = FLASH_RECIPE_DEFAULTS.lokrFactor } = recipe;
+  if (adapterType === 'lokr' ? !validLokr(lokrDim, lokrFactor) : !Number.isInteger(rank) || rank < 1 || rank > 256) return null;
+  const siteParams = ([input, output]: number[]) => {
+    if (adapterType !== 'lokr') return rank * (input + output) + (adapterType === 'dora' ? output : 0);
+    const inM = smallerLokrFactor(input, lokrFactor), inN = input / inM;
+    const outL = smallerLokrFactor(output, lokrFactor), outK = output / outL;
+    const w2 = lokrDim < Math.max(inN, outK) / 2 ? lokrDim * (inN + outK) : inN * outK;
+    return inM * outL + w2 + 1; // Per-site scale scalar.
+  };
+  const delta = (model === 'dit' ? FLASH_DIT_DELTA : FLASH_LM_DELTA).map(siteParams).reduce((sum, count) => sum + count, 0);
+  const attention = FLASH_ATTN.map(siteParams).reduce((sum, count) => sum + count, 0);
+  return 4 * (18 * delta + 6 * attention + 1); // File-wide scale scalar.
+}
+
+function validLokr(dim: number, factor: number): boolean {
+  return Number.isInteger(dim) && dim >= 1 && dim <= FLASH_LOKR_LIMIT
+    && Number.isInteger(factor) && factor >= -1 && factor !== 0 && factor <= FLASH_LOKR_LIMIT;
+}
 
 /** Steps for a number of passes over `tokens` prepared tokens, clamped to FLASH_STEP_LIMITS. */
 export function flashStepsForPasses(tokens: number, window: number, passes: number, scoreEvery = 0): number {

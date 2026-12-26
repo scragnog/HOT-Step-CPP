@@ -17,11 +17,11 @@ import { Toggle } from '@/components/shared/controls/Toggle';
 import { Yue2SplitChart } from '@/components/training-studio/charts/Yue2SplitChart';
 import { TrainingEtaLine } from '@/components/training-studio/charts/TrainingEtaLine';
 import {
-  FLASH_FIELDS, flashActivePreset, flashAdapterBytes, flashChanged, flashDefaults, flashFormKey, flashHotRecipe, flashOldEdits, flashPlanScoreDefault, flashParallelNeedGb,
-  flashPresetEdits, flashPresetLoad, flashPresetSnapshot, flashPreviousEdits, flashRecipeError, flashRecipeOf, flashTrainRequest, type FlashEdits, type FlashNumericKey,
+  FLASH_FIELDS, flashActivePreset, flashAdapterBytes, flashChanged, flashDefaults, flashFormKey, flashHotRecipe, flashPlanScoreDefault, flashParallelNeedGb,
+  flashPresetEdits, flashPresetLoad, flashPresetSnapshot, flashStoredEdits, flashRecipeError, flashRecipeOf, flashTrainRequest, type FlashEdits, type FlashNumericKey,
 } from '@/components/training-studio/lib/flashRecipe';
 import { trainingRunEta } from '@/components/training-studio/lib/trainingRunEta';
-import { ChangedSettingsRow, readStored, useNamedPresets, UserPresetRow } from '@/components/training-studio/lib/trainingUserPresets';
+import { ChangedSettingsRow, useNamedPresets, UserPresetRow } from '@/components/training-studio/lib/trainingUserPresets';
 import { PreviewField, TrainingPresetChoice, TrainingPreviewSettings, TrainingRunPicker } from '@/components/training-studio/panels/TrainingPreviewPanel';
 import { FlashCheckpointLadder } from '@/components/training-studio/runs/FlashCheckpointLadder';
 import { FlashTargetSummary } from '@/components/training-studio/runs/FlashTargetSummary';
@@ -119,11 +119,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
   const resuming = !!saved;
   const jointResume = saved?.dit?.mode === 'together';
   const stored = active ?? saved;
-  const newEdits = (previous: FlashEdits | null) => {
-    if (previous) return previous;
-    const old = readStored<FlashEdits | null>(`hs-flash-form:${datasetId}`, null);
-    return old ? flashPreviousEdits(old) : flashOldEdits(status, readStored(`hs-flash-edits:${datasetId}`, {}));
-  };
+  const newEdits = (previous: FlashEdits | null) => flashStoredEdits(datasetId, status, previous);
   const edits = resuming ? resumeEdits : newEdits(formEdits);
   const setEdits = (next: (previous: FlashEdits) => FlashEdits) => resuming ? setResumeEdits(next) : setFormEdits(previous => next(newEdits(previous)));
   const recipe: FlashRecipe = active?.recipe ?? (resuming
@@ -365,7 +361,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
 
       <div className="mt-4">
         <ParamLabel label={t('trainingStudio.yue2.method.preset', 'Preset')} className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
-          info={t('trainingStudio.flash.presetInfo', 'HOT-Approved starts with rank 64 LoRA, history dropout 0.5 and up to 1,400 steps. Plan & score, Train DiT and both Target stops are on. The models train together if the GPU has room. Fast, Balanced and Thorough set a budget in passes over the prepared album.')} />
+          info={t('trainingStudio.flash.presetInfo', 'HOT-Approved uses LoKr with dim 128, factor 4 and alpha 128 for Music. It sets history dropout to 0.5 and trains for up to 1,400 steps. Plan & score, Train DiT and both Target stops are on. The models train together if the GPU has room. Fast, Balanced and Thorough set a budget in passes over the prepared album.')} />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-2">
           {FLASH_PRESET_IDS.map(id => <TrainingPresetChoice key={id} disabled={recipeLocked} selected={activePreset === id}
             onClick={() => pickPreset(id)}>
@@ -391,7 +387,7 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
           info={t('trainingStudio.flash.adapterTypeInfo', 'LoRA trains a standard low-rank pair. LoKr trains a Kronecker-factored delta. DoRA adds a learned magnitude per output row to the LoRA pair and takes longer per update. The type applies to both trainers.')}
           onReset={!recipeLocked && adapterType !== defaults.adapterType ? () => resetEdit('adapterType') : undefined}>
           <StyledSelect accent="amber" className="w-full" disabled={recipeLocked} value={adapterType}
-            onChange={value => setEdit('adapterType', FLASH_ADAPTER_TYPES.find(type => type === value) ?? FLASH_RECIPE_DEFAULTS.adapterType)}
+            onChange={value => setEdit('adapterType', FLASH_ADAPTER_TYPES.find(type => type === value) ?? FLASH_HOT_APPROVED.adapterType)}
             options={[{ value: 'lora', label: 'LoRA' }, { value: 'lokr', label: 'LoKr' }, { value: 'dora', label: 'DoRA' }]} />
         </PreviewField>
         {mainFields.map(numberField)}
@@ -552,7 +548,8 @@ export function FlashTrainCard({ view }: { view: FlashTrainingView }) {
       <p className="text-[11px] text-zinc-500 mt-3">{!active && resuming
         ? t('trainingStudio.flash.resumeSummary', 'Resume {{run}} from step {{step}} with its saved recipe.', { run: saved.run, step: saved.step })
         : passAfterPrepare ? t('trainingStudio.flash.stepsAfterPrepare', 'The step budget will be set after Prepare.')
-        : t('trainingStudio.flash.recipeSummary', 'Flash LM LoRA · rank {{rank}} · alpha {{alpha}} · {{steps}} steps · {{targets}} targets', { ...recipe })}</p>
+        : adapterType === 'lokr' ? t('trainingStudio.flash.lokrSummary', 'Flash LM LoKr · dim {{lokrDim}} · factor {{lokrFactor}} · alpha {{alpha}} · {{steps}} steps · {{targets}} targets', { ...recipe })
+        : t('trainingStudio.flash.recipeSummary', 'Flash LM {{type}} · rank {{rank}} · alpha {{alpha}} · {{steps}} steps · {{targets}} targets', { ...recipe, type: adapterType === 'dora' ? 'DoRA' : 'LoRA' })}</p>
       <p className="text-[11px] text-zinc-500 mt-1">{t('trainingStudio.flash.adapterFolder', 'Adapters are saved in your global adapters folder under flash-lm-adapters/, one folder per run, and appear in the Flash LM adapter picker.')}</p>
       {!busy && preparation && !preparationBlock && <p role="status" className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
         {preparation === 'scores' ? t('trainingStudio.flash.prepareScoresFirst', 'Start writes ABC scores first, then trains.')

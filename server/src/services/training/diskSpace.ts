@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../../config.js';
-import type { FlashRecipe } from '../../contracts/flashTraining.js';
+import { flashAdapterBytes, type FlashRecipe } from '../../contracts/flashTraining.js';
 
 export const DISK_FULL = 'Disk full:';
 
@@ -18,13 +18,21 @@ const FULL_BYTES = 2 * GiB;
 /** ponytail: one floor for the YuE2, HeartMuLa and MM3 queues. Size them per recipe, as Flash is, if it pauses too late. */
 export const BATCH_MIN_FREE_BYTES = 5 * GiB;
 
-/** A Flash run keeps an adapter and a resume state at every save: at rank 64 about
- *  1 GiB for the LM and 0.3 GiB for the DiT (a 1,000-step run wrote 6.6 GB). The
- *  extra 2 GiB covers Plan & score and the takes. */
-export function flashDiskNeed(recipe: Pick<FlashRecipe, 'steps' | 'saveEvery' | 'rank' | 'ditSteps'>, dit: boolean, fromStep = 0): number {
-  const saves = (to: number) => Math.ceil(Math.max(0, to - fromStep) / recipe.saveEvery);
-  const atRank64 = saves(recipe.steps) + (dit ? 0.3 * saves(recipe.ditSteps ?? recipe.steps) : 0);
-  return (atRank64 * recipe.rank / 64 + 2) * GiB;
+/** Each save writes an adapter and a state with the weights and both Adam moments.
+ *  Round LoKr up to the next tenth of a GiB per model. Reserve 2 GiB for Plan & score and takes. */
+export function flashDiskNeed(recipe: Pick<FlashRecipe, 'steps' | 'saveEvery' | 'rank' | 'ditSteps' | 'ditSaveEvery' | 'adapterType' | 'lokrDim' | 'lokrFactor'>, dit: boolean, fromStep = 0): number {
+  const saves = (to: number, every: number) => Math.ceil(Math.max(0, to - fromStep) / every);
+  const perSave = (model: 'lm' | 'dit') => {
+    if (recipe.adapterType === 'lokr') {
+      const bytes = flashAdapterBytes(recipe, model);
+      if (bytes !== null) return Math.ceil(4 * bytes / GiB * 10) / 10;
+    }
+    // Music uses the selected rank. The DiT always uses rank 16 for LoRA and DoRA.
+    return model === 'lm' ? recipe.rank / 64 : 0.3;
+  };
+  const music = saves(recipe.steps, recipe.saveEvery) * perSave('lm');
+  const diffusion = dit ? saves(recipe.ditSteps ?? recipe.steps, recipe.ditSaveEvery ?? recipe.saveEvery) * perSave('dit') : 0;
+  return (music + diffusion + 2) * GiB;
 }
 
 /** null when the drive cannot be read: an unknown reading never blocks a run. */

@@ -13,8 +13,7 @@ import { queryManager } from '@/queries/invalidation';
 import { trainingQueries } from '@/queries/training-data/queries';
 import { useActiveTrainingJob } from '@/queries/training-runs/hooks';
 import { useTrainingStore } from '@/stores/trainingStore';
-import { flashFormKey, type FlashEdits } from '@/components/training-studio/lib/flashRecipe';
-import { readStored } from '@/components/training-studio/lib/trainingUserPresets';
+import { flashStoredEdits } from '@/components/training-studio/lib/flashRecipe';
 import type { TrainingRenderContext } from '@/components/training-studio/lib/trainingPluginTypes';
 
 export interface FlashTrainingView {
@@ -61,7 +60,7 @@ export function useFlashController({ datasetId }: TrainingRenderContext): FlashT
     if (wasBusy.current && !busy) void queryManager.invalidate(client, key);
     wasBusy.current = busy;
   }, [busy, client, key]);
-  const rerank = readStored<FlashEdits | null>(flashFormKey(datasetId), null)?.rerank ?? FLASH_HOT_APPROVED.rerank;
+  const rerank = flashStoredEdits(datasetId, status).rerank ?? FLASH_HOT_APPROVED.rerank;
   const refresh = () => queryManager.invalidate(client, key);
 
   const remote = worker !== null ? t('trainingStudio.flash.localOnly', 'Flash training runs on this PC only. Set Train on to this PC.') : undefined;

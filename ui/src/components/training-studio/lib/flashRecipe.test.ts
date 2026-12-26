@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { FLASH_PREVIEW_DEFAULTS, FLASH_RECIPE_DEFAULTS, type FlashStatusResponse } from '../../../../../server/src/contracts/flashTraining';
 import {
   flashActivePreset, flashAdapterBytes, flashChanged, flashDefaults, flashHotRecipe, flashOldEdits, flashPassesForSteps, flashPlanScoreDefault, flashPresetEdits, flashPresetLoad, flashPresetSnapshot,
-  flashPreviewMode, flashRecipeError, flashRecipeOf, flashTrainRequest, type FlashEdits,
+  flashPreviewMode, flashPreviousEdits, flashRecipeError, flashRecipeOf, flashTrainRequest, type FlashEdits,
 } from './flashRecipe';
 
 const prepared = { songs: 13, tokens: 50_897, hasTopK: true, hasAbc: false, preparedAt: 'T', stale: false };
@@ -17,12 +17,12 @@ const wasDefault = { ...FLASH_RECIPE_DEFAULTS, steps: 994, saveEvery: 250, score
 test('a new form is HOT-Approved, prepared or not, and a click on the preset goes back to it', () => {
   for (const s of [status(), status(null)]) {
     const d = flashDefaults(s);
-    assert.deepEqual([d.steps, d.saveEvery, d.rank, d.alpha, d.adapterType, d.stopOn, d.scoreStop, d.ditScoreStop, d.historyDropout], [1400, 200, 64, 64, 'lora', 'target', true, true, 0.5]);
+    assert.deepEqual([d.steps, d.saveEvery, d.lokrDim, d.lokrFactor, d.alpha, d.adapterType, d.stopOn, d.scoreStop, d.ditScoreStop, d.historyDropout], [1400, 200, 128, 4, 128, 'lokr', 'target', true, true, 0.5]);
     assert.equal(flashHotRecipe(d), true);
   }
-  const moved: FlashEdits = { steps: 500, saveEvery: 100, rank: 8, alpha: 4, adapterType: 'dora', historyDropout: 0, stopOn: 'budget', scoreStop: false, ditScoreStop: false, planScore: { enabled: false } };
+  const moved: FlashEdits = { steps: 500, saveEvery: 100, lokrDim: 8, lokrFactor: 2, alpha: 4, adapterType: 'dora', historyDropout: 0, stopOn: 'budget', scoreStop: false, ditScoreStop: false, planScore: { enabled: false } };
   for (const [key, value] of Object.entries(moved)) if (key !== 'planScore') assert.equal(flashHotRecipe(flashRecipeOf(status(), { [key]: value })), false, key);
-  const clicked = flashPresetEdits('hot-approved', { ...moved, learningRate: 1e-4 }, prepared.tokens, 512);
+  const clicked = flashPresetEdits('hot-approved', { ...moved, rank: 8, learningRate: 1e-4 }, prepared.tokens, 512);
   assert.deepEqual(clicked, { learningRate: 1e-4 }, 'only its own settings move');
   assert.equal(flashHotRecipe(flashRecipeOf(status(), clicked)), true);
 });
@@ -30,8 +30,12 @@ test('a new form is HOT-Approved, prepared or not, and a click on the preset goe
 test('the hold-out follows the album, and LoKr keeps its alpha at its dim', () => {
   assert.equal(flashDefaults(status()).holdout, 1, 'a 13-song album holds one out');
   assert.equal(flashDefaults(status({ ...prepared, songs: 4 })).holdout, 0, 'a small album holds none out');
-  assert.equal(flashRecipeOf(status(), { adapterType: 'lokr' }).alpha, 32);
-  assert.equal(flashRecipeOf(status(), { adapterType: 'dora' }).alpha, 64);
+  assert.equal(flashRecipeOf(status(), { adapterType: 'lokr' }).alpha, 128);
+  assert.ok(flashHotRecipe({ ...flashDefaults(status()), rank: 64 }), 'rank is inactive for LoKr');
+  for (const adapterType of ['lora', 'dora'] as const) {
+    const recipe = flashRecipeOf(status(), { adapterType });
+    assert.deepEqual([recipe.rank, recipe.alpha], [64, 64]);
+  }
 });
 
 test('Fast, Balanced and Thorough are 5, 10 and 15 passes of the recipe they always were, and the form recognises them', () => {
@@ -88,8 +92,19 @@ test('presets and forms saved before HOT-Approved was the starting point keep th
   assert.deepEqual(flashRecipeOf(status(), flashOldEdits(status(), { rank: 16 })), { ...wasDefault, rank: 16 });
 });
 
+test('v1 and v2 keep old LoKr settings and custom LoRA edits, but an empty form takes the new preset', () => {
+  for (const version of [1, 2] as const) {
+    const restore = (old: FlashEdits) => flashRecipeOf(status(), flashPreviousEdits(old, version));
+    assert.deepEqual(restore({}), flashDefaults(status()));
+    const lokr = restore({ adapterType: 'lokr', rerank: false });
+    assert.deepEqual([lokr.lokrDim, lokr.lokrFactor, lokr.alpha, lokr.rerank], [32, 8, 32, false]);
+    const lora = restore({ rank: 16, seed: 42 });
+    assert.deepEqual([lora.adapterType, lora.rank, lora.alpha, lora.seed], ['lora', 16, 64, 42]);
+  }
+});
+
 test('a preset saved now names its settings, so it loads as the recipe it was saved from', () => {
-  for (const edits of [{}, { learningRate: 1e-4 }, { steps: 100 }, { adapterType: 'lokr' }, { stopOn: 'budget' }, pass('fast')] as FlashEdits[]) {
+  for (const edits of [{}, { learningRate: 1e-4 }, { steps: 100 }, { adapterType: 'lora' }, { adapterType: 'dora', rank: 16 }, { stopOn: 'budget' }, pass('fast')] as FlashEdits[]) {
     const recipe = flashRecipeOf(status(), edits);
     assert.deepEqual(flashRecipeOf(status(), flashPresetLoad(status(), flashPresetSnapshot(recipe, edits))), recipe);
   }
@@ -108,8 +123,8 @@ test('Plan & score starts on for new runs and only an edit appears as changed', 
 test('changed-from-defaults lists only what moved, in form order', () => {
   const defaults = flashDefaults(status());
   assert.deepEqual(flashChanged(defaults, defaults), []);
-  const r = flashRecipeOf(status(), { rank: 32, targets: 'soft', depth: 3 });
-  assert.deepEqual(flashChanged(r, defaults), [['rank', 32], ['depth', 3], ['targets', 'soft']]);
+  const r = flashRecipeOf(status(), { lokrDim: 32, targets: 'soft', depth: 3 });
+  assert.deepEqual(flashChanged(r, defaults), [['lokrDim', 32], ['depth', 3], ['targets', 'soft']]);
   assert.deepEqual(flashChanged(flashRecipeOf(status(), { stopOn: 'budget' }), defaults), [['stopOn', 'budget']]);
   assert.deepEqual(flashChanged(flashRecipeOf(status(), { rerank: false }), defaults), [['rerank', false]]);
 });
@@ -119,10 +134,17 @@ test('validation names the first bad field', () => {
   assert.equal(flashRecipeError(ok, FLASH_PREVIEW_DEFAULTS), null);
   assert.equal(flashRecipeError({ ...ok, historyDropout: 1 }, FLASH_PREVIEW_DEFAULTS), 'History dropout');
   assert.equal(flashRecipeError({ ...ok, historyDropout: 0.9999 }, FLASH_PREVIEW_DEFAULTS), null);
-  assert.equal(flashRecipeError({ ...ok, rank: 0 }, FLASH_PREVIEW_DEFAULTS), 'Rank');
+  assert.equal(flashRecipeError({ ...ok, adapterType: 'lora', rank: 0 }, FLASH_PREVIEW_DEFAULTS), 'Rank');
   assert.equal(flashRecipeError({ ...ok, steps: 100, saveEvery: 250 }, FLASH_PREVIEW_DEFAULTS), 'Save every');
   assert.equal(flashRecipeError(ok, { ...FLASH_PREVIEW_DEFAULTS, adapterScale: 3 }), 'Adapter strength');
   assert.equal(flashRecipeError({ ...ok, learningRate: NaN }, FLASH_PREVIEW_DEFAULTS), 'Learning rate');
+});
+
+test('HOT-Approved sizes each adapter from its own projections, independently of rank', () => {
+  const recipe = flashDefaults(status());
+  assert.equal(flashAdapterBytes(recipe), 125_126_620);
+  assert.equal(flashAdapterBytes({ ...recipe, rank: 64 }, 'dit'), 134_566_252);
+  assert.equal(flashAdapterBytes({ ...recipe, lokrDim: 32, lokrFactor: 8 }, 'dit'), 16_888_300);
 });
 
 test('adapter type reaches the request', () => {

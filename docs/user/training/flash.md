@@ -118,13 +118,15 @@ Choose a **preset**, check the **Training GPU**, and press **Start training**.
 
 | Preset | What it sets | Heard? |
 |---|---|---|
-| HOT-Approved | LoRA, up to 1,400 steps, save every 200, rank 64, alpha 64, history dropout 0.5 | Music only, at step 1,400. We haven't heard both adapters trained together with this setting |
+| HOT-Approved | LoKr, dim 128, factor 4, Music alpha 128, up to 1,400 steps, save every 200, history dropout 0.5 | Not heard yet. The earlier listening test used rank 64 LoRA for Music alone |
 | Fast | 5 passes | Not heard yet |
 | Balanced | 10 passes | Yes: the recipe that beat the base model by ear on two real albums |
 | Thorough | 15 passes | Not heard yet |
 
 A new form starts on **HOT-Approved**, for one dataset and for a batch. Pressing the
-preset brings a changed form back to it. It also sets:
+preset brings a changed form back to it. If you edited the form before the
+switch to LoKr, it keeps your previous recipe until you choose the preset.
+HOT-Approved also turns on these settings.
 
 - **Plan & score** on. Start writes the ABC scores it needs before training.
 - **Train DiT** on, with **Train both models together**. On a GPU without room for both
@@ -135,7 +137,7 @@ preset brings a changed form back to it. It also sets:
   DiT with Music** on. See [Target mode](#target-mode).
 
 The preset shows as selected only while all of these hold. **Fast**, **Balanced** and
-**Thorough** set the steps and the save interval. They use rank 32, alpha 32, a fixed
+**Thorough** set the steps and the save interval. They use LoRA at rank 32, alpha 32, a fixed
 budget and no history dropout unless you choose your own settings.
 
 A music pass is the equivalent of training on every prepared music token once.
@@ -148,10 +150,11 @@ count yet, the card shows that the budget will be set after Prepare.
 
 ### Adapter type
 
-- **LoRA** is the default. Rank sets the capacity of the low-rank pair.
-- **LoKr** uses Kronecker factors. **LoKr dim** sets the capacity and **LoKr
-  factor** controls how weights are split. Both trainers use the selected dim
-  and factor, which default to 32 and 8.
+- **LoKr** is the default on HOT-Approved. **LoKr dim** sets the capacity and
+  **LoKr factor** controls how weights are split. Music and DiT both use dim 128
+  and factor 4. Music uses alpha 128 and the DiT uses alpha 16.
+- **LoRA** uses a low-rank pair. Rank sets its capacity. Switching a fresh form
+  to LoRA or DoRA gives Music rank 64 and alpha 64.
 - **DoRA** adds a learned magnitude per output row. It requires alpha above
   zero and took about 80 ms longer per step than LoRA on an RTX 5090.
 
@@ -169,9 +172,11 @@ use 0. Resuming a run keeps the value it started with.
 
 Under **Advanced** you can also set weight decay, warm-up, window (tokens per step),
 training seed, hold-out songs, loop depth and targets. **Changed from defaults**
-lists what differs from HOT-Approved, each with its own reset. Equal rank and alpha
-give an adapter scale of 1. Targets are **hard** (the one token picked for each frame, the recipe
-that passed) or **soft** (the top eight guesses, which lost the listening test).
+lists what differs from HOT-Approved, each with its own reset. For LoRA and DoRA,
+scale is alpha divided by rank. For LoKr, scale is alpha divided by dim on
+factored sites and 1 on sites with a full second factor. Targets are **hard**
+(the one token picked for each frame, the recipe that passed) or **soft** (the
+top eight guesses, which lost the listening test).
 Hold-out is 1 by default on an album of five songs or more, and 0 on a smaller one.
 The held-out song (the last by id) does not train; at every save the trainer reads
 its loss, so the curve shows when the LM stops improving on music it has not
@@ -349,9 +354,10 @@ it from the batch panel, and an interrupted run continues from its last saved
 state. A batch that ends with failed datasets stays in the panel: **Resume**
 tries those again, and **Dismiss** clears it.
 
-A run keeps an adapter and a resume state at every save, so allow about 1.3 GB
-a save at rank 64 with DiT on, plus 2 GB. A run that would not fit on the drive
-holding the adapters is refused. In a batch, the batch pauses instead and keeps
+A run keeps an adapter and a resume state at every save. With HOT-Approved,
+allow 0.5 GiB per Music save and 0.6 GiB per DiT save, plus 2 GiB for Plan &
+score and previews. That's about 9.7 GiB if both models reach all seven saves.
+If the adapter drive has too little space, the run cannot start. A batch pauses and keeps
 the remaining datasets queued, with the drive and its free space shown under the
 dataset. The same happens if the drive fills during a run. Free some space, then
 press **Resume**.
@@ -380,8 +386,8 @@ run still trains on this PC only.
 - Resume states stay on the worker, since a state only resumes on the GPU that
   wrote it. A mirrored run cannot be resumed here; a stopped one continues on
   the worker through its batch. The worker keeps its copy of each run, about
-  1 GB of state per save at rank 64 with DiT on, so clear old runs there now
-  and then.
+  0.73 GiB of resume state per save with both HOT-Approved adapters, so clear
+  old runs there now and then.
 - A mirrored run deleted here stays deleted: no later copy brings it back.
 
 ## Checkpoint previews

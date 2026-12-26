@@ -2,6 +2,7 @@
 // (HOT-Approved), presets, "changed from defaults", validation and the
 // request. No React, so trainingStudio's form rules are unit-tested.
 
+import { readJson } from '../../../utils/storage/storageJson';
 import {
   FLASH_HOT_APPROVED, FLASH_LOKR_LIMIT, FLASH_RECIPE_DEFAULTS, FLASH_PRESET_IDS, FLASH_PRESET_PASSES, FLASH_PARALLEL_PREVIEW_MIN_VRAM_MB, flashHoldoutFor, flashPassesForSteps, flashSaveEveryFor, flashStepsForPasses,
   type FlashPassPreset, type FlashPresetId, type FlashPreviewOptions, type FlashRecipe, type FlashStatusResponse, type FlashTrainRequest,
@@ -20,7 +21,7 @@ export const FLASH_FIELDS: ReadonlyArray<{ key: FlashNumericKey; label: string; 
   { key: 'lokrDim', label: 'LoKr dim', min: 1, max: FLASH_LOKR_LIMIT, step: 1,
     info: 'The size of the Kronecker-factored delta. A higher dim gives the adapter more capacity and can increase file size and memory use. Applies to both trainers.' },
   { key: 'lokrFactor', label: 'LoKr factor', min: -1, max: FLASH_LOKR_LIMIT, step: 1,
-    info: 'Caps the smaller factor when splitting each weight. The default is 8. Use -1 for the most balanced split. Applies to both trainers.' },
+    info: 'Caps the smaller factor when splitting each weight. HOT-Approved uses 4. Use -1 for the most balanced split. Applies to both trainers.' },
   { key: 'alpha', label: 'Alpha', min: 0.001, max: 1024, step: 0.001,
     info: "Adapter scale is alpha divided by rank. The recipe that passed pairs alpha 32 with rank 32, a scale of 1." },
   { key: 'learningRate', label: 'Learning rate', min: 1e-8, max: 0.1, step: 0.000001,
@@ -46,17 +47,20 @@ export const FLASH_FIELDS: ReadonlyArray<{ key: FlashNumericKey; label: string; 
 export type FlashEdits = Partial<FlashRecipe> & { passPreset?: FlashPassPreset };
 
 /** Where the browser keeps a dataset's Train form. Prepare reads the re-ranking switch from it. */
-export const flashFormKey = (datasetId: string): string => `hs-flash-form-v2:${datasetId}`;
+export const flashFormKey = (datasetId: string): string => `hs-flash-form-v3:${datasetId}`;
 
 type FormStatus = Pick<FlashStatusResponse, 'defaults' | 'prepared'> & Partial<Pick<FlashStatusResponse, 'usableTracks'>>;
 const HOT_KEYS = Object.keys(FLASH_HOT_APPROVED) as Array<keyof typeof FLASH_HOT_APPROVED>;
-/** What the pass presets were heard with, and every form started from before HOT-Approved was the starting point. */
-const PASS_BASE = { rank: FLASH_RECIPE_DEFAULTS.rank, alpha: FLASH_RECIPE_DEFAULTS.alpha,
+/** The pass presets and older saved presets start from Balanced. */
+const PASS_BASE = { adapterType: FLASH_RECIPE_DEFAULTS.adapterType, lokrDim: FLASH_RECIPE_DEFAULTS.lokrDim, lokrFactor: FLASH_RECIPE_DEFAULTS.lokrFactor,
+  rank: FLASH_RECIPE_DEFAULTS.rank, alpha: FLASH_RECIPE_DEFAULTS.alpha,
   stopOn: FLASH_RECIPE_DEFAULTS.stopOn, historyDropout: FLASH_RECIPE_DEFAULTS.historyDropout };
 
-/** The form with nothing edited: HOT-Approved. LoKr keeps alpha at its dim, a scale of 1, as HOT-Approved's is for LoRA. */
+const LORA_DORA_DEFAULTS = { rank: 64, alpha: 64 };
+
+/** Compare the adapter type against HOT-Approved, but rank and alpha against the selected type's defaults. */
 export function flashDefaults(status: FormStatus, adapterType?: FlashRecipe['adapterType']): FlashRecipe {
-  return { ...status.defaults, ...FLASH_HOT_APPROVED, ...(adapterType === 'lokr' ? { alpha: status.defaults.alpha } : {}),
+  return { ...status.defaults, ...FLASH_HOT_APPROVED, ...(adapterType === 'lora' || adapterType === 'dora' ? LORA_DORA_DEFAULTS : {}),
     holdout: flashHoldoutFor(status.prepared?.songs ?? status.usableTracks) };
 }
 
@@ -76,7 +80,7 @@ export function flashRecipeOf(status: FormStatus, edits: FlashEdits): FlashRecip
 export function flashPresetEdits(id: FlashPresetId, edits: FlashEdits, tokens: number, window: number, scoreEvery = 0): FlashEdits {
   if (id === 'hot-approved') {
     const next = { ...edits };
-    for (const key of [...HOT_KEYS, 'planScore', 'passPreset'] as const) delete next[key];
+    for (const key of [...HOT_KEYS, 'rank', 'planScore', 'passPreset'] as const) delete next[key];
     return next;
   }
   const { passPreset: _passPreset, steps: _steps, saveEvery: _saveEvery, ...rest } = edits;
@@ -88,7 +92,7 @@ export function flashPresetEdits(id: FlashPresetId, edits: FlashEdits, tokens: n
 /** What a saved preset holds: HOT-Approved's settings as they stand, so it means the same if the starting point moves again,
  *  and the edits. */
 export function flashPresetSnapshot(recipe: FlashRecipe, edits: FlashEdits): FlashEdits {
-  const snapshot: FlashEdits = { ...Object.fromEntries(HOT_KEYS.map(key => [key, recipe[key]])), ...edits };
+  const snapshot: FlashEdits = { rank: recipe.rank, ...Object.fromEntries(HOT_KEYS.map(key => [key, recipe[key]])), ...edits };
   if (edits.passPreset) {
     delete snapshot.steps;
     if (edits.saveEvery === undefined) delete snapshot.saveEvery;
@@ -116,10 +120,26 @@ export function flashOldEdits(status: FormStatus, old: FlashEdits): FlashEdits {
   return wasHot || !keys.length ? {} : flashPresetLoad(status, old);
 }
 
-/** The next browser form stored edits relative to the 2,000-step HOT-Approved recipe. */
-export function flashPreviousEdits(old: FlashEdits): FlashEdits {
+/** v1 and v2 stored only differences from the LoRA 64/64 preset. LoKr then used dim 32, factor 8 and alpha 32. */
+export function flashPreviousEdits(old: FlashEdits, version: 1 | 2): FlashEdits {
   if (!Object.keys(old).length) return {};
-  return { historyDropout: 0, ...(!old.passPreset && { steps: OLD_HOT.steps }), ...old };
+  return {
+    adapterType: 'lora', lokrDim: 32, lokrFactor: 8,
+    ...(old.adapterType === 'lokr' || old.passPreset ? { rank: 32, alpha: 32 } : { rank: 64, alpha: 64 }),
+    ...(version === 1 && { historyDropout: 0, ...(!old.passPreset && { steps: OLD_HOT.steps }) }),
+    ...old,
+  };
+}
+
+/** Train and Prepare must agree on re-ranking even before the first edit writes v3. */
+export function flashStoredEdits(datasetId: string, status: FormStatus | null, current = readJson<FlashEdits | null>(flashFormKey(datasetId), null)): FlashEdits {
+  if (current) return current;
+  const v2 = readJson<FlashEdits | null>(`hs-flash-form-v2:${datasetId}`, null);
+  if (v2) return flashPreviousEdits(v2, 2);
+  const v1 = readJson<FlashEdits | null>(`hs-flash-form:${datasetId}`, null);
+  if (v1) return flashPreviousEdits(v1, 1);
+  const old = readJson<FlashEdits | null>(`hs-flash-edits:${datasetId}`, null) ?? {};
+  return status ? flashOldEdits(status, old) : old;
 }
 
 /** Every HOT-Approved setting the recipe holds; Plan & score and the DiT are the form's to add. */
@@ -135,39 +155,7 @@ export function flashActivePreset(recipe: FlashRecipe, tokens: number, scoreEver
   return null;
 }
 
-/** Flash LM projection shapes from flash-lm-train-stack.h. Loop visits share weights. */
-const FLASH_LM_MLP = [[2048, 6144], [2048, 6144], [6144, 2048]];
-const FLASH_LM_DELTA = [[2048, 8192], [2048, 32], [2048, 2048], ...FLASH_LM_MLP];
-const FLASH_LM_ATTN = [[2048, 4096], [2048, 512], [2048, 512], [2048, 2048], ...FLASH_LM_MLP];
-
-/** The smaller factor selected by the trainer's LyCORIS rule in lokr-common.h. */
-function smallerLokrFactor(size: number, factor: number): number {
-  if (factor > 0 && size % factor === 0) return Math.min(factor, size / factor);
-  let divisor = Math.floor(Math.min(Math.sqrt(size), factor < 0 ? size : factor));
-  while (size % divisor !== 0) divisor--;
-  return divisor;
-}
-
-/** F32 payload of one saved LM adapter, excluding the safetensors header. */
-export function flashAdapterBytes(recipe: Pick<FlashRecipe, 'rank' | 'adapterType' | 'lokrDim' | 'lokrFactor'>): number | null {
-  const { rank, adapterType, lokrDim = FLASH_RECIPE_DEFAULTS.lokrDim, lokrFactor = FLASH_RECIPE_DEFAULTS.lokrFactor } = recipe;
-  if (adapterType === 'lokr' ? !validLokr(lokrDim, lokrFactor) : !Number.isInteger(rank) || rank < 1 || rank > 256) return null;
-  const siteParams = ([input, output]: number[]) => {
-    if (adapterType !== 'lokr') return rank * (input + output) + (adapterType === 'dora' ? output : 0);
-    const inM = smallerLokrFactor(input, lokrFactor), inN = input / inM;
-    const outL = smallerLokrFactor(output, lokrFactor), outK = output / outL;
-    const w2 = lokrDim < Math.max(inN, outK) / 2 ? lokrDim * (inN + outK) : inN * outK;
-    return inM * outL + w2 + 1; // Per-site scale scalar.
-  };
-  const delta = FLASH_LM_DELTA.map(siteParams).reduce((sum, count) => sum + count, 0);
-  const attention = FLASH_LM_ATTN.map(siteParams).reduce((sum, count) => sum + count, 0);
-  return 4 * (18 * delta + 6 * attention + 1); // File-wide scale scalar.
-}
-
-function validLokr(dim: number, factor: number): boolean {
-  return Number.isInteger(dim) && dim >= 1 && dim <= FLASH_LOKR_LIMIT
-    && Number.isInteger(factor) && factor >= -1 && factor !== 0 && factor <= FLASH_LOKR_LIMIT;
-}
+export { flashAdapterBytes } from '../../../../../server/src/contracts/flashTraining';
 
 /** New forms start with Plan & score on. A stored run defaults to off if its recipe predates the setting. */
 export const flashPlanScoreDefault = (stored: boolean): boolean => !stored;
