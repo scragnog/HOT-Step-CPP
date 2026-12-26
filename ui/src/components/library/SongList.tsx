@@ -1556,7 +1556,7 @@ const TableTitleCell: React.FC<{
   return (
     <span className="flex items-center gap-1 group/title min-w-0">
       <span className={`font-medium truncate ${
-        isStreaming ? 'text-orange-400' : isActive ? 'text-pink-400' : 'text-zinc-200'
+        isStreaming ? 'text-orange-400' : isActive ? 'text-pink-400' : 'text-zinc-800 dark:text-zinc-200'
       }`}>
         {disguiseTitle(displayTitle(song))}
       </span>
