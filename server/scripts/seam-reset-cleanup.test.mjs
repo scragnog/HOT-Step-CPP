@@ -22,7 +22,10 @@ function loadResidency(lane) {
     '../engineWorkers.js': lane.workers,
     './gpuLane.js': lane,
   });
-  const residency = loadService('generation/residency', { './backendRelease.js': releases });
+  const residency = loadService('generation/residency', {
+    './backendRelease.js': releases,
+    '../lireek/llm/ollama.js': { unloadUsedOllamaModels: async () => {} },
+  });
   residency._setEvictionBackends(() => []);
   return residency;
 }
