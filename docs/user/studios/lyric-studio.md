@@ -121,6 +121,7 @@ tab. Choose a local Ollama model and enter a **Theme**, or paste your own
 **Starter lyrics**. **Style** steers the genre and mood; **Structure** can
 specify section order and length. Both are optional. Configure Ollama's address
 and default model under **Settings > AI Services** first.
+Before loading render models, the app tries to unload idle local Ollama models it has used to free GPU memory.
 
 Click **Write lyrics**. No Genius token, source songs or learned profile are
 needed. The job continues if you leave the tab, and reopening it reconnects

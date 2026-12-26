@@ -6,6 +6,7 @@
 // them), so a static import here would be a cycle.
 
 import { awaitBackendRelease, trackBackendRelease } from './backendRelease.js';
+import { unloadUsedOllamaModels } from '../lireek/llm/ollama.js';
 
 type Family = string;
 
@@ -49,6 +50,7 @@ export function _setEvictionBackends(lister: (() => Evictable[]) | null): void {
  *  keep-loaded leaves its LM resident without being a generation. Releasing a
  *  family with nothing loaded is a cheap no-op. */
 export async function evictOtherFamilies(family: string): Promise<void> {
+  await unloadUsedOllamaModels();
   const others: Evictable[] = evictables
     ? evictables()
     : (await import('../backends/registry.js')).listBackends();
