@@ -454,6 +454,32 @@ test('Flash saves the studio source and cover artists in the Library row', async
     ['cover-studio', input.targetArtistName, input.artistName, 'lyric-studio']);
 });
 
+function flashRequest(bars: number, language = '', bpm = 92, duration = 195.8) {
+  return effectiveCoverRequest({ ...input, expectedBackend: 'flash',
+    controls: { ...input.controls, vocalLanguage: language },
+    engineParams: { flashPlanLanguage: 'no', flashPlanCaption: 'Create only', flashPlanCaptionPrompt: true,
+      flashPlanAdapter: 'keep' } }, { assetId: 'asset', sha256: 'sha',
+    metadata: { artist: '', title: '', album: '', duration },
+    approvedAbc: `X:1\nM:4/4\nL:1/8\nQ:1/4=${bpm}\nK:C\nV:Vocal\n${'C8|'.repeat(bars)}` }, '/references/source.wav');
+}
+
+test('Flash takes language only from the cover and leaves Create plan overrides out', () => {
+  const auto = flashRequest(73);
+  for (const key of ['flashPlanLanguage', 'flashPlanCaption', 'flashPlanCaptionPrompt']) {
+    assert.equal(Object.hasOwn(auto, key), false, key);
+  }
+  assert.equal(auto.flashPlanAdapter, 'keep');
+  assert.equal(flashRequest(73, 'uk').flashPlanLanguage, 'uk');
+});
+
+test('Flash keeps a short source tail but follows cuts, repeats and tempo changes up to 600 seconds', () => {
+  assert.equal(flashRequest(73).duration, 195.8);
+  for (const [bars, bpm] of [[60, 92], [90, 92], [73, 120]]) {
+    assert.ok(Math.abs(Number(flashRequest(bars, '', bpm).duration) - bars * 240 / bpm) < 1e-6);
+  }
+  assert.equal(flashRequest(240).duration, 600);
+});
+
 test('source replacement refreshes metadata and Flash probes a missing duration', async () => {
   let duration = 23;
   const s = setup({ metadata: async () => ({ artist: 'new', title: 'new', album: '', duration }), capability: async () => true });
@@ -472,7 +498,7 @@ test('source replacement refreshes metadata and Flash probes a missing duration'
   const render = s.submit('cover-render', 'flash-probe', { ...input, documentId: opened.documentId, revision, expectedBackend: 'flash' }).job;
   await s.jobs.settled();
   assert.equal(s.jobs.get(render.id).status, 'succeeded', s.jobs.get(render.id).error || '');
-  assert.equal([...s.items.values()][0].request.duration, 23);
+  assert.equal([...s.items.values()][0].request.duration, 2, 'the approved bar is shorter than the probed recording');
   duration = 0;
   const failed = s.submit('cover-render', 'flash-unreadable', { ...input, documentId: opened.documentId, revision, expectedBackend: 'flash' }).job;
   await s.jobs.settled();

@@ -28,7 +28,7 @@ import {
 import { instrumentalConflict, preparedPair } from '../../contracts/yue2Prepare.js';
 import { tryAbcCoverLeadSheet, coverRenderRolls, clearCoverScore, sameAbc } from '../coverLeadSheet.js';
 import { sheetTranscriberSetting } from '../training/yue2Sheet.js';
-import { buildFlashCoverScore, flashScoreMetas } from '../backends/flash/cover.js';
+import { buildFlashCoverScore, flashCoverDuration, flashScoreMetas } from '../backends/flash/cover.js';
 import { heartmulaCoverLyrics, heartmulaCoverTags } from '../backends/heartmula/cover.js';
 import { mm3PlankDir, mm3PlankSiblings, readMm3PlankMeta } from '../backends/minimax/plank.js';
 
@@ -188,12 +188,14 @@ export function effectiveCoverRequest(i: CoverRenderInput, d: CoverDraft, url: s
       const { keyShift, vocalOctave = 0 } = c;
       const score = buildFlashCoverScore(d.approvedAbc, keyShift, vocalOctave);
       const { bpm, keyscale, timesignature } = flashScoreMetas(score);
-      const flash = Object.fromEntries(Object.entries(e).filter(([key]) => key.startsWith('flash')));
+      const createOnly = ['flashPlanLanguage', 'flashPlanCaption', 'flashPlanCaptionPrompt'];
+      const flash = Object.fromEntries(Object.entries(e).filter(([key]) => key.startsWith('flash') && !createOnly.includes(key)));
       return { ...shared, ...flash, backend: 'flash', expectedBackend: 'flash', taskType: 'cover',
         customMode: true, ...scoreMetadata, source: 'cover-studio', title: coverTitle(i),
         artistName: i.targetArtistName || i.artistName, sourceArtist: i.artistName,
         caption: i.caption, style: i.caption, lyrics: i.instrumental ? '' : i.lyrics, instrumental: i.instrumental,
-        duration: Math.min(seconds, 600), batchSize: 1,
+        duration: flashCoverDuration(score, seconds), batchSize: 1,
+        ...(!i.instrumental && c.vocalLanguage ? { flashPlanLanguage: c.vocalLanguage } : {}),
         ...(i.seed !== undefined ? { seed: i.seed, randomSeed: i.seed < 0 } : {}),
         flashPlanBpm: bpm, flashPlanKey: keyscale, flashPlanTimeSignature: timesignature,
         flashCover: { score, sourceId: url, sourceLabel: d.sourceLabel || url, keyShift, vocalOctave } };

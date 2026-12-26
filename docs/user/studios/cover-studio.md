@@ -92,12 +92,17 @@ Submission errors remain visible beside Generate cover and in the queue.
 1. Select ACE Music Flash, open Cover Studio and upload a recording.
 2. Use Prepare to transcribe the recording, review the score, and confirm
    the lyrics or choose Instrumental. Approve the score.
-3. Enter a caption for the new arrangement. **Key shift** moves the score by
+3. Enter a caption for the new arrangement. Choose a **Vocal language** or
+   leave it on **Auto** to let Flash decide. The cover saves this choice.
+   The language and plan caption in Create have no effect here.
+   **Key shift** moves the score by
    up to 12 semitones in either direction. **Vocal octave** moves only the
    vocal melody, by up to two octaves in either direction.
 4. Select **Generate Cover**. Flash uses the score's tempo, key and metre
-   where the ABC headers provide them. The render targets the source
-   recording's duration, up to 600 seconds.
+   where the ABC headers provide them. After a cut, repeat or tempo change,
+   Flash targets the approved score's length. It keeps the recording's length
+   when the two are close, so a short tail survives, or when the score lacks
+   timing information. The limit is 600 seconds.
 
 ## Stable Audio 3 audio transform
 

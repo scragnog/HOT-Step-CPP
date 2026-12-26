@@ -3332,6 +3332,7 @@
     "cover.startingSeparation": "Starting separation...",
     "cover.separatedIntoStems": "Separated into {{count}} stems!",
     "cover.noArtistsAvailable": "No trained artists available.",
+    "cover.flash.languageInfo": "Choose the language for this cover. Auto lets Flash decide from the lyrics.",
     "cover.generateCover": "Generate Cover",
     "cover.generating": "Generating...",
     "cover.cancel": "Cancel",

@@ -40,7 +40,7 @@ test('autosave, Save and Save as retain both engines and the YuE2 build', async 
     'cover-studio-heartmulaSeed': 37, 'cover-studio-buildSessionId': 'build-1',
   } };
   assert.equal(await mirror.saveNamed(first, 'Original'), true);
-  const edited: StudioDraftBody = { ...first, backendId: 'flash', fields: { ...first.fields, 'cover-studio-flashKeyShift': -3 } };
+  const edited: StudioDraftBody = { ...first, backendId: 'flash', fields: { ...first.fields, 'cover-studio-flashKeyShift': -3, 'cover-studio-coverVocalLanguage': 'uk' } };
   await mirror.save(edited);
   assert.deepEqual(documents.get('2')?.body.fields, edited.fields);
   assert.equal(await mirror.saveNamed(edited), true);
@@ -49,6 +49,7 @@ test('autosave, Save and Save as retain both engines and the YuE2 build', async 
     const fields = documents.get(id)!.body.fields;
     assert.equal(fields['cover-studio-coverKeyShift'], 4);
     assert.equal(fields['cover-studio-flashKeyShift'], -3);
+    assert.equal(fields['cover-studio-coverVocalLanguage'], 'uk');
     assert.equal(fields['cover-studio-heartmulaSeed'], 37);
     assert.equal(fields['cover-studio-buildSessionId'], 'build-1');
   }

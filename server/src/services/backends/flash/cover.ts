@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { scoreBarClock } from '../yue2/scoreClock.js';
 import { transposeAbc } from '../yue2/abcTranspose.js';
 import { shiftOctave } from '../yue2/coverArrangement.js';
 import { isScoreVocalVoice, vocalVoiceIds } from '../yue2/scoreHealth.js';
@@ -36,6 +37,20 @@ export function buildFlashCoverScore(approvedAbc: string, keyShift: number, voca
     }
     return inBody && vocal ? shiftOctave(line, vocalOctave) : line;
   }).join('\n');
+}
+
+export function flashCoverDuration(abc: string, sourceSeconds: number): number {
+  // Allow a short recording tail and bar rounding, even on long recordings.
+  const tolerance = Math.min(6, Math.max(1, sourceSeconds * 0.03));
+  try {
+    const seconds = scoreBarClock(abc, true, { maxBars: 32768 }).at(-1)?.end;
+    if (seconds && Number.isFinite(seconds) && seconds >= 0.08 && Math.abs(seconds - sourceSeconds) > tolerance) {
+      return Math.min(seconds, 600);
+    }
+  } catch {
+    // Flash also accepts scores without a timed Vocal part.
+  }
+  return Math.min(sourceSeconds, 600);
 }
 
 /** Header fields in the spelling used by Flash plans. */
