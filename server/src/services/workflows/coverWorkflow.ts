@@ -7,7 +7,7 @@ import { getDb } from '../../db/database.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { recordAudioAsset, resolveAudioAsset } from '../assets/audioAssets.js';
 import { TakesError, getBuildSession } from '../yue2Takes.js';
-import { getActiveBackendId, getBackend } from '../backends/registry.js';
+import { workflowCapabilities } from './workflowCapabilities.js';
 import { resolveYue2Caption } from '../generation/resolve/captionSource.js';
 import type { Yue2SourceTrack } from '../../contracts/resolution.js';
 import { analyzeWithEssentia } from '../training/essentiaClient.js';
@@ -301,11 +301,7 @@ async function defaultTranscribe(url: string, label: string, user: string, signa
   } finally { signal.removeEventListener('abort', cancel); }
 }
 async function defaultCapability(id: string) {
-  if (getActiveBackendId() !== id) throw new WorkflowError(409, 'Active backend changed; start again');
-  const backend = getBackend(id);
-  if (!backend) throw new WorkflowError(400, 'Unknown backend');
-  const cap = await backend.capabilities();
-  if (getActiveBackendId() !== id) throw new WorkflowError(409, 'Active backend changed; start again');
+  const cap = await workflowCapabilities(id);
   return cap.features.cover;
 }
 async function defaultCaption(artistId: number, provider: string, model: string, force: boolean, signal: AbortSignal) {

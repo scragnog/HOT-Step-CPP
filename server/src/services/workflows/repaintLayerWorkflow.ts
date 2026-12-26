@@ -5,7 +5,7 @@ import { z } from 'zod/v4';
 import { getDb } from '../../db/database.js';
 import { config } from '../../config.js';
 import { resolveAudioAsset } from '../assets/audioAssets.js';
-import { getActiveBackendId, getBackend } from '../backends/registry.js';
+import { workflowCapabilities } from './workflowCapabilities.js';
 import { readDuration } from '../training/audioMeta.js';
 import { registerWorkflowKind } from '../../routes/workflows.js';
 import { WorkflowError, type WorkflowContext, type WorkflowKind } from './workflowJobs.js';
@@ -36,11 +36,7 @@ export function resolveRepaintLayerSource(db: Database.Database, ref: z.infer<ty
 }
 
 async function assertCapability(expectedBackend: string, feature: 'repaint' | 'lego'): Promise<void> {
-  if (getActiveBackendId() !== expectedBackend) throw new WorkflowError(409, 'Active backend changed; start again');
-  const backend = getBackend(expectedBackend);
-  if (!backend) throw new WorkflowError(400, 'Unknown backend');
-  const capabilities = await backend.capabilities();
-  if (getActiveBackendId() !== expectedBackend) throw new WorkflowError(409, 'Active backend changed; start again');
+  const capabilities = await workflowCapabilities(expectedBackend);
   if (!capabilities.features[feature]) throw new WorkflowError(400, `${feature} is unavailable on this backend`);
 }
 

@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { getBackend, getActiveBackendId } from '../backends/registry.js';
+import { workflowCapabilities } from './workflowCapabilities.js';
 import { getProvider } from '../lireek/llm/registry.js';
 import { stripThinkingBlocks, postprocessLyrics, fixSectionLabels, enforceLineCounts, fixAPrefix } from '../lireek/llm/postprocess.js';
 import { INSTAGEN_FULL_SYSTEM_PROMPT } from '../lireek/prompts.js';
@@ -64,11 +64,7 @@ function assertInput(input: InstaInput): void {
 }
 
 async function guardBackend(input: InstaInput): Promise<boolean> {
-  if (getActiveBackendId() !== input.expectedBackend) throw new WorkflowError(409, 'Active backend changed; start again');
-  const backend = getBackend(input.expectedBackend);
-  if (!backend) throw new WorkflowError(400, 'Unknown backend');
-  const capabilities = await backend.capabilities();
-  if (getActiveBackendId() !== input.expectedBackend) throw new WorkflowError(409, 'Active backend changed; start again');
+  const capabilities = await workflowCapabilities(input.expectedBackend);
   return capabilities.core.duration.editable !== false;
 }
 

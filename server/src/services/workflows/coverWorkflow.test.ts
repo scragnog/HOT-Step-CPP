@@ -16,7 +16,7 @@ import { coverScoreDetails, createCoverKinds, effectiveCoverRequest, type CoverR
 import type { AudioIntentItem } from '../../contracts/audioQueue.js';
 import { structureHash } from '../../contracts/yue2Prepare.js';
 import { coverRenderSchema } from '../../contracts/studioWorkflows.js';
-import { listBackends } from '../backends/registry.js';
+import { getActiveBackendId, listBackends, setActiveBackendId } from '../backends/registry.js';
 import { createBuildSession, generateBuildTakes, getBuildSession, keepBuildTake } from '../yue2Takes.js';
 
 const input: CoverRenderInput = {
@@ -41,7 +41,7 @@ const input: CoverRenderInput = {
 function setup(opts: { leadSheetDefault?: () => import('../../contracts/studioWorkflows.js').CoverLeadSheetSource;
   transcribe?: (signal: AbortSignal, source?: string) => Promise<{ abc: string; scoreSource?: string }>;
   onRepair?: (repair?: boolean) => void;
-  audioStatus?: 'pending' | 'succeeded'; capability?: (backend: string) => Promise<boolean>;
+  audioStatus?: 'pending' | 'succeeded'; capability?: ((backend: string) => Promise<boolean>) | null;
   datasetAnalysis?: () => { bpm: number; key: string; scale: string } | null;
   analyze?: () => Promise<{ bpm: number | null; key: string; scale: string } | null>;
   metadata?: () => Promise<{ artist: string; title: string; album: string; duration: number | null }> } = {}) {
@@ -72,7 +72,7 @@ function setup(opts: { leadSheetDefault?: () => import('../../contracts/studioWo
     datasetAnalysis: opts.datasetAnalysis || (() => null),
     analyze: opts.analyze || (async () => ({ bpm: 100, key: 'C', scale: 'minor' })),
     transcribe: async (_url, _label, _user, signal, _force, source, repair) => { opts.onRepair?.(repair); return opts.transcribe?.(signal, source) || { abc: 'X:1\nQ:1/4=120\nK:C\nC|' }; },
-    capability: opts.capability || (async backend => backend === 'ace' || backend === 'yue2'),
+    capability: opts.capability === null ? undefined : opts.capability || (async backend => backend === 'ace' || backend === 'yue2'),
     caption: async () => ({ text: 'Resolved style' }),
   })) jobs.register(kind);
   const submit = (kind: string, key: string, body: Record<string, unknown>) =>
@@ -98,6 +98,26 @@ test('dataset sidecar analysis skips Essentia; a non-match still runs it', async
   assert.deepEqual(unmatched.documents.get(other.documentId, 'owner').data.analysis,
     { bpm: 100, key: 'C minor', scale: 'minor' });
   assert.equal(calls, 1);
+});
+
+test('an ACE cover queues while Flash remains active', async t => {
+  const root = fs.mkdtempSync(path.resolve('.test-cover-queue-'));
+  const previous = config.data.dir;
+  t.after(() => {
+    closeDb();
+    config.data.dir = previous;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  config.data.dir = root;
+  initDb();
+  setActiveBackendId('flash');
+  const s = setup({ capability: null });
+  const opened = await s.open();
+  const job = s.submit('cover-render', 'queued-ace', { ...input, ...opened }).job;
+  await s.jobs.settled();
+  assert.equal(s.jobs.get(job.id).status, 'succeeded', s.jobs.get(job.id).error || '');
+  assert.equal([...s.items.values()][0].request.expectedBackend, 'ace');
+  assert.equal(getActiveBackendId(), 'flash');
 });
 
 test('ACE transforms retain source tempo/key defaults and preset precedence', () => {
