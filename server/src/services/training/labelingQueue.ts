@@ -38,7 +38,7 @@ import {
   clearTransientStatus, clearTransientStatuses, patchLabel, readLabel, setTransientStatus,
 } from './labelStore.js';
 import { analyzeWithEssentia, essentiaAvailable, essentiaKeyString, reconcileEssentiaBpm } from './essentiaClient.js';
-import { analyzeTempoWithBeatThis } from './beatThisClient.js';
+import { analyzeTempoWithBeatThis, beatThisAvailable } from './beatThisClient.js';
 import { abcKeyString, readAbcSidecar, withAbcTempo, writeAbcSidecar } from './abcSidecar.js';
 import { captionLimiter, essentiaLimiter, geniusLimiter } from './rateLimit.js';
 import { AbortError, runUnderstand } from './understandClient.js';
@@ -46,13 +46,15 @@ import {
   enhanceCaption, enhanceGenius, GeniusNoArtistError, resolveArtistTitle,
 } from './enhanceService.js';
 import { buildDataset } from './datasetBuilder.js';
+import { missingYue2SheetModels } from './yue2Sheet.js';
+import { selectedGpuFreeMB } from '../gpuDevices.js';
 import * as audioMeta from './audioMeta.js';
 import { getDataset, updateCounters, updateDataset } from './datasetsRepo.js';
 import type { AceRequest } from '../aceClient.js';
 import {
-  arbitrateSidecarGenre, clearMossBatch, dropLocalLyrics, genreHint, isLocalCaptioner,
-  LYRICS_NOT_READY, prepareLocalLyrics, prepareMossBatch, takeLocalLyrics,
-  takeSettledLocalLyrics, whenLocalLyricsSettled, type MossProgress,
+  arbitrateSidecarGenre, captionerPeakMB, clearMossBatch, dropLocalLyrics, genreHint, isLocalCaptioner,
+  LOCAL_CAPTIONER_NAMES, LYRICS_NOT_READY, prepareLocalLyrics, prepareMossBatch, takeLocalLyrics,
+  takeSettledLocalLyrics, whenLocalLyricsSettled, type LocalCaptioner, type MossProgress,
 } from './mossCaption.js';
 import { captionSampleForYue2, writeYue2Sidecar } from './yue2CaptionJob.js';
 import { hasSectionTags, normaliseLyricTags, transferTags } from './lyricTags.js';
@@ -964,6 +966,59 @@ function hasCloudLane(opts: LabelOptions): boolean {
 interface SheetFeed {
   scores: Map<string, string>;
   ready(audioPath: string): Promise<void>;
+  /** beat_this may load: at once, or after the whole key pass on a small card. */
+  beatTurn: Promise<unknown>;
+  /** The captioner is waiting for its turn, so Pass A is what the card shows. */
+  captionerWaits: boolean;
+}
+
+// Peaks measured on an RTX 5090 over 3 to 11 minute songs: SheetSage2 5.0 to 7.9 GB (base and
+// Refined), beat_this under 1 GB. The captioners' grow with the song: captionerPeakMB.
+const SHEET_PEAK_MB = 8192;
+const BEAT_PEAK_MB = 1024;
+const LABEL_VRAM_HEADROOM_MB = 1024;
+
+/** Which of a label job's GPU models wait for the ones before them (SheetSage2, beat_this, then the
+ *  captioner). A peak of 0 is a model this job does not run; unknown free VRAM (null) is too little. */
+export function labelGpuPlan(
+  freeMB: number | null, peaks: { sheet: number; beat: number; caption: number },
+): { beatWaits: boolean; captionerWaits: boolean } {
+  const fits = (...parts: number[]) => parts.filter(Boolean).length < 2
+    || (freeMB !== null && parts.reduce((sum, mb) => sum + mb, LABEL_VRAM_HEADROOM_MB) <= freeMB);
+  return {
+    beatWaits: !fits(peaks.sheet, peaks.beat),
+    captionerWaits: peaks.caption > 0 && !fits(peaks.sheet, peaks.beat, peaks.caption),
+  };
+}
+
+/** Read free VRAM before any model loads and decide what runs side by side. */
+async function planLabelGpu(
+  job: TrainingJob, targets: TrainingSample[], opts: LabelOptions, captioner: LocalCaptioner | null,
+): Promise<{ beatWaits: boolean; captionerWaits: boolean }> {
+  const analyze = opts.useEssentia !== false;
+  const captioners = [...new Set([captioner, opts.localLyrics === true ? 'flamingo' as const : null])].filter(m => m !== null);
+  const lengths = captioners.length
+    ? await Promise.all(targets.map(async t => t.duration || await audioMeta.readDuration(t.audioPath))) : [];
+  const longest = lengths.includes(0) ? 0 : Math.max(0, ...lengths);
+  const peaks = {
+    sheet: analyze && opts.keySource !== 'essentia' && !missingYue2SheetModels().length
+      && targets.some(t => !readAbcSidecar(t.audioPath)) ? SHEET_PEAK_MB : 0,
+    beat: analyze && opts.tempoSource !== 'essentia' && beatThisAvailable() ? BEAT_PEAK_MB : 0,
+    caption: Math.max(0, ...captioners.map(m => captionerPeakMB(m, longest))),
+  };
+  if (Object.values(peaks).filter(Boolean).length < 2) return { beatWaits: false, captionerWaits: false };
+  const freeMB = await selectedGpuFreeMB();
+  const plan = labelGpuPlan(freeMB, peaks);
+  const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
+  const need = gb(peaks.sheet + peaks.beat + peaks.caption + LABEL_VRAM_HEADROOM_MB);
+  if (!plan.beatWaits && !plan.captionerWaits) {
+    emitLog(job, 'info', `The labelling models run side by side (${gb(freeMB!)} of VRAM free, ${need} needed).`);
+    return plan;
+  }
+  const first = [peaks.sheet && 'SheetSage2', peaks.beat && 'beat_this'].filter(Boolean);
+  const order = [...(plan.beatWaits ? first : [first.join(' with ')]), ...captioners.map(m => LOCAL_CAPTIONER_NAMES[m])].join(', then ');
+  emitLog(job, 'info', `${freeMB === null ? 'Free VRAM could not be read' : `Running every model at once needs ${need} of VRAM and ${gb(freeMB)} is free`}, so they take turns: ${order}.`);
+  return plan;
 }
 
 interface PassAResult {
@@ -987,7 +1042,7 @@ async function runPassA(
 ): Promise<void> {
   // When a cloud lane runs concurrently it owns job.phase/currentSampleId
   // (that progress is what the user watches); the CPU lane reports per-sample only.
-  if (!hasCloudLane(opts)) {
+  if (!hasCloudLane(opts) || sheets.captionerWaits) {
     job.currentSampleId = sample.sampleId;
     job.phase = 'essentia';
   }
@@ -999,6 +1054,8 @@ async function runPassA(
   // Essentia on 24 reference tracks); Essentia, then the file tags, fill in
   // whatever they cannot answer.
   const analyze = opts.useEssentia !== false;
+  if (analyze && opts.tempoSource !== 'essentia') await sheets.beatTurn;
+  if (isCancelled(job)) return;
   const beatBpm = analyze && opts.tempoSource !== 'essentia'
     ? await analyzeTempoWithBeatThis(sample.audioPath, job.controller.signal) : null;
   const useSheet = analyze && opts.keySource !== 'essentia';
@@ -1131,9 +1188,19 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
     emitLog(job, 'info', `Labeling ${job.total} file(s)`);
     emitProgress(job);
 
+    const captionProvider = opts.caption?.provider || config.lireek.defaultProvider;
+    const localModel = opts.useCaption === true && isLocalCaptioner(captionProvider) ? captionProvider : null;
+    // Everything below overlaps when the card has room for it. When it does not,
+    // the captioner (and on a small card beat_this too) waits for the models
+    // ahead of it: together they spill into shared memory and crawl.
+    const plan = await planLabelGpu(job, targets, opts, localModel);
+    if (isCancelled(job)) return;
+
     // ── Key pass: SheetSage2 lead sheets for files that have none (GPU, one run) ──
     // Runs beside everything below; Pass A waits only for its own file's score.
-    const sheets: SheetFeed = { scores: new Map(), ready: () => Promise.resolve() };
+    const sheets: SheetFeed = {
+      scores: new Map(), ready: () => Promise.resolve(), beatTurn: Promise.resolve(), captionerWaits: plan.captionerWaits,
+    };
     const sheetLane = (async () => {
       if (opts.useEssentia === false || opts.keySource === 'essentia') return;
       const release = new Map<string, () => void>();
@@ -1149,6 +1216,11 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
         await transcribeLabelSheets(job, targets.map(t => t.audioPath), (audioPath, abc) => {
           sheets.scores.set(audioPath, abc);
           release.get(audioPath)?.();
+          if (sheets.captionerWaits) {
+            job.phase = 'essentia';
+            job.currentSampleId = targets.find(t => t.audioPath === audioPath)?.sampleId ?? null;
+            emitProgress(job);
+          }
         });
       } catch (err: any) {
         emitLog(job, 'warn', `SheetSage2 key pass failed: ${err?.message || err}; using Essentia's key.`);
@@ -1156,6 +1228,7 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
         for (const r of release.values()) r();
       }
     })();
+    if (plan.beatWaits) sheets.beatTurn = sheetLane;
 
     // ── Pass A: tags + beat_this/Essentia + key  ──
     // ── Pass B: Genius + LLM caption (network) ──
@@ -1173,6 +1246,7 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
       passADone.set(t.sampleId, new Promise<void>(r => passAResolvers.set(t.sampleId, r)));
     }
     let cursor = 0;
+    let analysed = 0;
     const worker = async () => {
       for (;;) {
         if (isCancelled(job)) return;
@@ -1188,6 +1262,10 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
           }
         } finally {
           passAResolvers.get(sample.sampleId)?.();
+          analysed++;
+          if (sheets.captionerWaits && !isCancelled(job)) {
+            emitLog(job, 'info', `Tempo and key: ${analysed} of ${targets.length} track(s) done.`);
+          }
         }
       }
     };
@@ -1199,6 +1277,10 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
       // understand lane observes cancellation instead of awaiting forever.
       for (const release of passAResolvers.values()) release();
     });
+    // The captioner's turn. Neither lane rejects, and a cancel kills their
+    // processes, so this always settles.
+    const captionerTurn: Promise<unknown> = plan.captionerWaits
+      ? Promise.all([sheetLane, passALane]).then(() => { sheets.captionerWaits = false; }) : Promise.resolve();
 
     // The cloud lane runs any of three per-sample steps in sequence:
     //   understand (LEGACY, default off — 2026-07-27 pivot: its captions/lyrics
@@ -1211,11 +1293,10 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
     // named a chat provider for it. The local captioner never sees them — its
     // facts are bpm/key/genre — so with a local captioner the commit must not
     // wait for the lyrics batch.
-    const captionProvider = opts.caption?.provider || config.lireek.defaultProvider;
     const yue2Provider = opts.caption?.yue2Provider;
     const yue2ViaChat = opts.caption?.wantYue2 !== false
       && !!yue2Provider && !isLocalCaptioner(yue2Provider);
-    const canDeferLyrics = opts.useCaption === true && isLocalCaptioner(captionProvider) && !yue2ViaChat;
+    const canDeferLyrics = localModel !== null && !yue2ViaChat;
     const deferredFills: Promise<void>[] = [];
     // Genius needs only the file tags, so every lookup starts now (paced by its
     // limiter) instead of queueing behind each file's analysis and caption.
@@ -1234,6 +1315,9 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
     const passBLane = (async () => {
       if (!cloudLane) return;
       let engineFailures = 0;
+      // When the models take turns, the first track that needs local lyrics
+      // starts their batch, once it is the captioner's turn.
+      let startLyrics = (): Promise<void> => Promise.resolve();
 
       // Sample-level pool. Each worker drives ONE sample through the whole
       // Genius -> caption chain (the caption prompt embeds the freshest lyrics,
@@ -1394,6 +1478,7 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
               // The ordered single-track run — what a caption that quotes the
               // lyrics must use, and the fallback when no batch covers the track.
               const takeOrdered = async (): Promise<void> => {
+                await startLyrics();
                 job.phase = 'lyrics';
                 emitProgress(job);
                 try {
@@ -1535,9 +1620,9 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
       // progressively rather than all at once when the process exits.
       // Placed here, after passALane has already started, so Essentia (CPU) runs
       // concurrently with captioning (GPU) rather than queueing behind it.
-      const localModel = opts.useCaption === true && isLocalCaptioner(captionProvider)
-        ? captionProvider : null;
       if (localModel) {
+        await captionerTurn;
+        if (isCancelled(job)) return;
         await prepareMossBatch(targets.map(t => t.audioPath), {
           model: localModel,
           onProgress: mossProgress(job, targets),
@@ -1555,10 +1640,15 @@ async function runLabelJob(job: TrainingJob): Promise<void> {
       if (opts.localLyrics === true) {
         // Covers every track the caption batch did not (all of them, unless
         // Flamingo is also the captioner). Genius hits are dropped per track.
-        prepareLocalLyrics(targets.map(t => t.audioPath), {
+        const start = () => prepareLocalLyrics(targets.map(t => t.audioPath), {
           signal: job.controller.signal,
           log: (level, message) => emitLog(job, level, message),
         });
+        // Still waiting here means a cloud captioner (or none): its workers
+        // start now, and only a track that needs local lyrics waits.
+        let batch: Promise<void> | undefined;
+        if (sheets.captionerWaits) startLyrics = () => batch ??= captionerTurn.then(() => { if (!isCancelled(job)) start(); });
+        else start();
       }
 
       await Promise.all(Array.from({ length: passBPool }, () => passBWorker()));

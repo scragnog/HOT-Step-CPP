@@ -246,6 +246,20 @@ export function resolveMossPaths(model: LocalCaptioner = 'moss'): { paths: MossP
   return { paths: { exe, modelsDir, lm, audio } };
 }
 
+/**
+ * Peak VRAM (MB) of one ace-caption run: the weights plus buffers that grow with the longest track.
+ * Measured on an RTX 5090 with q8_0 weights at 180, 291 and 668 s: Music Flamingo 10.6, 11.5 and
+ * 15.0 GB (linear in length), MOSS 12.1, 14.4 and 18.5 GB (quadratic up to its 420 s cap).
+ * 0 seconds = length unknown, taken as the longest the model accepts. 0 MB = not installed.
+ */
+export function captionerPeakMB(model: LocalCaptioner, longestSeconds: number): number {
+  const resolved = resolveMossPaths(model);
+  if ('missing' in resolved) return 0;
+  const weights = [resolved.paths.lm, resolved.paths.audio].reduce((sum, f) => sum + fs.statSync(f).size, 0) / 2 ** 20;
+  const s = Math.min(longestSeconds || Infinity, model === 'moss' ? 420 : 1200);
+  return Math.round(weights + (model === 'moss' ? 1000 + 0.046 * s * s : 600 + 9 * s));
+}
+
 export function mossCaptionAvailable(model: LocalCaptioner = 'moss'): boolean {
   return 'paths' in resolveMossPaths(model);
 }

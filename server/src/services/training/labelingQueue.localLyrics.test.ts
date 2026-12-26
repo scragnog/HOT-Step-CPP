@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { PassThrough } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -41,10 +42,71 @@ const binSuffix = process.platform === 'win32' ? '.exe' : '';
 const fakeExe = path.join(fakeDir, 'ace-caption' + binSuffix);
 fs.writeFileSync(fakeExe, '');
 const realExecFile = childProcess.execFile;
+const realExecFileSync = childProcess.execFileSync;
+const realSpawn = childProcess.spawn;
+
+// The other two models of a label job, and the card they share. SheetSage2 is a
+// real child process, so a cancel kills it the way it kills ace-train.
+const fakeMidi = path.join(fakeDir, 'ace-midi' + binSuffix);
+const fakeTrain = path.join(fakeDir, 'ace-train' + binSuffix);
+const fakeSheet = path.join(fakeDir, 'sheet.mjs');
+const beatDir = path.join(modelsDir, 'muscriptor', 'beat-this');
+fs.mkdirSync(beatDir, { recursive: true });
+fs.mkdirSync(path.join(modelsDir, 'yue2'), { recursive: true });
+for (const file of [fakeMidi, fakeTrain, path.join(beatDir, 'model.safetensors'), path.join(beatDir, 'config.json'),
+  path.join(modelsDir, 'yue2', 'sheetsage2-f16.gguf'), path.join(modelsDir, 'yue2', 'sheetsage2-refined-f16.gguf')]) {
+  fs.writeFileSync(file, '');
+}
+fs.writeFileSync(fakeSheet, `
+import fs from 'node:fs';
+const manifest = process.argv[process.argv.indexOf('--manifest') + 1];
+if (process.env.FAKE_SHEET_FAIL) { console.error('[yue2-sheet] out of memory'); process.exit(1); }
+const j = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+for (const [i, s] of j.sources.entries()) {
+  await new Promise(r => setTimeout(r, 300));
+  s.abc = 'X:1\\nM:4/4\\nL:1/4\\nQ:1/4=120\\nK:Am\\nA B c d|';
+  fs.writeFileSync(manifest, JSON.stringify(j));
+  console.error('[yue2-sheet] ' + (i + 1) + '/' + j.sources.length + ' ok ' + s.name);
+}
+`);
+process.env.MUSCRIPTOR_MODELS_DIR = path.join(modelsDir, 'muscriptor');
+process.env.ESSENTIA_BIN = path.join(fakeDir, 'no-essentia');
+/** Free VRAM the fake nvidia-smi reports; null = no nvidia-smi. */
+let freeMB: number | null = null;
+const smi = (args: string[]): string => {
+  if (freeMB === null) throw new Error('no nvidia-smi');
+  return args.some(a => a.includes('memory.free')) ? '0, GPU-fake, ' + freeMB + '\n' : '0, GPU-fake, Fake GPU, 12288\n';
+};
+type Run = { model: 'sheet' | 'beat' | 'caption'; start: number; end: number };
+let runs: Run[] = [];
+const began = (model: Run['model']): Run => {
+  const run = { model, start: performance.now(), end: Infinity };
+  runs.push(run);
+  return run;
+};
+childProcess.execFileSync = ((file: string, args: string[], options: object) =>
+  file === 'nvidia-smi' ? smi(args) : realExecFileSync(file, args, options)) as typeof childProcess.execFileSync;
+childProcess.spawn = ((file: string, args: string[], options: object) => {
+  if (file !== fakeTrain) return realSpawn(file, args, options);
+  const run = began('sheet');
+  const child = realSpawn(process.execPath, [fakeSheet, ...args], options);
+  child.on('close', () => { run.end = performance.now(); });
+  return child;
+}) as typeof childProcess.spawn;
 process.env.OPENAI_API_KEY = 'fake-for-test';
 childProcess.execFile = ((file: string, args: string[], options: object,
   done: (error: Error | null, stdout: string, stderr: string) => void) => {
+  if (file === fakeMidi) {
+    const run = began('beat');
+    setTimeout(() => {
+      fs.writeFileSync(args[args.indexOf('--beats-out') + 1], JSON.stringify({ grid: { bpm: 120 } }));
+      run.end = performance.now();
+      done(null, '', '');
+    }, 60);
+    return {};
+  }
   if (file !== fakeExe) return realExecFile(file, args, options, done);
+  const run = began('caption');
   const arg = (flag: string) => args[args.indexOf(flag) + 1];
   const family = arg('--family');
   const modes = arg('--mode').split(',');
@@ -65,10 +127,15 @@ childProcess.execFile = ((file: string, args: string[], options: object,
       }
     }
     stderr.end();
+    run.end = performance.now();
     done(null, '', '');
   })().catch(error => done(error, '', ''));
   return { stderr };
 }) as typeof childProcess.execFile;
+Object.defineProperty(childProcess.execFile, promisify.custom, {
+  value: async (file: string, args: string[], options: object) =>
+    file === 'nvidia-smi' ? { stdout: smi(args), stderr: '' } : promisify(realExecFile)(file, args, options),
+});
 syncBuiltinESMExports();
 
 /** Minimal valid WAV: 0.5 s of 16-bit PCM silence, 44.1 kHz mono. */
@@ -88,6 +155,8 @@ test.after(async () => {
   const { closeDb } = await import('../../db/database.js');
   closeDb();
   childProcess.execFile = realExecFile;
+  childProcess.execFileSync = realExecFileSync;
+  childProcess.spawn = realSpawn;
   syncBuiltinESMExports();
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -226,4 +295,135 @@ test('batch cache reuses complete tracks and misses when the hint or audio chang
   fs.appendFileSync(tracks[1], Buffer.from([0]));
   await run('jazz', [tracks[1]]);
   moss.clearMossBatch();
+});
+
+// ── One model at a time when the card has no room for all of them ────────
+
+/** A three-track dataset of its own, so nothing comes from the caption cache. */
+async function freshDataset(id: string, sidecar = ''): Promise<string[]> {
+  const { getDb, initDb } = await import('../../db/database.js');
+  const repo = await import('./datasetsRepo.js');
+  const { buildSamples } = await import('./datasetScan.js');
+  try { getDb(); } catch { initDb(); }
+  const dir = path.join(root, id);
+  fs.mkdirSync(dir);
+  for (const name of ['one', 'two', 'three']) {
+    writeWav(path.join(dir, name + '.wav'));
+    if (sidecar) fs.writeFileSync(path.join(dir, name + '.txt'), sidecar);
+  }
+  repo.insertDataset({
+    id, slug: id, name: id, sourceDir: dir, recursive: false, customTag: '', tagPosition: 'prepend', genreRatio: 0,
+    defaultArtist: '', defaultAlbum: '', defaultGenre: '', defaultLanguage: 'en', sampleCount: 3, labeledCount: 0,
+    excludedCount: 0, status: 'draft', builtAt: '', datasetJsonPath: '', albumName: '',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  });
+  return (await buildSamples(repo.getDataset(id)!, { withDuration: false })).map(s => s.sampleId);
+}
+
+async function until(cond: () => boolean, what: string): Promise<void> {
+  for (const t0 = Date.now(); !cond(); await delay(10)) if (Date.now() - t0 > 20000) throw new Error('timeout waiting for ' + what);
+}
+const ended = (job: { status: string }) => () => ['done', 'failed', 'cancelled'].includes(job.status);
+const of = (model: Run['model']) => runs.filter(r => r.model === model);
+const firstStart = (model: Run['model']) => Math.min(...of(model).map(r => r.start));
+const lastEnd = (model: Run['model']) => Math.max(...of(model).map(r => r.end));
+const logText = (job: { events: { type: string }[] }) => job.events.map(e => 'message' in e ? String(e.message) : '').join('\n');
+const LOCAL = { useGenius: false, mergePolicy: 'fill_missing', localLyrics: true, useCaption: true, caption: { provider: 'flamingo' } } as const;
+
+test('labelGpuPlan overlaps only what fits', async () => {
+  const { labelGpuPlan } = await import('./labelingQueue.js');
+  const all = { sheet: 8192, beat: 1024, caption: 12000 };
+  assert.deepEqual(labelGpuPlan(22240, all), { beatWaits: false, captionerWaits: false });
+  assert.deepEqual(labelGpuPlan(22239, all), { beatWaits: false, captionerWaits: true });
+  assert.deepEqual(labelGpuPlan(10239, all), { beatWaits: true, captionerWaits: true });
+  assert.deepEqual(labelGpuPlan(null, all), { beatWaits: true, captionerWaits: true });
+  // Nothing beside it: a model never waits, however small the card.
+  assert.deepEqual(labelGpuPlan(null, { sheet: 0, beat: 0, caption: 12000 }), { beatWaits: false, captionerWaits: false });
+  assert.deepEqual(labelGpuPlan(4000, { sheet: 8192, beat: 0, caption: 0 }), { beatWaits: false, captionerWaits: false });
+});
+
+test('captionerPeakMB grows with the longest track, and an unknown length counts as the longest', async () => {
+  const { captionerPeakMB } = await import('./mossCaption.js');
+  assert.ok(captionerPeakMB('flamingo', 300) > captionerPeakMB('flamingo', 180));
+  assert.equal(captionerPeakMB('flamingo', 0), captionerPeakMB('flamingo', 1200));
+  assert.equal(captionerPeakMB('moss', 900), captionerPeakMB('moss', 420));
+});
+
+// The fake weights are empty files, so everything together needs about 10.8 GB and
+// SheetSage2 with beat_this 10 GB.
+for (const [name, free, captionWaits, beatWaits] of [
+  ['with room for everything, all three overlap', 40000, false, false],
+  ['with too little for the captioner, it waits for the other two', 10500, true, false],
+  ['with too little for any pair, they run in order', 6000, true, true],
+  ['with free VRAM unknown, they run in order', null, true, true],
+] as const) {
+  test('label job: ' + name, async () => {
+    const q = await import('./labelingQueue.js');
+    const id = 'vram-' + free;
+    const samples = await freshDataset(id);
+    runs = []; freeMB = free;
+    const job = q.startLabelJob(id, samples, LOCAL);
+    await until(ended(job), 'the job');
+    assert.deepEqual([job.status, job.done, job.failed], ['done', 3, 0]);
+    assert.deepEqual([of('sheet').length, of('beat').length, of('caption').length], [1, 3, 1]);
+    assert.equal(firstStart('caption') >= Math.max(lastEnd('sheet'), lastEnd('beat')), captionWaits);
+    assert.equal(firstStart('beat') >= lastEnd('sheet'), beatWaits);
+    assert.equal(/take turns/.test(logText(job)), captionWaits);
+    assert.equal(/Tempo and key: 3 of 3/.test(logText(job)), captionWaits);
+  });
+}
+
+test('label job: local lyrics alone wait too, and their batch still loads once', async () => {
+  const q = await import('./labelingQueue.js');
+  const samples = await freshDataset('vram-lyrics');
+  runs = []; freeMB = 10500;
+  const job = q.startLabelJob('vram-lyrics', samples, { ...LOCAL, useCaption: false });
+  await until(ended(job), 'the job');
+  assert.deepEqual([job.status, job.done, job.failed], ['done', 3, 0]);
+  assert.equal(of('caption').length, 1);
+  assert.ok(firstStart('caption') >= Math.max(lastEnd('sheet'), lastEnd('beat')));
+});
+
+test('label job: cancelling during the wait stops SheetSage2 and never starts the captioner', async () => {
+  const q = await import('./labelingQueue.js');
+  const samples = await freshDataset('vram-cancel');
+  runs = []; freeMB = 10500;
+  const job = q.startLabelJob('vram-cancel', samples, LOCAL);
+  await until(() => of('sheet').length === 1, 'SheetSage2 to start');
+  q.cancelJob(job.id);
+  assert.equal(job.status, 'cancelled');
+  await until(() => lastEnd('sheet') < Infinity, 'SheetSage2 to be killed');
+  await delay(300);
+  assert.equal(of('caption').length, 0);
+});
+
+test('label job: a SheetSage2 that fails does not block the captions', async () => {
+  const q = await import('./labelingQueue.js');
+  const samples = await freshDataset('vram-fail');
+  runs = []; freeMB = 10500;
+  process.env.FAKE_SHEET_FAIL = '1';
+  try {
+    const job = q.startLabelJob('vram-fail', samples, LOCAL);
+    await until(ended(job), 'the job');
+    assert.deepEqual([job.status, job.done, job.failed], ['done', 3, 0]);
+    assert.equal(of('caption').length, 1);
+  } finally { delete process.env.FAKE_SHEET_FAIL; }
+});
+
+test('label job: cloud captions do not wait, and no lyrics batch loads when no track needs it', async t => {
+  const q = await import('./labelingQueue.js');
+  const samples = await freshDataset('vram-cloud', 'lyrics:\n[Verse]\nwords already here\n');
+  runs = []; freeMB = 10500;
+  const asked: number[] = [];
+  t.mock.method(globalThis, 'fetch', async () => {
+    asked.push(performance.now());
+    const delta = { choices: [{ delta: { content: 'caption: A dry drum groove carries a warm bass line while bright guitars answer the close lead vocal.' } }] };
+    return new Response('data: ' + JSON.stringify(delta) + '\n\ndata: [DONE]\n\n');
+  });
+  const job = q.startLabelJob('vram-cloud', samples, { ...LOCAL, caption: { provider: 'openai', wantYue2: false } });
+  await until(ended(job), 'the job');
+  assert.deepEqual([job.status, job.done, job.failed], ['done', 3, 0]);
+  assert.ok(asked[0] < lastEnd('sheet'), 'the first cloud caption goes out while SheetSage2 is still running');
+  await delay(100);
+  assert.equal(of('caption').length, 0);
 });
