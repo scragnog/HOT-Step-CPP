@@ -496,7 +496,7 @@ export function createCoverKinds(deps: CoverDeps = {}): WorkflowKind<any>[] {
       return { ...current, leadSheetSource, dettatoRepair, abc: result.abc, approvedAbc: '', scoreSource, leadSheet: sheet };
     });
     return { documentId: updated.id, revision: updated.revision, abc: result.abc, scoreSource: updated.data.scoreSource, leadSheet: updated.data.leadSheet };
-  } }, { kind: 'cover-render', input: render, async run(ctx) {
+  } }, { kind: 'cover-render', releaseSlotOnAudioWait: true, input: render, async run(ctx) {
     const { input, data, source } = prepareCoverInput(ctx.input as CoverRenderInput, docs(), asset, ctx.userId);
     if (!await (dep('capability') || defaultCapability)(input.expectedBackend)) throw new WorkflowError(400, 'Backend does not support covers');
     ctx.throwIfCancelled();

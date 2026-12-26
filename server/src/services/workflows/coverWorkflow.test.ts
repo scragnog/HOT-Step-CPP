@@ -631,6 +631,22 @@ test('two cover submissions survive a browser disconnect and server restart', as
   await s.jobs.settled();
 });
 
+test('a waiting cover lets the next engine reach the audio queue', async () => {
+  const s = setup({ audioStatus: 'pending', capability: async () => true });
+  const opened = await s.open();
+  const first = s.submit('cover-render', 'first', { ...input, ...opened }).job;
+  const second = s.submit('cover-render', 'second', { ...input, ...opened, expectedBackend: 'sa3' }).job;
+  try {
+    for (let n = 0; n < 50 && s.items.size < 2; n++) await new Promise(resolve => setTimeout(resolve, 2));
+    assert.deepEqual([...s.items.values()].map(item => item.request.expectedBackend), ['ace', 'sa3']);
+    s.jobs.cancel(first.id);
+    assert.equal([...s.items.values()][1].status, 'pending');
+  } finally {
+    for (const { id } of [second, first]) if (!s.jobs.get(id).cancelRequested) s.jobs.cancel(id);
+    await s.jobs.settled();
+  }
+});
+
 test('render cancellation cancels the audio intent', async () => {
   const s = setup({ audioStatus: 'pending' });
   const opened = await s.open();

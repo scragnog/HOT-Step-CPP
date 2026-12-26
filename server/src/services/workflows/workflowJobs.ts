@@ -87,6 +87,8 @@ export interface WorkflowKind<I extends Record<string, unknown> = Record<string,
   run(ctx: WorkflowContext<I>): Promise<unknown>;
   /** Jobs of this kind running at once in this process. Default 1. */
   maxConcurrent?: number;
+  /** For kinds that only collect a result after handing off to the audio queue. */
+  releaseSlotOnAudioWait?: boolean;
   /** A run longer than this is aborted and fails. Default 30 minutes. */
   timeoutMs?: number;
 }
@@ -171,7 +173,7 @@ export class WorkflowJobs {
   private readonly now: () => number;
   private readonly kinds = new Map<string, WorkflowKind<any>>();
   /** Runs in this process, by job id. */
-  private readonly running = new Map<string, { controller: AbortController; kind: string }>();
+  private readonly running = new Map<string, { controller: AbortController; kind: string; released: boolean }>();
   private readonly events = new EventEmitter();
   /** Settles when a run (by claim id) has finished and been recorded (tests, shutdown). */
   private readonly runs = new Map<string, Promise<void>>();
@@ -374,7 +376,7 @@ export class WorkflowJobs {
     for (const r of pending) {
       const def = this.kinds.get(r.kind);
       if (!def) continue;
-      const busy = [...this.running.values()].filter(x => x.kind === r.kind).length;
+      const busy = [...this.running.values()].filter(x => x.kind === r.kind && !x.released).length;
       if (busy >= (def.maxConcurrent ?? 1)) continue;
       const t = this.now();
       const claimId = randomUUID();
@@ -399,7 +401,8 @@ export class WorkflowJobs {
 
   private launch(def: WorkflowKind<any>, r: Row, claimId: string): void {
     const controller = new AbortController();
-    this.running.set(r.id, { controller, kind: r.kind });
+    const runState = { controller, kind: r.kind, released: false };
+    this.running.set(r.id, runState);
     const timeoutMs = def.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     // The generation queue owns the render deadline and can wait for a GPU slot.
     // Spend the workflow's budget only on work outside that queue.
@@ -441,6 +444,12 @@ export class WorkflowJobs {
           return item;
         },
         wait: async intentId => {
+          // The queue can switch engines only for work it can already see.
+          // Keep the claim and cancellation handle while the next job prepares.
+          if (def.releaseSlotOnAudioWait && !runState.released) {
+            runState.released = true;
+            queueMicrotask(() => this.pump());
+          }
           if (audioWaiters++ === 0) {
             clearTimeout(timer);
             remainingMs = Math.max(0, remainingMs - (performance.now() - startedAt));

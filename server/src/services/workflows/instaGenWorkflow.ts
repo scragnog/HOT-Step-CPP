@@ -179,12 +179,12 @@ export function createInstaGenKinds(deps: InstaDeps): WorkflowKind<any>[] {
     ctx.throwIfCancelled();
     const document = (deps.documents || workflowDocuments()).create(ctx.userId, 'insta-preview', { input, result, edits: { lyrics: result.lyrics, caption: result.caption } });
     return { documentId: document.id, revision: document.revision, result };
-  } }, { kind: 'insta-direct', input: captured, async run(ctx) {
+  } }, { kind: 'insta-direct', releaseSlotOnAudioWait: true, input: captured, async run(ctx) {
     const input = ctx.input as InstaInput;
     await (deps.checkBackend || guardBackend)(input);
     const result = await resolve(input, ctx, deps);
     return render(ctx, input, result, deps);
-  } }, { kind: 'insta-approve', input: approve, async run(ctx) {
+  } }, { kind: 'insta-approve', releaseSlotOnAudioWait: true, input: approve, async run(ctx) {
     const { documentId, revision } = ctx.input as z.infer<typeof approve>;
     const document = (deps.documents || workflowDocuments()).get(documentId, ctx.userId);
     if (document.kind !== 'insta-preview') throw new WorkflowError(400, 'Document is not an Insta-Gen preview');

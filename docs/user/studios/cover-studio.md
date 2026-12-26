@@ -624,6 +624,10 @@ order. Check the message for syllables that did not fit, skipped sections and
 unmatched tags. **Syllable attachment lines** shows which note each syllable
 starts on.
 
+The estimate holds a syllable across slurred notes and writes `_` for the
+held notes. Cyrillic word boundaries are estimated; use typed hyphens to set
+them explicitly when needed.
+
 Drag a syllable or focus it and press Left or Right. Following syllables in the section move
 with it. Hold Alt (Option on Mac) to move just one to a free note. Hold
 Alt+Shift to stretch it to a free note or stack it with another syllable.
@@ -943,7 +947,9 @@ its value has moved from the default; click it to snap that one field back.
   cache.
 - Covers queue rather than block the UI: you can adjust settings and start another
   cover while one is still rendering. You can mix engines in the same queue.
-  Each cover switches to its chosen engine when its turn comes.
+  The queue finishes work on the active engine before switching to the next.
+  If you changed engines yourself, a waiting cover may need you to select its
+  engine again.
   Uploaded-source covers are submitted to the
   server as soon as you start them, so a queued cover remains there if you close
   or reload the page.

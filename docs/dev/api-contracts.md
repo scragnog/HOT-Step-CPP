@@ -578,7 +578,9 @@ safely. All routes need the bearer token, and every job and document belongs to 
 
 A studio adds a job kind from its own module with `registerWorkflowKind` (in
 `server/src/routes/workflows.ts`). A kind has an input schema (zod), a `run(ctx)` function, an
-optional `maxConcurrent` (default 1) and `timeoutMs` (default 30 minutes). The kind owns the
+optional `maxConcurrent` (default 1) and `timeoutMs` (default 30 minutes). Cover and Insta-Gen
+renders set `releaseSlotOnAudioWait` so the next request can reach the queue before the current
+render finishes. The queue can then see which engine to switch to. The kind owns the
 domain policy; the service (`server/src/services/workflows/`) owns the lifecycle. Wire types are
 in `server/src/contracts/workflow.ts`, and the UI client is `ui/src/services/workflowApi.ts`.
 
