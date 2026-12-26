@@ -26,6 +26,7 @@ import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useGlobalParamsStore } from '@/stores/globalParamsStore';
 import { useCapabilities } from '@/hooks/useCapabilities';
+import { usePluginRegistry } from '@/hooks/usePluginRegistry';
 import { SeedControl } from './SeedControl';
 import { SamplerPluginControls } from './SamplerPluginControls';
 import { BackendModelsDropdown } from './BackendModelsDropdown';
@@ -39,6 +40,17 @@ import {
   useBackendExtensionSummary,
   backendInputClasses as inputClasses,
 } from './BackendExtensionControls';
+
+export function generationHiddenKeys(backend: string | undefined, params: Record<string, unknown> | undefined, solver: string): string[] {
+  if (backend !== 'flash') return [];
+  if (params?.flashRenderer === 'yue2') return FLASH_DIT_KEYS;
+  return params?.samplerPluginsEnabled && solver ? ['flashSampler'] : [];
+}
+
+export function generationSolverLabel(backend: string | undefined, params: Record<string, unknown> | undefined, solver: string, display: string | undefined): string | undefined {
+  return backend === 'flash' && params?.flashRenderer !== 'yue2' && params?.samplerPluginsEnabled && solver
+    ? `Solver: ${display || solver}` : undefined;
+}
 
 export const BackendGenerationDropdown: React.FC = () => {
   const gp = useGlobalParamsStore(useShallow(s => ({
@@ -60,8 +72,7 @@ export const BackendGenerationDropdown: React.FC = () => {
       )}
 
       <BackendExtensionControls group="generation" accentColor="sky"
-        hide={yue2Renders ? FLASH_DIT_KEYS
-          : capabilities?.backend === 'flash' && gp.backendParams?.samplerPluginsEnabled && gp.inferMethod ? ['flashSampler'] : undefined} />
+        hide={generationHiddenKeys(capabilities?.backend, gp.backendParams, gp.inferMethod)} />
 
       {yue2Renders && (
         <div className="pt-2 border-t border-zinc-300 dark:border-white/10 space-y-3">
@@ -96,10 +107,14 @@ export const BackendGenerationDropdown: React.FC = () => {
 /** Summary badge — seed mode plus any declared knob moved off its default. */
 export const BackendGenerationBadge: React.FC = () => {
   const gp = useGlobalParamsStore(useShallow(s => ({
-    backendParams: s.backendParams, randomSeed: s.randomSeed, seed: s.seed,
+    backendParams: s.backendParams, inferMethod: s.inferMethod, randomSeed: s.randomSeed, seed: s.seed,
   })));
-  const changed = useBackendExtensionSummary('generation');
-  const parts = [gp.randomSeed ? 'Rnd' : `Seed ${gp.seed}`, ...changed];
+  const { capabilities } = useCapabilities();
+  const { findSolver } = usePluginRegistry();
+  const hidden = generationHiddenKeys(capabilities?.backend, gp.backendParams, gp.inferMethod);
+  const changed = useBackendExtensionSummary('generation', hidden);
+  const solver = generationSolverLabel(capabilities?.backend, gp.backendParams, gp.inferMethod, findSolver(gp.inferMethod)?.display);
+  const parts = [gp.randomSeed ? 'Rnd' : `Seed ${gp.seed}`, ...changed, ...(solver ? [solver] : [])];
   return (
     <span className="text-[10px] text-zinc-500 font-mono truncate">{parts.join(' · ')}</span>
   );

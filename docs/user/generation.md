@@ -77,7 +77,7 @@ in the full-width bar.
 
 Each section shows a one-line summary of its current state. The Generation summary, for
 example, reads like `12s · Euler · Linear · APG 9.0 · σ3.0 · Seed Rnd`: steps, solver,
-schedule, guidance mode and scale, shift, and whether the seed is random or fixed.
+schedule, guidance mode and scale, shift, and whether the seed is random or fixed. For Flash, the summary names the active plugin solver when selected and omits Flash diffusion settings when YuE2 renders the music.
 
 Hovering a section opens it and moving away closes it. Clicking the section header pins it
 open, so you can reach a file picker or another window without it collapsing. A pinned

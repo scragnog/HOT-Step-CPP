@@ -276,13 +276,14 @@ export const BackendExtensionControls: React.FC<{
 /** Compact "Label: value" list for a cluster's badge. Only knobs that are
  *  actually set are worth the width, so a param sitting on its declared
  *  default is skipped — a badge that always reads the same tells you nothing. */
-export const useBackendExtensionSummary = (group: BackendExtensionGroup): string[] => {
+export const useBackendExtensionSummary = (group: BackendExtensionGroup, hide: string[] = []): string[] => {
   const gp = useGlobalParamsStore(useShallow(s => ({
     backendParams: s.backendParams, setBackendParam: s.setBackendParam,
   })));
   const params = useBackendExtensions(group);
   const parts: string[] = [];
   for (const p of params) {
+    if (hide.includes(p.key)) continue;
     const v = gp.backendParams?.[p.key];
     if (v === undefined || v === null || v === '' || v === p.default) continue;
     parts.push(`${p.label}: ${typeof v === 'boolean' ? (v ? 'on' : 'off') : v}`);
