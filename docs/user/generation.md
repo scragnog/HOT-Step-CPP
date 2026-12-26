@@ -592,8 +592,9 @@ re-runs from the Library wait in the same line.
 
 - A job captures the settings in force when you queued it. Changing the bar afterwards
   affects only jobs you queue next.
-- A job that fails is retried once automatically, unless you cancelled it. The retry draws
-  a new seed when **Random** is on and keeps the seed you set when it is off.
+- A job that fails before its render starts is retried once automatically with a new random
+  seed, unless you cancelled it. YuE2 keeps the seed you set when **Random** is off. Flash
+  and HeartMuLa do not retry, and no engine repeats a render that failed.
 - A job that stops reporting progress is treated as stalled and failed. Stages that report
   nothing until they finish, such as model loads and VAE decode, get 15 minutes. While
   sampling steps are counting, two minutes of silence makes the server ask the engine; if

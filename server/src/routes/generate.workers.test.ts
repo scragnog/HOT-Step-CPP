@@ -29,10 +29,13 @@ const { GenerationJobLedger } = await import('../services/generation/jobLedger.j
 const gen = await import('./generate.js');
 
 const hits: string[] = [];
+/** Per-test engine behaviour; true = it answered the request. */
+let onEngine: ((req: http.IncomingMessage, res: http.ServerResponse) => boolean) | undefined;
 function fakeEngine(name: string) {
   return http.createServer((req, res) => {
     hits.push(`${name} ${req.method} ${req.url}`);
     res.setHeader('content-type', 'application/json');
+    if (onEngine?.(req, res)) return;
     res.end('{}');
   });
 }
@@ -275,23 +278,43 @@ test('batching: a follower whose own turn ends first is recorded when its batch 
   }
 });
 
-test('a failed job retries with a new seed only when the seed was random', async () => {
-  const seeds: Record<string, unknown[]> = {};
-  onGenerate = async job => {
-    (seeds[job.id] ??= []).push(job.params.seed);
-    if (seeds[job.id].length === 1) throw new Error('engine fell over');
-    job.status = 'succeeded';
-    return done;
+test('a YuE2 retry keeps a fixed seed, and a failed render is not retried', async () => {
+  let up = false;
+  const sent: string[] = [];
+  onEngine = (req, res) => {
+    if (req.url === '/yue2/props') {
+      res.end(JSON.stringify({ files: { lm: { found: up }, vae_standard: { found: true } }, max_lm_batch: 1 }));
+      return true;
+    }
+    if (req.url !== '/yue2/synth') return false;
+    let body = '';
+    req.on('data', c => { body += c; }).on('end', () => {
+      sent.push(String(JSON.parse(body).seed));
+      res.statusCode = 500;
+      res.end(JSON.stringify({ error: 'render fell over' }));
+    });
+    return true;
   };
   try {
-    const start = async (extra: Record<string, unknown>) => {
-      const r = await gen.submitGeneration({ caption: 'test', lyrics: '[Instrumental]', duration: 30, backendOverride: 'ace', seed: 77, ...extra }, 'user-1');
+    const start = async (randomSeed: boolean) => {
+      const r = await gen.submitGeneration({ caption: 'folk', lyrics: 'la', yue2Cot: 'off', backendOverride: 'yue2', seed: 77, randomSeed }, 'user-1');
       assert.equal(r.ok, true, JSON.stringify(r));
-      return (r as { jobId: string }).jobId;
+      return gen.getGenerationJob((r as { jobId: string }).jobId)!;
     };
-    const fixed = await start({ randomSeed: false }), random = await start({ randomSeed: true });
-    await until(() => seeds[fixed]?.length === 2 && seeds[random]?.length === 2, 'both jobs to retry');
-    assert.deepEqual(seeds[fixed], [77, 77], 'a fixed seed was replaced on retry');
-    assert.notEqual(seeds[random][1], 77);
-  } finally { onGenerate = undefined; }
+    for (const randomSeed of [false, true]) {
+      up = false; sent.length = 0;
+      const job = await start(randomSeed);
+      await until(() => !!job.stage?.startsWith('Retrying'), 'the preflight failure to be retried');
+      job.params.seed = 999;   // what a submitted attempt leaves behind after a re-plan
+      up = true;
+      await until(() => job.status === 'failed', 'the render to fail');
+      await until(() => !lane.gpuLaneBusy(), 'the lane to go idle');
+      assert.match(job.error!, /render fell over/);
+      assert.equal(sent.length, 1, 'a failed render was retried');
+      assert.equal(job.attempts.length, 2);
+      assert.equal(job.attempts[1].reseeded, randomSeed);
+      if (randomSeed) assert.ok(!['77', '999'].includes(sent[0]), 'a random seed was not redrawn');
+      else assert.equal(sent[0], '77', 'the retry did not send the submitted seed');
+    }
+  } finally { onEngine = undefined; }
 });

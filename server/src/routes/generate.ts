@@ -269,9 +269,6 @@ function enqueueGeneration(job: GenerationJob): void {
     const retryPolicy = job.envelope.policy.retry;
     let attemptNumber = 0;
     let reseededForAttempt = false;
-    // A seed the user fixed survives a retry: a new one would be another song.
-    const { seed: askedSeed, randomSeed } = job.params;
-    const reseed = retryPolicy.reseedOnRetry && (!!randomSeed || askedSeed == null || !(Number(askedSeed) >= 0));
 
     while (attemptNumber < retryPolicy.maxAttempts) {
       attemptNumber++;
@@ -301,7 +298,7 @@ function enqueueGeneration(job: GenerationJob): void {
 
         if (isRetryable && attemptNumber < retryPolicy.maxAttempts) {
           leveledConsole.log(`[Generate] Job ${job.id} failed (attempt ${attemptNumber}), retrying: ${msg}`);
-          logGeneration(job.id, 'WARNING', `[Retry] Attempt ${attemptNumber} failed: ${msg} — retrying${reseed ? ' with new seed' : ''}...`);
+          logGeneration(job.id, 'WARNING', `[Retry] Attempt ${attemptNumber} failed: ${msg} — retrying${retryPolicy.reseedOnRetry ? ' with new seed' : ''}...`);
 
           // Reset job state for retry
           job.status = 'pending';
@@ -311,7 +308,7 @@ function enqueueGeneration(job: GenerationJob): void {
           job.aceJobId = undefined;
 
           // Randomize seed on retry — bad LM output (same seed) may have caused the stall
-          if (reseed) {
+          if (retryPolicy.reseedOnRetry) {
             job.params.seed = Math.floor(Math.random() * 2_147_483_647);
             job.params.randomSeed = true;
             // Finalize the current attempt before changing job.params. The

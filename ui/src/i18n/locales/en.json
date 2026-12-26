@@ -2822,6 +2822,7 @@
     "createPanel.resolveScoreMismatch": "Choose how to resolve the lead sheet mismatch before generating.",
     "metadataSection.bpm": "BPM",
     "metadataSection.bpmInfo": "Target tempo for the song, in beats per minute. Raising or lowering it asks for a faster or slower song; set it to 0 to leave the tempo on Auto, letting the model pick.",
+    "metadataSection.bpmInfoYue2": "Target tempo for the song, in beats per minute. YuE2 writes its lead sheet at this tempo and the audio follows it, but a song can still come out at half or double time. A lead sheet you supply keeps its own tempo. Set it to 0 to leave the tempo on Auto, letting the model pick.",
     "metadataSection.bpmMeta": "default Auto (0) · range 0-240",
     "metadataSection.duration": "Duration",
     "metadataSection.durationInfo": "Target length of the song in seconds. Raising it asks for a longer render, lowering it a shorter one; on a backend with its own stop token, an Auto chip lets the model end the song itself instead of aiming for a fixed length.",

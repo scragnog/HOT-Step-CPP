@@ -1198,11 +1198,16 @@ export async function planYue2Jobs(members: Yue2PreparedJob[], _leadSignal?: Abo
   }
 }
 
-/** Whether a queued job may join (or lead) a batch. A song whose seed the user
- *  fixed renders alone: batched decoding rounds differently, so its melody
- *  would depend on what else happened to be queued. */
+/** The user turned Random off and gave a seed, so the same song is expected back. */
+export function yue2FixedSeed(params: any): boolean {
+  return !params?.randomSeed && yue2Seed(params?.seed) !== undefined;
+}
+
+/** Whether a queued job may join (or lead) a batch. A song with a fixed seed
+ *  renders alone: batched decoding rounds differently, so its melody would
+ *  depend on what else happened to be queued. */
 export function yue2MayShareBatch(params: any): boolean {
-  return params?.yue2Coalesce !== false && (!!params?.randomSeed || yue2Seed(params?.seed) === undefined);
+  return params?.yue2Coalesce !== false && !yue2FixedSeed(params);
 }
 
 /** Everything about a request except the song itself. Two queued jobs whose

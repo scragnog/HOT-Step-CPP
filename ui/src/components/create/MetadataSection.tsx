@@ -150,7 +150,7 @@ export const MetadataSection: React.FC<MetadataSectionProps> = ({
           <Slider label={t('metadataSection.bpm')} value={bpm} onChange={onBpmChange}
             min={0} max={240} step={1} showInput suffix="" defaultValue={0} controlClassName={CONTROL_ROW}
             headerRight={bpm === 0 ? autoHint : undefined}
-            info={t('metadataSection.bpmInfo')} infoMeta={t('metadataSection.bpmMeta')} />
+            info={t(yue2Mode ? 'metadataSection.bpmInfoYue2' : 'metadataSection.bpmInfo')} infoMeta={t('metadataSection.bpmMeta')} />
         </div>
         )}
 

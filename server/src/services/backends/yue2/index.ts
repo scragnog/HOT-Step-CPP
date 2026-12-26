@@ -33,7 +33,7 @@ import { yue2AdapterTrigger, setYue2ManualTrigger } from './jointAdapterContext.
 import { coverScoreChoices, transformCoverScore, type CoverScoreChoices } from './coverScoreTransform.js';
 import { EMPTY_COVER_SCORE_ERROR, hasSoundingScore, hasSoundingVocalBar } from './scoreHealth.js';
 import { yue2CoverGuide, type Yue2CoverGuide } from './sourceGuide.js';
-import { runYue2Generation } from './generate.js';
+import { runYue2Generation, yue2FixedSeed } from './generate.js';
 import { yue2Continuation } from './continuation.js';
 import {
   yue2Props, yue2PropsCached, yue2SelectModel, yue2Unload, TIMEOUT_DRAIN,
@@ -507,7 +507,9 @@ function resolveRequest(submission: Readonly<Record<string, unknown>>): Resolved
     common,
     models: pickedModels,
     options,
-    policy: { retry: { maxAttempts: 2, reseedOnRetry: true } },
+    // Render failures are not retried (failYue2Job); what reaches a retry (manifest,
+    // eviction, the lane) does not depend on the seed, so a fixed one is kept.
+    policy: { retry: { maxAttempts: 2, reseedOnRetry: !yue2FixedSeed(submission) } },
   };
 }
 
@@ -1909,6 +1911,8 @@ export const yue2Backend: EngineBackend = {
     if (!job.coalescedInto && job.status !== 'cancelled') {
       const pick = yue2PickFromModels(job.envelope.models);
       await yue2Preflight({ lm_type: pick.lm, vae_variant: pick.vae_variant });
+      // An earlier attempt may have left its winning re-plan seed in params.
+      if (ctx.attempt.attempt > 1 && !ctx.envelope.policy.retry.reseedOnRetry) job.params.seed = ctx.envelope.submission.seed;
     }
     // A job another job already rendered inside its batch comes back as it
     // is; runYue2Generation returns at once when coalescedInto is set.
