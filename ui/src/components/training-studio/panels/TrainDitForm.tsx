@@ -222,6 +222,8 @@ interface Props {
   /** Usable cached songs in the variant, from trainDitStatus.sampleCount. Only
    *  feeds the schedule preview; 0/absent simply hides it. */
   sampleCount?: number;
+  /** From trainDitStatus.hasLmCodes. False turns calibration off: it cannot run. */
+  hasLmCodes?: boolean;
   /** Locks every control (a job is running, or a start is in flight). */
   disabled?: boolean;
   starting?: boolean;
@@ -231,11 +233,12 @@ interface Props {
 }
 
 export const TrainDitForm: React.FC<Props> = ({
-  value, onChange, ditModel, sampleCount, disabled, starting, onStart, renderLayout,
+  value, onChange, ditModel, sampleCount, hasLmCodes, disabled, starting, onStart, renderLayout,
 }) => {
   const { t } = useTranslation();
 
   const lock = !!disabled;
+  const noCodes = hasLmCodes === false;
 
   // Schedule preview — deliberately the SAME arithmetic the engine runs in
   // dit-train-run.h: stepsPerEpoch = ceil(n / (batch * gradAccum)), then a
@@ -582,15 +585,18 @@ export const TrainDitForm: React.FC<Props> = ({
         />
         <Toggle
           accent="amber"
-          checked={value.calibrate}
-          disabled={lock}
+          checked={value.calibrate && !noCodes}
+          disabled={lock || noCodes}
           onChange={(v) => onChange({ calibrate: v })}
           label={t('trainingStudio.train.dit.calibrate')}
           info={t('trainingStudio.train.dit.calibrateInfo')}
           meta="Default off"
           defaultValue={D.calibrate}
         />
-        {value.calibrate && (
+        {noCodes && (
+          <span className="text-[11px] text-zinc-500">{t('trainingStudio.train.dit.calibrateNoCodes', 'Needs the codes that Planner (LM) training extracts from this dataset. Train the planner first.')}</span>
+        )}
+        {value.calibrate && !noCodes && (
           <div className="pl-6">
             <Toggle
               accent="amber"

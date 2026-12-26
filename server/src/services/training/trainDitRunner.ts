@@ -32,7 +32,7 @@ import { getDataset } from './datasetsRepo.js';
 import { refreshPresetsForNewRun } from './lyricStudioExport.js';
 import {
   emitJob, emitProgress, finishJob, isCancelled, killJobChild, pushEvent, type TrainingJob,
-  trainerLine,
+  trainerLine, type LmCalibrateOptions,
 } from './labelingQueue.js';
 import { TRAINER_IDLE_MS, trainerWatchdog } from './trainerWatchdog.js';
 
@@ -325,6 +325,49 @@ function countTensorFiles(dir: string): number {
   }
 }
 
+/**
+ * Decide which adapter serves once a run is done: queue calibration when it was
+ * asked for and can run, otherwise the new run takes its album presets.
+ */
+export async function settleDitAdapter(
+  job: TrainingJob, opts: ResolvedTrainDitOptions,
+  refresh: typeof refreshPresetsForNewRun = refreshPresetsForNewRun,
+  calibrate: (datasetId: string, o: LmCalibrateOptions) => Promise<{ id: string }> = async (datasetId, o) =>
+    (await import('./labelingQueue.js')).startDitCalibrateJob(datasetId, o),
+): Promise<void> {
+  const asked = opts.calibrate && opts.stages.includes('export');
+  // The eval conditions on the dataset's own codes, so without them the job can only fail.
+  const run = asked && fs.existsSync(path.join(opts.tensorsDir, 'lm_codes.jsonl'));
+  if (asked && !run) {
+    log(job, 'warn', 'Calibration skipped: it needs lm_codes.jsonl, which Planner (LM) training on this preprocess variant makes. The new adapter is saved as usual.');
+  }
+
+  // Album presets follow the newest run automatically (Rob, 2026-07-29) —
+  // UNLESS calibration is queued: it has the final say on which adapter
+  // serves (calibrateRunner PRESET RULE), so a fresh-but-worse run must not
+  // capture the preset first.
+  if (!run) {
+    const presetsTouched = refresh(opts.adapterDir, 'dit');
+    if (presetsTouched) {
+      pushLog(`[Training] train-dit job ${job.id}: ${presetsTouched} album preset(s) updated to the new run`);
+    }
+    return;
+  }
+
+  // Post-training DiT calibration — OPT-IN since 2026-08-13 (it was default
+  // ON from 2026-08-11). Note the consequence above: with calibration off the
+  // new run takes this artist's album presets outright, under the older
+  // newest-run-wins rule, with no beat-the-previous guard. Same GPU lane, runs
+  // after this job's finally has restarted the engine it needs.
+  const cal = await calibrate(job.datasetId, {
+    newRunDir: opts.adapterDir,
+    oldRunDir: opts.initAdapter || '',
+    variantKey: opts.variantKey,
+    repoint: opts.calibrateRepoint,
+  });
+  pushLog(`[Training] train-dit job ${job.id}: calibration queued as job ${cal.id}`);
+}
+
 /** Names that look like a quantized GGUF (Q4_K_M, q8_0, IQ3_XXS, …). D20: a
  *  quantized layer cannot carry an activation gradient, so the engine refuses
  *  such a base at mirror time — after the engine has already been stopped. */
@@ -596,33 +639,7 @@ export async function runTrainDitJob(job: TrainingJob): Promise<void> {
       if (isCancelled(job)) return;
     }
 
-    // Album presets follow the newest run automatically (Rob, 2026-07-29) —
-    // UNLESS calibration is queued: it has the final say on which adapter
-    // serves (calibrateRunner PRESET RULE), so a fresh-but-worse run must not
-    // capture the preset first.
-    if (!(opts.calibrate && opts.stages.includes('export'))) {
-      const presetsTouched = refreshPresetsForNewRun(opts.adapterDir, 'dit');
-      if (presetsTouched) {
-        pushLog(`[Training] train-dit job ${job.id}: ${presetsTouched} album preset(s) updated to the new run`);
-      }
-    }
-
-    // Post-training DiT calibration — OPT-IN since 2026-08-13 (it was default
-    // ON from 2026-08-11). Note the consequence in the branch above: with
-    // calibration off the new run takes this artist's album presets outright,
-    // under the older newest-run-wins rule, with no beat-the-previous guard.
-    // Same GPU lane, runs after this job's finally has restarted the engine it
-    // needs.
-    if (opts.calibrate && opts.stages.includes('export')) {
-      const { startDitCalibrateJob } = await import('./labelingQueue.js');
-      const cal = startDitCalibrateJob(job.datasetId, {
-        newRunDir: opts.adapterDir,
-        oldRunDir: opts.initAdapter || '',
-        variantKey: opts.variantKey,
-        repoint: opts.calibrateRepoint,
-      });
-      pushLog(`[Training] train-dit job ${job.id}: calibration queued as job ${cal.id}`);
-    }
+    await settleDitAdapter(job, opts);
 
     pushLog(`[Training] train-dit job ${job.id} finished — adapter at ${opts.adapterDir}`);
     finishJob(job, 'done');

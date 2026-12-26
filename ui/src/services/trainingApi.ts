@@ -2093,6 +2093,7 @@ export interface TrainDitEpoch {
 }
 
 export interface TrainDitStatus {
+  hasLmCodes?: boolean;            // lm_codes.jsonl in the variant; calibration needs it
   variantKey: string;              // '' when the dataset has no preprocessed variant
   tensorsDir: string;              // absolute, '' if none
   ditModel: string;                // the variant's base, from preprocess_meta.json

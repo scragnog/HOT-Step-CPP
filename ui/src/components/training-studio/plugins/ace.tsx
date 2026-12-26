@@ -633,6 +633,7 @@ export const AceTrainingPage: React.FC = () => {
           </Yue2StageCard>}
           value={ditForm}
           onChange={patchDitForm}
+          hasLmCodes={ditStatus?.hasLmCodes}
           ditModel={ditStatus?.ditModel ?? ''}
           sampleCount={ditStatus?.sampleCount ?? 0}
           disabled={

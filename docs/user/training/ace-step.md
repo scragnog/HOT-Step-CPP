@@ -122,7 +122,7 @@ A run stops at its target loss or its epoch cap and exports one adapter. The don
 Ways to get more than one candidate:
 
 - Set "Milestone loss step" above 0 to save a snapshot each time the loss falls by that amount. "Milestones to keep" caps how many are kept (6 by default). Each milestone is a full copy of the adapter, so they take disk space.
-- Tick "Calibrate after training". For the planner it generates plans with the base LM, the previous adapter and the new one on your dataset's own captions. For the sound adapter it renders your songs from their real codes, so only the sound differs. Either way it measures which lands closest to your real audio, at more than one adapter scale, and ships the winner with its best scale baked in. "Update album preset to the winner" repoints your Lyric Studio album preset.
+- Tick "Calibrate after training". The sound adapter needs the codes that planner training extracts for the same preprocess variant; without them the switch is off in the form, and a run that asks for calibration anyway skips it with a warning in the job log. For the planner it generates plans with the base LM, the previous adapter and the new one on your dataset's own captions. For the sound adapter it renders your songs from their real codes, so only the sound differs. Either way it measures which lands closest to your real audio, at more than one adapter scale, and ships the winner with its best scale baked in. "Update album preset to the winner" repoints your Lyric Studio album preset.
 
 The final judge is a real generation in Custom-Gen with both adapters loaded.
 

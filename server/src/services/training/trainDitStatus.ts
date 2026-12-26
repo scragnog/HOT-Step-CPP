@@ -239,6 +239,7 @@ export function readTrainDitStatus(
     ditModel,
     sampleCount: 0,
     channelStats: false,
+    hasLmCodes: false,
     adapterName,
     adapterDir,
     adapterExists: false,
@@ -262,6 +263,8 @@ export function readTrainDitStatus(
     try {
       status.channelStats = fs.existsSync(path.join(dir, 'channel_stats.json'));
     } catch { /* stays false */ }
+    // Calibration conditions on these; only Planner (LM) training makes them.
+    status.hasLmCodes = fs.existsSync(path.join(dir, 'lm_codes.jsonl'));
   }
 
   // K8: LoKR exports write `lokr_weights.safetensors` instead of the PEFT
