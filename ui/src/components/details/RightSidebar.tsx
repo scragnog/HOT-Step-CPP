@@ -103,7 +103,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       </div>
 
       {/* Scrollable content */}
-      <div className="flex-1 overflow-y-auto hide-scrollbar p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {/* Cover */}
         <div className="aspect-square w-full rounded-xl overflow-hidden bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-white/5 flex items-center justify-center">
           <CoverImage url={song.coverUrl} seed={song.id} alt={song.title}

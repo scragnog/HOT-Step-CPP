@@ -662,7 +662,7 @@ export const SongList: React.FC<SongListProps> = ({
 
       {/* Source Filter Tabs — only on Library page */}
       {showFilters && (
-        <div className="flex items-center gap-1.5 mb-4 overflow-x-auto scrollbar-hide">
+        <div className="flex items-center gap-1.5 mb-4 overflow-x-auto hide-scrollbar">
           {SOURCE_FILTERS.map(f => {
             const isActive = sourceFilter === f.id;
             const count = sourceCounts[f.id] || 0;

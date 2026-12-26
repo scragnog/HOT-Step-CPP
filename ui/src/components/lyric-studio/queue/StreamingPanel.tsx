@@ -109,7 +109,7 @@ export const StreamingPanel: React.FC<StreamingPanelProps> = ({
       {!collapsed && (
         <pre
           ref={preRef}
-          className="px-4 pb-3 text-xs leading-relaxed overflow-y-auto whitespace-pre-wrap break-words text-zinc-600 dark:text-zinc-400 scrollbar-hide"
+          className="px-4 pb-3 text-xs leading-relaxed overflow-y-auto whitespace-pre-wrap break-words text-zinc-600 dark:text-zinc-400"
           style={{
             maxHeight: '300px',
             fontFamily: 'ui-monospace, "Cascadia Code", "Fira Code", Menlo, monospace',

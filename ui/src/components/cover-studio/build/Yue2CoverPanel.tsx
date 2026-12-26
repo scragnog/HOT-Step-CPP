@@ -273,7 +273,7 @@ export const Yue2CoverPanel: React.FC<Props> = p => {
   </div>;
 
   return (
-  <div ref={rootRef} className="w-full min-w-0 flex-1 overflow-y-auto scrollbar-hide p-4">
+  <div ref={rootRef} className="w-full min-w-0 flex-1 overflow-y-auto p-4">
     {wide
       // Paired rows, each pair top-aligned: full-width render mode and artist
       // grid, source beside caption source over a full-width caption, the two

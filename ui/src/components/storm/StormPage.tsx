@@ -148,7 +148,7 @@ const DeckPanel: React.FC<DeckProps> = ({ id, label, otherCamelot, crossfadeGain
   const allSlots  = Array.from({ length: slotCount }, (_, i) => i);
 
   return (
-    <div className={`flex flex-col flex-1 min-w-0 shrink-0 lg:shrink rounded-xl border p-3 gap-2.5 lg:overflow-y-auto hide-scrollbar ${sa.isPlaying ? 'border-red-500/40 bg-zinc-900/60' : 'border-zinc-700 bg-zinc-900/30'}`}>
+    <div className={`flex flex-col flex-1 min-w-0 shrink-0 lg:shrink rounded-xl border p-3 gap-2.5 lg:overflow-y-auto ${sa.isPlaying ? 'border-red-500/40 bg-zinc-900/60' : 'border-zinc-700 bg-zinc-900/30'}`}>
       {/* Deck header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -735,7 +735,7 @@ export const StormPage: React.FC<StormPageProps> = ({ onGenerate, activeJobCount
             <div className="flex-1 flex flex-col overflow-y-auto xl:flex-row xl:overflow-hidden">
 
               {/* Left — Compose */}
-              <div className="w-full xl:w-[360px] xl:min-w-[220px] xl:shrink xl:overflow-y-auto hide-scrollbar p-4 space-y-3 border-b xl:border-b-0 xl:border-r border-zinc-800/60">
+              <div className="w-full xl:w-[360px] xl:min-w-[220px] xl:shrink xl:overflow-y-auto p-4 space-y-3 border-b xl:border-b-0 xl:border-r border-zinc-800/60">
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <ParamLabel label="Style" className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider"
@@ -862,7 +862,7 @@ export const StormPage: React.FC<StormPageProps> = ({ onGenerate, activeJobCount
               </div>
 
               {/* Middle — Sampler */}
-              <div className="w-full xl:w-[300px] xl:min-w-[200px] xl:shrink xl:overflow-y-auto hide-scrollbar p-4 space-y-2.5 border-b xl:border-b-0 xl:border-r border-zinc-800/60">
+              <div className="w-full xl:w-[300px] xl:min-w-[200px] xl:shrink xl:overflow-y-auto p-4 space-y-2.5 border-b xl:border-b-0 xl:border-r border-zinc-800/60">
                 <span className="text-[10px] text-zinc-500 uppercase tracking-wider">{isYue2 ? 'YuE2 NAR' : isSa3 ? 'Stable Audio 3' : 'Sampler'}</span>
                 {/* YuE2-specific controls */}
                 {isYue2 && (() => {
@@ -1140,7 +1140,7 @@ export const StormPage: React.FC<StormPageProps> = ({ onGenerate, activeJobCount
               </div>
 
               {/* Right — Live Controls */}
-              <div className="min-w-0 xl:flex-1 xl:min-w-[220px] xl:overflow-y-auto hide-scrollbar">
+              <div className="min-w-0 xl:flex-1 xl:min-w-[220px] xl:overflow-y-auto">
                 <StormLiveControls
                   sa={sa}
                   lyrics={lyrics}

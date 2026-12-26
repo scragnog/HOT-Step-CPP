@@ -198,7 +198,7 @@ export const SeedManagerDrawer: React.FC<SeedManagerDrawerProps> = ({
         </div>
 
         {/* Seed list */}
-        <div className="max-h-48 overflow-y-auto hide-scrollbar">
+        <div className="max-h-48 overflow-y-auto">
           {loading && (
             <div className="flex items-center justify-center py-4 gap-1.5 text-zinc-600">
               <Loader2 size={12} className="animate-spin" />

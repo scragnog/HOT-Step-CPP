@@ -23,6 +23,8 @@ import { usePersistedState } from '../../hooks/usePersistedState';
 
 /** Smallest a section may be dragged to, and the room left for the one below. */
 const MIN_SECTION = 90;
+/** Floor for the absorbing last section: Terminal header, tabs, filter and a few log lines. */
+const MIN_LAST_SECTION = 240;
 
 // ── Shared Section Container ─────────────────────────────────────────────────
 
@@ -106,7 +108,7 @@ export const Section: React.FC<SectionProps> = ({
         )}
       </div>
       {open && (
-        <div className="flex-1 min-h-0 overflow-y-auto scrollbar-hide">
+        <div className="flex-1 min-h-0 overflow-y-auto">
           {children}
         </div>
       )}
@@ -255,8 +257,9 @@ export const ActivitySidebar: React.FC<ActivitySidebarProps> = ({
           <React.Fragment key={section.key}>
             <div data-section={section.key} className="flex flex-col overflow-hidden"
               style={{
-                flex: !open ? '0 0 auto' : last ? '1 1 0%' : `0 0 ${heights[section.key] ?? 240}px`,
-                minHeight: 0,
+                // Saved heights give way on a short window, so the last section is never squeezed shut.
+                flex: !open ? '0 0 auto' : last ? '1 1 0%' : `0 1 ${heights[section.key] ?? 240}px`,
+                minHeight: !open ? 0 : last ? MIN_LAST_SECTION : MIN_SECTION,
               }}>
               {section.node}
             </div>

@@ -126,7 +126,7 @@ export const ArtistPageSidebar: React.FC<ArtistPageSidebarProps> = ({
       </div>
 
       {/* Scrollable settings area */}
-      <div className="flex-1 overflow-y-auto scrollbar-hide px-4 pb-4 space-y-3">
+      <div className="flex-1 overflow-y-auto px-4 pb-4 space-y-3">
 
         {/* ── Download Filename Prepend ─────────────────────────── */}
         <div>

@@ -6,29 +6,6 @@
   padding: 2rem 2.5rem;
 }
 
-.settings-panel::-webkit-scrollbar {
-  width: 6px;
-}
-
-.settings-panel::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
-}
-
-.settings-panel::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-
-/* ── Light-mode overrides ──────────────────────────────────── */
-
-:root:not(.dark) .settings-panel::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.12);
-}
-
-:root:not(.dark) .settings-panel::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.22);
-}
-
 /* Section */
 .settings-section {
   margin-bottom: 2rem;

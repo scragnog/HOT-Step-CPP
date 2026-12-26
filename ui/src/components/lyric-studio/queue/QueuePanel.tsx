@@ -789,7 +789,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                 </div>
               )}
               {fetchInputMode === 'structured' && (
-                <div className="space-y-1.5 max-h-[200px] overflow-y-auto scrollbar-hide">
+                <div className="space-y-1.5 max-h-[200px] overflow-y-auto">
                   {structuredRows.map((row, idx) => (
                     <div key={idx} className="flex items-center gap-1.5">
                       <input type="text" value={row.artist} onChange={e => updateStructuredRow(idx, 'artist', e.target.value)} placeholder={t('lyricStudio.queue.artistPlaceholder', 'Artist')} disabled={fetchRunning}
@@ -812,7 +812,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
           )}
 
           {/* Selection list */}
-          <div className="flex-1 overflow-y-auto px-6 py-3 space-y-1 scrollbar-hide" style={{ maxHeight: mode === 'presets' || mode === 'audio' ? '250px' : '300px' }}>
+          <div className="flex-1 overflow-y-auto px-6 py-3 space-y-1" style={{ maxHeight: mode === 'presets' || mode === 'audio' ? '250px' : '300px' }}>
             {mode === 'profile' ? (() => {
               const profiledSetIds = new Set(profiles.map(p => p.lyrics_set_id));
               const unprofiled = lyricsSets.filter(ls => !profiledSetIds.has(ls.id));
@@ -1123,7 +1123,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
                 <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider">{t('lyric.queueProgress')}</span>
                 <button onClick={clearQueue} className="text-[10px] text-zinc-500 hover:text-red-400 transition-colors">{t('lyric.clearFinished')}</button>
               </div>
-              <div className="space-y-1 max-h-32 overflow-y-auto scrollbar-hide">
+              <div className="space-y-1 max-h-32 overflow-y-auto">
                 {queueItems.map(item => (
                   <div key={item.id} className="flex items-center gap-2 px-2 py-1 rounded-lg bg-white/5 text-xs">
                     {item.status === 'pending' && <div className="w-2 h-2 rounded-full bg-zinc-500" />}

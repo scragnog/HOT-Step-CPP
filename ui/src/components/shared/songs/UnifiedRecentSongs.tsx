@@ -100,7 +100,7 @@ export const UnifiedRecentSongs: React.FC<UnifiedRecentSongsProps> = ({
 
   return (
     <>
-      <div className={`grid ${compact ? 'grid-cols-1' : 'grid-cols-2'} auto-rows-[4.5rem] gap-1 px-2 py-1.5 overflow-y-auto scrollbar-hide`} style={{ maxHeight: '100%' }}>
+      <div className={`grid ${compact ? 'grid-cols-1' : 'grid-cols-2'} auto-rows-[4.5rem] gap-1 px-2 py-1.5 overflow-y-auto`} style={{ maxHeight: '100%' }}>
         {songs.slice(0, 50).map((rs) => {
           const dur = rs.duration || 0;
           const durLabel = dur > 0 ? formatClock(dur) : '';

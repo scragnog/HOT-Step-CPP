@@ -332,7 +332,7 @@ export const PlaylistSidebar: React.FC<PlaylistSidebarProps> = ({
       {playlist.saving && <div className="px-3 py-1 text-xs text-zinc-500" role="status">Saving playlist…</div>}
 
       {/* Track list */}
-      <div className="flex-1 min-h-0 overflow-y-auto scrollbar-hide">
+      <div className="flex-1 min-h-0 overflow-y-auto">
         {playlist.items.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center px-6 py-8 gap-3">
             <div className="w-14 h-14 rounded-full bg-white dark:bg-zinc-900 flex items-center justify-center border border-zinc-200 dark:border-white/5">

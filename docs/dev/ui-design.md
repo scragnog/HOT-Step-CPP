@@ -191,6 +191,12 @@ toggle's own field, never on anything the section contains: an accordion's `onRe
 content's own per-field resets (or an inner group "Reset" button) stay independent, each touching
 only what it says it does.
 
+## Scrollbars
+
+A panel that scrolls vertically keeps the shared scrollbar from `ui/src/index.css` (10 px wide); never
+hide or thin it, or small screens lose the only sign there is more below. `hide-scrollbar` is for
+horizontal tab and chip strips only.
+
 ## Collapsible sections
 
 `Fold` (`ui/src/components/shared/controls/Fold.tsx`) is a titled section that opens and closes from its

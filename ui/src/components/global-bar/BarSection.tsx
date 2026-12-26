@@ -234,7 +234,7 @@ export const BarSection: React.FC<BarSectionProps> = ({
           data-hovercard-boundary
           className="absolute top-full left-0 z-50 w-full min-w-[300px] max-h-[calc(100vh-120px)] overflow-y-auto
                      bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/10 border-t-0 rounded-b-xl shadow-2xl shadow-black/30 dark:shadow-black/60
-                     global-bar-dropdown-enter hide-scrollbar"
+                     global-bar-dropdown-enter"
         >
           <div className="p-4 space-y-3">
             {children}

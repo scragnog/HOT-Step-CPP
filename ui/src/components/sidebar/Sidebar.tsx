@@ -90,7 +90,7 @@ const SidebarNav: React.FC<SidebarNavProps> = ({
     <nav className="flex-1 flex flex-col min-h-0 w-full min-w-0">
       {/* Items scroll on short screens; the account/actions footer below stays
           pinned so Theme/Assistant/Restart/Quit are always reachable. */}
-      <div className="flex-1 min-h-0 overflow-y-auto sidebar-scroll flex flex-col gap-2 short:gap-1 w-full min-w-0 px-3 pb-2">
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 short:gap-1 w-full min-w-0 px-3 pb-2">
       {/* ── Create section — framed by purple bars ── */}
       {isExpanded && <div className="h-[3px] flex-shrink-0 bg-purple-500/40 mx-1 mt-1" />}
       {isExpanded && (
@@ -359,7 +359,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           aria-hidden="true"
         />
       {/* ── Mobile overlay drawer — slides in from the left ── */}
-        <div ref={drawerRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Navigation" className="outline-none fixed inset-y-0 left-0 z-50 min-[1024px]:landscape:hidden flex flex-col w-[240px] h-full bg-white dark:bg-suno-sidebar border-r border-zinc-200 dark:border-white/5 py-4 overflow-hidden hide-scrollbar">
+        <div ref={drawerRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Navigation" className="outline-none fixed inset-y-0 left-0 z-50 min-[1024px]:landscape:hidden flex flex-col w-[240px] h-full bg-white dark:bg-suno-sidebar border-r border-zinc-200 dark:border-white/5 py-4 overflow-hidden">
           {/* Close button */}
           <div className="mb-6 flex flex-shrink-0 items-center justify-between px-3">
             <span className="text-sm font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">Menu</span>
@@ -390,7 +390,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* ── Desktop sidebar — hidden at narrow widths ── */}
       <div className={[
-        'flex flex-col h-full bg-white dark:bg-suno-sidebar border-r border-zinc-200 dark:border-white/5 flex-shrink-0 py-4 overflow-hidden hide-scrollbar transition-all duration-300',
+        'flex flex-col h-full bg-white dark:bg-suno-sidebar border-r border-zinc-200 dark:border-white/5 flex-shrink-0 py-4 overflow-hidden transition-all duration-300',
         'max-[1023px]:hidden portrait:hidden',
         isOpen ? 'w-[200px]' : 'w-[72px]',
       ].join(' ')}>
