@@ -1,3 +1,4 @@
+import { StylePresetSelect } from '@/components/create/StylePresetSelect';
 import { coverRefusal } from './coverCompatibility';
 // CoverStudio.tsx — Main Cover Studio orchestrator
 // Composes: SourcePanel, ArtistSettingsPanel
@@ -1889,11 +1890,12 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
         <input value={songTitle} onChange={e => setSongTitle(e.target.value)}
           className="w-full rounded-lg border border-zinc-300 dark:border-white/10 bg-white dark:bg-black/20 p-2 text-sm text-zinc-900 dark:text-white" />
       </label>
-      <label className="block space-y-2">
+      <div className="block space-y-2">
         <ParamLabel label={t('cover.sa3.caption', 'Caption')} info={t('cover.sa3.captionInfo', 'Describe the instruments, genre, mood and production you want the transform to use.')} />
-        <textarea value={artistCaption} onChange={e => setArtistCaption(e.target.value)} rows={5}
+        <StylePresetSelect caption={artistCaption} onCaptionChange={setArtistCaption} />
+        <textarea aria-label={t('cover.sa3.caption', 'Caption')} value={artistCaption} onChange={e => setArtistCaption(e.target.value)} rows={5}
           className="w-full rounded-lg border border-zinc-300 dark:border-white/10 bg-white dark:bg-black/20 p-3 text-sm text-zinc-900 dark:text-white" />
-      </label>
+      </div>
       <ParamLabel label={t('cover.targetArtist')} info={t('cover.sa3.artistInfo', 'Choose an artist from Lyric Studio to draft a caption with the Caption LLM. This does not load an ACE adapter.')} />
       <StyledSelect accent="cyan" value={selectedArtistId == null ? '' : String(selectedArtistId)}
         onChange={value => setSelectedArtistId(value ? Number(value) : null)}
@@ -2205,11 +2207,12 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
           canGenerate={canGenerate} generating={isGenerating} error={heartmulaError || (sourceMode !== 'audio' || !sourceAssetId
             ? t('cover.heartmula.uploadRequired', 'Upload a source recording before submitting a HeartMuLa cover.') : '')}
           onGenerate={handleGenerate} onCancel={handleCancel} footer={null} /> : flashMode ? <div className="min-w-[300px] flex-1 overflow-y-auto p-4 space-y-4">
-          <label className="block space-y-2">
+          <div className="block space-y-2">
             <ParamLabel label={t('cover.sa3.caption', 'Caption')} info={t('cover.sa3.captionInfo', 'Describe the instruments, genre, mood and production you want the cover to use.')} />
-            <textarea value={artistCaption} onChange={e => setArtistCaption(e.target.value)} rows={5}
+            <StylePresetSelect caption={artistCaption} onCaptionChange={setArtistCaption} />
+            <textarea aria-label={t('cover.sa3.caption', 'Caption')} value={artistCaption} onChange={e => setArtistCaption(e.target.value)} rows={5}
               className="w-full rounded-lg border border-zinc-300 dark:border-white/10 bg-white dark:bg-black/20 p-2 text-sm text-zinc-900 dark:text-white" />
-          </label>
+          </div>
           <div className="space-y-2">
             <ParamLabel label={t('metadataSection.vocalLanguage')} info={t('cover.flash.languageInfo')} />
             <StyledSelect value={flashLanguage} onChange={setFlashLanguage} disabled={instrumental}

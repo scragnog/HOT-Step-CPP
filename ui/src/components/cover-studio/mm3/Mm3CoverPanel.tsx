@@ -1,3 +1,4 @@
+import { StylePresetSelect } from '@/components/create/StylePresetSelect';
 // MM3 covers launder the source before encoding and pin its semantic codes.
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -284,10 +285,11 @@ export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName
     {settings.mode === 'pin' && <Toggle accent="cyan" checked={settings.continueAfter} onChange={continueAfter => set({ continueAfter })}
       label={t('cover.mm3.continueAfter', 'Continue after the pinned part')}
       info={t('cover.mm3.continueAfterInfo', 'The planner follows the reference, then writes its own continuation and ends the song when it chooses. Use Trim to pin only the opening.')} />}
-    <label className="block space-y-2">
+    <div className="block space-y-2">
       <ParamLabel label={t('cover.sa3.caption', 'Caption')} info={t('cover.mm3.captionInfo', 'The target style for the cover, in MM3 caption format; do not describe the source.')} />
-      <textarea value={caption} readOnly={trackTitle !== 'custom'} onChange={e => onCaption(e.target.value)} rows={5} className={inputClass} />
-    </label>
+      {trackTitle === 'custom' && <StylePresetSelect caption={caption} onCaptionChange={onCaption} />}
+      <textarea aria-label={t('cover.sa3.caption', 'Caption')} value={caption} readOnly={trackTitle !== 'custom'} onChange={e => onCaption(e.target.value)} rows={5} className={inputClass} />
+    </div>
     <label className="block space-y-2">
       <ParamLabel label={t('cover.mm3.lyrics', 'Lyrics')} info={t('cover.mm3.lyricsInfo', 'The source\'s words are kept; lyrics here give the planner context.')} />
       <textarea value={lyrics} readOnly={busy} onChange={e => onLyrics(e.target.value)} rows={8} className={inputClass} />

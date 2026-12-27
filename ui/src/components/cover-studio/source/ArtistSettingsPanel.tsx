@@ -1,3 +1,4 @@
+import { StylePresetSelect } from '@/components/create/StylePresetSelect';
 // ArtistSettingsPanel.tsx — Right panel: artist selector + cover settings + generate
 import React, { useState } from 'react';
 import { Guitar, Disc3, Zap, Music, Loader2, Type, X, Mic, RefreshCw } from 'lucide-react';
@@ -205,6 +206,7 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
             </button>
           )}
         </div>
+        <StylePresetSelect caption={artistCaption} onCaptionChange={onArtistCaptionChange} />
         <textarea
           value={artistCaption}
           onChange={e => onArtistCaptionChange(e.target.value)}
