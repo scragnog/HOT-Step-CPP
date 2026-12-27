@@ -336,10 +336,12 @@ Drag the handle on its left edge to resize the panel.
 Edit Metadata, from the track menu, opens a small form: title, artist,
 album, year, genre/style, BPM, key, comment, lyrics, and a cover image
 upload. Title, genre, BPM, key, lyrics, and cover replace the song's own
-record and show up elsewhere in the library immediately. Artist, album,
-year, and comment are embed-only overrides: they get written into the
-audio file's tags on download without changing what the library displays
-for the track.
+record and show up elsewhere in the library immediately. An edited artist
+shows in the library title and is used in the names of downloaded audio and
+`.lrc` files, as well as in the audio file's tags. Clear the field to go back
+to the artist the song was made with. Album, year, and comment are embed-only
+overrides: they get written into the audio file's tags on download without
+changing what the library displays for the track.
 
 ### Measure BPM and key
 
