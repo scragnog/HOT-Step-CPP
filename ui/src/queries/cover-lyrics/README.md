@@ -47,10 +47,15 @@ Observer teardown aborts a read and never implicitly cancels a server job.
 Explicit user cancellation keeps its existing server command. Generation
 completion side effects run once and the existing generation timeout remains.
 
-Text/audio streams and lyric workflow sequencing remain. The workflow bridge
-captures the auth scope and job id, reconciles on reconnect and coalesces
-snapshot/event invalidation over 50 ms. The existing stream reader suppresses
-replayed event sequences. Old-session streams cannot deliver effects into a
+Lyric Studio checks single renders, batches of renders and render retries
+every 2.5 seconds. Each check reads events after the last sequence received,
+leaving browser connections free for lyrics and playback. Other workflows
+such as lyric generation share two live streams per tab. Extra jobs poll
+until a stream is free. Idle polls do not invalidate song or lyric queries.
+
+The workflow bridge captures the auth scope and job id, reconciles on
+reconnect and coalesces snapshot/event invalidation over 50 ms. Both
+transports skip events already delivered. Old sessions cannot deliver effects into a
 new session. The streaming queue remains a client execution reducer, not a
 second HTTP snapshot cache. Cover stems use the studios-owned Query separation
 waiter; a local epoch also rejects a late start response after clear/replace.
@@ -130,6 +135,7 @@ No app was launched by this slice. Tester owns API/network acceptance on
 | Prompts/providers/references | One request per stale key when enabled, no interval |
 | Draft picker/load | `/api/studio-drafts/drafts?studio=...` and `/drafts/:id`, per captured studio/id; no job replay on load |
 | Lyric workflow recovery | `/api/workflows/jobs?kind=lyric-batch`, then captured job reads/events; reconnect invalidates snapshots |
+| Lyric renders and overflow jobs | `/api/workflows/jobs/:id?after=N` every 2.5 seconds until completion or abort. Overflow jobs switch to a stream when one is free. |
 
 1. Compare cold Cover entry and fresh return with HOTSTEP-96's baseline of
    690 list reads and 826 per-set preset reads. Check the three catalogue

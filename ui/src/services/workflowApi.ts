@@ -3,11 +3,9 @@
 //
 // JSON goes through the shared client (httpClient.ts → axiosClient.ts), so a
 // stale-revision 409 comes back as ApiError with currentRevision/reason — the
-// old WorkflowRequestError class was folded into it. followJob reads the job's
-// event stream with fetch rather than EventSource, so it can send the bearer
-// token (now read from the auth session accessor). It resumes from the last
-// event it saw after a drop, and hands back a fresh snapshot (gap: true) when
-// the server no longer holds the events in between.
+// old WorkflowRequestError class was folded into it. followJob uses fetch for
+// authenticated streams and the JSON client for polls. Both resume after the
+// last event delivered and report a gap if the server trimmed the history.
 
 import { getGenerationTimeoutMinutes } from '@/utils/audio/generationTimer';
 import { getAuthToken } from './axiosClient';
@@ -69,65 +67,117 @@ export interface FollowHandlers {
   onError?: (error: unknown) => void;
 }
 
-/** Follow a job until it finishes or `signal` aborts. Resolves with the
- *  final status, or null when aborted. `after` resumes from a known event. */
-export async function followJob(jobId: string, handlers: FollowHandlers,
-  opts: { after?: number; signal?: AbortSignal; retryMs?: number } = {}): Promise<WorkflowJobStatus | null> {
-  let last = opts.after ?? 0;
-  let delay = opts.retryMs ?? 1000;
-  while (!opts.signal?.aborted) {
-    try {
-      const token = getAuthToken();
-      const response = await fetch(`/api/workflows/jobs/${id(jobId)}/events?after=${last}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: opts.signal,
-      });
-      if (!response.ok || !response.body) {
-        const value = await response.json().catch(() => ({}));
-        // A missing job or a bad request will not fix itself by retrying.
-        if (response.status === HttpStatus.notFound || response.status === HttpStatus.unauthorized || response.status === HttpStatus.badRequest) {
-          throw new ApiError(response.status, value.error || `Cannot follow job (${response.status})`, value);
-        }
-        throw new Error(value.error || `Cannot follow job (${response.status})`);
+// Leave HTTP/1.1 connections available for the terminal, navigation and playback.
+const MAX_JOB_STREAMS = 2;
+const POLL_MS = 2500;
+let activeStreams = 0;
+
+async function readJobStream(jobId: string, after: number, handlers: FollowHandlers, signal?: AbortSignal) {
+  const token = getAuthToken();
+  const response = await fetch(`/api/workflows/jobs/${id(jobId)}/events?after=${after}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {}, signal,
+  });
+  if (!response.ok || !response.body) {
+    const value = await response.json().catch(() => ({}));
+    throw new ApiError(response.status, value.error || `Cannot follow job (${response.status})`, value);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let at;
+      while ((at = buffer.indexOf('\n\n')) >= 0) {
+        const line = buffer.slice(0, at).split('\n').find(l => l.startsWith('data: '));
+        buffer = buffer.slice(at + 2);
+        if (!line) continue;
+        const frame = JSON.parse(line.slice(6));
+        if (frame.type === 'snapshot') handlers.onSnapshot?.(frame.job, frame.gap);
+        else if (frame.type === 'event') handlers.onEvent(frame.event);
       }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let finalStatus: WorkflowJobStatus | null = null;
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let at;
-        while ((at = buffer.indexOf('\n\n')) >= 0) {
-          const line = buffer.slice(0, at).split('\n').find(l => l.startsWith('data: '));
-          buffer = buffer.slice(at + 2);
-          if (!line) continue;
-          const frame = JSON.parse(line.slice(6));
-          if (frame.type === 'snapshot') {
-            const job = frame.job as WorkflowJob;
-            // On a gap the kept events still follow; seq checks skip none of them.
-            handlers.onSnapshot?.(job, frame.gap);
+    }
+  } finally {
+    // A parse or handler error can leave the response open.
+    await reader.cancel().catch(() => {});
+  }
+}
+
+function waitForNextRead(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    function finish() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    }
+    const timer = setTimeout(finish, ms);
+    if (signal?.aborted) finish();
+    else signal?.addEventListener('abort', finish, { once: true });
+  });
+}
+
+/** Follow a job until it finishes or `signal` aborts. Resolves with the
+ *  final status, or null when aborted. `after` resumes from a known event.
+ *  Renders poll. Other jobs stream when a slot is free and poll otherwise. */
+export async function followJob(jobId: string, handlers: FollowHandlers,
+  opts: { after?: number; signal?: AbortSignal; retryMs?: number; mode?: 'stream' | 'poll' } = {}): Promise<WorkflowJobStatus | null> {
+  const { signal, retryMs = 1000 } = opts;
+  let last = opts.after ?? 0;
+  let delay = retryMs;
+  let connected = false;
+  const deliver = (event: WorkflowEvent) => {
+    if (event.seq <= last || signal?.aborted) return false;
+    last = event.seq;
+    handlers.onEvent(event);
+    return true;
+  };
+
+  while (!signal?.aborted) {
+    const stream = opts.mode !== 'poll' && activeStreams < MAX_JOB_STREAMS;
+    if (stream) activeStreams++;
+    try {
+      if (stream) {
+        let finalStatus: WorkflowJobStatus | null = null;
+        await readJobStream(jobId, last, {
+          onSnapshot(job, gap) {
+            handlers.onSnapshot?.(job, gap);
             if (FINAL.has(job.status) && job.lastSeq <= last) finalStatus = job.status;
-          } else if (frame.type === 'event') {
-            const event = frame.event as WorkflowEvent;
-            if (event.seq <= last) continue;
-            last = event.seq;
-            handlers.onEvent(event);
+          },
+          onEvent(event) {
+            if (!deliver(event)) return;
             const status = (event.data as { status?: WorkflowJobStatus } | null)?.status;
             // A retry follows an earlier final status with a new attempt.
             if (event.type === 'status' && status) finalStatus = FINAL.has(status) ? status : null;
-          }
-        }
+          },
+        }, signal);
+        if (finalStatus) return signal?.aborted ? null : finalStatus;
+        connected = false;
+        delay = retryMs;
+      } else {
+        const { job, events, gap } = await workflowApi.get(jobId, last, { signal });
+        if (signal?.aborted) return null;
+        // An idle poll must not invalidate the song library and lyric queries.
+        if (!connected || gap || job.lastSeq > last || FINAL.has(job.status)) handlers.onSnapshot?.(job, gap);
+        for (const event of events) deliver(event);
+        // The snapshot describes the current attempt, even when the replay
+        // contains a previous attempt's failure.
+        if (FINAL.has(job.status)) return signal?.aborted ? null : job.status;
+        connected = true;
+        delay = POLL_MS;
       }
-      if (finalStatus) return finalStatus;
-      delay = opts.retryMs ?? 1000;  // a clean end without a final status: reconnect promptly
     } catch (err) {
-      if (opts.signal?.aborted) return null;
-      if (err instanceof ApiError) throw err;
+      if (signal?.aborted) return null;
+      if (err instanceof ApiError && (err.status === HttpStatus.notFound ||
+        err.status === HttpStatus.unauthorized || err.status === HttpStatus.badRequest)) throw err;
       handlers.onError?.(err);
+      connected = false;
       delay = Math.min(delay * 2, 10_000);
+    } finally {
+      if (stream) activeStreams--;
     }
-    await new Promise(resolve => setTimeout(resolve, delay));
+    await waitForNextRead(delay, signal);
   }
   return null;
 }

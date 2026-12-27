@@ -799,7 +799,7 @@ function _retryFailedRenders(rows: AudioQueueItem[]): number {
     void submitted
       // Dismissed only once the server holds the new job: a refused submit
       // queued nothing, so its rows stay for another Retry.
-      .then(job => { _dismissRenders(keys); return lyricWorkflowApi.follow(job.id, { onEvent: () => {} }); })
+      .then(job => { _dismissRenders(keys); return lyricWorkflowApi.follow(job.id, { onEvent: () => {} }, { mode: 'poll' }); })
       .catch(err => console.warn('[AudioQueue] Failed render retry did not finish:', err))
       .finally(() => { void refreshServerProjection(); void refreshFailedRenders(); });
   }

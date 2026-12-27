@@ -513,7 +513,7 @@ export const LyricStudioV2: React.FC = () => {
     const job = await lyricWorkflowApi.submitRenders([intent]);
     void lyricWorkflowApi.follow(job.id, { onEvent: event => {
       if (event.type === 'item-error') showToast(`Render failed: ${(event.data as { error?: string })?.error || 'Unknown error'}`);
-    } }).catch(err => showToast(`Render status unavailable: ${err.message}`))
+    } }, { mode: 'poll' }).catch(err => showToast(`Render status unavailable: ${err.message}`))
       // A render that failed before reaching the queue becomes a failed row with Retry.
       .finally(() => { void refreshFailedRenders(); });
     showToast(renderAs

@@ -12,6 +12,84 @@ import { followJob, revisionedRequest, workflowApi } from './workflowApi';
 import { ApiError } from './apiError';
 import { setAuthToken } from './axiosClient';
 
+test('eight unfinished jobs hold no render streams and at most two live streams per tab', async t => {
+  const streams = new Set<string>();
+  const polls = new Set<string>();
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.includes('/events?')) {
+      streams.add(url);
+      return new Promise<Response>((_, reject) => {
+        init.signal!.addEventListener('abort', () => { streams.delete(url); reject(init.signal!.reason); });
+      });
+    }
+    polls.add(url);
+    return Response.json({ job: { status: 'running', lastSeq: 0 }, events: [], gap: false });
+  });
+
+  // Run the live case twice to check that abort releases both slots.
+  for (const mode of ['poll', undefined, undefined] as const) {
+    polls.clear();
+    const controller = new AbortController();
+    const jobs = Array.from({ length: 8 }, (_, i) =>
+      followJob(String(i), { onEvent: () => {} }, { mode, signal: controller.signal }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(streams.size, mode === 'poll' ? 0 : 2);
+      assert.equal(polls.size, 8 - streams.size);
+    } finally {
+      controller.abort();
+      assert.deepEqual(await Promise.all(jobs), Array(8).fill(null));
+      assert.equal(streams.size, 0);
+    }
+  }
+});
+
+test('polls resume after a drop, skip duplicates and finish on the current attempt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const urls: string[] = [];
+  const failure = { seq: 4, type: 'item-error', data: { error: 'first try' } };
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    urls.push(url);
+    switch (urls.length) {
+      case 1: return Response.json({ job: { status: 'running', lastSeq: 4 }, events: [failure], gap: true });
+      case 2: return Response.json({ job: { status: 'running', lastSeq: 4 }, events: [], gap: false });
+      case 3: return Response.json({ error: 'offline' }, { status: 503 });
+      default: return Response.json({
+        job: { status: 'succeeded', lastSeq: 7 }, gap: false,
+        events: [failure, ...['failed', 'running', 'succeeded'].map((status, i) =>
+          ({ seq: i + 5, type: 'status', data: { status } }))],
+      });
+    }
+  });
+  const events: number[] = [], snapshots: boolean[] = [], errors: unknown[] = [];
+  const done = followJob('render', {
+    onEvent: e => events.push(e.seq),
+    onSnapshot: (_, gap) => snapshots.push(gap),
+    onError: e => errors.push(e),
+  }, { mode: 'poll', after: 1 });
+  for (const ms of [2500, 2500, 5000]) {
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(ms);
+  }
+  assert.equal(await done, 'succeeded');
+  assert.deepEqual(urls, [1, 4, 4, 4].map(n => `/api/workflows/jobs/render?after=${n}`));
+  assert.deepEqual(events, [4, 5, 6, 7]);
+  assert.deepEqual(snapshots, [true, false]);
+  assert.equal(errors.length, 1);
+});
+
+test('both job transports reject permanent request errors without retrying', async t => {
+  for (const status of [400, 401, 404]) {
+    const request = t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status }));
+    for (const mode of ['poll', 'stream'] as const) {
+      await assert.rejects(followJob('invalid', { onEvent: () => {} }, { mode }),
+        (e: unknown) => e instanceof ApiError && e.status === status);
+    }
+    assert.equal(request.mock.callCount(), 2);
+    request.mock.restore();
+  }
+});
+
 test('followJob resumes after a dropped stream without losing or repeating events', async () => {
   const http = await startWorkflowTestServer();
   const { jobs } = http;
@@ -93,12 +171,14 @@ test('followJob on a retried job ends at the current attempt, not the first fail
     await http.jobs.settled();
     await workflowApi.retry(job.id);
     await http.jobs.settled();
-    const seen: string[] = [];
-    const status = await followJob(job.id, {
-      onEvent: e => { if (e.type === 'status') seen.push((e.data as { status: string }).status); },
-    });
-    assert.equal(status, 'succeeded');
-    assert.deepEqual(seen, ['pending', 'running', 'failed', 'pending', 'running', 'succeeded']);
+    for (const mode of ['stream', 'poll'] as const) {
+      const seen: string[] = [];
+      const status = await followJob(job.id, {
+        onEvent: e => { if (e.type === 'status') seen.push((e.data as { status: string }).status); },
+      }, { mode });
+      assert.equal(status, 'succeeded');
+      assert.deepEqual(seen, ['pending', 'running', 'failed', 'pending', 'running', 'succeeded']);
+    }
   } finally {
     setAuthToken(null);
     globalThis.fetch = realFetch;

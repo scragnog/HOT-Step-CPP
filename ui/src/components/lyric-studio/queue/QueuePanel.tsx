@@ -471,7 +471,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
         queued = intents.length;
         void lyricWorkflowApi.follow(job.id, { onEvent: event => {
           if (event.type === 'item-error') showToast?.(`Render failed: ${(event.data as { error?: string })?.error || 'Unknown error'}`);
-        } }).catch(err => showToast?.(`Render status unavailable: ${err.message}`))
+        } }, { mode: 'poll' }).catch(err => showToast?.(`Render status unavailable: ${err.message}`))
           .finally(() => { void refreshFailedRenders(); });
       } catch (err) {
         failed += intents.length;
