@@ -201,3 +201,20 @@ test('aligns the three reported slurred bars exactly', () => {
   ]);
   assert.equal(result.remaining, 1);
 });
+
+
+test('single consonant words share a note without merging other words', () => {
+  const score = 'X:1\nV: Vocal\nK:C\n% Verse\nV: Vocal\nC D E F G A B c d e f g|\n';
+  for (const [lyrics, expected] of [
+    ['небо й земля', 'не- бо йзем- ля'],
+    ['в дом', 'вдом'], ['k sun', 'ksun'], ['а і о у I a', 'а і о у I a'],
+    ['hmm shh', 'hmm shh'], ['日本語 東京', '日本語 東京'],
+    ['й зем-ля', 'йзем- ля'], ['небо в', 'не- бов'],
+    ['(в) дом', '(в)дом'], ['1 дом', '1 дом'],
+  ]) {
+    const result = alignLyrics(score, `[Verse]\n${lyrics}`);
+    assert.ok(result.abc.includes(`w:${expected}`), `${lyrics}: ${result.abc}`);
+    assert.equal(result.remaining, 0);
+  }
+  assert.equal(alignLyrics(score.replace('C D E F G A B c d e f g|', 'C D E F|'), '[Verse]\nнебо й земля').remaining, 0);
+});

@@ -30,7 +30,28 @@ export function shiftToRequestedKey(abc: string, requested: string): number {
 
 /** A deliberately approximate vowel-group split. Existing hyphens mark syllables. */
 function syllables(text: string): string[] {
-  return text.split(/\s+/).filter(Boolean).flatMap(word => {
+  const words = text.split(/\s+/).filter(Boolean);
+  const result: string[] = [];
+  let pending = '';
+  for (const word of words) {
+    const letters = [...word.matchAll(/\p{L}/gu)].map(m => m[0]);
+    const letter = letters[0] ?? '';
+    const loneConsonant = !word.includes('-') && /^[\p{L}\p{P}]+$/u.test(word) && letters.length === 1
+      && /^[\p{Script=Latin}\p{Script=Cyrillic}]$/u.test(letter)
+      && !/[аеиоуыэюяіїє]/i.test(letter)
+      && !(/\p{Script=Latin}/u.test(letter) && /^[aeiouy]/i.test(letter.normalize('NFD')));
+    if (loneConsonant) { pending += word; continue; }
+    const parts = splitWord(word);
+    if (parts.length) { parts[0] = pending + parts[0]; pending = ''; result.push(...parts); }
+  }
+  if (pending) {
+    if (result.length) result[result.length - 1] += pending;
+    else result.push(pending);
+  }
+  return result;
+}
+
+function splitWord(word: string): string[] {
     const safe = word.replace(/[~*_\\|]/g, '');
     if (!safe) return [];
     const explicit = safe.split('-').filter(Boolean);
@@ -65,7 +86,6 @@ function syllables(text: string): string[] {
     }
     if (explicit.length === 1 && parts.length > 1 && /^e[.!?,;:]*$/i.test(parts[parts.length - 1])) parts[parts.length - 2] += parts.pop();
     return parts.map((part, i) => part + (i < parts.length - 1 ? '-' : ''));
-  });
 }
 
 function alignmentLabel(label: string): string {
