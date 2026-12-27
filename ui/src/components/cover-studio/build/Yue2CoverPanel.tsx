@@ -158,7 +158,7 @@ export const Yue2CoverPanel: React.FC<Props> = p => {
       ]} />
   </div>;
   const captionEl = <div className="space-y-1.5">
-    <div className="flex flex-wrap items-center justify-end gap-1.5">
+    <div className="relative z-10 flex flex-wrap items-center justify-end gap-1.5 [container-type:inline-size]">
       <StylePresetSelect caption={p.caption} onCaptionChange={p.onCaptionChange} />
       <StyleGenreSelect caption={p.caption} onCaptionChange={p.onCaptionChange} />
     </div>

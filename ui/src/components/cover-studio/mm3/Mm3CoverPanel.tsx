@@ -287,7 +287,7 @@ export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName
       info={t('cover.mm3.continueAfterInfo', 'The planner follows the reference, then writes its own continuation and ends the song when it chooses. Use Trim to pin only the opening.')} />}
     <div className="block space-y-2">
       <ParamLabel label={t('cover.sa3.caption', 'Caption')} info={t('cover.mm3.captionInfo', 'The target style for the cover, in MM3 caption format; do not describe the source.')} />
-      {trackTitle === 'custom' && <StylePresetSelect caption={caption} onCaptionChange={onCaption} />}
+      {trackTitle === 'custom' && <div className="relative z-10 flex flex-wrap items-center justify-end gap-1.5 [container-type:inline-size]"><StylePresetSelect caption={caption} onCaptionChange={onCaption} /></div>}
       <textarea aria-label={t('cover.sa3.caption', 'Caption')} value={caption} readOnly={trackTitle !== 'custom'} onChange={e => onCaption(e.target.value)} rows={5} className={inputClass} />
     </div>
     <label className="block space-y-2">

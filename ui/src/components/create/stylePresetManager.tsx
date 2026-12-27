@@ -25,7 +25,7 @@ export function StylePresetManager({ caption }: { caption: string }) {
     <button type="button" className={button} onClick={() => { setOpen(!open); if (!open && loaded) void collection.refresh().catch(() => {}); }}>
       {t('stylePresets.manage', 'Manage presets')}
     </button>
-    {open && <div className="absolute right-0 z-50 mt-1 w-80 max-w-[90vw] max-h-96 overflow-auto rounded-lg border border-zinc-500 bg-white p-3 text-zinc-900 shadow-xl dark:bg-zinc-900 dark:text-zinc-100">
+    {open && <div className="absolute right-0 z-50 mt-1 w-80 max-w-[min(90vw,100cqw)] max-h-96 overflow-auto rounded-lg border border-zinc-500 bg-white p-3 text-zinc-900 shadow-xl dark:bg-zinc-900 dark:text-zinc-100">
       <div className="flex gap-1">
         <input className="min-w-0 flex-1 rounded border border-zinc-500 bg-transparent px-2 py-1 text-sm" value={name} maxLength={200} onChange={e => setName(e.target.value)} placeholder={t('stylePresets.name', 'Preset name')} aria-label={t('stylePresets.name', 'Preset name')} />
         <button type="button" className={button} disabled={!name.trim() || !caption.trim() || !loaded || !!loadError} onClick={() => { void collection.create({ label: name.trim(), value: caption }); setName(''); }}>{t('stylePresets.save', 'Save current')}</button>

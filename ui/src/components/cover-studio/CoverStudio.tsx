@@ -1892,7 +1892,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
       </label>
       <div className="block space-y-2">
         <ParamLabel label={t('cover.sa3.caption', 'Caption')} info={t('cover.sa3.captionInfo', 'Describe the instruments, genre, mood and production you want the transform to use.')} />
-        <StylePresetSelect caption={artistCaption} onCaptionChange={setArtistCaption} />
+        <div className="relative z-10 flex flex-wrap items-center justify-end gap-1.5 [container-type:inline-size]"><StylePresetSelect caption={artistCaption} onCaptionChange={setArtistCaption} /></div>
         <textarea aria-label={t('cover.sa3.caption', 'Caption')} value={artistCaption} onChange={e => setArtistCaption(e.target.value)} rows={5}
           className="w-full rounded-lg border border-zinc-300 dark:border-white/10 bg-white dark:bg-black/20 p-3 text-sm text-zinc-900 dark:text-white" />
       </div>
@@ -2209,7 +2209,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
           onGenerate={handleGenerate} onCancel={handleCancel} footer={null} /> : flashMode ? <div className="min-w-[300px] flex-1 overflow-y-auto p-4 space-y-4">
           <div className="block space-y-2">
             <ParamLabel label={t('cover.sa3.caption', 'Caption')} info={t('cover.sa3.captionInfo', 'Describe the instruments, genre, mood and production you want the cover to use.')} />
-            <StylePresetSelect caption={artistCaption} onCaptionChange={setArtistCaption} />
+            <div className="relative z-10 flex flex-wrap items-center justify-end gap-1.5 [container-type:inline-size]"><StylePresetSelect caption={artistCaption} onCaptionChange={setArtistCaption} /></div>
             <textarea aria-label={t('cover.sa3.caption', 'Caption')} value={artistCaption} onChange={e => setArtistCaption(e.target.value)} rows={5}
               className="w-full rounded-lg border border-zinc-300 dark:border-white/10 bg-white dark:bg-black/20 p-2 text-sm text-zinc-900 dark:text-white" />
           </div>

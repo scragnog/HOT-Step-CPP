@@ -206,7 +206,7 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
             </button>
           )}
         </div>
-        <StylePresetSelect caption={artistCaption} onCaptionChange={onArtistCaptionChange} />
+        <div className="relative z-10 flex flex-wrap items-center justify-end gap-1.5 [container-type:inline-size]"><StylePresetSelect caption={artistCaption} onCaptionChange={onArtistCaptionChange} /></div>
         <textarea
           value={artistCaption}
           onChange={e => onArtistCaptionChange(e.target.value)}
