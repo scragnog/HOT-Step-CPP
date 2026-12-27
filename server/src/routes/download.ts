@@ -20,6 +20,7 @@ import {
   type AudioMetadata,
 } from '../services/audioMetadata.js';
 import { readTrackLrc } from '../services/lrcExport.js';
+import { parseJsonObject } from '../utils/jsonColumn.js';
 
 const execFileAsync = promisify(execFile);
 const router = Router();
@@ -329,11 +330,7 @@ const downloadHandler = (save: boolean) => async (req: Request, res: Response) =
     .trim();
 
   const suffix = versionSuffix(version);
-  // The caller's artist, else the one the song was made with (a cover's
-  // covering band is recorded as artistName).
-  const gp = generationParams(song);
-  const savedArtist = [gp.artist, gp.artistName, song.artist].find(v => typeof v === 'string' && v.trim()) as string | undefined;
-  const resolvedArtist = artistName || (savedArtist || '').replace(badPrefixes, '').replace(/[^a-zA-Z0-9 _()-]/g, '').trim();
+  const resolvedArtist = artistName || savedArtistFor(song);
 
   // Strip leading "Artist - " prefix from title if it duplicates the resolved artist.
   // generate.ts stores titles as "Artist - Song Title", so without this the artist
@@ -381,11 +378,6 @@ function findSong(id: unknown, audioUrl?: string): any {
   return getDb().prepare('SELECT * FROM songs WHERE audio_url = ?').get(audioUrl) as any ?? null;
 }
 
-/** The song row's generation params, or an empty object when it has none. */
-function generationParams(song: any): { artist?: unknown; artistName?: unknown } {
-  try { return JSON.parse(song?.generation_params || '{}') || {}; } catch { return {}; }
-}
-
 /** Drop a leading "Artist - " from a title, which generation may have added. */
 function stripArtistPrefix(title: string, artist: string): string {
   if (!artist) return title;
@@ -398,11 +390,12 @@ function wantsEnhanced(value: unknown): boolean {
   return value === '1' || value === 'true';
 }
 
-/** Artist as recorded on the song row, cleaned of old backend prefixes. */
-function savedArtistFor(song: any): string {
-  const gp = generationParams(song);
-  const saved = [gp.artist, gp.artistName, song?.artist]
-    .find(v => typeof v === 'string' && v.trim()) as string | undefined;
+/** Edit Metadata takes precedence over the generated artist or covering band. */
+export function savedArtistFor(song: any): string {
+  const edited = parseJsonObject(song?.metadata_overrides).artist;
+  const gp = parseJsonObject(song?.generation_params);
+  const saved = [edited, gp.artist, gp.artistName, song?.artist]
+    .find((v): v is string => typeof v === 'string' && v.trim() !== '');
   return (saved || '').replace(TRACK_PREFIXES, '').replace(/[^a-zA-Z0-9 _()-]/g, '').trim();
 }
 
@@ -410,8 +403,7 @@ function savedArtistFor(song: any): string {
  * Filename stem for an exported `.lrc`, matching the audio download name
  * (`Prepend - Artist - Title`) so a folder of tracks keeps its pairs.
  */
-function lrcNameStem(song: any, audioUrl: string, artistName: string, prepend: string): string {
-  const artist = artistName || savedArtistFor(song);
+function lrcNameStem(song: any, audioUrl: string, artist: string, prepend: string): string {
   const rawTitle = song?.title || path.basename(audioUrl || '').replace(/\.[^.]+$/, '') || 'track';
   const title = stripArtistPrefix(
     rawTitle.replace(TRACK_PREFIXES, '').replace(/_mastered/g, '')
@@ -457,7 +449,7 @@ const lrcHandler = (save: boolean) => async (req: Request, res: Response) => {
     return;
   }
 
-  const filename = `${lrcNameStem(song, audioUrl, artistName, prepend)}${versionSuffix(version)}.lrc`;
+  const filename = `${lrcNameStem(song, audioUrl, artist, prepend)}${versionSuffix(version)}.lrc`;
   try {
     const tempDir = path.join(config.data.dir, 'download_temp');
     fs.mkdirSync(tempDir, { recursive: true });
