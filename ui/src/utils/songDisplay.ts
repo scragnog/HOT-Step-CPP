@@ -36,11 +36,22 @@ function params(song: Song): any {
   return (song.generationParams || song.generation_params) as any;
 }
 
-/** Who the song is by, from Song Info or the row itself. Empty when unset. */
+/** Edit Metadata stores a JSON string. Clearing the artist removes the override. */
+export function editedArtist(song: Song): string {
+  if (!song.metadata_overrides) return '';
+  try {
+    const artist = JSON.parse(song.metadata_overrides)?.artist;
+    return typeof artist === 'string' ? artist.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Who the song is by, falling back to Song Info or the row itself. */
 export function songArtist(song: Song): string {
   const gp = params(song);
   const fromParams = typeof gp?.artist === 'string' ? gp.artist.trim() : '';
-  return fromParams || (song.artistName || '').trim();
+  return editedArtist(song) || fromParams || (song.artistName || '').trim();
 }
 
 /** What the song is about, from Song Info. Empty when unset. */

@@ -8,6 +8,7 @@ import type { Song } from '@/types';
 import { resolveExports } from '@/services/exportImportApi';
 import { HttpStatus } from '@/services/httpClient';
 import { saveUrl } from '@/utils/storage/saveFile';
+import { editedArtist } from '@/utils/songDisplay';
 
 type AudioFormat = 'wav' | 'flac' | 'opus' | 'mp3';
 type DownloadVersion = 'original' | 'mastered' | 'both';
@@ -82,7 +83,7 @@ const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 export type TrackVersion = 'original' | 'mastered' | 'noadapter';
 
 function artistFor(song: Song, options?: { artistName?: string }): string {
-  return options?.artistName || song.artistName
+  return editedArtist(song) || options?.artistName || song.artistName
     || (song.generationParams as any)?.artist || (song.generation_params as any)?.artist
     // Cover Studio records the covering band as artistName.
     || (song.generationParams as any)?.artistName || (song.generation_params as any)?.artistName || '';
