@@ -71,24 +71,34 @@ export function adapterDitDirFor(name: string, ditModel: string): string {
   return ditArtistDirFor(name, ditModel);  // nothing trained yet
 }
 
-/** The dataset slug a run's log says its tensors came from, or ''. */
-function runDataset(dir: string): string {
+interface RunLog { created_at?: unknown; final_loss?: unknown; config?: { tensors?: unknown } }
+
+function runLog(dir: string): RunLog | null {
   try {
-    const log = JSON.parse(fs.readFileSync(path.join(dir, 'dit_train_log.json'), 'utf-8')) as { config?: { tensors?: unknown } };
-    // <training>/tensors/<slug>/<variant>, written on whichever OS trained it.
-    return str(log.config?.tensors).split(/[\\/]+/).filter(Boolean).at(-2) ?? '';
+    return JSON.parse(fs.readFileSync(path.join(dir, 'dit_train_log.json'), 'utf-8')) as RunLog;
   } catch {
-    return '';
+    return null;
   }
 }
 
+export interface DitRunSummary {
+  /** The run folder, absolute on the machine that holds it. */
+  run: string;
+  name: string;
+  /** The folder's `YYYY-MM-DD_HH-MM-SS[-calibrated]` stamp. */
+  stamp: string;
+  /** -1 when the log doesn't say. */
+  finalLoss: number;
+}
+
 /**
- * The newest DiT run trained from this dataset, or with `adapterName` that
- * adapter's newest run; '' when there is none. Read off the run folders, so it
- * holds whatever the adapter was called and whichever base the dataset has
- * been preprocessed for since.
+ * The DiT runs under the adapters root that were trained from this dataset, or
+ * sit under `adapterName`, newest first. Read off the run folders, so it holds
+ * whatever the adapter was called and whichever base the dataset has been
+ * preprocessed for since. A calibrated bake is left out while the run it was
+ * baked from is still there; `nameOnly` drops the dataset's other adapters.
  */
-export function latestDitRun(slug: string, adapterName?: string): string {
+export function listDitRuns(slug: string, adapterName?: string, nameOnly = false): DitRunSummary[] {
   const root = adapterDitRoot();
   const dirs = (dir: string): string[] => {
     try {
@@ -96,20 +106,43 @@ export function latestDitRun(slug: string, adapterName?: string): string {
         .filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => e.name);
     } catch { return []; }
   };
-  const runs: Array<{ stamp: string; dir: string }> = [];
+  const has = (dir: string) => hasWeights(dir)
+    || ['previews', 'checkpoints', 'milestones'].some(n => fs.existsSync(path.join(dir, n)));
+  const wanted = slugify(slug);
+  const out: DitRunSummary[] = [];
   for (const base of dirs(root).filter(n => n.startsWith('dit-'))) {
     for (const name of dirs(path.join(root, base))) {
-      if (adapterName && name !== adapterName) continue;
-      for (const stamp of dirs(path.join(root, base, name))) {
-        if (!/-calibrated$/i.test(stamp)) runs.push({ stamp, dir: path.join(root, base, name, stamp) });
+      if (nameOnly && name !== adapterName) continue;
+      const runs = dirs(path.join(root, base, name)).map(stamp => {
+        const run = path.join(root, base, name, stamp);
+        return { run, stamp, log: runLog(run), calibrated: /-calibrated$/i.test(stamp) };
+      });
+      const plain = runs.filter(r => !r.calibrated && has(r.run));
+      for (const r of runs) {
+        // A bake copies its source's log, so the same created_at marks the pair.
+        if (r.calibrated && plain.some(p => !r.log?.created_at || p.log?.created_at === r.log.created_at)) continue;
+        // <training>/tensors/<slug>/<variant>, written on whichever OS trained it.
+        const dataset = str(r.log?.config?.tensors).split(/[\\/]+/).filter(Boolean).at(-2) ?? '';
+        if (!has(r.run) || (name !== adapterName && dataset !== wanted)) continue;
+        out.push({ run: r.run, name, stamp: r.stamp, finalLoss: num(r.log?.final_loss, -1) });
       }
     }
   }
-  runs.sort((a, b) => b.stamp.localeCompare(a.stamp));
-  const mine = adapterName
-    ? (dir: string) => hasWeights(dir) || fs.existsSync(path.join(dir, 'previews'))
-    : (dir: string) => runDataset(dir) === slugify(slug);
-  return runs.find(r => mine(r.dir))?.dir ?? '';
+  return out.sort((a, b) => b.stamp.localeCompare(a.stamp));
+}
+
+/** The newest DiT run trained from this dataset, or with `adapterName` that
+ *  adapter's newest run; '' when there is none. */
+export function latestDitRun(slug: string, adapterName?: string): string {
+  return listDitRuns(slug, adapterName, !!adapterName)[0]?.run ?? '';
+}
+
+/** A run folder a client asked for, or null when it is not under the adapters root. */
+export function ditRunUnderRoot(asked: unknown): string | null {
+  if (typeof asked !== 'string' || !asked.trim()) return null;
+  const dir = path.resolve(asked.trim());
+  const rel = path.relative(path.resolve(adapterDitRoot()), dir);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(dir) ? dir : null;
 }
 
 /**
@@ -250,7 +283,7 @@ function applyTrainLog(dir: string, status: TrainDitStatus): void {
  */
 export function readTrainDitStatus(
   ds: TrainingDatasetRow,
-  q: { variantKey?: string; adapterName?: string },
+  q: { variantKey?: string; adapterName?: string; run?: string },
 ): TrainDitStatus {
   const requested = typeof q.variantKey === 'string' ? q.variantKey.trim() : '';
   const variantKey = requested
@@ -267,7 +300,8 @@ export function readTrainDitStatus(
   if (dir) {
     try { ditModel = variantDitModel(ds.slug, variantKey); } catch { /* stays '' */ }
   }
-  const adapterDir = adapterDitDirFor(adapterName, ditModel);
+  // A run picked in the ladder is described instead of the name's newest.
+  const adapterDir = ditRunUnderRoot(q.run) ?? adapterDitDirFor(adapterName, ditModel);
 
   const status: TrainDitStatus = {
     variantKey,

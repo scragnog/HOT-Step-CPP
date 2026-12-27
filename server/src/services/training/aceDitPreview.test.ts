@@ -7,6 +7,7 @@ const root = fs.mkdtempSync(path.join(process.cwd(), '.test-ace-dit-preview-'));
 process.env.TRAINING_DIR = path.join(root, 'training');
 process.env.DATA_DIR = path.join(root, 'library');
 const pv = await import('./aceDitPreview.js');
+const { aceClient } = await import('../aceClient.js');
 const { buildTrainDitArgs } = await import('./aceTrain.js');
 const { trainDitLivePace, updateTrainDitParams } = await import('./trainDitRunner.js');
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -68,4 +69,45 @@ test('live interval: pause mode counts from the last pause, parallel sets the ch
   assert.deepEqual(JSON.parse(fs.readFileSync(paramsFile, 'utf8')), { rev: 2, pause_at: 0, checkpoint_every: 30 });
   assert.equal('error' in updateTrainDitParams(job, { previewEvery: 0 }), true);
   trainDitLivePace.delete('j');
+});
+
+test('milestones: read from the folder, epochs from the log, and only listed ids resolve', () => {
+  const run = path.join(root, 'ms-run');
+  for (const id of ['loss_0.5', 'loss_1.10', 'loss_0.3', 'junk']) fs.mkdirSync(path.join(run, 'milestones', id), { recursive: true });
+  for (const id of ['loss_0.5', 'loss_1.10', 'junk']) fs.writeFileSync(path.join(run, 'milestones', id, 'lokr_weights.safetensors'), 'w');
+  fs.writeFileSync(path.join(run, 'dit_train_log.json'), JSON.stringify({ milestones: [{ loss: 1.1, epoch: 40, path: '/another/pc/loss_1.10' }] }));
+  assert.deepEqual(pv.aceDitMilestones(run), [{ id: 'loss_1.10', loss: 1.1, epoch: 40 }, { id: 'loss_0.5', loss: 0.5, epoch: null }]);
+  assert.equal(pv.aceDitMilestoneDir(run, 'loss_0.5'), path.join(run, 'milestones', 'loss_0.5'));
+  for (const id of ['loss_0.3', 'junk', '../milestones/loss_0.5', '..', undefined]) assert.equal(pv.aceDitMilestoneDir(run, id), null);
+  assert.equal(pv.readAceDitRunPrompt(run), null);
+  assert.equal(fs.existsSync(path.join(run, 'previews')), false);  // listing writes nothing
+});
+
+test('first render saves the run prompt; two milestones keep their own takes', async () => {
+  const run = path.join(root, 'ms-render');
+  const dirs = ['loss_0.5', 'loss_0.4'].map(id => {
+    const dir = path.join(run, 'milestones', id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'adapter_model.safetensors'), 'w');
+    return { id, dir };
+  });
+  const prompt = pv.ensureAceDitRunPrompt(run, () => pv.resolveAceDitPreviewPrompt(ds, [sample({ caption: 'rock' })], pv.ACE_DIT_PREVIEW_DEFAULTS, 'a'));
+  assert.deepEqual(pv.readAceDitRunPrompt(run), prompt);
+
+  const real = { ...aceClient };
+  const wav = Buffer.alloc(64); wav.write('RIFF');
+  Object.assign(aceClient, {
+    submitLm: async () => 'lm', submitSynth: async () => 'synth', pollJob: async () => ({ status: 'done' }),
+    getJobResult: async (id: string) => new Response(id === 'lm' ? JSON.stringify([{ audio_codes: '1' }]) : wav),
+  });
+  try {
+    for (const m of dirs) {
+      await pv.renderAceDitPreview({ runDir: run, step: 0, kind: 'milestone', milestone: m.id, ditModel: '', adapterDir: m.dir,
+        prompt, seconds: 10, seeds: [{ seed: 1, kind: 'fixed' }] });
+    }
+  } finally { Object.assign(aceClient, real); }
+  const takes = pv.listAceDitPreviews(run);
+  assert.deepEqual(takes.map(r => [r.milestone, r.status]), [['loss_0.5', 'done'], ['loss_0.4', 'done']]);
+  assert.match(takes[0].file!, /^milestone-loss_0\.5-[a-f0-9]{8}\.wav$/);
+  assert.ok(pv.aceDitPreviewAudioPath(run, takes[0].file!));
 });

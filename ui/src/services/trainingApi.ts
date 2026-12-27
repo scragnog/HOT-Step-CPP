@@ -1908,7 +1908,8 @@ export interface AceDitPreviewOptions {
 export interface AceDitPreviewRecord {
   id: string;
   step: number;
-  kind: 'base' | 'step' | 'final';
+  kind: 'base' | 'step' | 'milestone' | 'final';
+  milestone?: string;
   seed: number;
   seedKind: 'fixed' | 'random';
   status: 'rendering' | 'done' | 'failed' | 'skipped';
@@ -1923,8 +1924,13 @@ export interface AceDitPreviewRecord {
 
 export interface AceDitPreviewList {
   run: string | null;
+  /** The dataset's runs (and the named adapter's), newest first. Absent from an older worker. */
+  runs?: Array<{ run: string; name: string; stamp: string; finalLoss: number }>;
+  /** The run has its saved adapter. */
+  saved?: boolean;
   prompt: { caption: string; lyrics: string; track: string | null; lyricsFrom: string; seconds: number; seed: number } | null;
   checkpoints: number[];
+  milestones?: Array<{ id: string; loss: number; epoch: number | null }>;
   previews: AceDitPreviewRecord[];
   live: { jobId: string; previewEvery: number; parallel: boolean } | null;
   /** Step to epoch, cumulative over the runs this one continued; empty when unknown. */
@@ -1932,14 +1938,18 @@ export interface AceDitPreviewList {
   priorEpochs?: number | null;
 }
 
-/** A DiT run's preview takes: the training job's run, else the named adapter's
- *  newest, else the newest run trained from the dataset. */
-export function getDitPreviews(id: string, adapterName?: string, opts?: TrainingReadOptions): Promise<AceDitPreviewList> {
-  return request(`/datasets/${encodeURIComponent(id)}/dit-previews${adapterName ? `?adapterName=${encodeURIComponent(adapterName)}` : ''}`, undefined, opts);
+/** A DiT run's preview takes: the picked run, else the training job's, else the
+ *  named adapter's newest, else the newest run trained from the dataset. */
+export function getDitPreviews(id: string, q: { adapterName?: string; run?: string }, opts?: TrainingReadOptions): Promise<AceDitPreviewList> {
+  const params = new URLSearchParams();
+  if (q.adapterName) params.set('adapterName', q.adapterName);
+  if (q.run) params.set('run', q.run);
+  const qs = params.toString();
+  return request(`/datasets/${encodeURIComponent(id)}/dit-previews${qs ? `?${qs}` : ''}`, undefined, opts);
 }
 
 /** One more take of a checkpoint (step 0 = base, final = the shipped adapter). */
-export function renderDitPreview(id: string, body: { run: string; step: number; final?: boolean; previewSampleId?: string; seed?: number; randomSeed?: boolean }, target?: TrainingTarget): Promise<AceDitPreviewList> {
+export function renderDitPreview(id: string, body: { run: string; step: number; milestone?: string; final?: boolean; previewSampleId?: string; seed?: number; randomSeed?: boolean }, target?: TrainingTarget): Promise<AceDitPreviewList> {
   return request(`/datasets/${encodeURIComponent(id)}/dit-previews/render`, { method: 'POST', ...jsonBody(body) }, target);
 }
 
@@ -3172,11 +3182,12 @@ export async function startTrainDit(id: string, opts: TrainDitOptions, reqOpts?:
 
 export async function getTrainDitStatus(
   id: string,
-  q?: { variantKey?: string; adapterName?: string }, reqOpts?: TrainingReadOptions,
+  q?: { variantKey?: string; adapterName?: string; run?: string }, reqOpts?: TrainingReadOptions,
 ): Promise<TrainDitStatus> {
   const params = new URLSearchParams();
   if (q?.variantKey) params.set('variantKey', q.variantKey);
   if (q?.adapterName) params.set('adapterName', q.adapterName);
+  if (q?.run) params.set('run', q.run);
   const qs = params.toString();
   return request<TrainDitStatus>(
     `/datasets/${encodeURIComponent(id)}/train-dit${qs ? `?${qs}` : ''}`, undefined, reqOpts,

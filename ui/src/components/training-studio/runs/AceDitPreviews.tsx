@@ -11,7 +11,7 @@ import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import {
   PREVIEW_INPUT, PreviewField, TrainingCheckpointLadder, TrainingLadderActions, TrainingPreviewLadderRows,
-  TrainingPreviewRung, TrainingPreviewSettings, type PreviewTake,
+  TrainingPreviewRung, TrainingPreviewSettings, TrainingRunPicker, type PreviewTake,
 } from '@/components/training-studio/panels/TrainingPreviewPanel';
 import { Yue2PreviewTrackPicker } from './Yue2PreviewTrackPicker';
 import {
@@ -19,6 +19,7 @@ import {
   type AceDitPreviewList, type AceDitPreviewOptions, type AceDitPreviewRecord,
 } from '@/services/trainingApi';
 import { errorMessage } from '@/utils/format/errorMessage';
+import { formatLoss } from '@/utils/format/format';
 
 export const ACE_DIT_PREVIEW_DEFAULTS: AceDitPreviewOptions = {
   enabled: true, everySteps: 200, takes: 1, seconds: 120, seed: 424242, parallel: true, baseline: true,
@@ -110,10 +111,13 @@ export const AceDitPreviewSettings: React.FC<{
   );
 };
 
-/** The run's checkpoint ladder: base, each previewed step, the shipped adapter. */
-/** `adapterName` is set only when the user typed one; otherwise the server shows
- *  the newest run trained from the dataset. While a DiT job trains, its run shows. */
-export const AceDitPreviewPanel: React.FC<{ datasetId: string; adapterName?: string; worker?: string | null; jobActive: boolean }> = ({ datasetId, adapterName, worker, jobActive }) => {
+/** A run's checkpoint ladder: base, each previewed step, each milestone, the
+ *  shipped adapter. `adapterName` is set only when the user typed one; `run` is
+ *  the one picked here. With neither, the server shows the newest run trained
+ *  from the dataset. While a DiT job trains, its run shows. */
+export const AceDitPreviewPanel: React.FC<{
+  datasetId: string; adapterName?: string; run?: string; onSelectRun: (run: string) => void; worker?: string | null; jobActive: boolean;
+}> = ({ datasetId, adapterName, run, onSelectRun, worker, jobActive }) => {
   const { t } = useTranslation();
   const [err, setErr] = useState('');
   const [track, setTrack] = useState('');
@@ -122,23 +126,28 @@ export const AceDitPreviewPanel: React.FC<{ datasetId: string; adapterName?: str
   const [every, setEvery] = useState('');
   const client = useQueryClient();
   const asked = jobActive ? undefined : adapterName || undefined;
+  const picked = jobActive ? undefined : run || undefined;
   // jobActive is in the key so the list is read again when the run ends.
-  const key = ['ace-dit-previews', worker ?? null, datasetId, asked ?? null, jobActive];
+  const key = ['ace-dit-previews', worker ?? null, datasetId, asked ?? null, jobActive, picked ?? null];
   const q = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => getDitPreviews(datasetId, asked, { worker, signal }),
+    queryFn: ({ signal }) => getDitPreviews(datasetId, { adapterName: asked, run: picked }, { worker, signal }),
     enabled: !!datasetId,
+    // Switching runs keeps the old ladder up until the new one arrives.
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === (worker ?? null) && prevQuery?.queryKey[2] === datasetId ? prev : undefined),
     refetchInterval: query => (jobActive || query.state.data?.previews.some(p => p.status === 'rendering') ? 5000 : false),
   });
   const data = q.data;
   const render = useMutation({
-    mutationFn: (point: { step: number; final?: boolean }) => {
-      const seed = Number(seedText || data?.prompt?.seed);
+    mutationFn: ({ key: _rung, ...point }: { key: string; step: number; milestone?: string; final?: boolean }) => {
+      // A run trained without previews has no prompt until its first take.
+      const seed = Number(seedText || data?.prompt?.seed || ACE_DIT_PREVIEW_DEFAULTS.seed);
       return renderDitPreview(datasetId, { run: data!.run!, ...point, previewSampleId: track || undefined,
         ...(random ? { randomSeed: true } : { seed }) }, { worker });
     },
     onMutate: () => setErr(''),
-    onSuccess: (next: AceDitPreviewList) => client.setQueryData(key, next),
+    // The render's answer doesn't know the typed name, so the run list stays.
+    onSuccess: (next: AceDitPreviewList) => client.setQueryData<AceDitPreviewList>(key, old => ({ ...next, runs: old?.runs ?? next.runs })),
     onError: e => setErr(errorMessage(e)),
   });
   const applyEvery = useMutation({
@@ -146,11 +155,12 @@ export const AceDitPreviewPanel: React.FC<{ datasetId: string; adapterName?: str
     onSuccess: () => { setEvery(''); void q.refetch(); },
     onError: e => setErr(errorMessage(e)),
   });
-  if (!data?.run || (!data.previews.length && !data.checkpoints.length && !data.live)) return null;
+  const runs = data?.runs ?? [];
+  if (!data?.run || (!data.previews.length && !data.checkpoints.length && !data.milestones?.length && !data.saved && !data.live && runs.length < 2)) return null;
 
   const takes = (rows: AceDitPreviewRecord[]): PreviewTake[] => rows.map((p, i) => ({
     id: p.id, src: p.audioUrl, downloadSrc: p.audioUrl ?? undefined,
-    downloadName: `${p.kind}${p.kind === 'step' ? p.step : ''}_take${i + 1}_seed${p.seed}.wav`,
+    downloadName: `${p.milestone ?? `${p.kind}${p.kind === 'step' ? p.step : ''}`}_take${i + 1}_seed${p.seed}.wav`,
     label: `${t('trainingStudio.aceDit.preview.take', 'Take {{n}}', { n: i + 1 })} · ${p.seedKind === 'fixed'
       ? t('trainingStudio.refine.fixedSeedTake', 'fixed seed') : t('trainingStudio.refine.randomSeedTake', 'random seed')}`,
     sublabel: `${p.alternateTrack ? `${p.alternateTrack} · ` : ''}${p.seconds} s · seed ${p.seed}`,
@@ -159,17 +169,28 @@ export const AceDitPreviewPanel: React.FC<{ datasetId: string; adapterName?: str
   }));
   const steps = [...new Set([...data.previews.filter(p => p.kind === 'step').map(p => p.step), ...data.checkpoints])].sort((a, b) => a - b);
   const finals = data.previews.filter(p => p.kind === 'final');
-  const points: Array<{ key: string; step: number; final?: boolean; title: string; rows: AceDitPreviewRecord[] }> = [
+  // A milestone the run has since pruned keeps its takes but can't render more.
+  const onDisk = data.milestones ?? [];
+  const milestones = [...new Set([...onDisk.map(m => m.id), ...data.previews.flatMap(p => (p.milestone ? [p.milestone] : []))])]
+    .sort((a, b) => Number(b.slice(5)) - Number(a.slice(5)));
+  const points: Array<{ key: string; step: number; milestone?: string; final?: boolean; gone?: boolean; title: string; rows: AceDitPreviewRecord[] }> = [
     ...(data.previews.some(p => p.kind === 'base') ? [{ key: 'base', step: 0, title: t('trainingStudio.aceDit.preview.base', 'Base model'), rows: data.previews.filter(p => p.kind === 'base') }] : []),
     ...steps.map(s => ({ key: `s${s}`, step: s, title: data.stepEpochs?.[s]
       ? t('trainingStudio.aceDit.preview.epochStep', 'Epoch {{e}} · Step {{s}}', { e: data.stepEpochs[s], s })
       : t('trainingStudio.aceDit.preview.step', 'Step {{s}}', { s }), rows: data.previews.filter(p => p.kind === 'step' && p.step === s) })),
-    ...(finals.length || !jobActive ? [{ key: 'final', step: finals[0]?.step ?? 0, final: true, rows: finals,
+    ...milestones.map(id => {
+      const epoch = onDisk.find(m => m.id === id)?.epoch;
+      const loss = id.slice(5);
+      return { key: id, step: 0, milestone: id, gone: !onDisk.some(m => m.id === id), rows: data.previews.filter(p => p.milestone === id),
+        title: epoch ? t('trainingStudio.aceDit.preview.milestoneEpoch', 'Milestone loss {{loss}} · Epoch {{e}}', { loss, e: epoch + (data.priorEpochs ?? 0) })
+          : t('trainingStudio.aceDit.preview.milestone', 'Milestone loss {{loss}}', { loss }) };
+    }),
+    ...(finals.length || (!jobActive && data.saved !== false) ? [{ key: 'final', step: finals[0]?.step ?? 0, final: true, rows: finals,
       title: finals[0]?.savedEpoch ? t('trainingStudio.aceDit.preview.finalEpoch', 'Saved adapter (epoch {{e}})', { e: finals[0].savedEpoch + (data.priorEpochs ?? 0) })
         : t('trainingStudio.aceDit.preview.final', 'Saved adapter') }] : []),
   ];
-  const seedOk = random || seedText === '' || (/^[0-9]+$/.test(seedText) && Number(seedText) <= 0xffffffff);
   const busy = render.isPending;
+  const seedOk = random || seedText === '' || (/^[0-9]+$/.test(seedText) && Number(seedText) <= 0xffffffff);
   return (
     <TrainingCheckpointLadder>
       <div className="flex flex-wrap items-end gap-3">
@@ -187,6 +208,14 @@ export const AceDitPreviewPanel: React.FC<{ datasetId: string; adapterName?: str
           </button>
         </>}
       </div>
+      {!jobActive && runs.length > 1 && <div className="mt-2 flex max-w-md flex-col gap-1">
+        <TrainingRunPicker label={t('trainingStudio.aceDit.preview.run', 'Run')}
+          info={t('trainingStudio.aceDit.preview.runInfo', 'Every training run of this dataset, newest first: adapter name, date and last loss. The pick switches the checkpoint ladder and the finished run\'s details and loss graph below.')}
+          value={data.run} onChange={onSelectRun} disabled={busy}
+          options={runs.map(r => ({ value: r.run, label: [r.name, r.stamp.replace(/^(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d).*$/, '$1 $2:$3'),
+            r.finalLoss >= 0 ? t('trainingStudio.aceDit.preview.runLoss', 'loss {{loss}}', { loss: formatLoss(r.finalLoss) }) : '',
+            /-calibrated$/i.test(r.stamp) ? t('trainingStudio.aceDit.preview.runCalibrated', 'calibrated') : ''].filter(Boolean).join(' · ') }))} />
+      </div>}
       {data.prompt && <p className="mt-2 text-[11px] text-zinc-500">{t('trainingStudio.aceDit.preview.promptFrom', 'Prompt from {{track}}; lyrics from {{lyrics}}.', {
         track: data.prompt.track ?? t('trainingStudio.aceDit.preview.override', 'the override'),
         lyrics: data.prompt.lyricsFrom === 'lyric-studio' ? 'Lyric Studio' : data.prompt.lyricsFrom })}</p>}
@@ -205,9 +234,10 @@ export const AceDitPreviewPanel: React.FC<{ datasetId: string; adapterName?: str
       {err && <p className="mt-2 text-[11px] text-red-600 dark:text-red-400">{err}</p>}
       <TrainingPreviewLadderRows>
         {points.map(p => <TrainingPreviewRung key={p.key} title={p.title} takes={takes(p.rows)}
-          actions={!jobActive && data.prompt ? <TrainingLadderActions hasTakes={p.rows.length > 0}
-            rendering={busy && render.variables?.step === p.step && !!render.variables?.final === !!p.final}
-            renderDisabled={busy || !seedOk} onRender={() => render.mutate({ step: p.step, ...(p.final ? { final: true } : {}) })}
+          actions={!jobActive && !p.gone ? <TrainingLadderActions hasTakes={p.rows.length > 0}
+            rendering={busy && render.variables?.key === p.key}
+            renderDisabled={busy || !seedOk || q.isPlaceholderData}
+            onRender={() => render.mutate({ key: p.key, step: p.step, ...(p.milestone ? { milestone: p.milestone } : {}), ...(p.final ? { final: true } : {}) })}
             inUse={false} useDisabled useLabel="" /> : undefined} />)}
       </TrainingPreviewLadderRows>
     </TrainingCheckpointLadder>

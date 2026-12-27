@@ -104,7 +104,7 @@ export const trainingQueries = {
     queryKey: serverKey(TD.trainLmStatus, { worker, id, filters: q }),
     queryFn: ({ queryKey, signal }) => api.getTrainLmStatus(id, q, { worker: workerOf(queryKey), signal }),
   }),
-  trainDitStatus: (worker: Worker, id: string, q: { variantKey?: string; adapterName?: string } = {}) => queryOptions({
+  trainDitStatus: (worker: Worker, id: string, q: { variantKey?: string; adapterName?: string; run?: string } = {}) => queryOptions({
     queryKey: serverKey(TD.trainDitStatus, { worker, id, filters: q }),
     queryFn: ({ queryKey, signal }) => api.getTrainDitStatus(id, q, { worker: workerOf(queryKey), signal }),
   }),

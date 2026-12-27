@@ -137,6 +137,14 @@ export const AceTrainingPage: React.FC = () => {
   const error = storeError || lmQuery.error?.message || ditQuery.error?.message || lmRecipe.error?.message || ditRecipe.error?.message || null;
   const trainLmStatus = lmQuery.data ?? null;
   const trainDitStatus = ditQuery.data ?? null;
+  // The run picked in the ladder, forgotten when the worker, dataset or typed name changes.
+  const [ditPick, setDitPick] = useState({ key: '', run: '' });
+  const ditTypedName = ditNameTyped ? debounced.ditAdapterName.trim() : '';
+  const ditPickKey = `${trainingWorker ?? ''}|${selectedDatasetId}|${ditTypedName}`;
+  const ditRun = !ditJobActive && ditPick.key === ditPickKey ? ditPick.run : '';
+  const ditRunQuery = useQuery({ ...trainingQueries.trainDitStatus(trainingWorker, selectedDatasetId ?? '', { run: ditRun }), enabled: !!selectedDatasetId && !!ditRun });
+  /** What the finished-run card describes: the picked run, else the form's. */
+  const ditShown = ditRun ? ditRunQuery.data ?? null : trainDitStatus;
   const trainLmLoading = lmQuery.isPending;
   const trainDitLoading = ditQuery.isPending;
   const statusPending = lmQuery.isPending || lmSize !== debounced.lmSize || adapterName !== debounced.adapterName;
@@ -162,6 +170,7 @@ export const AceTrainingPage: React.FC = () => {
 
   const handleStartDit = async () => {
     setDitStarting(true);
+    setDitPick({ key: '', run: '' });
     try {
       const recipe = await resolveTrainingRecipe<TrainDitFormState>('ace-dit', aceDitRecipeInput(ditForm, trainDitStatus?.variantKey), ditForm.adapterType);
       assertRecipeWorker(recipe);
@@ -179,7 +188,7 @@ export const AceTrainingPage: React.FC = () => {
   };
 
   const copyDitAdapterDir = () => {
-    const dir = trainDitStatus?.adapterDir;
+    const dir = ditShown?.adapterDir;
     if (!dir) return;
     copyTextThen(dir, markDitCopied); // the path is selectable on screen anyway
   };
@@ -704,20 +713,20 @@ export const AceTrainingPage: React.FC = () => {
         </div>
       )}
 
-      {selectedDatasetId && <AceDitPreviewPanel datasetId={selectedDatasetId} adapterName={ditNameTyped ? debounced.ditAdapterName.trim() : undefined} worker={trainingWorker} jobActive={ditJobActive} />}
+      {selectedDatasetId && <AceDitPreviewPanel datasetId={selectedDatasetId} adapterName={ditTypedName || undefined} run={ditRun} onSelectRun={run => setDitPick({ key: ditPickKey, run })} worker={trainingWorker} jobActive={ditJobActive} />}
 
       {/* ── DiT done state ───────────────────────────────────────────────── */}
-      {ditStatus?.adapterExists && (
+      {ditShown?.adapterExists && (
         <div className={`${CARD} flex flex-col gap-3 border-emerald-500/30`}>
           <div className="flex items-center gap-2 flex-wrap">
             <Check size={15} className="text-emerald-500 flex-shrink-0" />
             <h3 className="text-sm font-bold text-zinc-900 dark:text-white">{t('trainingStudio.train.dit.done')}</h3>
-            {ditStatus.stoppedOnTarget && (
+            {ditShown.stoppedOnTarget && (
               <span className="flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full border text-emerald-500 bg-emerald-500/10 border-emerald-500/20">
                 <Target size={10} /> {t('trainingStudio.train.dit.stoppedOnTarget')}
               </span>
             )}
-            {ditStatus.partialDepth && (
+            {ditShown.partialDepth && (
               <span
                 className="flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full border text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20"
                 title={t('trainingStudio.train.dit.partialDepth')}
@@ -728,86 +737,86 @@ export const AceTrainingPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            <code className="flex-1 min-w-0 truncate font-mono text-[11px] text-zinc-600 dark:text-zinc-400" title={ditStatus.adapterDir}>
-              {ditStatus.adapterDir}
+            <code className="flex-1 min-w-0 truncate font-mono text-[11px] text-zinc-600 dark:text-zinc-400" title={ditShown.adapterDir}>
+              {ditShown.adapterDir}
             </code>
             <button
               onClick={copyDitAdapterDir}
               className="p-1.5 rounded-lg text-zinc-500 hover:text-amber-500 hover:bg-amber-500/10 transition-colors flex-shrink-0"
-              title={ditStatus.adapterDir}
+              title={ditShown.adapterDir}
             >
               {ditCopied ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
             </button>
           </div>
 
           <div className="flex items-center gap-3 flex-wrap text-[11px] text-zinc-600 dark:text-zinc-400">
-            {ditStatus.finalLoss >= 0 && (
+            {ditShown.finalLoss >= 0 && (
               <span className="tabular-nums">
-                {t('trainingStudio.train.dit.finalLoss')}: <strong>{formatLoss(ditStatus.finalLoss)}</strong>
+                {t('trainingStudio.train.dit.finalLoss')}: <strong>{formatLoss(ditShown.finalLoss)}</strong>
               </span>
             )}
-            {ditStatus.bestLoss >= 0 && (
+            {ditShown.bestLoss >= 0 && (
               <>
                 <span className="text-zinc-400 dark:text-zinc-600">·</span>
                 <span className="tabular-nums">
-                  {t('trainingStudio.train.dit.bestLoss')}: <strong>{formatLoss(ditStatus.bestLoss)}</strong>
+                  {t('trainingStudio.train.dit.bestLoss')}: <strong>{formatLoss(ditShown.bestLoss)}</strong>
                 </span>
               </>
             )}
-            {ditStatus.epochsRun > 0 && (
+            {ditShown.epochsRun > 0 && (
               <>
                 <span className="text-zinc-400 dark:text-zinc-600">·</span>
                 <span className="tabular-nums">
-                  {t('trainingStudio.train.dit.epochsRun')}: <strong>{ditStatus.epochsRun}</strong>
+                  {t('trainingStudio.train.dit.epochsRun')}: <strong>{ditShown.epochsRun}</strong>
                 </span>
               </>
             )}
-            {totalEpochMs(ditStatus.epochs) > 0 && (
+            {totalEpochMs(ditShown.epochs) > 0 && (
               <>
                 <span className="text-zinc-400 dark:text-zinc-600">·</span>
                 <span className="tabular-nums">
-                  {t('trainingStudio.train.timeTaken')}: <strong>{formatDurationMs(totalEpochMs(ditStatus.epochs))}</strong>
+                  {t('trainingStudio.train.timeTaken')}: <strong>{formatDurationMs(totalEpochMs(ditShown.epochs))}</strong>
                 </span>
               </>
             )}
-            {ditStatus.crop > 0 && (
+            {ditShown.crop > 0 && (
               <>
                 <span className="text-zinc-400 dark:text-zinc-600">·</span>
                 <span className="tabular-nums">
-                  {t('trainingStudio.train.dit.cropFrames')}: <strong>{ditStatus.crop}</strong>
+                  {t('trainingStudio.train.dit.cropFrames')}: <strong>{ditShown.crop}</strong>
                 </span>
               </>
             )}
-            {ditStatus.layers > 0 && (
+            {ditShown.layers > 0 && (
               <>
                 <span className="text-zinc-400 dark:text-zinc-600">·</span>
                 <span className="tabular-nums">
-                  {t('trainingStudio.train.dit.trainedLayers')}: <strong>{ditStatus.layers}</strong>
+                  {t('trainingStudio.train.dit.trainedLayers')}: <strong>{ditShown.layers}</strong>
                 </span>
               </>
             )}
-            {ditStatus.adapterBytes > 0 && (
+            {ditShown.adapterBytes > 0 && (
               <>
                 <span className="text-zinc-400 dark:text-zinc-600">·</span>
-                <span className="tabular-nums">{formatBytes(ditStatus.adapterBytes)}</span>
+                <span className="tabular-nums">{formatBytes(ditShown.adapterBytes)}</span>
               </>
             )}
           </div>
 
-          {ditStatus.epochs.length >= 2 && (
+          {ditShown.epochs.length >= 2 && (
             <TrainingChart
-              epochs={ditStatus.epochs}
-              milestones={ditStatus.milestones}
-              target={ditStatus.targetLoss}
-              maxEpochs={ditStatus.epochsRun}
+              epochs={ditShown.epochs}
+              milestones={ditShown.milestones}
+              target={ditShown.targetLoss}
+              maxEpochs={ditShown.epochsRun}
             />
           )}
 
-          {ditStatus.milestones.length > 0 && (
+          {ditShown.milestones.length > 0 && (
             <div className="flex flex-col gap-1">
               <span className="text-[10px] uppercase tracking-wide text-zinc-500">{t('trainingStudio.train.dit.milestones')}</span>
               <div className="flex items-center gap-2 flex-wrap">
-                {ditStatus.milestones.map(m => (
+                {ditShown.milestones.map(m => (
                   <span
                     key={m.path}
                     title={m.path}

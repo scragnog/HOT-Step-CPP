@@ -151,12 +151,14 @@ export function readAceDitRunPrompt(runDir: string): AceDitPreviewPrompt | null 
 
 // ── catalogue ────────────────────────────────────────────────────────────
 
-export type AceDitPreviewKind = 'base' | 'step' | 'final';
+export type AceDitPreviewKind = 'base' | 'step' | 'milestone' | 'final';
 
 export interface AceDitPreviewRecord {
   id: string;
   step: number;
   kind: AceDitPreviewKind;
+  /** The `milestones/loss_X` folder of a milestone take; its step is 0. */
+  milestone?: string;
   seed: number;
   seedKind: 'fixed' | 'random';
   status: 'rendering' | 'done' | 'failed' | 'skipped';
@@ -205,7 +207,7 @@ export function aceDitPreviewDone(runDir: string, step: number, kind: AceDitPrev
 
 /** The WAV of a done record, or null for any other name or a link out of the run. */
 export function aceDitPreviewAudioPath(runDir: string, file: string): string | null {
-  if (!/^(?:base|step|final)-[0-9]+-[a-f0-9]{8}\.wav$/.test(file)) return null;
+  if (!/^(?:(?:base|step|final)-[0-9]+|milestone-loss_[0-9]+(?:\.[0-9]+)?)-[a-f0-9]{8}\.wav$/.test(file)) return null;
   if (!readRecords(runDir).some(r => r.status === 'done' && r.file === file)) return null;
   try {
     const dir = fs.realpathSync(path.join(runDir, 'previews'));
@@ -225,6 +227,37 @@ export function aceDitCheckpointSteps(runDir: string): number[] {
       .filter(s => hasAdapterWeights(aceDitCheckpointDir(runDir, s))).sort((a, b) => a - b);
   } catch { return []; }
 }
+
+export interface AceDitMilestone {
+  /** The folder name, `loss_X`. */
+  id: string;
+  loss: number;
+  /** From the run's log; null when it doesn't list this one. */
+  epoch: number | null;
+}
+
+/** The run's `milestones/loss_X` folders, highest loss (earliest) first. Read off
+ *  the folder: the log's paths go stale when the run is moved. */
+export function aceDitMilestones(runDir: string): AceDitMilestone[] {
+  let names: string[];
+  try { names = fs.readdirSync(path.join(runDir, 'milestones')); } catch { return []; }
+  let logged: Array<{ loss?: unknown; epoch?: unknown }> = [];
+  try {
+    const v = (JSON.parse(fs.readFileSync(path.join(runDir, 'dit_train_log.json'), 'utf8')) as { milestones?: unknown }).milestones;
+    if (Array.isArray(v)) logged = v.filter(m => !!m && typeof m === 'object');
+  } catch { /* no log, no epochs */ }
+  return names.flatMap(id => {
+    const m = /^loss_(\d+(?:\.\d+)?)$/.exec(id);
+    if (!m || !hasAdapterWeights(path.join(runDir, 'milestones', id))) return [];
+    const loss = Number(m[1]);
+    const epoch = Number(logged.find(l => Math.abs(Number(l.loss) - loss) < 1e-9)?.epoch);
+    return [{ id, loss, epoch: epoch > 0 ? epoch : null }];
+  }).sort((a, b) => b.loss - a.loss);
+}
+
+/** The adapter dir of a milestone, only for an id that is one of the run's folders. */
+export const aceDitMilestoneDir = (runDir: string, id: unknown): string | null =>
+  aceDitMilestones(runDir).some(m => m.id === id) ? path.join(runDir, 'milestones', id as string) : null;
 
 const hasAdapterWeights = (dir: string) =>
   fs.existsSync(path.join(dir, 'adapter_model.safetensors')) || fs.existsSync(path.join(dir, 'lokr_weights.safetensors'));
@@ -272,6 +305,7 @@ export interface AceDitPreviewInput {
   runDir: string;
   step: number;
   kind: AceDitPreviewKind;
+  milestone?: string;
   /** The DiT the run trained on (name or path), so a take never renders on another base. */
   ditModel: string;
   /** Adapter dir; null for the base model. */
@@ -299,20 +333,20 @@ export async function renderAceDitPreview(input: AceDitPreviewInput): Promise<Ac
     for (const s of input.seeds) {
       const started = Date.now();
       let rec: AceDitPreviewRecord = {
-        id: randomUUID(), step: input.step, kind: input.kind, seed: s.seed, seedKind: s.kind, status: 'rendering',
+        id: randomUUID(), step: input.step, kind: input.kind, ...(input.milestone ? { milestone: input.milestone } : {}), seed: s.seed, seedKind: s.kind, status: 'rendering',
         seconds: input.seconds, ...(input.alternateTrack ? { alternateTrack: input.alternateTrack } : {}),
         ...(input.savedEpoch ? { savedEpoch: input.savedEpoch } : {}), createdAt: started,
       };
       // A retry replaces an earlier failed take of the same point and seed kind.
       for (const r of readRecords(input.runDir)) {
-        if (r.step === input.step && r.kind === input.kind && r.seedKind === s.kind && s.kind === 'fixed' && r.status !== 'done' && !input.alternateTrack) {
+        if (r.step === input.step && r.kind === input.kind && r.milestone === input.milestone && r.seedKind === s.kind && s.kind === 'fixed' && r.status !== 'done' && !input.alternateTrack) {
           rec = { ...rec, id: r.id };
         }
       }
       upsert(input.runDir, rec);
       try {
         if (input.signal?.aborted) throw new Error('Cancelled');
-        if (input.adapterDir && !hasAdapterWeights(input.adapterDir)) throw new Error(`No adapter was saved at step ${input.step}`);
+        if (input.adapterDir && !hasAdapterWeights(input.adapterDir)) throw new Error(`No adapter was saved at ${input.milestone ?? `step ${input.step}`}`);
         const plan = await planCodes(input.runDir, input.prompt, input.seconds, s.seed, input.signal);
         const req: AceRequest = {
           caption: plan.caption || input.prompt.caption, lyrics: plan.lyrics ?? input.prompt.lyrics, vocal_language: 'en',
@@ -328,7 +362,7 @@ export async function renderAceDitPreview(input: AceDitPreviewInput): Promise<Ac
         if (!res.ok) throw new Error(`Preview audio HTTP ${res.status}`);
         const wav = Buffer.from(await res.arrayBuffer());
         if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF') throw new Error('The engine returned no WAV');
-        const file = `${input.kind}-${input.step}-${randomUUID().replace(/-/g, '').slice(0, 8)}.wav`;
+        const file = `${input.kind}-${input.milestone ?? input.step}-${randomUUID().replace(/-/g, '').slice(0, 8)}.wav`;
         fs.mkdirSync(path.join(input.runDir, 'previews'), { recursive: true });
         fs.writeFileSync(path.join(input.runDir, 'previews', file), wav, { flag: 'wx' });
         rec = { ...rec, status: 'done', file, renderMs: Date.now() - started };

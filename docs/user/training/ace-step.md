@@ -117,6 +117,10 @@ On most cards training pauses for each preview: the trainer saves its full state
 
 The takes play in the checkpoint ladder under the training chart. After the run, "Render more" renders another take of any checkpoint, the base or the saved adapter, with a track and seed you choose, or a random seed. The ladder stays on that run when it finishes, after a page reload and after a restart: it shows the newest run trained from the dataset, whatever the adapter was called. Type another adapter's name in the Sound LoRA form to see that adapter's latest run.
 
+To go back to an older run, pick it under "Run" at the top of the ladder. The list holds every run trained from the dataset, newest first, with the adapter name, date and last loss. The pick switches the ladder and the finished run's details and loss graph. A calibrated copy is listed only when the run it was made from has been deleted.
+
+A run trained without previews has a ladder too: its saved adapter, any checkpoints, and any milestones, each named by its loss (and epoch, when the run's log has it). "Render" on any of them makes the first take. The prompt is chosen then, from the dataset, at 120 seconds with seed 424242, and every later take of that run uses it.
+
 ## Picking a checkpoint
 
 A run stops at its target loss or its epoch cap and exports one adapter. The done panel shows the final loss, the number of epochs and whether the target was hit. A lower loss is not always better, especially for the planner (see known limits below).

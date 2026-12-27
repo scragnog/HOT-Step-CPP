@@ -54,3 +54,21 @@ test('epoch labels: a fresh run, a continued one, and one whose log has no figur
   const orphan = run('dit-base', 'e', '2026-01-05_00-00-00', 'e', { ...cfg, init_adapter: '/gone/run' });
   assert.deepEqual(st.ditStepEpochs(orphan, [7]), { stepEpochs: {}, priorEpochs: null });
 });
+
+test('the run list: newest first with its last loss, and a calibrated bake only once its plain run is gone', () => {
+  const log = (created_at: string, final_loss: number) => ({ created_at, final_loss });
+  const older = run('dit-xl-sft', 'pick', '2026-03-01_00-00-00', 'pick', {}, log('a', 0.5));
+  const newer = run('dit-base', 'pick-b', '2026-03-02_00-00-00', 'pick', {}, log('b', 0.25));
+  const baked = run('dit-xl-sft', 'pick', '2026-03-03_00-00-00-calibrated', 'pick', {}, log('a', 0.5));
+  assert.deepEqual(st.listDitRuns('pick').map(r => [r.run, r.name, r.finalLoss]), [[newer, 'pick-b', 0.25], [older, 'pick', 0.5]]);
+  // A typed name of another dataset's runs joins the list.
+  assert.equal(st.listDitRuns('pick', 'other').some(r => r.name === 'other'), true);
+  fs.rmSync(older, { recursive: true });
+  assert.equal(st.latestDitRun('pick'), baked);
+  assert.equal(st.latestDitRun('pick', 'pick'), baked);
+
+  assert.equal(st.readTrainDitStatus({ slug: 'pick' } as never, { run: newer }).finalLoss, 0.25);
+  assert.equal(st.ditRunUnderRoot(newer), newer);
+  assert.equal(st.ditRunUnderRoot(root), null);
+  assert.equal(st.ditRunUnderRoot(path.join(root, 'adapters')), null);
+});

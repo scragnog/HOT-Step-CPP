@@ -223,10 +223,10 @@ import {
   safeAdapterName, variantDitModel, variantExists,
 } from '../services/training/trainLmStatus.js';
 import {
-  adapterDitRoot, ditRunDirFor, ditStepEpochs, latestDitRun, readTrainDitStatus,
+  adapterDitRoot, ditRunDirFor, ditRunUnderRoot, ditStepEpochs, latestDitRun, listDitRuns, readTrainDitStatus,
 } from '../services/training/trainDitStatus.js';
 import {
-  ACE_DIT_PREVIEW_DEFAULTS, aceDitCheckpointDir, aceDitCheckpointSteps, aceDitPreviewAudioPath, listAceDitPreviews,
+  ACE_DIT_PREVIEW_DEFAULTS, aceDitCheckpointDir, aceDitCheckpointSteps, aceDitMilestoneDir, aceDitMilestones, aceDitPreviewAudioPath, ensureAceDitRunPrompt, listAceDitPreviews,
   parseAceDitPreviewOptions, readAceDitRunPrompt, renderAceDitPreview, resolveAceDitPreviewPrompt,
 } from '../services/training/aceDitPreview.js';
 import { trainDitLivePace, updateTrainDitParams } from '../services/training/trainDitRunner.js';
@@ -7200,6 +7200,7 @@ router.get('/datasets/:id/train-dit', async (req: Request, res: Response) => {
     res.json(readTrainDitStatus(ds, {
       variantKey: typeof req.query.variantKey === 'string' ? req.query.variantKey : undefined,
       adapterName: typeof req.query.adapterName === 'string' ? req.query.adapterName : undefined,
+      run: typeof req.query.run === 'string' ? req.query.run : undefined,
     }));
   } catch (err: any) {
     console.error(`[Training] train-dit status failed: ${err.message}`);
@@ -7216,25 +7217,21 @@ router.get('/datasets/:id/train-dit', async (req: Request, res: Response) => {
  *  dataset's training job's, else the named adapter's newest run, else the
  *  newest run trained from this dataset under any name. */
 function ditPreviewRun(ds: TrainingDatasetRow, asked: unknown, adapterName?: unknown): string | null {
-  const root = path.resolve(adapterDitRoot());
-  if (typeof asked === 'string' && asked.trim()) {
-    const dir = path.resolve(asked.trim());
-    const rel = path.relative(root, dir);
-    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(dir) ? dir : null;
-  }
+  if (typeof asked === 'string' && asked.trim()) return ditRunUnderRoot(asked);
   const active = queue.activeJobForDataset(ds.id);
   if (active?.kind === 'train-dit') return (active.opts as { adapterDir?: string }).adapterDir ?? null;
   const name = typeof adapterName === 'string' ? adapterName.trim() : '';
   return (name && latestDitRun(ds.slug, name)) || latestDitRun(ds.slug) || null;
 }
 
-function ditPreviewList(ds: TrainingDatasetRow, run: string | null) {
-  if (!run) return { run: null, prompt: null, checkpoints: [], previews: [], live: null, stepEpochs: {}, priorEpochs: null };
+function ditPreviewList(ds: TrainingDatasetRow, run: string | null, adapterName?: unknown) {
+  const runs = listDitRuns(ds.slug, typeof adapterName === 'string' ? adapterName.trim() : undefined);
+  if (!run) return { run: null, runs, saved: false, prompt: null, checkpoints: [], milestones: [], previews: [], live: null, stepEpochs: {}, priorEpochs: null };
   const active = queue.activeJobForDataset(ds.id);
   const pace = active?.kind === 'train-dit' && (active.opts as { adapterDir?: string }).adapterDir === run ? trainDitLivePace.get(active.id) : undefined;
   const checkpoints = aceDitCheckpointSteps(run), records = listAceDitPreviews(run);
   return {
-    run, prompt: readAceDitRunPrompt(run), checkpoints,
+    run, runs, saved: hasWeights(run), prompt: readAceDitRunPrompt(run), checkpoints, milestones: aceDitMilestones(run),
     ...ditStepEpochs(run, [...checkpoints, ...records.map(r => r.step)]),
     previews: records.map(({ file, ...p }) => ({ ...p,
       audioUrl: p.status === 'done' && file && aceDitPreviewAudioPath(run, file)
@@ -7250,12 +7247,14 @@ router.get('/datasets/:id/dit-previews', (req: Request, res: Response) => {
   try {
     const run = ditPreviewRun(ds, req.query.run, req.query.adapterName);
     if (req.query.run && !run) { res.status(404).json({ error: 'DiT run not found' }); return; }
-    res.json(ditPreviewList(ds, run));
+    res.json(ditPreviewList(ds, run, req.query.adapterName));
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
 
-/** Body { run, step, final?, previewSampleId?, seed?, randomSeed? }: one take
- *  of a checkpoint (step 0 = the base, final = the adapter the run ships). */
+/** Body { run, step, milestone?, final?, previewSampleId?, seed?, randomSeed? }:
+ *  one take of a checkpoint (step 0 = the base, milestone = a `loss_X` folder,
+ *  final = the adapter the run ships). A run trained without previews gets its
+ *  prompt here, on its first take. */
 router.post('/datasets/:id/dit-previews/render', async (req: Request, res: Response) => {
   const ds = repo.getDataset(String(req.params.id));
   if (!ds) { res.status(404).json({ error: 'Dataset not found' }); return; }
@@ -7265,11 +7264,18 @@ router.post('/datasets/:id/dit-previews/render', async (req: Request, res: Respo
     if (!run || typeof b.run !== 'string') { res.status(404).json({ error: 'DiT run not found' }); return; }
     const step = Number(b.step);
     const final = b.final === true;
-    if (!final && (!Number.isSafeInteger(step) || (step !== 0 && !aceDitCheckpointSteps(run).includes(step)))) {
+    const milestone = b.milestone === undefined ? undefined : String(b.milestone);
+    const milestoneDir = milestone === undefined ? null : aceDitMilestoneDir(run, milestone);
+    if (milestone !== undefined && (!milestoneDir || final)) { res.status(400).json({ error: 'That run has no such milestone' }); return; }
+    if (!final && !milestoneDir && (!Number.isSafeInteger(step) || (step !== 0 && !aceDitCheckpointSteps(run).includes(step)))) {
       res.status(400).json({ error: 'That run has no saved checkpoint at that step' }); return;
     }
-    const prompt = readAceDitRunPrompt(run);
-    if (!prompt) { res.status(400).json({ error: 'That run has no preview prompt; it was trained without previews' }); return; }
+    let prompt = readAceDitRunPrompt(run);
+    if (!prompt) {
+      try { prompt = resolveAceDitPreviewPrompt(ds, await buildSamples(ds), ACE_DIT_PREVIEW_DEFAULTS); }
+      catch (err: any) { res.status(400).json({ error: err.message }); return; }
+    }
+    const runPrompt = prompt;
     const seed = b.randomSeed === true ? undefined : Number(b.seed ?? prompt.seed);
     if (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)) { res.status(400).json({ error: 'Seed must be a whole number from 0 to 4294967295' }); return; }
     let take = prompt, alternateTrack: string | undefined;
@@ -7284,13 +7290,16 @@ router.post('/datasets/:id/dit-previews/render', async (req: Request, res: Respo
     if (hasActivePipeline()) { res.status(409).json({ error: 'A pipeline is queued or running; previews wait until it ends.' }); return; }
     if (isEngineSuspended() || !engineReady) { res.status(503).json({ error: 'The engine is not running; previews need it up' }); return; }
     if (!queue.reserveGpuForPreview()) { res.status(409).json({ error: 'The GPU is busy with a training job or another preview; previews wait until it ends.' }); return; }
-    await queue.runReservedPreview(() => runOnGpuLane(() => renderAceDitPreview({
-      runDir: run, step: final ? Math.max(0, ...aceDitCheckpointSteps(run), ...listAceDitPreviews(run).filter(p => p.kind === 'final').map(p => p.step)) : step,
-      kind: final ? 'final' : step === 0 ? 'base' : 'step', ditModel,
-      adapterDir: final ? run : step === 0 ? null : aceDitCheckpointDir(run, step), prompt: take, seconds: take.seconds,
-      seeds: [seed === undefined ? { seed: randomInt(0, 0x7fffffff), kind: 'random' } : { seed, kind: seed === prompt.seed && !alternateTrack ? 'fixed' : 'random' }],
-      alternateTrack,
-    }), { label: 'ACE checkpoint preview' }));
+    await queue.runReservedPreview(() => runOnGpuLane(() => {
+      ensureAceDitRunPrompt(run, () => runPrompt);
+      return renderAceDitPreview({
+        runDir: run, step: final ? Math.max(0, ...aceDitCheckpointSteps(run), ...listAceDitPreviews(run).filter(p => p.kind === 'final').map(p => p.step)) : milestone ? 0 : step,
+        kind: final ? 'final' : milestone ? 'milestone' : step === 0 ? 'base' : 'step', milestone, ditModel,
+        adapterDir: final ? run : milestoneDir ?? (step === 0 ? null : aceDitCheckpointDir(run, step)), prompt: take, seconds: take.seconds,
+        seeds: [seed === undefined ? { seed: randomInt(0, 0x7fffffff), kind: 'random' } : { seed, kind: seed === prompt.seed && !alternateTrack ? 'fixed' : 'random' }],
+        alternateTrack,
+      });
+    }, { label: 'ACE checkpoint preview' }));
     res.json(ditPreviewList(ds, run));
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
