@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import type { Song } from '@/types';
 import { CoverImage } from '@/components/shared/songs/CoverImage';
 import { Waveform } from './Waveform';
+import { LevelMeter } from './LevelMeter';
 import { useDisguiseMode } from '@/hooks/useDisguiseMode';
 import { formatClock } from '@/utils/format/format';
 
@@ -121,6 +122,7 @@ export const FullScreenPlayer: React.FC<Props> = ({
 
       <div onTouchStart={(e) => e.stopPropagation()} onTouchEnd={(e) => e.stopPropagation()}>
         <Waveform height={88} />
+        <LevelMeter playing={isPlaying} />
         <input
           type="range"
           min={0}
