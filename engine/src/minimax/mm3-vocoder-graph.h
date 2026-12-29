@@ -115,7 +115,10 @@
 // (--vae-chunk). A 689-frame graph needs ~1.5 GB of compute buffer, which
 // killed the engine on an Intel Arc B70 under Vulkan (#350). Clamped to
 // [4*MM3_VOC_OVERLAP, MM3_VOC_CHUNK], so the default 1024 changes nothing.
-static int g_mm3_voc_chunk = MM3_VOC_CHUNK;
+// `inline` (C++17), not `static`: one shared instance across every translation
+// unit that includes this header, so a decode call compiled outside
+// hot-step-server.cpp sees the value the server set instead of its own copy.
+inline int g_mm3_voc_chunk = MM3_VOC_CHUNK;
 // Node budget. Measured shape is ~400 nodes; the cap is deliberately loose.
 #define MM3_VOC_MAX_NODES 2048
 
