@@ -66,6 +66,35 @@ test('labelling and the AR sheet stage follow the stored transcriber choice', ()
   }
 });
 
+// docs/audits/COVER_VOCAL_12ST_AUDIT_1224.md Item 2: the engine's Refined +12
+// lift has a register gate, and the server had no way to ask for it.
+test('Refined register gate: --octave-register-gate [--register-floor N], only with --refined', () => {
+  const gate = (o: Partial<ResolvedYue2SheetOptions>) => {
+    const a = buildYue2SheetArgs({ ...trainingOptions, ...o });
+    const i = a.indexOf('--octave-register-gate');
+    const f = a.indexOf('--register-floor');
+    return { gate: i >= 0, floor: f >= 0 ? a[f + 1] : null, afterRefined: i > a.indexOf('--refined') };
+  };
+  // Default off: unchanged argv.
+  assert.deepEqual(gate({ refined: true }), { gate: false, floor: null, afterRefined: false });
+  assert.deepEqual(gate({ refined: true, registerGate: true }), { gate: true, floor: null, afterRefined: true });
+  assert.deepEqual(gate({ refined: true, registerGate: true, registerFloor: 67 }), { gate: true, floor: '67', afterRefined: true });
+  // The engine rejects the gate without --refined and a floor without the gate.
+  assert.deepEqual(gate({ refined: false, registerGate: true, registerFloor: 67 }), { gate: false, floor: null, afterRefined: false });
+  assert.deepEqual(gate({ refined: true, registerFloor: 67 }), { gate: false, floor: null, afterRefined: false });
+  // The engine accepts a floor of 0-127 only; a bad value fails here, not minutes into a cover.
+  for (const bad of [128, -1, 60.5, Number.NaN]) {
+    assert.throws(() => buildYue2SheetArgs({ ...trainingOptions, refined: true, registerGate: true, registerFloor: bad }), RangeError, String(bad));
+  }
+  // The stored transcriber choice carries the gate too.
+  setSheetTranscriberSource(() => ({ refined: true, keyMode: false, registerGate: true, registerFloor: 64 }));
+  try {
+    assert.deepEqual(buildYue2SheetArgs(trainingOptions).slice(-4), ['--refined', '--octave-register-gate', '--register-floor', '64']);
+  } finally {
+    setSheetTranscriberSource(() => ({ refined: false, keyMode: false }));
+  }
+});
+
 test('a cover source gets a private one-source manifest and usable ABC', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yue2-cover-sheet-'));
   try {

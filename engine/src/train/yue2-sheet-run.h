@@ -123,6 +123,7 @@ struct Yue2SheetArgs {
     bool        melody_only = false; // --melody-only, preserve training's full-score default
     bool        refined  = false;  // --refined, SheetSage2-Refined overlay (sheetsage2-refined-*.gguf beside the base)
     bool        key_mode = false;  // --key-mode, keys with modes (refined only)
+    SheetSageRegisterGateCli gate_cli;  // --octave-register-gate [--register-floor N] (refined only; default off)
 };
 
 // ── Small helpers ────────────────────────────────────────────────────────────
@@ -503,6 +504,8 @@ static int yue2_sheet_run(const Yue2SheetArgs & a) {
     topt.repair  = a.repair;
     topt.melody_only = a.melody_only;
     topt.key_mode    = a.refined && a.key_mode;
+    sheetsage_apply_register_gate_cli(topt, a.gate_cli);
+    topt.octave_register_gate = a.refined && a.gate_cli.gate;  // the lift only exists on the refined path
 
     // ── decode plumbing (the same two routes yue2-tokenize-run.h uses) ──────
     const std::string out_dir    = dirname_of(a.manifest);

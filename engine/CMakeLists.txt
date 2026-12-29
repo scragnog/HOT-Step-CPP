@@ -1246,6 +1246,14 @@ if(BUILD_TESTING)
     link_ggml_backends(yue2-semantic-draw-test)
     add_test(NAME yue2-semantic-draw COMMAND yue2-semantic-draw-test)
 
+    # SheetSage2-Refined octave fix: track 0 lifted +12, track 1 untouched, no
+    # lift past MIDI 127. Header-only, no GPU, no model.
+    add_executable(yue2-sheet-octave-test tools/yue2-sheet-octave-test.cpp)
+    target_include_directories(yue2-sheet-octave-test PRIVATE src)
+    target_link_libraries(yue2-sheet-octave-test PRIVATE yyjson)
+    link_ggml_backends(yue2-sheet-octave-test)
+    add_test(NAME yue2-sheet-octave COMMAND yue2-sheet-octave-test)
+
     # plan_continue: request parse, section stop rule, tokenizer prefix
     # property. No GPU, no model; the tokenizer part needs YUE2_TOKENIZER_DIR
     # (the yue2/tokenizer folder) and skips (77) without it.

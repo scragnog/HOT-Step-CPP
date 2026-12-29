@@ -64,6 +64,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -112,6 +113,16 @@ struct SheetSageTranscribeOptions {
     // refined_path): keys with modes (dorian, mixolydian, ...) instead of
     // major/minor.
     bool key_mode = false;
+
+    // SheetSage2-Refined only. Off (default): every track-0 note is lifted +12,
+    // exactly as before. On: a window whose track-0 median pitch is already at
+    // or above SHEETSAGE_REFINED_REGISTER_FLOOR keeps the model's octave
+    // (sheetsage_refined_octave_fix_gated). CLI: ace-train yue2-sheet
+    // --octave-register-gate [--register-floor N].
+    bool octave_register_gate = false;
+    // MIDI floor the gate compares each window's track-0 median against.
+    // Mirrors SHEETSAGE_REFINED_REGISTER_FLOOR (static_assert below).
+    int octave_register_floor = 60;
 
     // Apply sheetsage-repair.h's deterministic repair pass when the FIRST
     // notation render fails (doc 23's "Repair" note, task 2026-09-16). On by
@@ -270,7 +281,117 @@ inline NotationInputs build_notation_inputs(const std::vector<Yue2SheetEvent> & 
     return out;
 }
 
+// SheetSage2-Refined writes the sung line (track 0) at sounding pitch, one
+// octave below the lead-sheet register YuE2 and the notation expect. Lifts
+// every track-0 note by an octave; track 1 (the played line) already matches.
+// A note whose lifted pitch would pass MIDI 127 is left alone. Own function so
+// engine/tools/yue2-sheet-octave-test.cpp can pin it without a model.
+inline void sheetsage_refined_octave_fix(std::vector<Yue2SheetEvent> & events) {
+    for (Yue2SheetEvent & e : events) {
+        for (Yue2SheetMelodyNote & note : e.melody) {
+            if (note.track == 0 && note.pitch + 12 <= 127) note.pitch += 12;
+        }
+    }
+}
+
+// MIDI pitch at or above which a window's sung line is taken to be in lead-sheet
+// register already (Gap 2: the +12 constant was fitted on four songs, so a song
+// the model writes high would be lifted out of range). Starting value, not a
+// measured one: 60 is C4, the bottom of the treble staff.
+constexpr int SHEETSAGE_REFINED_REGISTER_FLOOR = 60;
+
+// ace-train yue2-sheet's gate flags, parsed in one place so a test can drive
+// the same code the CLI runs. `floor_set` records an explicit --register-floor
+// so a floor given without the gate can be rejected instead of silently ignored.
+struct SheetSageRegisterGateCli {
+    bool gate      = false;
+    int  floor     = SHEETSAGE_REFINED_REGISTER_FLOOR;
+    bool floor_set = false;
+};
+
+// Try one argv token. Returns 0 = not a gate option, 1 = consumed the flag
+// alone, 2 = consumed the flag and `val`, -1 = recognised but the value is
+// missing or not an integer in 0..127 (the MIDI range). `val` may be null.
+inline int sheetsage_register_gate_cli_opt(SheetSageRegisterGateCli & c, const char * opt, const char * val) {
+    if (!strcmp(opt, "--octave-register-gate")) {
+        c.gate = true;
+        return 1;
+    }
+    if (!strcmp(opt, "--register-floor")) {
+        if (!val || !*val) return -1;
+        char * end = nullptr;
+        const long v = strtol(val, &end, 10);
+        if (*end != '\0' || v < 0 || v > 127) return -1;
+        c.floor     = (int) v;
+        c.floor_set = true;
+        return 2;
+    }
+    return 0;
+}
+
+// False when --register-floor was given without --octave-register-gate.
+inline bool sheetsage_register_gate_cli_valid(const SheetSageRegisterGateCli & c) {
+    return c.gate || !c.floor_set;
+}
+
+inline void sheetsage_apply_register_gate_cli(SheetSageTranscribeOptions & o, const SheetSageRegisterGateCli & c) {
+    o.octave_register_gate = c.gate;
+    o.octave_register_floor = c.floor;
+}
+static_assert(SHEETSAGE_REFINED_REGISTER_FLOOR == 60, "SheetSageTranscribeOptions::octave_register_floor default must mirror the constant");
+
+// Window-gated variant of the lift. Each event is assigned to the window whose
+// accept range holds its time (before the first window -> window 0, past the
+// last -> the last window). A window whose track-0 median pitch is already at
+// or above `floor` keeps the model's own octave; every other window is lifted
+// exactly as sheetsage_refined_octave_fix() does. A window with no track-0
+// notes has no median and is lifted (no evidence it is in register). Median of
+// an even count is the mean of the two middle pitches. Own function, no model.
+inline void sheetsage_refined_octave_fix_gated(std::vector<Yue2SheetEvent> &       events,
+                                               const std::vector<Yue2SheetWindow> & windows,
+                                               int                                  floor = SHEETSAGE_REFINED_REGISTER_FLOOR) {
+    if (windows.empty()) {
+        sheetsage_refined_octave_fix(events);
+        return;
+    }
+    auto window_of = [&](double t) -> size_t {
+        size_t wi = 0;
+        for (size_t i = 0; i < windows.size(); i++) {
+            if (t >= windows[i].accept_start) wi = i;
+        }
+        return wi;
+    };
+    std::vector<std::vector<int>> pitches(windows.size());
+    for (const Yue2SheetEvent & e : events) {
+        const size_t wi = window_of(e.time);
+        for (const Yue2SheetMelodyNote & note : e.melody) {
+            if (note.track == 0) pitches[wi].push_back(note.pitch);
+        }
+    }
+    std::vector<bool> in_register(windows.size(), false);
+    for (size_t wi = 0; wi < windows.size(); wi++) {
+        std::vector<int> & p = pitches[wi];
+        if (p.empty()) continue;
+        std::sort(p.begin(), p.end());
+        const size_t n      = p.size();
+        const double median = (n % 2) ? (double) p[n / 2] : 0.5 * (double) (p[n / 2 - 1] + p[n / 2]);
+        in_register[wi]     = median >= (double) floor;
+    }
+    for (Yue2SheetEvent & e : events) {
+        if (in_register[window_of(e.time)]) continue;
+        for (Yue2SheetMelodyNote & note : e.melody) {
+            if (note.track == 0 && note.pitch + 12 <= 127) note.pitch += 12;
+        }
+    }
+}
+
 }  // namespace yue2_sheet_pipeline_detail
+
+// CLI surface for ace-train yue2-sheet (parser lives in the detail namespace beside the gate).
+using yue2_sheet_pipeline_detail::SheetSageRegisterGateCli;
+using yue2_sheet_pipeline_detail::sheetsage_register_gate_cli_opt;
+using yue2_sheet_pipeline_detail::sheetsage_register_gate_cli_valid;
+using yue2_sheet_pipeline_detail::sheetsage_apply_register_gate_cli;
 
 // The whole pipeline, one call: pad/window audio -> encode -> grammar-masked
 // greedy decode (prefill + step, overlap-primed on windows >= 1) -> per-window
@@ -343,12 +464,12 @@ inline bool sheetsage_transcribe(const SheetSageModel & m, const float * mono24,
         // expect (measured on four songs, male and female: -12 throughout;
         // the played line already matches). Shifted after the song loop so
         // each window's overlap prefix keeps the model's own octave.
-        for (Yue2SheetEvent & e : stitched_so_far) {
-            for (Yue2SheetMelodyNote & note : e.melody) {
-                if (note.track == 0 && note.pitch + 12 <= 127) note.pitch += 12;
-            }
+        if (opt.octave_register_gate) {
+            sheetsage_refined_octave_fix_gated(stitched_so_far, windows, opt.octave_register_floor);
+        } else {
+            sheetsage_refined_octave_fix(stitched_so_far);
         }
-        out->windows    = rr.windows;
+        out->windows   = rr.windows;
         out->window_ids = std::move(rr.window_ids);
         out->ms_encode  = rr.ms_encode;
         out->ms_decode  = rr.ms_heads + rr.ms_decode;

@@ -138,6 +138,11 @@ export type StormTuningBody = z.infer<typeof stormTuningBodySchema>;
 export const sheetTranscriberBodySchema = z.object({
   transcriber: z.enum(['sheetsage2', 'sheetsage2-refined']),
   keyMode: z.boolean(),
+  /** With Refined: the engine's register gate for the +12 lift
+   *  (`--octave-register-gate`); absent = off, as before. */
+  registerGate: z.boolean().optional(),
+  /** With registerGate: MIDI floor (`--register-floor`); absent = engine default (60). */
+  registerFloor: z.number().int().min(0).max(127).optional(),
 });
 export type SheetTranscriberBody = z.infer<typeof sheetTranscriberBodySchema>;
 
