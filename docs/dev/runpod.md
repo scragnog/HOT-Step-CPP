@@ -131,8 +131,9 @@ and the models, adapters and data paths together. Do not set `HOT_STEP_ROOT` to 
 container; its entrypoint uses the container layout above. See
 [Configuration](config.md#other-env-files) for the local Compose environment file.
 
-The server binds `127.0.0.1` by default, so a pod must opt in. Set `SERVER_HOST=0.0.0.0` and
-`SERVER_PORT=3001` to expose the Node server to the proxy. The proxy sends a `Host` header the
+The server binds `127.0.0.1` by default, so a pod must opt in. Set `SERVER_HOST=0.0.0.0`,
+`SERVER_PORT=3001`, and `HOTSTEP_REMOTE_KEY` (a long random value not baked into the image, then enter
+the same value under Settings > Remote key in the browser). The proxy sends a `Host` header the
 server does not know, so also set one of these:
 
 - `CORS_ORIGINS=https://<pod-id>-3001.proxy.runpod.net` if you use the UI through the proxy.
@@ -140,7 +141,8 @@ server does not know, so also set one of these:
 - `ALLOWED_HOSTS=<pod-id>-3001.proxy.runpod.net` if you only need reads or non-browser clients.
   Browser writes from that origin still get 403 without `CORS_ORIGINS`.
 
-Without either, every request through the proxy gets 403.
+Without either, every request through the proxy gets 403. Without `HOTSTEP_REMOTE_KEY`, the UI loads
+but every API call returns 401 `remote_key_required`.
 `ACESTEPCPP_HOST=127.0.0.1` and `ACESTEPCPP_PORT=8085` keep the engine inside the
 container. The entrypoint refuses to replace a non-empty directory or a mounted
 directory at one of the container paths above; mount the volume at `/workspace`

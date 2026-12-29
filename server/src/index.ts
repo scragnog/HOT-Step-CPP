@@ -64,6 +64,7 @@ import datasetExportRouter from './routes/datasetExport.js';
 import abcScoresRouter from './routes/training/abcScores.js';
 import workerRoutes, { workerRouter } from './routes/workers.js';
 import { workerTokenGate } from './services/training/trainingWorkers.js';
+import { exposureWarning, netGate } from './services/netPolicy.js';
 import { workerUpdateGate } from './services/training/workerUpdate.js';
 import { reconcileYue2AitkRunsAtStartup } from './services/training/yue2AitkRuns.js';
 import { startYue2Mirror, yue2MirrorStatus } from './services/training/yue2Mirror.js';
@@ -155,6 +156,8 @@ applySecurityGates(app, {
   corsOrigins: process.env.CORS_ORIGINS,
   allowedHosts: process.env.ALLOWED_HOSTS,
 });
+// Remote-caller key gate (HOTSTEP_REMOTE_KEY via X-HotStep-Key).
+app.use(netGate());
 // Update maintenance gate: ahead of every feature and static route.
 app.use(maintenance.middleware);
 // Training on another PC: a worker checks its token first; the controller's
@@ -539,6 +542,8 @@ const server = app.listen(config.server.port, config.server.host, () => {
   } else if (config.workers.acceptToken) {
     leveledConsole.warn('[Server] WORKER_TOKEN is set but the server only listens on loopback. Set SERVER_HOST=0.0.0.0 so the controlling PC can reach this worker.');
   }
+  const netWarn = exposureWarning(config.server.host, !!process.env.HOTSTEP_REMOTE_KEY);
+  if (netWarn) leveledConsole.warn(netWarn);
   leveledConsole.log(`[Server] ace-server URL: ${config.aceServer.url}`);
   if (DATA_ROOT) leveledConsole.log(`[Server] Data folder: ${DATA_ROOT}`);
   leveledConsole.log(`[Server] Data directory: ${config.data.dir}`);

@@ -163,6 +163,8 @@ ENTRYPOINT ["/app/entrypoint.sh"]
 FROM runtime-base AS runpod
 COPY engine/plugins/ /app/engine/plugins/
 COPY plugins/ /app/plugins/
+# SERVER_HOST=0.0.0.0 below makes the server refuse every non-local caller until HOTSTEP_REMOTE_KEY is set.
+# Set it as a Pod environment variable (RunPod template), never bake a key into the image.
 ENV HOT_STEP_DATA_ROOT=/workspace \
     ACESTEPCPP_EXE=/app/engine/ace-server \
     ACESTEPCPP_MODELS=/workspace/models \

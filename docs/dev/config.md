@@ -259,7 +259,8 @@ checkout back at its own folders; data that already moved stays in the data fold
 | Variable | Default | Settings | Effect |
 |---|---|---|---|
 | `SERVER_PORT` | `3001` | Environment, Restart | Port the Node server listens on. The Vite proxy in `ui/vite.config.ts` is hard-coded to `3001`, so dev mode breaks if you change it |
-| `SERVER_HOST` | `127.0.0.1` | env only | Interface the Node server binds to. Loopback by default |
+| `SERVER_HOST` | `127.0.0.1` | env only | Interface the Node server binds to. Loopback by default; `0.0.0.0` (Docker, RunPod, LAN) also needs `HOTSTEP_REMOTE_KEY` or every remote caller gets 401 |
+| `HOTSTEP_REMOTE_KEY` | unset | env only, `services/netPolicy.ts` | Shared secret for callers that are not local (socket or any forwarded hop not loopback). Sent as `X-HotStep-Key` (or the `hotstep_key` cookie, which the UI sets for audio and event streams): enter it in the UI under Settings > Remote key. Unset = remote callers are refused. A valid worker token (`WORKER_TOKEN`) also passes; `/api/v1/daw` keeps its own `HOTSTEP_DAW_KEY` rule |
 | `ALLOWED_HOSTS` | empty | env only | Comma list of extra hostnames accepted in the `Host` header (LAN names, Tailscale MagicDNS) |
 | `CORS_ORIGINS` | empty | env only | Comma list of extra browser origins allowed to call the API, for example `http://192.168.1.20:3000` |
 | `ACESTEPCPP_PORT` | `8085` | Environment, Restart | Engine port. Passed as `--port`; the server connects to `http://<host>:<port>` |
@@ -436,7 +437,9 @@ The Workers panel calls `GET /api/workers`, which requests each worker's token-g
 ## Other env files
 
 - `.env.docker` is copied to `/app/.env` by the Dockerfile's default `runtime` target and used by
-  `docker-compose.yml`. It points the engine, models and adapters at container paths.
+  `docker-compose.yml`. It points the engine, models and adapters at container paths. It binds
+  `SERVER_HOST=0.0.0.0`, so set `HOTSTEP_REMOTE_KEY=` in it (Docker traffic counts as remote, even from the
+  host) and enter the same value in the browser under Settings > Remote key.
 - `tools/discord-claude/.env.example` configures the Discord bridge tool. The app does not
   read it.
 

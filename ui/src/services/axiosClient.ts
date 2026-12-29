@@ -66,6 +66,15 @@ export const IGNORED_URL_PATTERNS: RegExp[] = [
 
 const UNAUTHORIZED_COOLDOWN_MS = 30_000;
 let lastUnauthorizedAt = 0;
+/** The remote-key toast. Bottom-center so it never covers the top-bar buttons (on a phone it hid Menu and Settings),
+ *  closes itself after 20 s, and a tap anywhere on it dismisses it. One toast, deduped by id. */
+export const REMOTE_KEY_TOAST = {
+  autoClose: 20_000,
+  position: 'bottom-center',
+  closeOnClick: true,
+  toastId: 'remote-key-required',
+} as const;
+let lastRemoteKeyToastAt = 0;
 /** A failed re-login must not leave the cooldown running: the next 401 has to
  *  be able to try again (the server may still have been booting). */
 export function resetUnauthorizedCooldown(): void {
@@ -87,7 +96,7 @@ function messageFor(status: number, body: any): string {
   if (!status) return i18n.t('api.error.unreachable');
   // A 401 always reads as "session expired": the server's bare "Unauthorized"
   // looked like a permanent failure after a server restart.
-  const server = status !== HttpStatus.unauthorized && typeof body?.error === 'string' ? body.error : undefined;
+  const server = (status !== HttpStatus.unauthorized || body?.code === 'remote_key_required') && typeof body?.error === 'string' ? body.error : undefined;
   if (server) return server;
   const key = STATUS_MESSAGE_KEYS[status];
   return key ? i18n.t(key) : i18n.t('api.error.serverError');
@@ -123,6 +132,18 @@ export function handleFailure(info: FailureInfo): never {
     body?.currentRevision,
     body?.reason,
   );
+
+  if (info.status === HttpStatus.unauthorized && body?.code === 'remote_key_required') {
+    // The server wants its remote key (netPolicy.ts). Not a stale session: signing in again would just
+    // 401 again, so no re-login. The server's message names HOTSTEP_REMOTE_KEY and Menu > Settings > Remote key.
+    const now = Date.now();
+    if (now - lastRemoteKeyToastAt >= UNAUTHORIZED_COOLDOWN_MS) {
+      lastRemoteKeyToastAt = now;
+      console.error('[api] 401 — remote key required', info.url ?? '');
+      toastIfWindow(() => toast.error(apiErr.message, REMOTE_KEY_TOAST));
+    }
+    throw apiErr;
+  }
 
   if (info.status === HttpStatus.unauthorized) {
     const now = Date.now();

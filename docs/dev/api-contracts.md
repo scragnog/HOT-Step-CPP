@@ -42,6 +42,9 @@ see [Configuration](config.md#lan-and-tailscale-access-opt-in)), and the Vite de
   otherwise answers only local callers (see [`HOTSTEP_DAW_KEY`](config.md)).
 - `POST /api/updates/check` refuses a cross-origin request with `403`
   (`server/src/services/updates/origin.ts`).
+- A caller that is not local needs `HOTSTEP_REMOTE_KEY` as `X-HotStep-Key` (or a worker token),
+  enforced by `server/src/services/netPolicy.ts` (`/api/v1/daw` keeps its own `X-DAW-Key` rule).
+  Refusals return `{ code, error }` with `code` `remote_key_required` (401).
 
 So the local auth contract identifies the installation's single user; it does not restrict
 who can reach the server. Changing that belongs to the separately approved auth and route

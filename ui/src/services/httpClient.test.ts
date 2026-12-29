@@ -45,7 +45,8 @@ class FakeXhr {
 
 Object.assign(globalThis, { XMLHttpRequest: FakeXhr });
 const { ApiClient, ApiError } = await import('./httpClient');
-const { setAuthToken } = await import('./axiosClient');
+const { setAuthToken, setOnUnauthorized } = await import('./axiosClient');
+const { setRemoteKey } = await import('./remoteKey');
 
 /** Run fn with the auth session accessor holding `token`, then reset it —
  *  the same pairing site AuthProvider owns in the app. */
@@ -94,6 +95,50 @@ test('a non-OK response throws ApiError carrying status, body and revision/reaso
       return true;
     },
   );
+});
+
+// Kept ahead of every other 401 in this file: handleFailure dedupes 401 handling for 30 s, so an earlier
+// 401 would swallow this one and the test could not fail.
+test('a remote_key_required 401 is not a stale session: no re-login, the server message reaches the caller', async () => {
+  const msg = 'This HOT-Step needs its remote key. Enter it under Menu > Settings > Remote key (it must match HOTSTEP_REMOTE_KEY on the server).';
+  (globalThis as any).fetch = async () => jsonResponse(401, { code: 'remote_key_required', error: msg });
+  let relogins = 0;
+  setOnUnauthorized(() => { relogins++; });
+  try {
+    await assert.rejects(
+      () => new ApiClient().get('/songs'),
+      (err: unknown) => { assert.ok(err instanceof ApiError); assert.equal(err.status, 401); assert.equal(err.message, msg); return true; },
+    );
+  } finally { setOnUnauthorized(null); }
+  console.log('re-login calls on remote_key_required 401:', relogins);
+  assert.equal(relogins, 0);
+});
+
+test('a plain 401 still triggers the re-login', async () => {
+  (globalThis as any).fetch = async () => jsonResponse(401, { error: 'Unauthorized' });
+  let relogins = 0;
+  setOnUnauthorized(() => { relogins++; });
+  try { await assert.rejects(() => new ApiClient().get('/songs'), (err: unknown) => err instanceof ApiError && err.status === 401); }
+  finally { setOnUnauthorized(null); }
+  console.log('re-login calls on plain 401:', relogins);
+  assert.equal(relogins, 1);
+});
+
+test('upload sends the remote key header when one is set', async () => {
+  setRemoteKey('sekret');
+  try {
+    const result = new ApiClient().upload('/import', [{ field: 'audio', file: new File([new Uint8Array([1])], 'a.wav') }]);
+    const xhr = FakeXhr.made.at(-1)!;
+    console.log('upload X-HotStep-Key:', xhr.getHeader('X-HotStep-Key'));
+    assert.equal(xhr.getHeader('X-HotStep-Key'), 'sekret');
+    xhr.respond(200, {});
+    await result;
+  } finally { setRemoteKey(''); }
+  const result2 = new ApiClient().upload('/import', [{ field: 'audio', file: new File([new Uint8Array([1])], 'a.wav') }]);
+  const xhr2 = FakeXhr.made.at(-1)!;
+  assert.equal(xhr2.getHeader('X-HotStep-Key'), undefined);
+  xhr2.respond(200, {});
+  await result2;
 });
 
 test('a non-JSON error body still throws, falling back to a status-mapped message', async () => {

@@ -27,6 +27,7 @@ import { UpdatesPanel } from './UpdatesPanel';
 import { ReportIssuePanel } from './ReportIssuePanel';
 import { StemStorage } from './StemStorage';
 import { DangerZone } from './DangerZone';
+import { RemoteKeyPanel } from './RemoteKeyPanel';
 import { AdapterReferencesAction } from './AdapterReferencesAction';
 import { FileBrowserModal } from '@/components/shared/overlays/FileBrowserModal';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
@@ -915,6 +916,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       {activeTab === 'storage' && (
       <>
       <DataFolderPanel />
+      <RemoteKeyPanel />
       <WorkspaceArchivePanel />
       <SettingsBackupPanel settings={settings} onSettingsChange={onSettingsChange} />
       <StemStorage />

@@ -15,6 +15,7 @@
 // response bodies), and reconnecting streams are owned by sharedEventSource.ts.
 
 import { getAuthToken, handleFailure, http, SLOW_ROUTE_TIMEOUT_MS } from './axiosClient';
+import { getRemoteKey, REMOTE_KEY_HEADER } from './remoteKey';
 import { ApiError, HttpStatus } from './apiError';
 export { ApiError, HttpStatus };
 
@@ -132,6 +133,8 @@ export class ApiClient {
       xhr.open('POST', this.url(path));
       const token = getAuthToken();
       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      const remoteKey = getRemoteKey();   // XHR bypasses the fetch wrapper (remoteKey.ts)
+      if (remoteKey) { try { xhr.setRequestHeader(REMOTE_KEY_HEADER, remoteKey); } catch { /* cookie carries it */ } }
       // A stalled upload would otherwise hang forever (XHR has no default
       // timeout). The limit is on silence, not the whole request, so a big
       // import over a slow link still finishes while bytes keep moving. Once

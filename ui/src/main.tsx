@@ -1,4 +1,6 @@
-// First import: puts zod in jitless mode before any contract builds a schema (the CSP refuses eval).
+// First import on purpose: wraps fetch with the saved remote key before any store fetches while it evaluates.
+import './services/remoteKeyInstall'
+// Puts zod in jitless mode before any contract builds a schema (the CSP refuses eval).
 import '../../server/src/contracts/zodBrowser'
 import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
