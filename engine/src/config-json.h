@@ -138,7 +138,56 @@ struct Qwen3LMConfig {
     float rms_norm_eps      = 0.0f;
     bool  tie_embeddings    = true;
     int   max_seq_len       = 8192;
+    int   audio_code_hz     = 5;  // audio-code rate: 5 for legacy LMs, 25 for 25Hz-LM-4B-DPO
 };
+
+// Largest KV length a 25 Hz LM config may ask for (KV memory guard).
+static constexpr int LM_MAX_SEQ_CEILING = 32768;
+
+// LM audio-code token budget for a song: duration * rate + 100, the formula the
+// 5 Hz LMs always used. audio_code_hz <= 0 falls back to 5 Hz. When max_seq_len
+// is given, the budget is clamped so prompt + budget fits the KV cache, so a
+// long 25 Hz song stops at the cache end instead of hitting the kv_len FATAL.
+static inline int lm_duration_token_budget(float duration_s, int audio_code_hz, int max_seq_len = 0,
+                                           int prompt_len = 0) {
+    int hz = (audio_code_hz > 0) ? audio_code_hz : 5;
+    int mt = (int) (duration_s * hz) + 100;
+    if (max_seq_len > 0 && prompt_len >= 0 && max_seq_len > prompt_len) {
+        int cap = max_seq_len - prompt_len;
+        if (mt > cap) {
+            mt = cap;
+        }
+    }
+    return mt;
+}
+
+// KV length the loader should allocate. The engine's requested length wins for
+// 5 Hz LMs (bit-exact with the old behaviour); a 25 Hz LM whose config asks for
+// more keeps its own, larger length, since 25 codes/s fills 8192 in ~5 min.
+static inline int lm_effective_max_seq(int requested, int cfg_max_seq, int audio_code_hz) {
+    if (requested <= 0) {
+        return cfg_max_seq;
+    }
+    if (audio_code_hz > 5 && cfg_max_seq > requested) {
+        return cfg_max_seq;
+    }
+    return requested;
+}
+
+// Apply audio_code_hz / max_seq_len from parsed config values (shared by the
+// config.json and the GGUF acestep.config_json readers). hz/ms/mpe <= 0 = absent.
+// max_position_embeddings only raises max_seq_len for a > 5 Hz LM, capped at
+// LM_MAX_SEQ_CEILING, so 5 Hz configs keep 8192 whatever their mpe says.
+template<typename T> static inline void lm_apply_code_rate(T * cfg, int hz, int ms, int mpe) {
+    if (hz > 0) {
+        cfg->audio_code_hz = hz;
+    }
+    if (ms > 0) {
+        cfg->max_seq_len = ms < LM_MAX_SEQ_CEILING ? ms : LM_MAX_SEQ_CEILING;
+    } else if (cfg->audio_code_hz > 5 && mpe > cfg->max_seq_len) {
+        cfg->max_seq_len = mpe < LM_MAX_SEQ_CEILING ? mpe : LM_MAX_SEQ_CEILING;
+    }
+}
 
 // Read Qwen3 LM config from config.json sidecar.
 // Maps HuggingFace Qwen3ForCausalLM config keys to Qwen3LMConfig fields.
@@ -179,6 +228,18 @@ static bool config_json_load_lm(T * cfg, const char * json_path) {
         cfg->rms_norm_eps = (float) yyjson_get_num(v);
     if ((v = yyjson_obj_get(root, "tie_word_embeddings")) && yyjson_is_bool(v))
         cfg->tie_embeddings = yyjson_get_bool(v);
+    {
+        int hz = 0, ms = 0, mpe = 0;
+        if ((v = yyjson_obj_get(root, "audio_code_hz")) && yyjson_is_int(v))
+            hz = (int) yyjson_get_int(v);
+        else if ((v = yyjson_obj_get(root, "lm_code_hz")) && yyjson_is_int(v))
+            hz = (int) yyjson_get_int(v);
+        if ((v = yyjson_obj_get(root, "max_seq_len")) && yyjson_is_int(v))
+            ms = (int) yyjson_get_int(v);
+        if ((v = yyjson_obj_get(root, "max_position_embeddings")) && yyjson_is_int(v))
+            mpe = (int) yyjson_get_int(v);
+        lm_apply_code_rate(cfg, hz, ms, mpe);
+    }
 
     yyjson_doc_free(doc);
     return true;

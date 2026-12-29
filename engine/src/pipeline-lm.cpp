@@ -581,7 +581,13 @@ static std::vector<std::string> run_phase2_batch(Qwen3LM *                      
     // Build per-element prompts
     std::vector<std::vector<int>> prompts(N), unconds(N);
     std::vector<int>              budget(N);
+    std::vector<int>              prompt_len(N);
     int                           max_tokens = 0;
+    // Code rate and KV length come from the model: 5 Hz LMs get the old
+    // duration * 5 + 100 budget unchanged; a 25 Hz LM gets 25 codes/s, clamped
+    // so prompt + budget fits its KV cache.
+    const int code_hz = m ? m->cfg.audio_code_hz : 5;
+    const int kv_seq  = m ? m->cfg.max_seq_len : 0;
     for (int i = 0; i < N; i++) {
         const AcePrompt & a   = shared_prompt ? aces[0] : aces[i];
         std::string       cot = build_cot_yaml(a);
@@ -593,14 +599,20 @@ static std::vector<std::string> run_phase2_batch(Qwen3LM *                      
         if (use_cfg) {
             unconds[i] = build_lm_prompt_uncond_with_cot(bpe, a, negative_prompt);
         }
-        int mt = (int) (a.duration * 5) + 100;
-        budget[i] = mt;
+        prompt_len[i] = (int) std::max(prompts[i].size(), unconds[i].size());
+        int mt        = lm_duration_token_budget(a.duration, code_hz, kv_seq, prompt_len[i]);
+        budget[i]     = mt;
         if (mt > max_tokens) {
             max_tokens = mt;
         }
     }
     if (budgets) {
-        budget     = *budgets;
+        budget = *budgets;
+        for (int i = 0; i < N; i++) {
+            if (kv_seq > prompt_len[i] && budget[i] > kv_seq - prompt_len[i]) {
+                budget[i] = kv_seq - prompt_len[i];
+            }
+        }
         max_tokens = *std::max_element(budget.begin(), budget.end());
     } else {
         std::fill(budget.begin(), budget.end(), max_tokens);
@@ -919,7 +931,8 @@ static std::vector<std::string> run_phase2_trtllm(
     bool (*cancel)(void*),
     void* cancel_data,
     const CodeRepPenalty & rep = CodeRepPenalty(),
-    const LmCodeSampling & cs  = LmCodeSampling()
+    const LmCodeSampling & cs  = LmCodeSampling(),
+    int                    audio_code_hz = 5
 ) {
     int  V             = LM_TRTLLM_VOCAB;
     bool use_cfg       = cfg_scale > 1.0f;
@@ -936,7 +949,7 @@ static std::vector<std::string> run_phase2_trtllm(
         uncond_prompt = build_lm_prompt_uncond_with_cot(bpe, ace, negative_prompt);
     }
 
-    int max_tokens = (int)(ace.duration * 5) + 100;
+    int max_tokens = lm_duration_token_budget(ace.duration, audio_code_hz);
     int cfg_tokens = use_cfg ? (int)(max_tokens * cfg_cutoff_ratio) : 0;
 
     fprintf(stderr, "[LM-Phase2-TRTLLM] max_tokens=%d, cfg_scale=%.2f, cfg_cutoff=%d, prompt=%zu\n",
@@ -1078,7 +1091,8 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
     std::string       cot    = build_cot_yaml(ace);
     AceArtistToken art_spec = lm_art_spec();
         std::vector<int>  prompt = build_lm_prompt_with_cot(bpe, ace, cot, &art_spec);
-    int max_tokens = (int)(ace.duration * 5) + 100;
+    int max_tokens = lm_duration_token_budget(ace.duration, target ? target->cfg.audio_code_hz : 5,
+                                              target ? target->cfg.max_seq_len : 0, (int) prompt.size());
 
     fprintf(stderr, "[LM-Phase2] Speculative decode: draft=%dL/%d, target=%dL/%d, max_tokens=%d, CFG=%.2f\n",
             draft->cfg.n_layers, draft->cfg.hidden_size,
@@ -1892,7 +1906,8 @@ static int lm_generate_impl(AceLm *                  ctx,
             const char * neg = (neg_prompt && neg_prompt[0]) ? neg_prompt : nullptr;
             batch_codes = run_phase2_trtllm(&ctx->lm_trtllm, *bpe, aces[0],
                                              temperature, top_p, top_k, seed, cfg_scale,
-                                             req->lm_cfg_cutoff_ratio, neg, cancel, cancel_data, rep, cs);
+                                             req->lm_cfg_cutoff_ratio, neg, cancel, cancel_data, rep, cs,
+                                             model ? model->cfg.audio_code_hz : 5);
         } else
 #endif
         // Speculative decode: draft model available + batch_size=1
@@ -2083,7 +2098,7 @@ int ace_lm_generate_multi(AceLm *            ctx,
         }
         int budget = 0;
         for (const AcePrompt & e : a) {
-            budget = std::max(budget, (int) (e.duration * 5) + 100);
+            budget = std::max(budget, lm_duration_token_budget(e.duration, model->cfg.audio_code_hz));
         }
         for (int b = 0; b < per[r]; b++) {
             aces.push_back(a[b < (int) a.size() ? b : 0]);

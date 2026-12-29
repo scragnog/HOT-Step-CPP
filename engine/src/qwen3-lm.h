@@ -193,6 +193,7 @@ static Qwen3LMConfig qw3lm_load_config(const char * path, bool is_st) {
         /*rms_norm_eps*/ 1e-6f,
         /*tie_embeddings*/ true,
         /*max_seq_len*/ 8192,
+        /*audio_code_hz*/ 5,
     };
 
     if (is_st) {
@@ -225,6 +226,12 @@ static Qwen3LMConfig qw3lm_load_config(const char * path, bool is_st) {
         c.rope_theta        = qw3lm_json_float(j, "rope_theta", c.rope_theta);
         c.rms_norm_eps      = qw3lm_json_float(j, "rms_norm_eps", c.rms_norm_eps);
         c.tie_embeddings    = qw3lm_json_bool(j, "tie_word_embeddings", c.tie_embeddings);
+        int hz              = qw3lm_json_int(j, "audio_code_hz", 0);
+        if (hz <= 0) {
+            hz = qw3lm_json_int(j, "lm_code_hz", 0);
+        }
+        lm_apply_code_rate(&c, hz, qw3lm_json_int(j, "max_seq_len", 0),
+                           qw3lm_json_int(j, "max_position_embeddings", 0));
         gf_close(&gf_tmp);
     }
 
@@ -354,8 +361,11 @@ static bool qw3lm_load(Qwen3LM * m, const char * path, int max_seq_len, int n_kv
     bool is_st = !ends_with_gguf(path);
 
     m->cfg = qw3lm_load_config(path, is_st);
-    if (max_seq_len > 0) {
-        m->cfg.max_seq_len = max_seq_len;
+    // A 25 Hz LM keeps its config's larger KV length; 5 Hz LMs take the caller's.
+    m->cfg.max_seq_len = lm_effective_max_seq(max_seq_len, m->cfg.max_seq_len, m->cfg.audio_code_hz);
+    if (m->cfg.audio_code_hz != 5) {
+        fprintf(stderr, "[LM-Load] audio_code_hz=%d, max_seq=%d (requested %d)\n", m->cfg.audio_code_hz,
+                m->cfg.max_seq_len, max_seq_len);
     }
     const Qwen3LMConfig & c = m->cfg;
 

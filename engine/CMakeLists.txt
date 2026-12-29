@@ -1151,6 +1151,12 @@ if(BUILD_TESTING)
     add_executable(wav-read-test tests/test-wav-read.cpp)
     add_test(NAME wav-read COMMAND wav-read-test)
 
+    # 25 Hz Slice 1: LM duration budget + max_seq_len from the LM config (no model).
+    add_executable(lm-code-rate-budget-test tests/test-lm-code-rate-budget.cpp)
+    target_include_directories(lm-code-rate-budget-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(lm-code-rate-budget-test PRIVATE yyjson)
+    add_test(NAME lm-code-rate-budget COMMAND lm-code-rate-budget-test ${CMAKE_CURRENT_BINARY_DIR})
+
     add_executable(yue2-lyrics-instrumental-test tests/test-yue2-lyrics-instrumental.cpp)
     add_test(NAME yue2-lyrics-instrumental COMMAND yue2-lyrics-instrumental-test)
 
