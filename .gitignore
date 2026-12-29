@@ -110,6 +110,7 @@ tools/codegraph/node_modules/
 !tools/dettato-reference/
 tools/dettato-reference/__pycache__/
 !tools/lead-sheet-port-spike/
+!tools/port-guard.ps1
 !tools/yue2-aitk-reference/
 !tools/yue2-aitk-reference/**
 !tools/yue2-vae-train/

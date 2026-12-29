@@ -292,6 +292,7 @@ import { killActiveChildren, recoverStaleJobs } from './services/training/labeli
 
 import { modelDownloadService, ENGINE_VARIANT, CUDA_MAJOR } from './services/modelDownloadService.js';
 import { hasRuntimeFile } from './services/runtimeFiles.js';
+import { assertPortFree } from './services/portGuard.js';
 
 /** IDs of registry files that must exist before engine start (CUDA only) */
 function getRequiredRuntimeIds(): string[] {
@@ -404,6 +405,16 @@ async function ensureRequiredRuntime(): Promise<{ ok: boolean; missing: string[]
   }
 
   return { ok: stillMissing.length === 0, missing: stillMissing };
+}
+
+// Refuse to run a second server on this port (Windows lets 0.0.0.0 bind beside a
+// loopback-bound hidden copy, so listen() alone does not catch it). Runs before the
+// engine is spawned so a refused start leaves no orphan ace-server.
+try {
+  await assertPortFree(config.server.port);
+} catch (err) {
+  console.error(`[Server] ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
 }
 
 // Bootstrap: download required DLLs (portable only), then start engine

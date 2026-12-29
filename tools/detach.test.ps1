@@ -24,5 +24,17 @@ for ($i = 0; $i -lt 50 -and -not (Test-Path $out); $i++) { Start-Sleep -Millisec
 $got = if (Test-Path $out) { (Get-Content $out).Trim() } else { '<no output>' }
 if ($got -ne '[two words][plain][--flag]') { "FAIL: round trip gave $got"; $fail++ }
 
+# An away-time launch records a scheduled stop: pid, stop time about -StopAfterHours out, stop command.
+$before = Get-Date
+$lines = & $detach $bat 'x' -StopAfterHours 2
+$pidLine = ($lines | Where-Object { $_ -like 'PID *' }) -replace '^PID ', ''
+$rec = Get-ChildItem (Join-Path $PSScriptRoot '..\logs\detached') -Filter '*.stop.json' | Sort-Object LastWriteTime | Select-Object -Last 1
+$j = if ($rec) { Get-Content $rec.FullName -Raw | ConvertFrom-Json } else { $null }
+$hours = if ($j) { ([datetime]$j.stopAt - $before).TotalHours } else { -1 }
+if (-not $j -or "$($j.pid)" -ne $pidLine -or $j.stopCmd -notlike "taskkill /PID $pidLine *" -or $hours -lt 1.9 -or $hours -gt 2.1) {
+  "FAIL: stop record missing or wrong (pid '$pidLine', hours $hours)"; $fail++
+}
+if ($rec) { Remove-Item $rec.FullName }
+
 Remove-Item $dir -Recurse -Force
 if ($fail) { exit 1 } else { 'detach.ps1 argument checks: ok' }

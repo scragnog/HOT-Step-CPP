@@ -23,6 +23,7 @@
 #>
 param(
   [Parameter(Mandatory, Position = 0)][string]$Script,
+  [double]$StopAfterHours = 8,
   [Parameter(ValueFromRemainingArguments)][string[]]$ScriptArgs
 )
 $ErrorActionPreference = 'Stop'
@@ -38,8 +39,8 @@ foreach ($a in @($target, $cwd) + @($ScriptArgs)) {
   }
 }
 
-# A second dev.bat on top of a live stack is the doubled-VRAM orphan problem.
-if ((Split-Path $target -Leaf) -eq 'dev.bat' -and
+# A second dev.bat or LAUNCH.bat on top of a live stack is the doubled-VRAM orphan problem.
+if ((Split-Path $target -Leaf) -in 'dev.bat', 'LAUNCH.bat' -and
     (Get-NetTCPConnection -LocalPort 3001 -State Listen -ErrorAction SilentlyContinue)) {
   throw 'The app is already running (port 3001 is listening). Use it, or stop it first.'
 }
@@ -98,5 +99,14 @@ try {
 }
 if (-not $taskPid) { throw "The scheduled task did not report a process; see $log" }
 if (-not (Get-Process -Id $taskPid -ErrorAction SilentlyContinue)) { Write-Warning "PID $taskPid has already exited; see $log" }
+# An away-time launch must say when it is due to stop. This only records it (nothing is killed
+# automatically): whoever is around at $stopAt reads the record and runs stopCmd.
+$stopAt = (Get-Date).AddHours($StopAfterHours)
+$stopFile = Join-Path $logDir "$name.stop.json"
+[ordered]@{
+  pid = [int]$taskPid; script = $target; started = (Get-Date).ToString('o'); stopAt = $stopAt.ToString('o')
+  stopCmd = "taskkill /PID $taskPid /T /F"; log = $log
+} | ConvertTo-Json | Set-Content -Encoding utf8 $stopFile
 "PID $taskPid"
 "Log $log"
+"StopBy $($stopAt.ToString('yyyy-MM-dd HH:mm')) (record: $stopFile)"
