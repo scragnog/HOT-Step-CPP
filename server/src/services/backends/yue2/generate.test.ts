@@ -783,3 +783,33 @@ test('score preview moves an instrumental melody to Ins as the render would', ()
   assert.equal(yue2PreviewAbc(abc, '[Verse]\nla la', {}, false, []), abc);   // sung: untouched
   assert.equal(yue2PreviewAbc(abc, '', {}, true, []), abc);                 // adapter keeps Vocal (#401)
 });
+
+// The row stamp says which style template wrote the style prompt (display metadata).
+test('halves.template records the chosen style template, and is absent without a template', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const nodePath = await import('node:path');
+  const dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'yue2-tpl-'));
+  try {
+    const adapterWith = (name: string, meta: Record<string, unknown>): Yue2PersistedSelection => {
+      const header = Buffer.from(JSON.stringify({ __metadata__: { trigger: 'tt', ...meta } }));
+      const len = Buffer.alloc(8);
+      len.writeBigUInt64LE(BigInt(header.length));
+      const file = nodePath.join(dir, `${name}.safetensors`);
+      fs.writeFileSync(file, Buffer.concat([len, header]));
+      return { ...pick, adapters: { ar: { path: '', scales }, nar: { path: file, scales } } };
+    };
+    const params = { caption: 'sludgy riffs doom', lyrics };
+    const upstream = mapYue2Params(params, adapterWith('up', { style_template: 'upstream' })).halves.template;
+    const bare = mapYue2Params(params, adapterWith('bare', { style_template: 'bare' })).halves.template;
+    const noTrigger = mapYue2Params({ ...params, yue2LmAdapterTrigger: false }, adapterWith('off', { style_template: 'upstream' })).halves.template;
+    const noAdapter = mapYue2Params(params, pick).halves.template;
+    console.log('template stamp:', { upstream, bare, noTrigger, noAdapter });
+    assert.equal(upstream, 'upstream');
+    assert.equal(bare, 'bare');
+    assert.equal(noTrigger, undefined, 'trigger off: no template was applied');
+    assert.equal(noAdapter, undefined, 'no adapter: no template was applied');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

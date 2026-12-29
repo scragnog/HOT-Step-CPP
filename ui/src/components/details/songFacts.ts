@@ -369,6 +369,10 @@ function yue2Facts(gp: any): FactGroup[] {
   // rather than a request field, so nothing else in gp records it — and the
   // gp.lmAdapter sitting alongside belongs to ACE-Step's 4B planner.
   const adapters: Fact[] = [];
+  // Which template wrote the style prompt ('upstream' or 'bare'); rows from
+  // before it was stamped, or renders with no template applied, have none.
+  const template = gp.yue2Adapters?.template;
+  if (template) add(adapters, 'Style template', String(template), { mono: true });
   for (const slot of ['nar', 'ar'] as const) {
     const half = gp.yue2Adapters?.[slot];
     if (!half?.path) continue;

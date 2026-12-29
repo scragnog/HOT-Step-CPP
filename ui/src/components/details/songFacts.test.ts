@@ -120,7 +120,6 @@ test('an app-planned score does not read as a plan stage that never ran (#271)',
   assert.equal(planStage({ abc_supplied: false, stage_end_reasons }), 'Not run', 'cot off still reads Not run');
 });
 
-
 test('MM3 facts show the launder recipe including a zero seed', () => {
   const groups = buildFactGroups({ backend: 'minimax-m3', generationParams: {
     mm3PlankPath: 'source.mm3plank', mm3PlankSemanticOnly: true,
@@ -154,4 +153,26 @@ test('the saved lead sheet uses YuE2 ABC only, including older request records',
   assert.equal(score('yue2', { yue2Abc: ' ', yue2Request: { abc: older } }), older);
   assert.equal(score('yue2', {}), '');
   assert.equal(score('ace', { yue2Abc: saved }), '');
+});
+
+function styleTemplateRow(backend: string, yue2Adapters?: Record<string, unknown>): string | undefined {
+  const song = { backend, generationParams: { backend, yue2: {}, yue2Adapters } } as unknown as Song;
+  const adapters = buildFactGroups(song).find(g => g.title === 'Adapters');
+  return adapters?.facts.find(f => f.label === 'Style template')?.value;
+}
+
+test('a YuE2 take names the style template that wrote its style prompt', () => {
+  const nar = { path: 'albumA.safetensors', trigger: 'albumA', scales: {} };
+  const ar = { ...nar, path: '' };
+  const rows = {
+    upstream: styleTemplateRow('yue2', { ar, nar, template: 'upstream' }),
+    bare: styleTemplateRow('yue2', { ar, nar, template: 'bare' }),
+    absent: styleTemplateRow('yue2', { ar, nar }),
+    notYue2: styleTemplateRow('ace', { ar, nar, template: 'upstream' }),
+  };
+  console.log('style template rows:', rows);
+  assert.equal(rows.upstream, 'upstream');
+  assert.equal(rows.bare, 'bare');
+  assert.equal(rows.absent, undefined, 'an older row has no template to show');
+  assert.equal(rows.notYue2, undefined, 'a non-YuE2 take shows no row');
 });
