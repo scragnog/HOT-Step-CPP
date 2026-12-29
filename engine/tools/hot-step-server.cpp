@@ -4360,6 +4360,11 @@ int main(int argc, char ** argv) {
         if (req.has_param("sa3_lua_renoise") && req.get_param_value("sa3_lua_renoise") == "0") {
             sa3_sp.sa3_lua_renoise = false;
         }
+        // Opt-in: empty-prompt DiT forward supplies pred_uncond for guidance
+        // (default off; absent or anything but "1"/"true" = off). See
+        // Sa3PluginParams::null_prompt_uncond in sa3-refine.h.
+        sa3_apply_null_prompt_uncond_param(sa3_sp,
+            req.has_param("null_prompt_uncond") ? req.get_param_value("null_prompt_uncond").c_str() : nullptr);
         // plugin_params: a flat JSON object {"<plugin>:<key>": value, ...},
         // the same shape /synth forwards to Lua plugins.
         if (req.has_param("plugin_params")) {
@@ -4923,6 +4928,11 @@ int main(int argc, char ** argv) {
         if (req.has_param("sa3_lua_renoise") && req.get_param_value("sa3_lua_renoise") == "0") {
             sa3_sp.sa3_lua_renoise = false;
         }
+        // Opt-in: empty-prompt DiT forward supplies pred_uncond for guidance
+        // (default off; absent or anything but "1"/"true" = off). See
+        // Sa3PluginParams::null_prompt_uncond in sa3-refine.h.
+        sa3_apply_null_prompt_uncond_param(sa3_sp,
+            req.has_param("null_prompt_uncond") ? req.get_param_value("null_prompt_uncond").c_str() : nullptr);
         if (req.has_param("seed_b")) {
             sa3_sp.seed_b = std::strtoll(req.get_param_value("seed_b").c_str(), nullptr, 10);
         }
