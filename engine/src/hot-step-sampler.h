@@ -717,6 +717,7 @@ static int dit_ggml_generate(DiTGGML *           model,
 
     // Initialize solver state (still used by SDE Philox path)
     SolverState solver_state;
+    SolverStatusLog solver_status_log;  // one dopri5 NaN/cap summary per generation
     solver_state.seeds            = seeds;
     solver_state.batch_n          = N;
     solver_state.n_per            = n_per;
@@ -1450,6 +1451,7 @@ static int dit_ggml_generate(DiTGGML *           model,
                 solver_state, evaluate_velocity, vt.data(),
                 g_hotstep_params.plugin_params
             );
+            solver_status_log.note(solver_state, step);
 
             // ── DCW correction ──
             // Use the pre-solver velocity for multi-eval solvers (vt was
@@ -1497,6 +1499,7 @@ static int dit_ggml_generate(DiTGGML *           model,
                 (!step_computes[step] && has_cached_vt) ? " (cached)" : "",
                 lora_gain_log(t_curr).c_str(), steer_log(t_curr).c_str());
     }
+    solver_status_log.emit(solver_plugin->name);
     } // else (per-step loop)
 
     // Boundary blend: smooth repaint zone edges in latent space.

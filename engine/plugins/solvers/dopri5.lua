@@ -63,6 +63,11 @@ local function erk_step(x, k1, t, h, n_elem, model_fn, vt_buf, xt_fa, num_extra,
     return result, ks
 end
 
+-- Returns status, substeps (read by lua_call_solver_step into
+-- SolverState.dopri5_status / dopri5_substeps):
+--   status 0 = reached t_prev, 1 = sub-step budget (max_sub) ran out first
+--   (xt holds the last accepted partial state), 2 = non-finite error norm
+--   (NaN/Inf velocity; xt left at the last accepted state).
 function step(xt, vt, t_curr, t_prev, n, model_fn, vt_buf)
     local atol = 1e-3
     local rtol = 1e-2
@@ -79,6 +84,7 @@ function step(xt, vt, t_curr, t_prev, n, model_fn, vt_buf)
     for i = 0, n-1 do x_cur[i] = xt[i]; v_cur[i] = vt[i] end
 
     local sub = 0
+    local status = 0
     while sub < max_sub and (t - t_end) > 1e-10 do
         h = math.min(h, t - t_end)
         local k1 = v_cur
@@ -100,6 +106,14 @@ function step(xt, vt, t_curr, t_prev, n, model_fn, vt_buf)
             err_sq_sum = err_sq_sum + ratio * ratio
         end
         local err_norm = math.sqrt(err_sq_sum / n)
+        sub = sub + 1
+
+        if err_norm ~= err_norm or err_norm == math.huge or err_norm == -math.huge then
+            -- NaN/Inf can never be accepted and shrinking h will not fix it:
+            -- stop now instead of burning the rest of the budget on model evals.
+            status = 2
+            break
+        end
 
         if err_norm <= 1 then
             t = t - h
@@ -113,8 +127,12 @@ function step(xt, vt, t_curr, t_prev, n, model_fn, vt_buf)
         else
             h = h * math.max(0.2, safety * err_norm ^ (-0.2))
         end
-        sub = sub + 1
+    end
+
+    if status == 0 and (t - t_end) > 1e-10 then
+        status = 1 -- budget ran out before t_prev
     end
 
     for i = 0, n-1 do xt[i] = x_cur[i] end
+    return status, sub
 end

@@ -286,6 +286,43 @@ struct LuaPlugin {
 // Sandbox setup â€” restrict Lua to safe math-only operations
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
+// A Lua error object as a clean message. lua_tostring() returns NULL for nil,
+// tables, booleans and userdata, which the error logs printed as "(null)". A
+// table or userdata with __tostring goes through it, inside its own pcall so a
+// __tostring that throws cannot escape; anything else is named by its type.
+// Leaves the stack as it found it.
+static int lua_error_tostring_meta(lua_State * L) {
+    if (!luaL_callmeta(L, 1, "__tostring")) lua_pushnil(L);
+    return 1;
+}
+
+static std::string lua_error_message(lua_State * L, int idx) {
+    if (!L) return "(no Lua state)";
+    if (idx < 0 && idx > LUA_REGISTRYINDEX) idx = lua_gettop(L) + idx + 1;
+    const int t = lua_type(L, idx);
+    std::string out;
+    if (t == LUA_TSTRING || t == LUA_TNUMBER) {
+        lua_pushvalue(L, idx);  // copy: lua_tolstring converts a number in place
+        size_t len = 0;
+        const char * s = lua_tolstring(L, -1, &len);
+        if (s) out.assign(s, len);
+        lua_pop(L, 1);
+        return out.empty() ? "(empty error message)" : out;
+    }
+    if (t == LUA_TTABLE || t == LUA_TUSERDATA) {
+        lua_pushcfunction(L, lua_error_tostring_meta);
+        lua_pushvalue(L, idx);
+        if (lua_pcall(L, 1, 1, 0) == 0 && lua_type(L, -1) == LUA_TSTRING) {
+            size_t len = 0;
+            const char * s = lua_tolstring(L, -1, &len);
+            if (s) out.assign(s, len);
+        }
+        lua_pop(L, 1);
+        if (!out.empty()) return out;
+    }
+    return std::string("(error object is a ") + lua_typename(L, t) + " value)";
+}
+
 static void lua_setup_sandbox(lua_State * L) {
     // Whitelist: math, string, table, basic (print, type, pairs, ipairs, etc.)
     luaL_openlibs(L);
@@ -301,7 +338,7 @@ static void lua_setup_sandbox(lua_State * L) {
 
     // Host prelude: needs ffi, so it runs before ffi is removed below.
     if (luaL_loadstring(L, LUA_HOST_PRELUDE) != 0 || lua_pcall(L, 0, 2, 0) != 0) {
-        fprintf(stderr, "[Plugins] ERROR: host prelude failed: %s\n", lua_tostring(L, -1));
+        fprintf(stderr, "[Plugins] ERROR: host prelude failed: %s\n", lua_error_message(L, -1).c_str());
         lua_pop(L, 1);
     } else {
         lua_setfield(L, LUA_REGISTRYINDEX, LUA_UNWRAP_KEY);
@@ -507,7 +544,7 @@ static bool lua_load_plugin(LuaPlugin & plugin, const char * filepath, const cha
     // Actually require is part of package which we didn't blacklist
 
     if (luaL_dofile(L, filepath) != LUA_OK) {
-        fprintf(stderr, "[Plugins] ERROR loading %s: %s\n", filepath, lua_tostring(L, -1));
+        fprintf(stderr, "[Plugins] ERROR loading %s: %s\n", filepath, lua_error_message(L, -1).c_str());
         lua_close(L);
         return false;
     }
@@ -752,6 +789,8 @@ static void lua_call_solver_step(LuaPlugin & plugin,
                                  const std::unordered_map<std::string, std::string> & params,
                                  const LuaModelContext & model_ctx = LuaModelContext{}) {
     lua_State * L = plugin.L;
+    state.dopri5_status   = 0;
+    state.dopri5_substeps = 0;
     if (!L) return;
 
     lua_inject_params(L, params, plugin.name);
@@ -793,6 +832,7 @@ static void lua_call_solver_step(LuaPlugin & plugin,
     lua_pushinteger(L, n);
 
     // For multi-eval solvers, push model_fn as a callable
+    bool ok;
     if (plugin.needs_model && model_fn) {
         // Store model_fn in a light userdata + closure
         auto * fn_ptr = new SolverModelFn(model_fn);
@@ -807,21 +847,87 @@ static void lua_call_solver_step(LuaPlugin & plugin,
         }, 1);
         lua_push_floatarray(L, vt_buf, n, false);
         // 7 args: xt, vt, t_curr, t_prev, n, model_fn, vt_buf
-        if (lua_pcall(L, 7, 0, 0) != LUA_OK) {
-            fprintf(stderr, "[Plugins] ERROR in solver '%s' step(): %s\n",
-                    plugin.name.c_str(), lua_tostring(L, -1));
-            lua_pop(L, 1);
-        }
+        ok = lua_pcall(L, 7, 2, 0) == LUA_OK;
         delete fn_ptr;
     } else {
         // 5 args: xt, vt, t_curr, t_prev, n
-        if (lua_pcall(L, 5, 0, 0) != LUA_OK) {
-            fprintf(stderr, "[Plugins] ERROR in solver '%s' step(): %s\n",
-                    plugin.name.c_str(), lua_tostring(L, -1));
-            lua_pop(L, 1);
-        }
+        ok = lua_pcall(L, 5, 2, 0) == LUA_OK;
+    }
+    if (!ok) {
+        fprintf(stderr, "[Plugins] ERROR in solver '%s' step(): %s\n",
+                plugin.name.c_str(), lua_error_message(L, -1).c_str());
+        lua_pop(L, 1);
+        return;
+    }
+
+    // Optional returns: status, substeps (adaptive solvers such as dopri5.lua;
+    // other solvers return nothing and leave both at 0). Same meaning as the
+    // native solver: 1 = sub-step cap hit before t_prev, 2 = NaN/Inf stop.
+    if (lua_type(L, -2) == LUA_TNUMBER) state.dopri5_status = (int) lua_tointeger(L, -2);
+    if (lua_type(L, -1) == LUA_TNUMBER) state.dopri5_substeps = (int) lua_tointeger(L, -1);
+    lua_pop(L, 2);
+    if (state.dopri5_status == 1) {
+        fprintf(stderr, "[Plugins] WARNING: solver '%s' step %d hit its sub-step cap (%d) before t=%.6f; partial step taken\n",
+                plugin.name.c_str(), state.step_index, state.dopri5_substeps, (double) t_prev);
+    } else if (state.dopri5_status == 2) {
+        fprintf(stderr, "[Plugins] WARNING: solver '%s' step %d stopped on a non-finite error norm (NaN/Inf) after %d sub-step(s) at t=%.6f; step not taken\n",
+                plugin.name.c_str(), state.step_index, state.dopri5_substeps, (double) t_curr);
     }
 }
+
+// Per-generation summary of the adaptive-solver status lua_call_solver_step
+// leaves in SolverState (dopri5.lua: 1 = sub-step cap hit, 2 = NaN/Inf stop).
+// The samplers (hot-step-sampler.h, hot-step-sampler-trt.h) call note() after
+// every solver step and emit() once after the step loop, so a generation that
+// hit the NaN stop or the cap says so in one summary line on top of the
+// per-step warnings above. Steps are reported 1-based, like "[DiT] Step k/N".
+struct SolverStatusLog {
+    int  nan_first_step = -1;  // 0-based step of the first NaN/Inf stop, -1 = none
+    int  nan_count      = 0;   // steps that stopped on NaN/Inf
+    int  cap_hits       = 0;   // steps that ran out of sub-step budget
+    bool emitted        = false;
+
+    void note(const SolverState & s, int step) {
+        if (s.dopri5_status == 2) {
+            if (nan_first_step < 0) nan_first_step = step;
+            nan_count++;
+        } else if (s.dopri5_status == 1) {
+            cap_hits++;
+        }
+    }
+
+    // Empty when nothing was set; otherwise one line per condition.
+    std::string summary(const std::string & solver) const {
+        std::string out;
+        char        buf[256];
+        if (nan_count > 0) {
+            if (nan_count > 1) {
+                snprintf(buf, sizeof(buf), "[Solver] %s stopped: NaN at step %d (%d steps stopped)\n",
+                         solver.c_str(), nan_first_step + 1, nan_count);
+            } else {
+                snprintf(buf, sizeof(buf), "[Solver] %s stopped: NaN at step %d\n", solver.c_str(),
+                         nan_first_step + 1);
+            }
+            out += buf;
+        }
+        if (cap_hits > 0) {
+            snprintf(buf, sizeof(buf), "[Solver] %s cap hit %d times\n", solver.c_str(), cap_hits);
+            out += buf;
+        }
+        return out;
+    }
+
+    // Writes the summary at most once per SolverStatusLog (one per generation).
+    void emit(const std::string & solver, FILE * f = stderr) {
+        if (emitted) return;
+        emitted                = true;
+        const std::string text = summary(solver);
+        if (!text.empty()) {
+            fputs(text.c_str(), f);
+            fflush(f);
+        }
+    }
+};
 
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // Full-loop solver support â€” owns_loop = true
@@ -927,7 +1033,7 @@ static bool lua_call_solver_loop(
     bool ok = true;
     if (lua_pcall(L, 5, 0, 0) != LUA_OK) {
         fprintf(stderr, "[Plugins] ERROR in full-loop solver '%s' sample(): %s\n",
-                plugin.name.c_str(), lua_tostring(L, -1));
+                plugin.name.c_str(), lua_error_message(L, -1).c_str());
         lua_pop(L, 1);
         ok = false;
     }
@@ -961,7 +1067,7 @@ static void lua_call_scheduler(LuaPlugin & plugin,
 
     if (lua_pcall(L, 3, 0, 0) != LUA_OK) {
         fprintf(stderr, "[Plugins] ERROR in scheduler '%s' schedule(): %s\n",
-                plugin.name.c_str(), lua_tostring(L, -1));
+                plugin.name.c_str(), lua_error_message(L, -1).c_str());
         lua_pop(L, 1);
     }
 }
@@ -1057,7 +1163,7 @@ static void lua_call_guidance(LuaPlugin & plugin,
 
     if (lua_pcall(L, 7, 0, 0) != LUA_OK) {
         fprintf(stderr, "[Plugins] ERROR in guidance '%s' guide(): %s\n",
-                plugin.name.c_str(), lua_tostring(L, -1));
+                plugin.name.c_str(), lua_error_message(L, -1).c_str());
         lua_pop(L, 1);
     }
 }
@@ -1133,7 +1239,7 @@ static void lua_call_post_step(LuaPlugin & plugin,
     // 7 args: xt, t, n, eval_cond, eval_uncond, vt_cond, vt_uncond
     if (lua_pcall(L, 7, 0, 0) != LUA_OK) {
         fprintf(stderr, "[Plugins] ERROR in guidance '%s' post_step(): %s\n",
-                plugin.name.c_str(), lua_tostring(L, -1));
+                plugin.name.c_str(), lua_error_message(L, -1).c_str());
         lua_pop(L, 1);
     }
 
@@ -1285,7 +1391,7 @@ static int lua_call_postprocess(
     // Returns: audio_table, T_audio
     if (lua_pcall(L, 8, 2, 0) != LUA_OK) {
         fprintf(stderr, "[Plugins] ERROR in postprocess '%s' process(): %s\n",
-                plugin.name.c_str(), lua_tostring(L, -1));
+                plugin.name.c_str(), lua_error_message(L, -1).c_str());
         lua_pop(L, 1);
         delete fn_ptr;
         return -1;
