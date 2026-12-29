@@ -2249,6 +2249,14 @@ static void handle_synth(const httplib::Request & req, httplib::Response & res) 
         json_error(res, 400, "Caption is required");
         return;
     }
+    // pp_vae_reencode is honoured on the generation path (ace_synth_job_run_vae);
+    // reject it up front when no PP-VAE model exists instead of ignoring it.
+    for (const AceRequest & r : ace_reqs) {
+        if (r.pp_vae_reencode && g_registry.pp_vae.empty()) {
+            json_error(res, 400, "pp_vae_reencode requires a PP-VAE model, but none is in the registry");
+            return;
+        }
+    }
 
     // HOT-STEP: Output format from URL ?format= param (backward compat with our Node.js)
     // Falls back to AceRequest.output_format if URL param not present.

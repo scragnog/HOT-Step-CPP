@@ -2080,8 +2080,9 @@ int ops_pp_vae_reencode(const AceSynth * ctx, int batch_n, AceAudio * out, Synth
     {
         VAEEncoder * enc_ggml = store_require_vae_enc(ctx->store, ctx->pp_vae_enc_key);
         if (!enc_ggml) {
-            fprintf(stderr, "[PP-VAE] WARNING: encoder unavailable, skipping\n");
-            return 0;  // non-fatal: just skip the re-encode
+            // Only caller is the pp_vae_reencode request field: fail, never skip silently.
+            fprintf(stderr, "[PP-VAE] ERROR: encoder unavailable (pp_vae_reencode)\n");
+            return -1;
         }
         ModelHandle enc_guard(ctx->store, enc_ggml);
 
@@ -2137,8 +2138,8 @@ int ops_pp_vae_reencode(const AceSynth * ctx, int batch_n, AceAudio * out, Synth
         s.timer.reset();
         VAEGGML * dec_ggml = store_require_vae_dec(ctx->store, ctx->pp_vae_dec_key);
         if (!dec_ggml) {
-            fprintf(stderr, "[PP-VAE] WARNING: decoder unavailable, skipping\n");
-            return 0;
+            fprintf(stderr, "[PP-VAE] ERROR: decoder unavailable (pp_vae_reencode)\n");
+            return -1;
         }
         ModelHandle dec_guard(ctx->store, dec_ggml);
 

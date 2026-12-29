@@ -906,6 +906,20 @@ int ace_synth_job_run_vae(AceSynth *    ctx,
         rc = ops_vae_decode(ctx, job->batch_n, out, job->state, cancel, cancel_data);
     }
     diag_vram("after VAE");
+
+    // Request field pp_vae_reencode: run the PP-VAE encode/decode round trip on
+    // the decoded audio. Never a silent ignore: no PP-VAE model or an op failure
+    // fails the job with an error naming the field.
+    if (rc == 0 && job->state.rr.pp_vae_reencode) {
+        if (!ctx->have_pp_vae) {
+            fprintf(stderr, "[PP-VAE] ERROR: pp_vae_reencode=true but no PP-VAE model is loaded\n");
+            return -1;
+        }
+        rc = ops_pp_vae_reencode(ctx, job->batch_n, out, job->state);
+        if (rc != 0) {
+            fprintf(stderr, "[PP-VAE] ERROR: pp_vae_reencode=true but the PP-VAE re-encode failed (rc=%d)\n", rc);
+        }
+    }
     return rc;
 }
 
