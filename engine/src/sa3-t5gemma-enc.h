@@ -365,6 +365,26 @@ static void sa3_t5gemma_forward(SA3T5GemmaEnc * m,
     const SA3T5GemmaConfig & c = m->cfg;
     const int                H = c.hidden_size;
 
+    // Zero valid tokens (the empty/null prompt used by Sa3PluginParams::null_prompt_uncond):
+    // the mask below would be -inf for every key in every row, and softmax over an
+    // all -inf row is NaN (ggml CPU: 64 of 64 outputs non-finite, see
+    // tests/test-sa3-null-prompt-encoder-finite.cpp). Every row is replaced by the
+    // learned padding embedding at the end anyway, so skip the graph and emit that
+    // directly. Same result the substitution step would give, minus the NaN risk
+    // (and a debug-build softmax assert). debug_n_layers>0 keeps the raw graph.
+    if (m->debug_n_layers <= 0) {
+        bool any_valid = false;
+        for (int s = 0; s < S; s++) {
+            if (attn_mask[s]) { any_valid = true; break; }
+        }
+        if (!any_valid) {
+            for (int s = 0; s < S; s++) {
+                memcpy(output + (size_t) s * H, m->padding_embedding.data(), (size_t) H * sizeof(float));
+            }
+            return;
+        }
+    }
+
     size_t                  ctx_size = 2048 * ggml_tensor_overhead() + ggml_graph_overhead();
     struct ggml_init_params gp       = { ctx_size, NULL, true };
     struct ggml_context *   ctx      = ggml_init(gp);

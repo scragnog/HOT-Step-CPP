@@ -297,6 +297,14 @@ struct Sa3PluginParams {
     // toward the noise of seed_b. seed_b < 0 or seed_blend == 0 = off.
     int64_t seed_b     = -1;
     float   seed_blend = 0.0f;
+    // Opt-in null-prompt uncond (default off = unchanged behaviour). When on and
+    // a guidance plugin is active, an EMPTY prompt (every token slot masked, so
+    // the encoder emits its learned padding embedding in all 256 rows) is run
+    // through the text encoder once and a second DiT forward with that
+    // conditioning supplies pred_uncond, instead of passing the cond velocity as
+    // both preds. Costs one extra DiT forward per guided eval. Whether SA3 saw
+    // empty prompts in training is unknown, so the result is experimental.
+    bool    null_prompt_uncond = false;
 
     bool any() const {
         return !solver.empty() || !scheduler.empty() || !guidance_mode.empty()
@@ -304,6 +312,16 @@ struct Sa3PluginParams {
             || (seed_b >= 0 && seed_blend > 0.0f);  // breeding needs sp on the native path too
     }
 };
+
+// HTTP wiring for Sa3PluginParams::null_prompt_uncond, shared by /sa3-refine and
+// /sa3-synth so both sites parse the request the same way. `v` is the raw request
+// value, or nullptr when the param is absent. Absent, empty or anything other than
+// "1"/"true" leaves the flag OFF (the default); only an explicit "1"/"true" turns it on.
+static inline void sa3_apply_null_prompt_uncond_param(Sa3PluginParams & sp, const char * v) {
+    if (!v) return;
+    const std::string val(v);
+    if (val == "1" || val == "true") sp.null_prompt_uncond = true;
+}
 
 // cm: channel-major [Oc][T], index c*T + t   (SA3)
 // tm: time-major    [T][Oc], index t*Oc + c  (ACE)
@@ -572,7 +590,10 @@ static inline bool sa3_refine_run_backend(Sa3Backend * be,
                                     "no renoise.\n", solver_plugin->name.c_str());
                 }
             }
-            if (use_lua_guidance) {
+            if (use_lua_guidance && sp->null_prompt_uncond) {
+                fprintf(stderr, "[SA3] null-prompt uncond: ON (EXPERIMENTAL) -- an empty-prompt DiT forward "
+                                "supplies pred_uncond; costs one extra forward per guided eval\n");
+            } else if (use_lua_guidance) {
                 fprintf(stderr, "[SA3] NOTE: SA3 has no CFG uncond (trained at cfg=1); the cond velocity is "
                                 "passed as both preds, so APG-family guidance is a pass-through.\n");
             }
@@ -639,7 +660,21 @@ static inline bool sa3_refine_run_backend(Sa3Backend * be,
     // sa3_apply_guidance below), which is exactly the value a Lua solver's
     // vt_readonly/vt_buf need to start from -- they are never live at once
     // within a step. Only allocated when the corresponding lua path runs.
-    std::vector<float> tm_c, tm_x, tm_v;
+    std::vector<float> tm_c, tm_u, tm_x, tm_v;
+    // Opt-in null-prompt uncond (Sa3PluginParams::null_prompt_uncond). An empty
+    // prompt = zero valid tokens, so the encoder emits its learned padding
+    // embedding in every row. The seconds row is kept: it is a duration, not a
+    // prompt. cross_u stays empty (and the uncond forward is skipped) when off.
+    std::vector<float> cross_u, v_u;
+    if (use_lua_guidance && sp->null_prompt_uncond) {
+        std::vector<int64_t> no_ids(SA3_TOK_LEN, 0);
+        std::vector<float>   text_u((size_t)SA3_TOK_LEN * SA3_COND_DIM);
+        if (!be->text_encode(no_ids.data(), 0, text_u.data())) return false;
+        cross_u = cross;
+        memcpy(cross_u.data(), text_u.data(), sizeof(float) * SA3_TOK_LEN * SA3_COND_DIM);
+        v_u.assign((size_t)n_lat, 0.0f);
+        tm_u.assign((size_t)n_lat, 0.0f);
+    }
     APGMomentumBuffer  apg_mbuf(-0.75f);
     APGWorkspace       apg_ws;
     GuidanceCtx        g_ctx = { 0, steps, 0.0f, 0.0f };
@@ -694,14 +729,27 @@ static inline bool sa3_refine_run_backend(Sa3Backend * be,
     // Apply guidance in-place on `v`. SA3 has no uncond, so the cond velocity is
     // both preds — see the header block. Transposes into the ACE view first:
     // apg_project indexes [t*Oc + c] and would otherwise scramble the channels.
-    auto sa3_apply_guidance = [&]() {
-        if (!use_lua_guidance) return;
+    // With null_prompt_uncond on, (xt, t) are re-run through the DiT with the
+    // empty-prompt conditioning to give a real pred_uncond; otherwise the cond
+    // velocity is passed for both.
+    auto sa3_apply_guidance = [&](const float * xt, float t_val) -> bool {
+        if (!use_lua_guidance) return true;
         sa3_to_ace_view(v.data(), tm_c.data(), Oc, T);
+        const float * tm_uncond = tm_c.data();
+        if (!cross_u.empty()) {
+            if (!be->dit_forward(xt, t_val, cross_u.data(), sec_emb.data(),
+                                 local_add.data(), pad_mask.data(), L, v_u.data())) {
+                fprintf(stderr, "[SA3] null-prompt uncond dit_forward failed at t=%.4f\n", t_val);
+                return false;
+            }
+            sa3_to_ace_view(v_u.data(), tm_u.data(), Oc, T);
+            tm_uncond = tm_u.data();
+        }
         if (guidance_native_apg) {
-            apg_forward(tm_c.data(), tm_c.data(), sp->guidance_scale, apg_mbuf,
+            apg_forward(tm_c.data(), tm_uncond, sp->guidance_scale, apg_mbuf,
                         tm_v.data(), Oc, T, sp->apg_norm_threshold, apg_ws);
         } else if (guidance_plugin->has_guide) {
-            lua_call_guidance(*guidance_plugin, tm_c.data(), tm_c.data(), sp->guidance_scale,
+            lua_call_guidance(*guidance_plugin, tm_c.data(), tm_uncond, sp->guidance_scale,
                               apg_mbuf, tm_v.data(), Oc, T, g_ctx, sp->apg_norm_threshold,
                               sp->plugin_params, sa3_lua_ctx);
         } else {
@@ -712,6 +760,7 @@ static inline bool sa3_refine_run_backend(Sa3Backend * be,
             memcpy(tm_v.data(), tm_c.data(), sizeof(float) * tm_c.size());
         }
         sa3_from_ace_view(tm_v.data(), v.data(), Oc, T);
+        return true;
     };
 
     // Evaluate the DiT at (xt_in, t_val) and leave the guided velocity in `v`.
@@ -723,7 +772,7 @@ static inline bool sa3_refine_run_backend(Sa3Backend * be,
             fprintf(stderr, "[SA3] dit_forward failed at t=%.4f\n", t_val);
             return;
         }
-        sa3_apply_guidance();
+        if (!sa3_apply_guidance(xt_in, t_val)) return;
     };
 
     // Wrapped model callback for Lua solver paths only (step()'s multi-eval
@@ -833,7 +882,7 @@ static inline bool sa3_refine_run_backend(Sa3Backend * be,
 
             if (!be->dit_forward(x.data(), t_curr, cross.data(), sec_emb.data(),
                                  local_add.data(), pad_mask.data(), L, v.data())) return false;
-            sa3_apply_guidance();
+            if (!sa3_apply_guidance(x.data(), t_curr)) return false;
 
             if (use_lua_solver) {
                 // Snapshot x BEFORE the solver's step() call, native (channel-
