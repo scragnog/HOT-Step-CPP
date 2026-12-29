@@ -155,7 +155,11 @@ static bool run_text_enc(const std::string & models, const std::string & goldens
     }
 
     std::vector<float> got((size_t) n_out);
-    sa3_t5gemma_forward(&enc, ids.data(), mask_raw.data(), (int) S, got.data());
+    if (!sa3_t5gemma_forward(&enc, ids.data(), mask_raw.data(), (int) S, got.data())) {
+        fprintf(stderr, "[Test] text_enc: forward failed (graph alloc)\n");
+        sa3_t5gemma_free(&enc);
+        return false;
+    }
     sa3_t5gemma_free(&enc);
 
     *out = compare(got.data(), (const float *) exp_raw.data(), (size_t) n_out);

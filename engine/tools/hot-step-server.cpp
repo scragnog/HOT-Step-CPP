@@ -4090,9 +4090,23 @@ int main(int argc, char ** argv) {
         }
         float in_rms = (float) sqrt(in_sum_sq / (double) n_total);
 
-        // Default VAE tiling params (match scragvae: same Oobleck architecture)
-        int vae_chunk   = 1024;
-        int vae_overlap = 64;
+        // VAE tiling: inherit the server's --vae-chunk / --vae-overlap (a low-VRAM
+        // box started with a small chunk must not OOM here), then allow a
+        // per-request ?vae_chunk= / ?vae_overlap= override. Fallbacks match
+        // scragvae (same Oobleck architecture). Overlap is halved until the
+        // tile keeps a core region, mirroring the tiler, so the log is truthful.
+        int vae_chunk   = g_synth_params.vae_chunk > 0 ? g_synth_params.vae_chunk : 1024;
+        int vae_overlap = g_synth_params.vae_overlap >= 0 ? g_synth_params.vae_overlap : 64;
+        if (req.has_param("vae_chunk")) {
+            const int v = atoi(req.get_param_value("vae_chunk").c_str());
+            if (v > 0) vae_chunk = v;
+        }
+        if (req.has_param("vae_overlap")) {
+            const int v = atoi(req.get_param_value("vae_overlap").c_str());
+            if (v >= 0) vae_overlap = v;
+        }
+        while (vae_overlap * 2 >= vae_chunk && vae_overlap > 0) vae_overlap /= 2;
+        fprintf(stderr, "[Server] PP-VAE tiling: chunk=%d overlap=%d\n", vae_chunk, vae_overlap);
 
         // Phase 1: Encode (planar → interleaved → VAE encoder → latents)
         std::vector<float> latents;

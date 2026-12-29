@@ -280,7 +280,10 @@ static bool sa3t_preencode(const Sa3TrainArgs & a, int64_t C, std::vector<Sa3Sam
         s.valid         = n / SA3T_DS;
         s.seconds_total = (int) std::ceil((double) T / SA3T_SR);
         sa3t_same_encode(&enc, planar.data(), n, s.latents);
-        sa3t_text_encode(&t5, it.ids.data(), it.n_tokens, pad, s.text);
+        if (!sa3t_text_encode(&t5, it.ids.data(), it.n_tokens, pad, s.text)) {
+            *err = "T5Gemma text encode failed (graph alloc, out of memory?) on " + it.audio_path;
+            return false;
+        }
         const int64_t hdr[2] = { s.n_samples, 1 };
         if (!sa3t_write_file(path, { { "SA3C0001", 8 }, { hdr, sizeof(hdr) },
                                      { s.latents.data(), s.latents.size() * sizeof(float) },
@@ -819,11 +822,15 @@ static int sa3_train_check(const std::string & dir, const std::string & base_dit
             int n = 0;
             for (float x : pm) n += x > 0.5f;
             if (ide && ide->dtype == "I32" && !p32.empty() && sa3t_read_padding(base_dit, pad, &err)) {
-                sa3t_text_encode(&t5, (const int32_t *) st_data(f0, *ide), n, pad, text);
-                // the T5Gemma port lands ~7e-3 from fp32 on CUDA but ~3e-2 on ggml-cpu (its rows reach norm ~116)
-                const double t5_tol = on_cpu ? 5e-2 : 2e-2;
-                check(sa3t_rel(text, p32) <= t5_tol, "T5Gemma + base padding vs official fp32 T5Gemma", sa3t_rel(text, p32), t5_tol);
-                printf("    (the bf16 capture's T5Gemma sits %.3e from fp32; upstream runs T5Gemma in bf16)\n", sa3t_rel(pcap, p32));
+                if (!sa3t_text_encode(&t5, (const int32_t *) st_data(f0, *ide), n, pad, text)) {
+                    printf("  T5Gemma text encode failed (graph alloc)\n");
+                    fails++;
+                } else {
+                    // the T5Gemma port lands ~7e-3 from fp32 on CUDA but ~3e-2 on ggml-cpu (its rows reach norm ~116)
+                    const double t5_tol = on_cpu ? 5e-2 : 2e-2;
+                    check(sa3t_rel(text, p32) <= t5_tol, "T5Gemma + base padding vs official fp32 T5Gemma", sa3t_rel(text, p32), t5_tol);
+                    printf("    (the bf16 capture's T5Gemma sits %.3e from fp32; upstream runs T5Gemma in bf16)\n", sa3t_rel(pcap, p32));
+                }
             } else {
                 printf("  prompt_ids, prompt_fp32 or the base padding embedding missing\n");
                 fails++;

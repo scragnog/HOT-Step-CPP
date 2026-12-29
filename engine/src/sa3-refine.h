@@ -1123,8 +1123,7 @@ struct Sa3GgmlRefine final : Sa3Backend {
             mask[i]  = (i < n_tokens) ? 1 : 0;
         }
         // output token-major [256,768] == ONNX [1,256,768]
-        sa3_t5gemma_forward(&text_enc_m, ids32, mask, SA3_TOK_LEN, out);
-        return true;
+        return sa3_t5gemma_forward(&text_enc_m, ids32, mask, SA3_TOK_LEN, out);
     }
     bool seconds_embed(float seconds, float * out) override {
         sa3_seconds_embed(seconds_m, seconds, out);
