@@ -12,6 +12,7 @@
     "start": "tsx src/index.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test --test-force-exit \"src/**/*.test.ts\"",
     "lyrics:fixtures": "tsx scripts/lyrics-fixtures.ts",
     "lyrics:drift": "tsx scripts/lyrics-drift.ts",
     "lyrics:score": "tsx scripts/lyrics-fixtures.ts score",

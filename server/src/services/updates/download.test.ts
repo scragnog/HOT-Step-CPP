@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createDownloader, DOWNLOAD_LIMITS, prepareBlocker, type DownloadDeps } from './download.js';
 import type { BuildInfo, InstalledIdentity } from '../../contracts/updates.js';
 
@@ -122,7 +122,9 @@ test('accepts empty directories, UTF-8 filenames and CRC across multiple inflate
   assert.equal((await s.prepare()).phase, 'ready', s.d.status().error ?? '');
 });
 
-for (const writer of ['powershell.exe', 'pwsh.exe']) test(`accepts the .NET release ZIP writer via ${writer}`, { skip: process.platform !== 'win32' }, async t => {
+// pwsh.exe (PowerShell 7) is optional on a dev box; powershell.exe ships with Windows. Skip a writer that is not installed.
+const hasWriter = (w: string) => process.platform === 'win32' && !spawnSync(w, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { windowsHide: true, timeout: 15_000 }).error;
+for (const writer of ['powershell.exe', 'pwsh.exe']) test(`accepts the .NET release ZIP writer via ${writer}`, { skip: !hasWriter(writer) }, async t => {
   const s = setup(t);
   const input = path.join(s.root, 'zip-input'), output = path.join(s.root, 'dotnet.zip');
   for (const e of layout()) {
