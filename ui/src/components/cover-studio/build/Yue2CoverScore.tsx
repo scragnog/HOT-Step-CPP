@@ -100,7 +100,8 @@ export const Yue2CoverScore: React.FC<Props> = p => {
   const align = () => {
     if (!lyricDoc || !applyAlignment) return;
     try {
-      const result = alignLyrics(p.abc, exportPreparedLyrics(lyricDoc));
+      const instrumentalSections = lyricDoc.sectionIds.flatMap((id, i) => lyricDoc.assignments[id]?.kind === 'instrumental' ? [i] : []);
+      const result = alignLyrics(p.abc, exportPreparedLyrics(lyricDoc), instrumentalSections);
       const changed = result.abc !== p.abc;
       const messages = [changed ? t('createPanel.scoreAligned')
         : result.remaining ? t('createPanel.scoreNoVocalNotes')

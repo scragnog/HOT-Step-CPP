@@ -2,6 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { alignLyrics, lyricAttachments, moveLyric, type LyricMove, requestedScoreKey, shiftToRequestedKey, transposeAbc } from './scoreTransforms';
 
+test('punctuation alone shares a note with a neighbour on its own line', () => {
+  const abc = 'X:1\nV:Vocal\nK:C\n% Verse\nV:Vocal\nC D E F G A|\n';
+  const result = alignLyrics(abc, '[Verse]\none –\n- two\n7 three');
+  assert.equal(result.remaining, 0);
+  assert.deepEqual(lyricAttachments(result.abc).map(x => x.text), ['one–', '-two', '7', 'three']);
+});
+
+test('omits marked instrumental sections from the missing-words warning', () => {
+  const abc = 'X:1\nV:Vocal\nK:C\n% Intro\nV:Vocal\nC D|\n% Verse\nV:Vocal\nE F|\n% Chorus\nV:Vocal\nG A|\n';
+  const result = alignLyrics(abc, '[Intro]\n\n[Verse]\none two', [0]);
+  assert.deepEqual(result.skipped, ['3. Chorus']);
+});
+
 test('transposes accidentals, chords, octave and key with the existing score transposer', () => {
   const score = 'X:1\nM:4/4\nL:1/4\nK:D\n"D7/F#"F =F c B|\n';
   const result = transposeAbc(score, -1);

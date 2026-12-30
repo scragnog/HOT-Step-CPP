@@ -29,20 +29,30 @@ export function shiftToRequestedKey(abc: string, requested: string): number {
 }
 
 /** A deliberately approximate vowel-group split. Existing hyphens mark syllables. */
-function syllables(text: string): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
+function syllables(lines: string[]): string[] {
   const result: string[] = [];
   let pending = '';
-  for (const word of words) {
-    const letters = [...word.matchAll(/\p{L}/gu)].map(m => m[0]);
-    const letter = letters[0] ?? '';
-    const loneConsonant = !word.includes('-') && /^[\p{L}\p{P}]+$/u.test(word) && letters.length === 1
-      && /^[\p{Script=Latin}\p{Script=Cyrillic}]$/u.test(letter)
-      && !/[аеиоуыэюяіїє]/i.test(letter)
-      && !(/\p{Script=Latin}/u.test(letter) && /^[aeiouy]/i.test(letter.normalize('NFD')));
-    if (loneConsonant) { pending += word; continue; }
-    const parts = splitWord(word);
-    if (parts.length) { parts[0] = pending + parts[0]; pending = ''; result.push(...parts); }
+  for (const line of lines) {
+    const words = line.split(/\s+/).filter(Boolean);
+    const start = result.length;
+    let prefix = '';
+    for (const word of words) {
+      if (!/[\p{L}\p{N}]/u.test(word)) {
+        const punctuation = word.replace(/[~*_\\|]/g, '').replace(/-/g, '\\-');
+        if (result.length > start) result[result.length - 1] += punctuation;
+        else prefix += punctuation;
+        continue;
+      }
+      const letters = [...word.matchAll(/\p{L}/gu)].map(m => m[0]);
+      const letter = letters[0] ?? '';
+      const loneConsonant = !word.includes('-') && /^[\p{L}\p{P}]+$/u.test(word) && letters.length === 1
+        && /^[\p{Script=Latin}\p{Script=Cyrillic}]$/u.test(letter)
+        && !/[аеиоуыэюяіїє]/i.test(letter)
+        && !(/\p{Script=Latin}/u.test(letter) && /^[aeiouy]/i.test(letter.normalize('NFD')));
+      if (loneConsonant) { pending += word; continue; }
+      const parts = splitWord(word);
+      if (parts.length) { parts[0] = prefix + pending + parts[0]; prefix = ''; pending = ''; result.push(...parts); }
+    }
   }
   if (pending) {
     if (result.length) result[result.length - 1] += pending;
@@ -94,7 +104,7 @@ function alignmentLabel(label: string): string {
 }
 
 /** Add editable w: lines, consuming lyric blocks in order for each section label. */
-export function alignLyrics(abc: string, lyrics: string) {
+export function alignLyrics(abc: string, lyrics: string, instrumentalSections: number[] = []) {
   if (/^\s*w:/im.test(abc)) throw new Error('Remove existing w: lines before estimating an alignment.');
   const { blocks, untagged } = lyricAlignmentBlocks(lyrics);
   if (untagged) throw new Error(`Lyric line ${untagged.number} is above the first tag ("${untagged.text}"). Add a section tag above it.`);
@@ -105,7 +115,7 @@ export function alignLyrics(abc: string, lyrics: string) {
   blocks.forEach(({ label, lines }, index) => {
     const key = alignmentLabel(label);
     const queue = byLabel.get(key) ?? [];
-    queue.push({ label, index, words: syllables(lines.join(' ')) });
+    queue.push({ label, index, words: syllables(lines) });
     byLabel.set(key, queue);
   });
   const matched = marks.map(({ label }) => byLabel.get(alignmentLabel(label))?.shift()?.words);
@@ -155,7 +165,7 @@ export function alignLyrics(abc: string, lyrics: string) {
   return {
     abc: aligned.size ? out.join(abc.includes('\r\n') ? '\r\n' : '\n') : abc,
     remaining: matched.reduce((n, block) => n + (block?.length ?? 0), 0),
-    skipped: marks.flatMap(({ label }, i) => aligned.has(i) ? [] : [`${i + 1}. ${label}`]),
+    skipped: marks.flatMap(({ label }, i) => aligned.has(i) || instrumentalSections.includes(i) || /\binstrumental\b/i.test(label) ? [] : [`${i + 1}. ${label}`]),
     unmatched,
   };
 }
