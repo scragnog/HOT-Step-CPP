@@ -785,6 +785,8 @@ export const useGlobalParamsStore = create<any>()((set, get) => ({
     delete backendParams.yue2Cover;
     // An imported preset can still contain the old Custom-Gen song ID (#526).
     delete backendParams.yue2FlashCodes;
+    // Reuse in v1.4.1 to v1.5.2 stored a saved Build session here, and every later render returned that song.
+    delete backendParams.yue2Build;
     const mm3Selected = backendState.activeBackendId === 'minimax-m3'
       && typeof backendParams.mm3LmAdapter === 'string' && !!backendParams.mm3LmAdapter
       && !/(^|[\\/])artist_token\.safetensors$/i.test(backendParams.mm3LmAdapter);
