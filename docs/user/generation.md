@@ -590,6 +590,11 @@ setting in Settings starts one engine per card; with two or more cards ticked, j
 Queue as many songs as you like, from any studio; each waits its turn. Post-processing
 re-runs from the Library wait in the same line.
 
+Press **Play** under **Completed** to start at that row. **Next** and **Repeat all**
+use the playable songs in the order shown, skipping failed jobs. Songs that finish
+later stay out of that list until you start another row. Click the current row's
+playback button to pause or resume it.
+
 - A job captures the settings in force when you queued it. Changing the bar afterwards
   affects only jobs you queue next.
 - Some errors before a render starts, such as a model file the engine can't find, get one

@@ -113,7 +113,7 @@ The global bar holds every setting that applies to a render, whichever studio st
 | LM codes strength | How many DiT steps the LM's codes condition. Repeat renders with the same seed can reuse cached codes. |
 | Profiles | Save, apply, rename, export and import named snapshots of the bar's settings, optionally with caption and lyrics. Each backend keeps its own list, and a profile can carry that backend's own knobs. |
 | VRAM indicator | GPU memory in use, at the top of the Terminal box; hover to see loaded models and unload them. |
-| Job queue | One queue for every studio, with retry once on failure, stall detection, a generation timeout, and Resume or Discard after a restart. |
+| Job queue | One queue for every studio, with retry once on failure, stall detection, a generation timeout, and Resume or Discard after a restart. Next and Repeat all follow the Completed list as it was when you pressed Play. |
 | Job progress | The Custom-Gen sidebar entry, the phone header and the browser tab title show the running count and the active job's percentage. An optional notification fires when a job finishes in a hidden tab; clicking it opens the song. |
 
 ### Post-processing chain

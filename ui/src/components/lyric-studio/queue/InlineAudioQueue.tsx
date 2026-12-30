@@ -3,10 +3,10 @@
  * Shows active, pending, and completed audio generation jobs from the audioGenQueueStore.
  *
  * Order: Active (generating/loading) → Queued (pending) → Completed (succeeded/failed, newest first)
- * Completed items play through the main player (onPlaySong).
+ * Completed items play through the main player in display order.
  */
 
-import React, { memo, useCallback, useSyncExternalStore } from 'react';
+import React, { memo, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, CheckCircle2, XCircle, X, Music, Play, Square, ListPlus, Check, Download, RotateCcw } from 'lucide-react';
 import { SongActionsMenu, songFromQueueItem } from '@/components/shared/songs/SongActionsMenu';
@@ -24,7 +24,7 @@ import type { AudioQueueItem } from '@/stores/audioGenQueueStore';
 import { usePlaylist } from '@/stores/playlistStore';
 import type { Song } from '@/types';
 import { downloadTrack } from '@/utils/audio/downloadTrack';
-import { play as pbPlay, togglePlay, audioQueueItemToTrack, usePlaybackSelector } from '@/stores/playbackStore';
+import { playFromList, togglePlay, audioQueueItemToTrack, usePlaybackSelector } from '@/stores/playbackStore';
 import { useDisguiseMode } from '@/hooks/useDisguiseMode';
 import { ToggleSwitch } from '@/components/global-bar/BarSection';
 import { Mm3StreamStatus } from '@/components/player/Mm3StreamStatus';
@@ -64,9 +64,10 @@ export const InlineAudioQueue: React.FC = () => {
   const active = items.filter(i => i.status === 'loading-adapter' || i.status === 'generating');
 
   const queued = items.filter(i => i.status === 'pending');
-  const finished = items
+  const finished = useMemo(() => items
     .filter(i => i.status === 'succeeded' || i.status === 'failed')
-    .slice().reverse();
+    .reverse(), [items]);
+  const finishedRows = useMemo(() => groupBatches(finished), [finished]);
 
   const pendingCount = queued.length;
   const finishedCount = finished.length;
@@ -83,8 +84,12 @@ export const InlineAudioQueue: React.FC = () => {
     if (!item.audioUrl) return;
     // The current track pauses/resumes in place; reloading it would restart it.
     if (isPlaying(item)) { togglePlay(); return; }
-    pbPlay(audioQueueItemToTrack(item));
-  }, [isPlaying]);
+    // Batch boxes can bring non-adjacent jobs together. Snapshot the displayed order.
+    const tracks = finishedRows.flatMap(row => row.kind === 'batch' ? row.items : [row.item])
+      .filter(i => i.status === 'succeeded' && i.audioUrl)
+      .map(audioQueueItemToTrack);
+    playFromList(audioQueueItemToTrack(item), tracks, 'lireek-queue');
+  }, [isPlaying, finishedRows]);
 
   const handleDownload = useCallback((item: AudioQueueItem) => {
     if (!item.audioUrl) return;
@@ -184,7 +189,7 @@ export const InlineAudioQueue: React.FC = () => {
       {finished.length > 0 && (
         <>
           <GroupLabel label="Completed" color="text-green-400" />
-          <QueueRows rows={groupBatches(finished)} isPlaying={isPlaying} onPlay={handlePlay} onDownload={handleDownload} />
+          <QueueRows rows={finishedRows} isPlaying={isPlaying} onPlay={handlePlay} onDownload={handleDownload} />
         </>
       )}
 
