@@ -64,23 +64,24 @@ env = { HOTSTEP_URL = "http://127.0.0.1:3001" }
 ```
 
 `HOTSTEP_URL` defaults to `http://127.0.0.1:3001` if omitted; set it only if
-your server runs somewhere else. After editing the MCP server's own source
+your server runs somewhere else, with a [tool token](#security-posture). After editing the MCP server's own source
 (not this config), reconnect it in your client: a session already connected
 keeps its old tool list until you reconnect it, the same rule as the
 `lyricstudio` server.
 
 ## Security posture
 
-The app's HTTP API has no real login. Asking it for a token (which the
-`hotstep` server does automatically) succeeds for anyone who can reach it, no
-password involved. That is the app's existing single-user, local-machine
-design, not something the MCP server weakens further. Anyone who can reach
-the server's URL can submit generations and start jobs that occupy the GPU,
-some for a long time. Keep `HOTSTEP_URL` pointed at your own machine
-(`127.0.0.1`) unless you have deliberately put something else, such as a
-firewall or an authenticated tunnel, in front of it. The server listens only on
-`127.0.0.1` by default. If you set `SERVER_HOST=0.0.0.0` to reach it from other
-machines, the same applies to anyone on your network, with or without an MCP server.
+On the PC HOT-Step runs on, the app's HTTP API asks for no login, so any
+program there can submit generations and start jobs that occupy the GPU, some
+for a long time. The server listens only on `127.0.0.1` by default.
+
+To run the MCP server on another machine, set `HOTSTEP_URL` to the app's
+address and give it a tool token. Create one in
+[Settings > Remote access](studios/settings.md#give-a-tool-access) and set it
+as `HOTSTEP_TOKEN` in the same `env` block. The token lasts 90 days, can be
+revoked there and gives full owner access, so keep it out of anything you
+commit. With `HOTSTEP_REMOTE_LOGIN=off` in the app's `.env`, anyone who can
+reach the server has full control, with or without a token.
 
 `lyricstudio` makes no HTTP calls to the app; it opens the database file
 directly. Its optional LAN endpoint for discussions is separate and needs a

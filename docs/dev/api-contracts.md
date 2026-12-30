@@ -22,6 +22,11 @@ response fields it does not know. The one versioned surface is the DAW facade un
 
 ## Local auth
 
+This token identifies the local user. It does not let another device in: a caller from another
+machine first needs a login cookie or an `X-HotStep-Token`, and gets `401` with
+`code: "login_required"` on every route in the table below without one. See
+[Remote login](config.md#remote-login).
+
 | Step | Contract |
 |---|---|
 | Get a token | `GET /api/auth/auto` returns `{ user, token }`. It creates the single local user on first use. No credentials are asked for (`server/src/routes/auth.ts:36-41`). |
@@ -35,8 +40,9 @@ see [Configuration](config.md#lan-and-tailscale-access-opt-in)), and the Vite de
 (`ui/vite.config.ts`). A few gates look at where a call comes from:
 
 - The training-worker token gate (`workerTokenGate`, `server/src/services/training/trainingWorkers.ts`)
-  covers every `/api` route, but only when a worker token is set. A call passes when its
-  socket and every `X-Forwarded-For` hop are loopback, or when it carries the token.
+  covers every `/api` route, but only when remote login is off and a worker token is set. A call
+  passes when its socket and every `X-Forwarded-For` hop are loopback, or when it carries the token.
+  With remote login on, the worker token opens only `/api/training` and health.
 - The `/listening` score-sheet pages answer only loopback callers (`server/src/routes/listening.ts`).
 - The DAW facade at `/api/v1/daw` needs `X-DAW-Key` when `HOTSTEP_DAW_KEY` is set, and
   otherwise answers only local callers (see [`HOTSTEP_DAW_KEY`](config.md)).
