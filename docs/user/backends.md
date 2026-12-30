@@ -633,7 +633,8 @@ then the music itself, and renders 48 kHz stereo from that. It takes a caption a
 lyrics. You can set a duration or leave it on Auto and let the plan choose. It makes
 one song per request and supports seeds. In Create, set BPM, Key, Time Signature or
 Language to give the plan a value. Each field defaults to letting the plan decide.
-Song Info stays: the title names the file, while artist and subject are not used by Flash.
+Song Info stays: the title names the file, and the artist goes into the file's tags without
+affecting the music. Flash doesn't use the subject.
 
 **Plan caption** replaces the description in the written plan and conditions the render.
 Turn on **Use plan caption in later prompts** to also use it in the score and music

@@ -773,6 +773,7 @@ async function finishJob(
     const { submission } = ctx.envelope;
     const stored = {
       source: firstText(submission, ['source']) || undefined,
+      artist: firstText(submission, ['artist']) || undefined,
       artistName: firstText(submission, ['artistName']) || undefined,
       sourceArtist: firstText(submission, ['sourceArtist']) || undefined,
       backend: 'flash', caption: wire.caption, lyrics: wire.lyrics, seed: wire.seed, randomSeed: false,
