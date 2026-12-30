@@ -210,6 +210,12 @@ function readScoped<T>(base: string, fallback: T, backendId: string = activeBack
 function hydrateBackendScoped(backendId: string = activeBackendId()): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const f of BACKEND_SCOPED_FIELDS) out[f.field] = readScoped(f.key, f.fallback, backendId);
+  // Older builds saved a draft's Flash song ID alongside the engine settings.
+  const params = out.backendParams as Record<string, unknown> | undefined;
+  if (params && Object.hasOwn(params, 'yue2FlashCodes')) {
+    delete params.yue2FlashCodes;
+    writeKey(scopedKey('hs-backendParams', backendId), params);
+  }
   return out;
 }
 
@@ -309,6 +315,7 @@ export const useGlobalParamsStore = create<any>()((set, get) => ({
   // re-read on every backend switch by the subscription at the bottom of this
   // file. Changing a solver in MiniMax-Music3 mode must not touch ACE-Step's.
   ...hydrateBackendScoped(),
+  flashCodesActive: false,
   seed: normalizeSeed(readKey<Seed>("hs-seed", GLOBAL_PARAM_DEFAULTS.seed)),
   randomSeed: readKey("hs-randomSeed", GLOBAL_PARAM_DEFAULTS.randomSeed),
   // `backendParams` -- backend-declared knobs (capabilities().extensions),
@@ -776,6 +783,8 @@ export const useGlobalParamsStore = create<any>()((set, get) => ({
     const backendParams = { ...(s.backendParams || {}) };
     // A cover marker is per job, never a setting: an older Reuse stored one here and every Custom-Gen render became a cover (#478).
     delete backendParams.yue2Cover;
+    // An imported preset can still contain the old Custom-Gen song ID (#526).
+    delete backendParams.yue2FlashCodes;
     const mm3Selected = backendState.activeBackendId === 'minimax-m3'
       && typeof backendParams.mm3LmAdapter === 'string' && !!backendParams.mm3LmAdapter
       && !/(^|[\\/])artist_token\.safetensors$/i.test(backendParams.mm3LmAdapter);

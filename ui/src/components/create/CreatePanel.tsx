@@ -66,6 +66,7 @@ const NO_DATASETS: TrainingDatasetSummary[] = [];
 // Keep the last draft when Create unmounts. Other studios can write these
 // fields before navigating back to Create.
 let scoreDraft = { caption: readJson('hs-caption', ''), lyrics: readJson('hs-lyrics', '') };
+let draftFlashCodes = '';
 
 interface CreatePanelProps {
   onGenerate: (params: Partial<GenerationParams>, intent?: CreateIntent) => void;
@@ -99,6 +100,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   const [negativePrompt, setNegativePrompt] = usePersistedState('hs-negative-prompt', '');
   const [instrumental, setInstrumental] = usePersistedState('hs-instrumental', false);
   const [continuation, setContinuation] = useState<ContinuationSection>();
+  // Keep the chip through a Library visit, unless another studio replaced the draft.
+  const [yue2FlashCodes, setYue2FlashCodes] = useState(() =>
+    scoreDraft.caption === caption && scoreDraft.lyrics === lyrics ? draftFlashCodes : '');
+  useLayoutEffect(() => { draftFlashCodes = yue2FlashCodes; }, [yue2FlashCodes]);
 
   // ── Compose-time caption helpers (MDMAchine) ──
   const [loraTrigger, setLoraTrigger] = usePersistedState('hs-lora-trigger', '');
@@ -395,6 +400,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   const refuseDraft = useMemo(() => liveBackendRefusal(() => useBackendStore.getState().activeBackendId,
     id => useBackendStore.getState().backends.find(b => b.id === id)?.displayName ?? id), []);
   const applyDraft = useCallback((body: { fields: Record<string, unknown> }) => {
+    setYue2FlashCodes('');
     if (!Object.hasOwn(body.fields, 'hs-mm3Composition')) setMm3Composition(null);
     applyCreateDraft(body, writePersistedState);
     const selection = yue2Ds.datasetId ? body.fields[`hs-yue2CaptionSource:ds:${yue2Ds.datasetId}`] : undefined;
@@ -406,7 +412,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   const yue2IncludeTail = useGlobalParamsStore((s: any) => s.backendParams?.yue2CaptionBpmKey !== false);
   const yue2ScoreTempo = useGlobalParamsStore((s: any) => s.backendParams?.yue2TempoSource === 'score');
   const yue2CotOff = useGlobalParamsStore((s: any) => s.backendParams?.yue2Cot === 'off');
-  const yue2FlashCodes = useGlobalParamsStore((s: any) => typeof s.backendParams?.yue2FlashCodes === 'string' ? s.backendParams.yue2FlashCodes as string : '');
   const [scorePreview, setScorePreview] = useState<{ open: boolean; params: Partial<GenerationParams> | null; data: Yue2ScorePreviewData | null; error: string | null }>(
     { open: false, params: null, data: null, error: null });
   // Minimised: the sheet is hidden but the plan stays until Continue, Retry or Cancel.
@@ -456,7 +461,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       setTitle(song.title);
       setContinuation(undefined);
       // Same music: the Flash song's own tokens, rendered by YuE2 as they are.
-      setBackendParamFor(YUE2_BACKEND_ID, 'yue2FlashCodes', reuseData.flashCodes ? song.id : '');
+      setYue2FlashCodes(reuseData.flashCodes ? song.id : '');
       setYue2ScoreInputs(flashAbc);
       if (!flashAbc) return;
       if (useGlobalParamsStore.getState().backendParams.yue2Cot === 'off') {
@@ -466,6 +471,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       return;
     }
     const gpData = reuseData.song.generationParams;
+    setYue2FlashCodes('');
     if (!gpData) return;
     const reuseBackend = reuseData.song.backend ?? gpData.backend;
     const yue2Reuse = reuseBackend === YUE2_BACKEND_ID;
@@ -521,10 +527,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     if (yue2Reuse) {
       const replay = createYue2Replay(gpData);
       setContinuation(replay.continuation);
+      // Old covers, builds and continuations could carry a stray ID they never used.
+      const { yue2FlashCodes: codes, ...shared } = replay.shared;
+      if (typeof codes === 'string' && !reuseData.scoreOnly && !replay.continuation && !gpData.yue2Cover && !gpData.yue2Build) {
+        setYue2FlashCodes(codes);
+      }
       // Planning and composing share an engine RNG. Replay the same path:
       // an engine-planned track must plan again before composing.
-      setBackendParamFor(YUE2_BACKEND_ID, 'yue2FlashCodes', '');
-      for (const [key, value] of Object.entries(replay.shared)) {
+      for (const [key, value] of Object.entries(shared)) {
         if (key === 'yue2Abc' || key === 'yue2NoiseSeed') continue;
         setBackendParamFor(YUE2_BACKEND_ID, key, value);
       }
@@ -651,7 +661,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     : { autoExpand, loraTrigger: coreCaps?.loraTrigger === false ? '' : loraTrigger, beatIntro, introBars };
 
   /** The content params a render would send, as Generate assembles them. */
-  const assembleParams = (forPool = false) => {
+  const assembleParams = (mode: 'oneShot' | 'pool' | 'build' = 'oneShot') => {
     // Wildcard auto-expand: reproducible from the DiT seed when it's locked,
     // fresh randomness when the seed is random anyway
     const wcSeed = gpRandomSeed ? randomWildcardSeed() : Number(gpSeed);
@@ -666,8 +676,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     }, { mm3Mode, yue2Active: activeBackendId === YUE2_BACKEND_ID,
       durationMax: useBackendStore.getState().capabilities[activeBackendId]?.core.duration.max,
       resolvedCaption, resolvedLyrics });
+    // Build by section supplies its own tokens. Only the one-shot draft owns the chip.
+    if (mode !== 'build' && yue2Ui && yue2FlashCodes) return { ...params, yue2FlashCodes };
     // A mismatch decision belongs to the caption the user reviewed.
-    if (!forPool && yue2Ui && !yue2CotOff && yue2Abc.trim()) {
+    if (mode !== 'pool' && yue2Ui && !yue2CotOff && yue2Abc.trim()) {
       const choice = mismatchAllowed ? { side: 'mismatch allowed', semitones: 0 }
         : scoreResolution && scoreResolution.abc === yue2Abc && scoreResolution.key === keyScale
           && scoreResolution.bpm === bpm ? scoreResolution : undefined;
@@ -676,7 +688,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     }
     return params;
   };
-  if (paramsRef) paramsRef.current = assembleParams;
+  if (paramsRef) paramsRef.current = () => assembleParams('build');
 
   // A supplied lead sheet, continuation or Flash codes bypass the planner.
   const previewFirst = yue2Mode && !continuation && !yue2FlashCodes && yue2PreviewScore && !yue2AbcSupplied;
@@ -696,7 +708,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
 
   const handleGenerate = (pool?: readonly StylePreset[]) => {
     if (pool) {
-      if (pool.length && !queueBlockReason(pool)) queueStylePool(pool, assembleParams(true), onGenerate);
+      if (pool.length && !queueBlockReason(pool)) queueStylePool(pool, assembleParams('pool'), onGenerate);
       return;
     }
     if (invalidContinuation || (mismatchActive && !mismatchAllowed)) return;
@@ -978,7 +990,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
 
       {/* Generate button */}
       {yue2Ui && yue2FlashCodes && <div className="px-4 pb-3"><FlashCodesChip songId={yue2FlashCodes}
-        onClear={() => setBackendParamFor(YUE2_BACKEND_ID, 'yue2FlashCodes', '')} /></div>}
+        onClear={() => setYue2FlashCodes('')} /></div>}
       {yue2Ui && !yue2FlashCodes && <div className="px-4 pb-3"><Yue2Continuation value={continuation} onChange={setContinuation} /></div>}
       <div className="px-4 py-3 border-t border-zinc-200 dark:border-white/5 space-y-2">
         {yue2Ui && yue2AbcSupplied && !yue2CotOff && !yue2FlashCodes && (

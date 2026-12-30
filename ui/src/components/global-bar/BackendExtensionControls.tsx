@@ -50,6 +50,7 @@ export const BackendExtensionControls: React.FC<{
 }> = ({ group, accentColor = 'sky', hide }) => {
   const gp = useGlobalParamsStore(useShallow(s => ({
     backendParams: s.backendParams, setBackendParam: s.setBackendParam,
+    flashCodesActive: s.flashCodesActive,
   })));
   const declared = useBackendExtensions(group);
 
@@ -85,7 +86,7 @@ export const BackendExtensionControls: React.FC<{
   });
 
   // YuE2 rendering a Flash song's codes samples nothing: the composer's knobs are inert.
-  const codesOff = (p: BackendExtensionParam) => capabilities?.backend === 'yue2' && !!gp.backendParams?.yue2FlashCodes
+  const codesOff = (p: BackendExtensionParam) => capabilities?.backend === 'yue2' && gp.flashCodesActive
     && (YUE2_COMPOSER_SECTIONS.includes(p.section ?? '') || YUE2_COMPOSER_KEYS.includes(p.key));
   const renderParam = (p: BackendExtensionParam): React.ReactNode => !codesOff(p) ? renderControl(p) : (
     <fieldset key={p.key} disabled className="opacity-40" title="Not used: YuE2 is rendering a Flash song's codes">
