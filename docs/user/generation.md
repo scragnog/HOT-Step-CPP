@@ -600,6 +600,8 @@ playback button to pause or resume it.
 - Some errors before a render starts, such as a model file the engine can't find, get one
   automatic retry with a new random seed. YuE2 keeps the seed you set when **Random** is off.
   Flash and HeartMuLa do not retry, and no engine repeats a render that failed.
+- When the engine explains why generation or Inspire failed, the job shows that
+  reason, such as a prompt that exceeds the model's length limit.
 - A job that stops reporting progress is treated as stalled and failed. Stages that report
   nothing until they finish, such as model loads and VAE decode, get 15 minutes. While
   sampling steps are counting, two minutes of silence makes the server ask the engine; if

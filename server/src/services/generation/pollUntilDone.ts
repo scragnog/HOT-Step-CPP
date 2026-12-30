@@ -1,4 +1,4 @@
-import { aceClient } from '../aceClient.js';
+import { aceClient, aceJobFailure } from '../aceClient.js';
 import { engineCrashSeq } from '../aceEngineProcess.js';
 import { currentWorker } from '../engineWorkers.js';
 import { generationTimeoutMinutes } from './timeout.js';
@@ -127,7 +127,8 @@ export async function pollUntilDone(aceJobId: string, job: GenerationJob, signal
       // this branch fired on a job that was already done.
       const final = await aceClient.pollJob(aceJobId).catch(() => null);
       if (final?.status === 'done') return;
-      if (final?.status !== 'failed' && final?.status !== 'cancelled') {
+      if (final?.status === 'failed') throw aceJobFailure(final);
+      if (final?.status !== 'cancelled') {
         // The engine says it is still working. On a ticking stage that only
         // means the ticks stopped, so give it the quiet window before doing
         // anything irreversible — and say so once, because a user watching a
@@ -158,6 +159,7 @@ export async function pollUntilDone(aceJobId: string, job: GenerationJob, signal
       // limit is kept, not cancelled and thrown away (#180).
       const final = await aceClient.pollJob(aceJobId).catch(() => null);
       if (final?.status === 'done') return;
+      if (final?.status === 'failed') throw aceJobFailure(final);
       await aceClient.cancelJob(aceJobId).catch(() => {});
       throw new Error(`Generation timed out (${clampedTimeout} min limit)`);
     }
@@ -187,7 +189,7 @@ export async function pollUntilDone(aceJobId: string, job: GenerationJob, signal
         }
       }
       if (status.status === 'done') return;
-      if (status.status === 'failed') throw new Error('Generation failed on ace-server');
+      if (status.status === 'failed') throw aceJobFailure(status);
       if (status.status === 'cancelled') throw new Error('Cancelled by ace-server');
     } catch (pollErr: any) {
       // Re-throw non-transient errors (actual generation failures)

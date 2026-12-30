@@ -116,3 +116,25 @@ test('quiet completion still honours cancellation', async t => {
     { quietCompletionPhases: ['vae_decode', 'encoding_output'] }), /Cancelled/);
   assert.equal(cancel.mock.callCount(), 1);
 });
+
+for (const [error, message] of [
+  ['Prompt too long', 'Generation failed: Prompt too long'],
+  [undefined, 'Generation failed on ace-server'],
+  ['   ', 'Generation failed on ace-server'],
+] as const) {
+  test(`failed poll is terminal with engine error ${JSON.stringify(error)}`, async t => {
+    const poll = t.mock.method(aceClient, 'pollJob', async () => ({ status: 'failed', error }));
+    const job = { status: 'running' } as GenerationJob;
+    await assert.rejects(pollUntilDone('failed', job, new AbortController().signal), { message });
+    assert.equal(poll.mock.callCount(), 1);
+  });
+}
+
+test('a failed final poll reports the engine reason instead of a timeout', async t => {
+  const { job, elapsed, cancel } = clock(t);
+  t.mock.method(aceClient, 'pollJob', async () => elapsed() > 300_000
+    ? { status: 'failed', error: 'Out of memory' } : { status: 'running' });
+  await assert.rejects(pollUntilDone('failed-at-limit', job, new AbortController().signal, 5),
+    { message: 'Generation failed: Out of memory' });
+  assert.equal(cancel.mock.callCount(), 0);
+});

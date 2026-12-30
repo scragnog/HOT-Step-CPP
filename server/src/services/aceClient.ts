@@ -248,8 +248,15 @@ export interface AceRequest {
   postprocess_plugin?: string;
 }
 
+/** Older engines may omit the reason on a failed /job poll. */
+export function aceJobFailure(status: AceJobStatus, task: 'Generation' | 'Inspire' = 'Generation'): Error {
+  const reason = typeof status.error === 'string' && status.error.trim();
+  return new Error(reason ? `${task} failed: ${reason}` : `${task} failed on ace-server`);
+}
+
 /** Job status from ace-server */
 export interface AceJobStatus {
+  error?: string;
   status: 'running' | 'done' | 'failed' | 'cancelled';
   /** Fine-grained engine phase. Optional for back-compat with older
    *  ace-server builds that don't populate it. */

@@ -8,7 +8,7 @@
 
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import { aceClient, type AceRequest } from '../services/aceClient.js';
+import { aceClient, aceJobFailure, type AceRequest } from '../services/aceClient.js';
 import { getUserId } from './auth.js';
 import { engineReady, engineBootStatus } from '../engineState.js';
 import { subscribeLines } from './logs.js';
@@ -76,7 +76,7 @@ async function pollUntilDone(aceJobId: string, job: InspireJob, signal: AbortSig
       job.acePhaseProgress = total > 0 ? `step ${step}/${total}` : '';
     }
     if (status.status === 'done') return;
-    if (status.status === 'failed') throw new Error('Inspire failed on ace-server');
+    if (status.status === 'failed') throw aceJobFailure(status, 'Inspire');
     if (status.status === 'cancelled') throw new Error('Cancelled by ace-server');
 
     await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL));
