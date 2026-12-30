@@ -603,9 +603,19 @@ export function listWorkers(): WorkerInfo[] {
 
 export const getWorker = (name: string) => listWorkers().find(w => w.name === name);
 
+/** The worker's own entry in TRAINING_WORKER_TOKENS, else the shared TRAINING_WORKER_TOKEN. */
+export function workerToken(name: string): string {
+  for (const entry of config.workers.tokens.split(/[,;\n]/)) {
+    const i = entry.indexOf('='); // the first one: a token can end in `=`
+    if (i > 0 && entry.slice(0, i).trim() === name) return entry.slice(i + 1).trim() || config.workers.token;
+  }
+  return config.workers.token;
+}
+
 export function workerFetch(w: WorkerInfo, pathAndQuery: string, init: RequestInit & { duplex?: 'half' } = {}): Promise<globalThis.Response> {
   const headers = new Headers(init.headers);
-  if (config.workers.token) headers.set(TOKEN_HEADER, config.workers.token);
+  const token = workerToken(w.name);
+  if (token) headers.set(TOKEN_HEADER, token);
   return fetch(`${w.url}${pathAndQuery}`, { ...init, headers });
 }
 
@@ -990,8 +1000,9 @@ async function pullLinkedLogs(w: WorkerInfo, slug: string, pair: ReturnType<type
 // Proxy: the Training Studio's /api/training calls, sent to a worker.
 
 // The browser's own login is for this machine: it never reaches a worker, and a worker sets no cookie here.
+// Nor does its Origin: this machine has checked it, and a worker would refuse a write from one it doesn't know.
 const DROP_REQUEST = new Set(['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'upgrade', 'accept-encoding',
-  'cookie', 'authorization', 'x-hotstep-token', TOKEN_HEADER]);
+  'cookie', 'authorization', 'x-hotstep-token', 'origin', TOKEN_HEADER]);
 const DROP_RESPONSE = new Set(['connection', 'transfer-encoding', 'keep-alive', 'content-encoding', 'set-cookie']);
 
 /** Mounted at /api/workers/:name/api. Training routes only. Server-built
@@ -1013,7 +1024,8 @@ export async function proxyToWorker(req: Request, res: Response): Promise<void> 
   res.on('close', () => ac.abort());
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string' && !DROP_REQUEST.has(k)) headers[k] = v;
-  if (config.workers.token) headers[TOKEN_HEADER] = config.workers.token;
+  const token = workerToken(w.name);
+  if (token) headers[TOKEN_HEADER] = token;
   const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
   let r: globalThis.Response;
   try {

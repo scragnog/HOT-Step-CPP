@@ -614,3 +614,22 @@ test('train_runs folds each backend\'s readiness GETs into one answer', async ()
     assert.equal(calls.length, 1 + Object.keys(want.readiness).length);
   }
 });
+
+test('HOTSTEP_TOKEN travels on the login and the call; unset, no such header', async () => {
+  const seen: Array<string | string[] | undefined> = [];
+  const tap = (req: http.IncomingMessage) => { seen.push(req.headers['x-hotstep-token']); };
+  server.on('request', tap);
+  fixture.route = (_req, res) => { res.writeHead(200).end('{}'); };
+  try {
+    for (const value of ['tool-secret', undefined]) {
+      if (value) process.env.HOTSTEP_TOKEN = value; else delete process.env.HOTSTEP_TOKEN;
+      httpMod.resetToken();
+      seen.length = 0;
+      assert.equal((await httpMod.request('GET', '/api/songs')).status, 200);
+      assert.deepEqual(seen, [value, value]);
+    }
+  } finally {
+    server.off('request', tap);
+    delete process.env.HOTSTEP_TOKEN;
+  }
+});

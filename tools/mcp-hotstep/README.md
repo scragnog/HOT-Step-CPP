@@ -18,16 +18,15 @@ Everything here talks to the running app over its HTTP API
 That is also why this package cannot drive training or generation while the
 app itself isn't running: there is no server process to call.
 
-## Security posture — read this before exposing HOTSTEP_URL beyond loopback
+## Security posture — read this before pointing HOTSTEP_URL beyond loopback
 
-The app's HTTP API has **no real authentication**. `GET /api/auth/auto`
-hands out a token to anyone who asks, no credentials involved — that is the
-app's existing single-user, local-machine design, not something this MCP
-server adds or weakens further. Anyone who can reach `HOTSTEP_URL` can submit
-generations and start labeling/caption/build jobs that occupy the GPU (MOSS,
-`/understand`) or run for a long time. Keep `HOTSTEP_URL` pointed at loopback unless you have
-deliberately put something else (a firewall, a tunnel with its own auth) in
-front of the app.
+On the machine HOT-Step runs on, its HTTP API asks for no login: `GET
+/api/auth/auto` hands out a token to any caller there. A caller on another
+machine needs a tool token. Create one in the app under Settings, Remote access,
+and set it as `HOTSTEP_TOKEN`. It lasts 90 days, can be revoked there, and
+carries the owner's full rights, so keep it out of anything you commit. With
+`HOTSTEP_REMOTE_LOGIN=off` on the app, anyone who can reach it can submit
+generations and start labeling, caption and build jobs that occupy the GPU.
 
 ## Setup
 
@@ -44,6 +43,7 @@ gitignored, so each checkout keeps its own. Env:
 | Var | Default | Meaning |
 |---|---|---|
 | `HOTSTEP_URL` | `http://127.0.0.1:3001` | Base URL of the running HOT-Step server. |
+| `HOTSTEP_TOKEN` | unset | Tool token, sent as `X-HotStep-Token`. Needed when `HOTSTEP_URL` is another machine. |
 
 Agents run the app with `dev.bat` and work through the Vite dev server, not the
 raw Node port: override `HOTSTEP_URL` to `http://127.0.0.1:3000` in `.mcp.json`'s

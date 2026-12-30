@@ -16,7 +16,7 @@ import { APP_VERSION, config } from '../config.js';
 import { aceClient } from '../services/aceClient.js';
 import { activeTraining, cachedDirtyCheckout, getUpdate, cancelUpdate, receiveUpdate, startUpdate, startupCommit } from '../services/training/workerUpdate.js';
 import {
-  deleteWorkerMirrorRun, getDispatch, getWorker, listWorkers, proxyToWorker, pullLinked, receiveDatasetFile, receiveFlashCorpus, startDispatch,
+  deleteWorkerMirrorRun, getDispatch, getWorker, workerToken, listWorkers, proxyToWorker, pullLinked, receiveDatasetFile, receiveFlashCorpus, startDispatch,
   upsertPushedDataset, workerAdapterFile, workerDatasetFiles, workerLinkedPairs, workerMirrorFile, workerMirrorManifest, workerStatus,
   workerMm3MirrorFile, workerMm3MirrorManifest, workerFlashMirrorFile, workerFlashMirrorManifest, type DispatchFamily,
 } from '../services/training/trainingWorkers.js';
@@ -159,7 +159,7 @@ router.get('/', async (_req: Request, res: Response) => {
 router.post('/:name/update', (req: Request, res: Response) => {
   const w = getWorker(req.params.name as string);
   if (!w) { res.status(404).json({ error: 'No such worker' }); return; }
-  try { res.status(202).json({ update: startUpdate(w.name, w.url, config.workers.token) }); } catch (err) { fail(res, err); }
+  try { res.status(202).json({ update: startUpdate(w.name, w.url, workerToken(w.name)) }); } catch (err) { fail(res, err); }
 });
 router.get('/:name/update', (req: Request, res: Response) => res.json({ update: getUpdate(req.params.name as string) }));
 router.delete('/:name/update', (req: Request, res: Response) => {

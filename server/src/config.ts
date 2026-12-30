@@ -446,6 +446,8 @@ export const config = {
     list: process.env.TRAINING_WORKERS || '',
     /** Token this machine sends to its workers. */
     token: process.env.TRAINING_WORKER_TOKEN || '',
+    /** `Name=token,…`: a worker listed here is sent its own token instead. */
+    tokens: process.env.TRAINING_WORKER_TOKENS || '',
     /** Set = this machine IS a worker: API calls from other machines must carry it. */
     acceptToken: process.env.WORKER_TOKEN || '',
   },
@@ -522,7 +524,7 @@ export const EXPOSED_ENV_KEYS = [
   // Paths
   'LYRICS_EXPORT_DIR', 'MUSCRIPTOR_MODELS_DIR', 'DOWNLOAD_DIR', 'SONG_SAVE_FORMAT',
   // Training workers
-  'TRAINING_WORKERS', 'TRAINING_WORKER_TOKEN', 'WORKER_TOKEN',
+  'TRAINING_WORKERS', 'TRAINING_WORKER_TOKEN', 'TRAINING_WORKER_TOKENS', 'WORKER_TOKEN',
 ] as const;
 
 /**
@@ -647,6 +649,7 @@ export function reloadEnvConfig(envText?: string): string[] {
     () => config.lireek.openaiCompatReasoningEffort);
   apply('TRAINING_WORKERS', v => { config.workers.list = v; }, () => config.workers.list);
   apply('TRAINING_WORKER_TOKEN', v => { config.workers.token = v; }, () => config.workers.token);
+  apply('TRAINING_WORKER_TOKENS', v => { config.workers.tokens = v; }, () => config.workers.tokens);
   apply('WORKER_TOKEN', v => { config.workers.acceptToken = v; }, () => config.workers.acceptToken);
   apply('DOWNLOAD_DIR', v => { config.data.downloadDir = resolveDataPath(v); },
     () => config.data.downloadDir);

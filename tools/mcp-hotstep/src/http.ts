@@ -42,9 +42,16 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
   return controller.signal;
 }
 
+/** A tool token (Settings, Remote access): a HOT-Step on another machine
+ *  refuses every call without one, the login included. */
+function toolHeader(): Record<string, string> {
+  const value = process.env.HOTSTEP_TOKEN?.trim();
+  return value ? { 'X-HotStep-Token': value } : {};
+}
+
 /** No timeout of its own — shares whatever signal the caller built. */
 async function login(signal: AbortSignal): Promise<string> {
-  const res = await fetch(`${BASE_URL}/api/auth/auto`, { signal });
+  const res = await fetch(`${BASE_URL}/api/auth/auto`, { headers: toolHeader(), signal });
   const text = await res.text();
   if (!res.ok) throw new Error(`auto-login failed: HTTP ${res.status} ${text}`);
   let data: { token?: string };
@@ -83,6 +90,7 @@ export async function request<T = unknown>(
       method,
       headers: {
         Authorization: `Bearer ${token}`,
+        ...toolHeader(),
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,

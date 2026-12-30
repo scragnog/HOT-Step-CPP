@@ -63,7 +63,7 @@ export interface ExportResult { outFile: string; bytes: number; manifest: Manife
 export function isMachineKey(key: string): boolean {
   return /(^|_)(PORT|HOST)$/.test(key) || /^HOT_?STEP_/.test(key) || [
     'ALLOWED_HOSTS', 'CORS_ORIGINS', 'CUDA_VISIBLE_DEVICES', 'ACESTEPCPP_WORKER_GPUS',
-    'TRAINING_WORKERS', 'TRAINING_WORKER_TOKEN', 'WORKER_TOKEN', 'DOWNLOAD_DIR',
+    'TRAINING_WORKERS', 'TRAINING_WORKER_TOKEN', 'TRAINING_WORKER_TOKENS', 'WORKER_TOKEN', 'DOWNLOAD_DIR',
   ].includes(key);
 }
 
