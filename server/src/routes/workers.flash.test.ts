@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
-import { FLASH_RERANK_STRENGTH, flashPreparationNeeded, type FlashPreparedCorpus } from '../contracts/flashTraining.js';
+import { FLASH_DEFAULT_LATENT_ENCODER, FLASH_RERANK_STRENGTH, flashPreparationNeeded, type FlashPreparedCorpus } from '../contracts/flashTraining.js';
 
 const worker = process.env.FLASH_TEST_WORKER;
 const root = worker || fs.mkdtempSync(path.resolve('.test-worker-flash-'));
@@ -29,11 +29,19 @@ if (worker) {
   app.use(express.json());
   const { createJob } = await import('../services/training/labelingQueue.js');
   // Simulate a sidecar edit or job start after the worker requested the set.
-  app.post('/api/training/worker/datasets/:id', (req, _res, next) => {
+  app.post('/api/training/worker/datasets/:id', (req, res, next) => {
     if (req.is('multipart/form-data')) {
       const id = req.params.id;
+      // At a fixed upload rate the worker's deadline translates to a byte limit.
+      if (id === 'timeout' || (id === 'slow' && Number(req.headers['content-length']) > 8 * 1024 * 1024 + 4096)) {
+        req.resume();
+        res.sendStatus(408);
+        return;
+      }
       if (id === 'edited') fs.writeFileSync(path.join(repo.getDataset(id)!.sourceDir, 'song.caption.txt'), 'new caption');
-      if (id === 'busy') createJob('flash-train', id, [], {});
+      if (id === 'busy' && req.query.upload) createJob('flash-train', id, [], {});
+      if (id === 'late' && req.query.upload) fs.appendFileSync(path.join(repo.getDataset(id)!.sourceDir, 'song.wav'), 'changed');
+      if (id === 'edited' && req.query.upload) { res.sendStatus(400); return; }
     }
     next();
   });
@@ -41,7 +49,10 @@ if (worker) {
   app.get('/api/training/datasets/:id/flash', async (req, res) => {
     const ds = repo.getDataset(req.params.id)!;
     const prepared = flashPrepared(ds.slug, await buildSamples(ds), ds.customTag);
-    res.json({ prepared, trainable: true, ditModelInstalled: true, missingModels: ['flash-token-head-f16'], latentEncoders: [] });
+    const canPrepare = ds.id === 'timeout';
+    res.json({ prepared, trainable: true, ditModelInstalled: true,
+      missingModels: canPrepare ? [] : ['flash-token-head-f16'],
+      latentEncoders: [{ id: FLASH_DEFAULT_LATENT_ENCODER, installed: canPrepare }] });
   });
   app.post('/api/training/flash-batch', (_req, res) => res.json({ batch: { id: 'test' } }));
   const server = app.listen(0, '127.0.0.1');
@@ -93,7 +104,7 @@ if (worker) {
     }
     for (const rel of [row.tokens, row.topk_ids, row.topk_probs, row.latents]) {
       fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-      fs.writeFileSync(path.join(dir, rel), rel);
+      fs.writeFileSync(path.join(dir, rel), id === 'slow' ? Buffer.alloc(3 * 1024 * 1024, 7) : rel);
     }
     fs.writeFileSync(path.join(dir, 'manifest.jsonl'), JSON.stringify(row) + '\n');
     writeFlashSource(id, source, `tag-${id}`);
@@ -119,6 +130,24 @@ if (worker) {
     assert.equal((await dispatch(id)).bytes, 0);
   });
 
+  test('a set larger than the worker can receive in one request still arrives complete', async () => {
+    await prepare('slow');
+    const item = await dispatch('slow');
+    assert.equal(item.status, 'queued', item.error ?? '');
+    assert.equal(item.sent, 8);
+    assert.ok(item.bytes! > 12 * 1024 * 1024);
+    assert.equal(flashPreparationNeeded(await status('slow'), true, false, false), undefined);
+    assert.equal(fs.statSync(path.join(corpus('slow'), 'latents/a01.npy')).size, 3 * 1024 * 1024);
+  });
+
+  test('a timed-out corpus still queues on a worker that can run Prepare', async () => {
+    await prepare('timeout');
+    const item = await dispatch('timeout');
+    assert.equal(item.status, 'queued', item.error ?? '');
+    assert.equal(item.sent, 2);
+    assert.equal(flashPreparationNeeded(await status('timeout'), true, false, false), 'full');
+  });
+
   test('the default batch reuses scores and re-ranked tokens without sending the originals', async () => {
     await prepare('ranked');
     assert.equal((await dispatch('ranked')).status, 'queued');
@@ -142,21 +171,33 @@ if (worker) {
     const dir = corpus(id);
     const source = path.join(dir, 'source.json');
     const old = JSON.parse(fs.readFileSync(source, 'utf8'));
+    const url = (slug: string) => `${w.url}/api/training/worker/datasets/${id}?slug=${slug}`;
+    const row = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.jsonl'), 'utf8'));
+    const metadata = new FormData();
+    metadata.append('manifest.jsonl', new Blob([JSON.stringify({ ...row, audio: old.samples[0].id })]), 'manifest.jsonl');
+    metadata.append('source.json', new Blob([JSON.stringify(old)]), 'source.json');
     old.trigger = 'old';
     fs.writeFileSync(source, JSON.stringify(old));
     fs.writeFileSync(path.join(dir, 'old'), 'old');
     assert.equal((await status(id))?.stale, true);
+
+    const start = await fetch(url(id), { method: 'POST', body: metadata });
+    const { upload } = await start.json() as { upload: string };
+    assert.ok(upload);
+    const malformed = new FormData();
+    malformed.append('../escape', new Blob(['bad']), 'bad');
+    const send = (slug: string) => fetch(`${url(slug)}&upload=${upload}`, { method: 'POST', body: malformed });
+    assert.equal((await send('other')).status, 409);
+    const refused = await send(id);
+    assert.deepEqual(await refused.json(), { installed: false });
+    assert.equal((await send(id)).status, 409);
+    assert.equal(fs.existsSync(path.join(dir, '../escape')), false);
+    assert.equal(fs.existsSync(path.join(dir, 'old')), true);
+
     assert.equal((await dispatch(id)).status, 'queued');
     assert.equal((await status(id))?.stale, false);
     assert.equal(fs.existsSync(path.join(dir, 'old')), false);
-
-    const url = `${w.url}/api/training/worker/datasets/${id}?slug=${id}`;
-    const malformed = new FormData();
-    malformed.append('../escape', new Blob(['bad']), 'bad');
-    const refused = await fetch(url, { method: 'POST', body: malformed });
-    assert.deepEqual(await refused.json(), { installed: false });
-    assert.equal(fs.existsSync(path.join(dir, '../escape')), false);
-    const cut = await fetch(url, { method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=cut' },
+    const cut = await fetch(url(id), { method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=cut' },
       body: '--cut\r\nContent-Disposition: form-data; name="source.json"; filename="source.json"\r\n\r\npartial' });
     assert.equal(cut.ok, false);
     assert.equal((await status(id))?.stale, false);
@@ -165,14 +206,21 @@ if (worker) {
 
   test('the worker rejects a current local set if its own caption changed during dispatch', async () => {
     await prepare('edited');
-    assert.match((await dispatch('edited')).error ?? '', /flash-token-head/);
+    const item = await dispatch('edited');
+    assert.match(item.error ?? '', /flash-token-head/);
+    assert.equal(item.sent, 2);
+    assert.equal(item.bytes, Buffer.byteLength('audiofixture'));
     assert.equal(await status('edited'), null);
     assert.equal(fs.existsSync(corpus('edited')), false);
   });
 
-  test('a dataset job blocks corpus upload', async () => {
-    await prepare('busy');
-    assert.match((await dispatch('busy')).error ?? '', /job is running/);
-    assert.equal(fs.existsSync(corpus('busy')), false);
+  test('a job start or source edit between batches discards the stage', async () => {
+    for (const id of ['busy', 'late']) {
+      await prepare(id);
+      const item = await dispatch(id);
+      assert.match(item.error ?? '', id === 'busy' ? /job is running/ : /flash-token-head/);
+      if (id === 'late') assert.equal(item.sent, 2);
+      assert.deepEqual(fs.readdirSync(path.dirname(corpus(id))).filter(f => f.startsWith('flash-corpus')), []);
+    }
   });
 }

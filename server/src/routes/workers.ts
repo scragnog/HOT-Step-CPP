@@ -81,11 +81,11 @@ workerRouter.post('/datasets/:id', async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
     if (req.is('multipart/form-data')) {
-      const installed = await receiveFlashCorpus(id, String(req.query.slug ?? ''), dest => new Promise((resolve, reject) => {
+      const receipt = await receiveFlashCorpus(id, String(req.query.slug ?? ''), String(req.query.upload ?? ''), dest => new Promise((resolve, reject) => {
         const upload = multer({ dest, limits: { fields: 0, files: 2 + config.training.maxScanFiles * 4 } }).any();
         upload(req, res, err => err ? reject(err) : resolve(req.files as Express.Multer.File[]));
       }));
-      res.json({ installed });
+      res.json(receipt);
       return;
     }
     const row = req.body?.row;

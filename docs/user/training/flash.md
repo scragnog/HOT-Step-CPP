@@ -373,8 +373,10 @@ run still trains on this PC only.
   panel first; **Start batch** refuses a worker on another version.
 - HOT-Step sends the dataset files the worker lacks. If you already ran
   **Prepare** on this PC and the set is still current, it also sends the
-  prepared set when the worker's copy is missing or out of date. An interrupted
-  upload leaves the previous set in place.
+  prepared set when the worker's copy is missing or out of date. The worker
+  checks the track list before the larger files travel in batches. A timeout
+  leaves the previous set in place. If the worker is still reachable, it
+  checks whether it needs to run Prepare.
 - For a three-minute song, allow about 0.3 MB extra for music tokens and soft
   targets, or 2.6 MB total with DiT latents. For 20 such songs with latents,
   that's about 52 MB extra, roughly 42 seconds at 10 Mbps before overhead.

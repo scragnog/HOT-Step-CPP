@@ -159,9 +159,28 @@ export async function upsertPushedDataset(id: string, row: TrainingDatasetRow, f
   if (flash) return flashPrepared(ds.slug, samples, ds.customTag)?.stale !== false;
 }
 
-/** Keep the live corpus in place through the upload and the worker's own
- *  source check. A job might have started while the files were in flight. */
-export async function receiveFlashCorpus(id: string, slug: string, upload: (dir: string) => Promise<Express.Multer.File[]>): Promise<boolean> {
+// A continuation token belongs to one dataset and one request. A dropped
+// connection between requests leaves only an unpublished staging folder.
+type FlashUpload = { id: string; slug: string; stage: string; remaining: Set<string>; timer: NodeJS.Timeout };
+type FlashReceipt = { upload: string } | { installed: boolean };
+const flashUploads = new Map<string, FlashUpload>();
+
+function continueFlashUpload(id: string, slug: string, stage: string, remaining: Set<string>): FlashReceipt {
+  const upload = randomUUID();
+  const timer = setTimeout(() => {
+    flashUploads.delete(upload);
+    fs.rm(stage, { recursive: true, force: true }, err => {
+      if (err) console.warn(`[Workers] Could not clear expired Flash upload: ${err.message}`);
+    });
+  }, 5 * 60_000).unref();
+  flashUploads.set(upload, { id, slug, stage, remaining, timer });
+  return { upload };
+}
+
+/** Check the manifest and source before accepting the arrays. Recheck the
+ *  worker's own files after the last batch, just before swapping directories. */
+export async function receiveFlashCorpus(id: string, slug: string, token: string,
+  upload: (dir: string) => Promise<Express.Multer.File[]>): Promise<FlashReceipt> {
   const pushed = () => {
     requireIdleDataset(id);
     const ds = repo.getDataset(id);
@@ -170,33 +189,57 @@ export async function receiveFlashCorpus(id: string, slug: string, upload: (dir:
     }
     return ds;
   };
-  const dir = flashCorpusDir(pushed().slug);
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
-  const stage = fs.mkdtempSync(dir + '-upload-');
+  const pending = flashUploads.get(token);
+  if (token && (!pending || pending.id !== id || pending.slug !== slug)) {
+    throw Object.assign(new Error('Unknown or expired Flash upload'), { status: 409 });
+  }
+  const dir = flashCorpusDir(slug);
+  if (pending) {
+    flashUploads.delete(token);
+    clearTimeout(pending.timer);
+  } else {
+    pushed();
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+  }
+  const stage = pending?.stage ?? fs.mkdtempSync(dir + '-upload-');
+  let keep = false;
   try {
-    // Multer assigns random filenames. Only move expected parts to paths
-    // derived from the validated manifest, never to a supplied filename.
+    if (pending) pushed();
     const parts = await upload(stage);
-    const files = new Map(parts.map(f => [f.fieldname, f]));
-    const manifest = files.get('manifest.jsonl');
-    const source = files.get('source.json');
-    if (!manifest || !source || files.size !== parts.length) return false;
     const ds = pushed();
-    const samples = await buildSamples(ds);
-    if (flashPrepared(slug, samples, ds.customTag)?.stale === false) return false;
-    const transfer = flashTransferManifest(fs.readFileSync(manifest.path, 'utf8'), samples, 'receive');
-    if (!transfer || files.size !== transfer.files.length + 2) return false;
-    for (const rel of transfer.files) {
-      const file = files.get(rel);
-      if (!file?.size) return false;
-      const dest = resolveDatasetFile(stage, slug, rel);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.renameSync(file.path, dest);
+    let remaining: Set<string>;
+    if (!pending) {
+      const manifest = parts.find(f => f.fieldname === 'manifest.jsonl');
+      const source = parts.find(f => f.fieldname === 'source.json');
+      if (!manifest || !source || parts.length !== 2) return { installed: false };
+      const samples = await buildSamples(ds);
+      if (flashPrepared(slug, samples, ds.customTag)?.stale === false) return { installed: false };
+      const transfer = flashTransferManifest(fs.readFileSync(manifest.path, 'utf8'), samples, 'receive');
+      if (!transfer) return { installed: false };
+      fs.unlinkSync(manifest.path);
+      fs.writeFileSync(path.join(stage, 'manifest.jsonl'), transfer.manifest);
+      fs.renameSync(source.path, path.join(stage, 'source.json'));
+      if (flashPrepared(slug, samples, ds.customTag, stage)?.stale !== false) return { installed: false };
+      remaining = new Set(transfer.files);
+    } else {
+      // Multer assigns random filenames. Accept each validated manifest path once.
+      remaining = pending.remaining;
+      if (!parts.length) return { installed: false };
+      for (const file of parts) {
+        if (!file.size || !remaining.delete(file.fieldname)) return { installed: false };
+        const dest = resolveDatasetFile(stage, slug, file.fieldname);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.renameSync(file.path, dest);
+      }
     }
-    fs.unlinkSync(manifest.path);
-    fs.writeFileSync(path.join(stage, 'manifest.jsonl'), transfer.manifest);
-    fs.renameSync(source.path, path.join(stage, 'source.json'));
-    if (flashPrepared(slug, samples, ds.customTag, stage)?.stale !== false) return false;
+    if (remaining.size) {
+      const receipt = continueFlashUpload(id, slug, stage, remaining);
+      keep = true;
+      return receipt;
+    }
+    const samples = await buildSamples(ds);
+    if (flashPrepared(slug, samples, ds.customTag)?.stale === false ||
+        flashPrepared(slug, samples, ds.customTag, stage)?.stale !== false) return { installed: false };
     requireIdleDataset(id);
     const previous = dir + '-previous-' + randomUUID();
     const replacing = fs.existsSync(dir);
@@ -207,9 +250,9 @@ export async function receiveFlashCorpus(id: string, slug: string, upload: (dir:
       throw err;
     }
     if (replacing) fs.rmSync(previous, { recursive: true, force: true });
-    return true;
+    return { installed: true };
   } finally {
-    fs.rmSync(stage, { recursive: true, force: true });
+    if (!keep) fs.rmSync(stage, { recursive: true, force: true });
   }
 }
 
@@ -591,29 +634,56 @@ export async function workerStatus(w: WorkerInfo): Promise<{ name: string; url: 
   }
 }
 
-/** One streaming request per prepared set. An incomplete local cache is
- *  optional: leave the worker's normal Prepare path to rebuild it. */
+// Node limits the time for a whole request, even while bytes are arriving.
+// Group small files to save round trips. A larger array travels on its own.
+const FLASH_UPLOAD_BATCH_BYTES = 8 * 1024 * 1024;
+
 async function pushFlashCorpus(w: WorkerInfo, url: string, ds: TrainingDatasetRow) {
   const samples = await buildSamples(ds);
   if (flashPrepared(ds.slug, samples, ds.customTag)?.stale !== false) return;
   const dir = flashCorpusDir(ds.slug);
   const transfer = flashTransferManifest(fs.readFileSync(path.join(dir, 'manifest.jsonl'), 'utf8'), samples, 'send');
   if (!transfer) return;
-  const form = new FormData();
   const manifest = new Blob([transfer.manifest]);
-  form.append('manifest.jsonl', manifest, 'manifest.jsonl');
+  const batches = [new FormData()];
+  batches[0].append('manifest.jsonl', manifest, 'manifest.jsonl');
   let bytes = manifest.size;
+  let batchBytes = 0;
   for (const rel of ['source.json', ...transfer.files]) {
     const file = resolveDatasetFile(dir, ds.slug, rel);
     if (!fs.lstatSync(path.dirname(file), { throwIfNoEntry: false })?.isDirectory() ||
         !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
     const blob = await fs.openAsBlob(file);
     if (!blob.size) return;
-    form.append(rel, blob, path.basename(rel));
+    if (rel !== 'source.json' && (!batchBytes || batchBytes + blob.size > FLASH_UPLOAD_BATCH_BYTES)) {
+      batches.push(new FormData());
+      batchBytes = 0;
+    }
+    batches.at(-1)!.append(rel, blob, path.basename(rel));
+    if (rel !== 'source.json') batchBytes += blob.size;
     bytes += blob.size;
   }
-  await workerJson(w, url, { method: 'POST', body: form });
-  return { sent: transfer.files.length + 2, bytes };
+  let endpoint = url;
+  for (const body of batches) {
+    let receipt: FlashReceipt;
+    try {
+      receipt = await workerJson<FlashReceipt>(w, endpoint, { method: 'POST', body });
+    } catch (err: any) {
+      // A slow individual file or a proxy deadline can still cut the upload.
+      // Let the normal worker status check decide if Prepare can run there.
+      if (err.status !== 408 && !(err instanceof TypeError)) throw err;
+      console.warn(`[Workers] ${w.name}: Flash upload for ${ds.slug} interrupted: ${err.message}`);
+      return;
+    }
+    if ('upload' in receipt) {
+      endpoint = `${url}&upload=${encodeURIComponent(receipt.upload)}`;
+    } else if (receipt.installed) {
+      return { sent: transfer.files.length + 2, bytes };
+    } else {
+      console.warn(`[Workers] ${w.name} declined the prepared Flash set for ${ds.slug}. Checking its own preparation needs.`);
+      return;
+    }
+  }
 }
 
 /** Send whatever the worker's copy lacks (by size and mtime), the preview
