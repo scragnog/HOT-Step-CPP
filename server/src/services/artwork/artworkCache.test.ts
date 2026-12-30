@@ -91,6 +91,10 @@ test('pruneCache removes oldest files first until under the cap', () => {
 
 test('one deadline covers a hung connection and a body that stalls', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artwork-'));
+  // AbortSignal.timeout()'s timer is unref'd and the mocked request holds no socket, so
+  // without a ref'd handle the event loop drains and the runner cancels the test.
+  const keepAlive = setTimeout(() => {}, 5000);
+  t.after(() => clearTimeout(keepAlive));
   let stage: 'hang' | 'stall' = 'hang';
   t.mock.method(https, 'get', ((_u: unknown, o: { signal: AbortSignal }, cb: (r: any) => void) => {
     const reqH: Record<string, (e: Error) => void> = {};

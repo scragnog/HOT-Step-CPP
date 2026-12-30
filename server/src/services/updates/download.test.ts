@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createDownloader, DOWNLOAD_LIMITS, prepareBlocker, type DownloadDeps } from './download.js';
 import type { BuildInfo, InstalledIdentity } from '../../contracts/updates.js';
 
@@ -122,7 +122,10 @@ test('accepts empty directories, UTF-8 filenames and CRC across multiple inflate
   assert.equal((await s.prepare()).phase, 'ready', s.d.status().error ?? '');
 });
 
-for (const writer of ['powershell.exe', 'pwsh.exe']) test(`accepts the .NET release ZIP writer via ${writer}`, { skip: process.platform !== 'win32' }, async t => {
+// pwsh.exe (PowerShell 7) is optional; powershell.exe ships with Windows. Skip pwsh only when it is not installed:
+// any other spawn error must still fail the test.
+const missing = (w: string) => w === 'pwsh.exe' && (spawnSync(w, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { windowsHide: true, timeout: 15_000 }).error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+for (const writer of ['powershell.exe', 'pwsh.exe']) test(`accepts the .NET release ZIP writer via ${writer}`, { skip: process.platform !== 'win32' || missing(writer) }, async t => {
   const s = setup(t);
   const input = path.join(s.root, 'zip-input'), output = path.join(s.root, 'dotnet.zip');
   for (const e of layout()) {

@@ -11,6 +11,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "test": "node --import ../server/node_modules/tsx/dist/loader.mjs --test --test-force-exit \"src/**/*.test.ts\"",
     "check:skins": "node scripts/check-skins.mjs",
     "preview": "vite preview"
   },
