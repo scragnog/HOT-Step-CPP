@@ -15,6 +15,7 @@ import { deleteAudioGenerationsByJobIds } from '../db/lireekDb.js';
 import { cleanupDeletedSongs } from '../services/compare/store.js';
 import { cropWavFile, cropLrcFile, cropLyricsJsonFile, fadeWavFile } from '../services/audioCrop.js';
 import { FADE_CURVES } from '../contracts/fade.js';
+import { editAudioFile, readAudioAsWav } from '../services/audio/songFormat.js';
 import { analyzeAndSaveDiscoData } from '../services/disco-analyzer.js';
 import {
   startRePostProcess, checkPpEligibility, requestedPpStages, revertPostProcessing,
@@ -595,8 +596,12 @@ router.post('/nuke-generations', (req, res) => {
   });
 });
 
+/** Songs with a crop or fade running. A FLAC edit takes seconds, and a second one started
+ *  meanwhile would cut the sidecars twice and the audio once. */
+const editing = new Set<string>();
+
 // POST /api/songs/:id/crop — crop audio to IN/OUT range (destructive)
-router.post('/:id/crop', (req, res) => {
+router.post('/:id/crop', async (req, res) => {
   const userId = getUserId(req);
   if (!userId) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
@@ -619,7 +624,9 @@ router.post('/:id/crop', (req, res) => {
       .get(audioUrl) as any;
   }
   if (!song) { res.status(404).json({ error: 'Song not found' }); return; }
+  if (editing.has(song.id)) { res.status(409).json({ error: 'This song is already being edited' }); return; }
 
+  editing.add(song.id);
   try {
     // 1. Crop original audio
     const audioFilename = path.basename(song.audio_url);
@@ -628,14 +635,14 @@ router.post('/:id/crop', (req, res) => {
       res.status(404).json({ error: 'Audio file not found' });
       return;
     }
-    const result = cropWavFile(audioPath, inPoint, outPoint);
+    const result = await editAudioFile(audioPath, wav => cropWavFile(wav, inPoint, outPoint));
 
     // 2. Crop mastered audio (if exists)
     if (song.mastered_audio_url) {
       const masteredFilename = path.basename(song.mastered_audio_url);
       const masteredPath = path.join(config.data.audioDir, masteredFilename);
       if (fs.existsSync(masteredPath)) {
-        cropWavFile(masteredPath, inPoint, outPoint);
+        await editAudioFile(masteredPath, wav => cropWavFile(wav, inPoint, outPoint));
       }
     }
 
@@ -663,13 +670,15 @@ router.post('/:id/crop', (req, res) => {
   } catch (err: any) {
     console.error(`[Songs] Crop failed:`, err.message);
     res.status(500).json({ error: err.message });
+  } finally {
+    editing.delete(song.id);
   }
 });
 
 // POST /api/songs/:id/fade — fade the start or end of the audio (destructive).
 // Body: { kind: 'in' | 'out', lengthSec, curve, audioUrl? }. Same song lookup
 // as crop; the length stays the same, so sidecars and duration are untouched.
-router.post('/:id/fade', (req, res) => {
+router.post('/:id/fade', async (req, res) => {
   const userId = getUserId(req);
   if (!userId) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
@@ -686,18 +695,22 @@ router.post('/:id/fade', (req, res) => {
 
   const audioPath = path.join(config.data.audioDir, path.basename(song.audio_url));
   if (!fs.existsSync(audioPath)) { res.status(404).json({ error: 'Audio file not found' }); return; }
+  if (editing.has(song.id)) { res.status(409).json({ error: 'This song is already being edited' }); return; }
 
+  editing.add(song.id);
   try {
-    const applied = fadeWavFile(audioPath, kind, lengthSec, curve);
+    const applied = await editAudioFile(audioPath, wav => fadeWavFile(wav, kind, lengthSec, curve));
     if (song.mastered_audio_url) {
       const masteredPath = path.join(config.data.audioDir, path.basename(song.mastered_audio_url));
-      if (fs.existsSync(masteredPath)) fadeWavFile(masteredPath, kind, lengthSec, curve);
+      if (fs.existsSync(masteredPath)) await editAudioFile(masteredPath, wav => fadeWavFile(wav, kind, lengthSec, curve));
     }
     console.log(`[Songs] Fade ${kind} ${applied.toFixed(2)}s (${curve}) on ${song.id}`);
     res.json({ faded: true, lengthSec: applied });
   } catch (err: any) {
     console.error(`[Songs] Fade failed:`, err.message);
     res.status(500).json({ error: err.message });
+  } finally {
+    editing.delete(song.id);
   }
 });
 
@@ -1356,7 +1369,7 @@ router.post('/:id/extract-kick', async (req, res) => {
     console.log(`[KickExtract] Song ${req.params.id}: starting SuperSep level 2...`);
 
     // Send audio to ace-server SuperSep at level 2 (FULL — includes drum sub-separation)
-    const audioBuf = fs.readFileSync(audioPath);
+    const audioBuf = readAudioAsWav(audioPath);
     const sepRes = await fetch(`${ACE_URL}/supersep/separate?level=2`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },

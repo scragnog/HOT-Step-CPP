@@ -98,8 +98,8 @@ export function canPostProcess(song: Song | null | undefined): PpAvailability {
 
   const audioUrl = song.audioUrl || (song as any).audio_url || '';
   if (!audioUrl) return { enabled: false, reason: 'No audio file' };
-  if (!audioUrl.toLowerCase().endsWith('.wav')) {
-    return { enabled: false, reason: 'Needs the raw WAV render' };
+  if (!/\.(wav|flac)$/i.test(audioUrl)) {
+    return { enabled: false, reason: 'Needs the raw WAV or FLAC render' };
   }
 
   const run = _runs[song.id];

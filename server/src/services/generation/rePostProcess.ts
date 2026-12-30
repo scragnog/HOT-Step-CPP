@@ -19,6 +19,7 @@ import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { config } from '../../config.js';
+import { storeRenders } from '../audio/songFormat.js';
 import { getDb } from '../../db/database.js';
 import { vstChainActive } from '../../routes/vst.js';
 import {
@@ -147,8 +148,8 @@ export function checkPpEligibility(song: any): PpEligibility {
 
   const audioUrl: string = song.audio_url || '';
   if (!audioUrl) return { ok: false, status: 400, error: 'Song has no audio file' };
-  if (!audioUrl.toLowerCase().endsWith('.wav')) {
-    return { ok: false, status: 400, error: 'Post-processing needs the raw WAV render, and this song is not a WAV' };
+  if (!/\.(wav|flac)$/i.test(audioUrl)) {
+    return { ok: false, status: 400, error: 'Post-processing needs the raw WAV or FLAC render, and this song is neither' };
   }
 
   const rawWavPath = path.join(config.data.audioDir, path.basename(audioUrl));
@@ -308,7 +309,7 @@ export function startRePostProcess(song: any, params: PostProcessParams): RePost
       (stage) => { job.stage = stage; },
     );
 
-    const masteredUrl = result.masteredUrls[0] || '';
+    let masteredUrl = result.masteredUrls[0] || '';
     if (result.warnings?.length) job.warnings = result.warnings;
     if (!masteredUrl && result.errors?.length) throw new Error(result.errors.join('; '));
     if (!masteredUrl && result.warnings?.length) {
@@ -326,6 +327,8 @@ export function startRePostProcess(song: any, params: PostProcessParams): RePost
         + (stages.length ? ` (requested: ${stages.join(', ')})` : ''),
       );
     }
+
+    [masteredUrl] = await storeRenders([masteredUrl], (level, msg) => logGeneration(jobId, level, msg));
 
     const quality = result.qualityScores[0];
     const qualityJson = (quality?.unmastered || quality?.mastered) ? JSON.stringify(quality) : '';

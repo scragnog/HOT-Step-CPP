@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { config } from '../config.js';
+import { readAudioAsWav } from '../services/audio/songFormat.js';
 import { getDb } from '../db/database.js';
 import { yue2AdapterWire, yue2Align } from '../services/backends/yue2/client.js';
 import { yue2PlanStackFrom, yue2ResolvePick } from '../services/backends/yue2/index.js';
@@ -33,7 +34,7 @@ const driftDeps = {
     `UPDATE songs SET generation_params = json_set(generation_params, '$.yue2CoverDrift', json(?)) WHERE id = ? AND user_id = ?`,
   ).run(JSON.stringify(result), id, userId); },
   align: (audio: Buffer, lyrics: string): Promise<{ words: Yue2AlignWord[] }> => yue2Align(audio, lyrics),
-  readAudio: (file: string) => fs.readFileSync(file),
+  readAudio: readAudioAsWav,
   statAudio: (file: string) => fs.statSync(file),
   audioDir: config.data.audioDir,
 };
@@ -188,8 +189,8 @@ export function createYue2CoverRouter(service: CoverService = yue2CoverService, 
         throw new CoverRequestError('Drift needs a saved YuE2 cover with score and lyrics.');
       }
       const filename = path.basename(song.audio_url || '');
-      if (song.audio_url !== `/audio/${filename}` || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.wav$/i.test(filename)) {
-        throw new CoverRequestError('Cover audio is not a local WAV file.');
+      if (song.audio_url !== `/audio/${filename}` || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.(wav|flac)$/i.test(filename)) {
+        throw new CoverRequestError('Cover audio is not a local WAV or FLAC file.');
       }
       const audioPath = path.join(drift.audioDir, filename);
       let stat: { size: number; mtimeMs: number };

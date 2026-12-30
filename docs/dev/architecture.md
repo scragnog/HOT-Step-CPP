@@ -277,7 +277,9 @@ to shut down first. See [building.md](building.md#engine-rebuild-rules).
    - Each track goes to `/synth`, as JSON or multipart when source audio or latents are
      attached.
    - The WAV or MP3 is saved, auto-trim and the post-processing chain run
-     (`services/generation/postProcessing.ts`), and a row is inserted into `songs`.
+     (`services/generation/postProcessing.ts`), the files become FLAC when
+     `SONG_SAVE_FORMAT` asks for it (`services/audio/songFormat.ts`), and a row is
+     inserted into `songs`.
 4. The engine accepts each `/lm` or `/synth` as an async job and returns a job id. The
    server polls `GET /job?id=<id>` and fetches the result with `GET /job?id=<id>&result=1`.
    The polling loop is `services/generation/pollUntilDone.ts`, which also holds the stall

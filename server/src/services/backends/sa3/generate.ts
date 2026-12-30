@@ -42,6 +42,7 @@ import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
+import { storeRenders } from '../../audio/songFormat.js';
 import { tokenizeForSa3 } from '../../sa3Tokenizer.js';
 import { runPostProcessingChain, scoreRawTracks } from '../../generation/postProcessing.js';
 import type { PostProcessParams } from '../../generation/postProcessing.js';
@@ -368,7 +369,7 @@ export async function runSa3Generation(job: GenerationJob, deps: Sa3GenerationDe
     const filename = libraryAudioFilename(title, 'wav');
     const filepath = path.join(config.data.audioDir, filename);
     fs.writeFileSync(filepath, wavBuf);
-    const audioUrl = `/audio/${filename}`;
+    let audioUrl = `/audio/${filename}`;
     const measured = wavDurationSec(filepath);
     const duration = measured > 0 ? Math.round(measured) : Math.round(durationSec);
     log('INFO', `[SA3] Rendered ${duration}s in ${synthMs} ms → ${filename} (${(wavBuf.length / 1024).toFixed(0)} KB)`);
@@ -443,6 +444,9 @@ export async function runSa3Generation(job: GenerationJob, deps: Sa3GenerationDe
     } catch (ppErr: any) {
       log('WARNING', `[SA3] Post-processing chain failed (non-fatal): ${ppErr?.message || ppErr}`);
     }
+
+    // Last: nothing reads or writes these files after this, and no row or client has the URLs yet.
+    [audioUrl, masteredUrl] = await storeRenders([audioUrl, masteredUrl], log);
 
     // ── Songs row ─────────────────────────────────────────────────────────
     const songId = uuidv4();

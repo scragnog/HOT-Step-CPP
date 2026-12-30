@@ -7,6 +7,7 @@ import { getDb } from '../../../db/database.js';
 import { config } from '../../../config.js';
 import { libraryAudioFilename } from '../../library/audioFilename.js';
 import { precomputePeaks } from '../../audio/peaks.js';
+import { storeRenders } from '../../audio/songFormat.js';
 import { startGenerationLog, logGeneration, logGenerationParams, finishGenerationLog, failGenerationLog } from '../../logger.js';
 import { autoTrimSilence } from '../../autoTrim.js';
 import { wavDurationSec } from '../../audioCrop.js';
@@ -615,7 +616,15 @@ export async function runAceGeneration(
     // CPU-only (whisper-cli), no VRAM impact — safe to overlap GPU work.
     const runWhisperForTrack = async (trackNum: number, wavPath: string, trackLyrics: string, wavFilename: string) => {
       const whisperTimingStart = performance.now();
+      // With songs saved as FLAC the render's WAV goes at the end of the job, and
+      // a slow transcription can outlast the wait for it. It reads its own copy.
+      const input = config.data.songSaveFormat === 'flac'
+        ? path.join(config.data.dir, 'tmp', `whisper_${uuidv4()}.wav`) : wavPath;
       try {
+        if (input !== wavPath) {
+          fs.mkdirSync(path.dirname(input), { recursive: true });
+          fs.copyFileSync(wavPath, input);
+        }
         const { ensureWhisperCli, findWhisperModel, transcribeWithWhisper } = await import('../../whisperTranscribe.js');
         const { reconcileLyrics } = await import('../../lyricsReconcile.js');
 
@@ -631,7 +640,7 @@ export async function runAceGeneration(
         const whisperStart = Date.now();
         logGeneration(job.id, 'INFO', `[Whisper] Track ${trackNum}: starting transcription...`);
 
-        const whisperResult = await transcribeWithWhisper(wavPath, trackLyrics, {
+        const whisperResult = await transcribeWithWhisper(input, trackLyrics, {
           model: job.params.whisperModel,
           language: job.params.whisperLanguage || 'auto',
           beamSize: job.params.whisperBeamSize || 5,
@@ -655,6 +664,8 @@ export async function runAceGeneration(
         }
       } catch (err: any) {
         logGeneration(job.id, 'WARNING', `[Whisper] Track ${trackNum}: failed: ${err.message}`);
+      } finally {
+        if (input !== wavPath) fs.rmSync(input, { force: true });
       }
       const whisperMs = Math.round(performance.now() - whisperTimingStart);
       if (whisperMs > 50) timing.push({ name: `Whisper Track ${trackNum}`, ms: whisperMs });
@@ -1286,6 +1297,10 @@ export async function runAceGeneration(
       pendingStemWhisper.clear();
     }
 
+    const measuredSec = audioUrls.map(u => wavDurationSec(path.join(config.data.audioDir, path.basename(u))));
+    // Last: nothing reads or writes these files after this, and no row or client has the URLs yet.
+    for (const urls of [audioUrls, masteredUrls, noAdapterUrls]) urls.splice(0, urls.length, ...await storeRenders(urls, log));
+
     // Create song entries in DB — one per track
     for (let i = 0; i < audioUrls.length; i++) {
       const audioUrl = audioUrls[i];
@@ -1309,7 +1324,7 @@ export async function runAceGeneration(
       // out). Repaint/cover skip the LM, so theirs is 0. Song Builder places
       // its seams from this value. Falls back to the LM's figure, then 0, for
       // non-WAV / read failures.
-      const measured = wavDurationSec(path.join(config.data.audioDir, path.basename(audioUrl)));
+      const measured = measuredSec[i];
       const trackDuration = measured > 0 ? Math.round(measured * 100) / 100 : duration;
       // The job result and the "[Result] Duration" line keep the LM's figure,
       // except where it had none (cover and repaint, #124).

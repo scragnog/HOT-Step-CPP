@@ -352,6 +352,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 value={envValues.LYRICS_EXPORT_DIR || ''} onChange={handleEnvChange} onBrowse={handleBrowse} />
               <EnvPathRow envKey="DOWNLOAD_DIR" label={t('settings.env.downloadDir')} description={t('settings.env.downloadDirDesc')}
                 value={envValues.DOWNLOAD_DIR || ''} onChange={handleEnvChange} onBrowse={handleBrowse} />
+              <SelectRow id="env-SONG_SAVE_FORMAT" label={t('settings.env.songSaveFormat')} description={t('settings.env.songSaveFormatDesc')}
+                value={envValues.SONG_SAVE_FORMAT === 'flac' ? 'flac' : 'wav'} defaultValue="wav"
+                options={[{ value: 'wav', label: 'WAV' }, { value: 'flac', label: 'FLAC' }]}
+                onChange={(v) => handleEnvChange('SONG_SAVE_FORMAT', v)} />
               <EnvPathRow envKey="MUSCRIPTOR_MODELS_DIR" label={t('settings.env.muscriptorModelsDir')} description={t('settings.env.muscriptorModelsDirDesc')}
                 value={envValues.MUSCRIPTOR_MODELS_DIR || ''} onChange={handleEnvChange} onBrowse={handleBrowse} />
             </EnvSubsection>

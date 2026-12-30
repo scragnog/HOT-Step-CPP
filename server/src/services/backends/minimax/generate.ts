@@ -46,6 +46,7 @@ import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
+import { storeRenders } from '../../audio/songFormat.js';
 import { engineFormatPath } from '../../audioConvert.js';
 import { resolveSourceAudioPath } from '../../generation/sourceAudio.js';
 import { MM3_PLANK_EXT, mm3PlankDir, readMm3Plank, resolveMm3PlankPath } from './plank.js';
@@ -1648,7 +1649,7 @@ export async function runMinimaxGeneration(job: GenerationJob, deps: MinimaxGene
       const filename = libraryAudioFilename(title, ext);
       const filepath = path.join(config.data.audioDir, filename);
       fs.writeFileSync(filepath, audioBuffer);
-      const audioUrl = `/audio/${filename}`;
+      let audioUrl = `/audio/${filename}`;
 
       // LRC lyric timestamps, if the engine produced them for THIS take — the
       // takes sing the same words at different moments, so a shared LRC would
@@ -1850,6 +1851,9 @@ export async function runMinimaxGeneration(job: GenerationJob, deps: MinimaxGene
         }
         timing.push({ name: 'Whisper', ms: Math.round(performance.now() - wStart) });
       }
+
+      // Last: nothing reads or writes these files after this, and no row or client has the URLs yet.
+      [audioUrl, masteredUrl] = await storeRenders([audioUrl, masteredUrl], log);
 
       const songId = uuidv4();
       getDb().prepare(`

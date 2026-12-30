@@ -7,6 +7,7 @@ import { libraryAudioFilename } from '../../library/audioFilename.js';
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { fadeWavFile, wavDurationSec } from '../../audioCrop.js';
+import { storeRenders } from '../../audio/songFormat.js';
 import { runPostProcessingChain, scoreRawTracks } from '../../generation/postProcessing.js';
 import { startGenerationLog, logGeneration, logGenerationParams, finishGenerationLog, failGenerationLog } from '../../logger.js';
 import { heartmulaClient } from './client.js';
@@ -189,7 +190,7 @@ export async function runHeartmulaGeneration(job: GenerationJob, ctx: Generation
       const faded = fadeWavFile(filepath, 'out', HEARTMULA_COVER_FADE_S, 'equalpower');
       log('INFO', `[HeartMuLa] Cover hit the lead-sheet length: ${faded.toFixed(2)} s fade-out`);
     }
-    const audioUrl = `/audio/${filename}`;
+    let audioUrl = `/audio/${filename}`;
     const duration = wavDurationSec(filepath) || wire.duration_s;
     artifacts.push({ kind: 'audio', trackIndex: 0, url: audioUrl });
     ctx.hooks.onArtifact(artifacts[0]);
@@ -210,6 +211,9 @@ export async function runHeartmulaGeneration(job: GenerationJob, ctx: Generation
       ppQuality = scoreRawTracks([audioUrl], log)[0];
     }
     checkCancelled();
+    // Last: nothing reads or writes these files after this, and no row or client has the URLs yet.
+    [audioUrl, masteredUrl] = await storeRenders([audioUrl, masteredUrl], log);
+    artifacts[0].url = audioUrl;
     const songId = randomUUID();
     const { heartmulaCover: _rolls, ...params } = job.params as Record<string, unknown>;
     const trackParams = {

@@ -196,6 +196,15 @@ test('HeartMuLa contract, queued picks, validation, persistence, cancellation an
       const saved = (o) => fs.readFileSync(path.join(config.data.audioDir,
         path.basename(getDb().prepare('SELECT audio_url FROM songs WHERE id=?').get(o.songIds[0]).audio_url)));
       assert.ok(saved(outcome).equals(wav), 'plain synth at its duration limit is not faded');
+      // Saved as FLAC: the row, the result and the artifact name the one file that is left.
+      config.data.songSaveFormat = 'flac';
+      const stored = await heartmulaBackend.generate(makeJob(), makeContext());
+      config.data.songSaveFormat = 'wav';
+      const storedUrl = getDb().prepare('SELECT audio_url FROM songs WHERE id=?').get(stored.songIds[0]).audio_url;
+      assert.ok(storedUrl.endsWith('.flac'));
+      assert.deepEqual([stored.result.audioUrls[0], stored.artifacts[0].url], [storedUrl, storedUrl]);
+      assert.equal(saved(stored).toString('latin1', 0, 4), 'fLaC');
+      assert.ok(!fs.existsSync(path.join(config.data.audioDir, path.basename(storedUrl).replace('.flac', '.wav'))));
       // A cover cut by the lead-sheet cap fades to silence over its last 1.5 s; one that ended on EOS is untouched.
       const coverEnvelope = buildEnvelope({...raw, backendOverride: 'heartmula', taskType: 'cover', heartmulaCover: rolls},
         'fixture-user', 'cover-job', Date.now());
@@ -214,11 +223,11 @@ test('HeartMuLa contract, queued picks, validation, persistence, cancellation an
       job = makeJob(); ctx = makeContext();
       assert.equal((await heartmulaBackend.generate(job, ctx)).endReason, 'cancelled');
       assert.ok(calls.some(c => c.url.includes('cancel=1')));
-      assert.equal(getDb().prepare('SELECT count(*) AS n FROM songs').get().n, 3);
+      assert.equal(getDb().prepare('SELECT count(*) AS n FROM songs').get().n, 4);
       cancelOnSubmit = false; cancelOnPoll = true;
       job = makeJob(); ctx = makeContext();
       assert.equal((await heartmulaBackend.generate(job, ctx)).endReason, 'cancelled');
-      assert.equal(getDb().prepare('SELECT count(*) AS n FROM songs').get().n, 3);
+      assert.equal(getDb().prepare('SELECT count(*) AS n FROM songs').get().n, 4);
       cancelOnPoll = false; failJob = true;
       job = makeJob(); ctx = makeContext();
       assert.equal((await heartmulaBackend.generate(job, ctx)).endReason, 'failed');

@@ -219,6 +219,11 @@ export function parseUnslothKeyless(v: string | undefined): boolean {
   return v === '1';
 }
 
+/** How finished renders are stored. FLAC only when asked for by name; anything else is WAV. */
+export function parseSongSaveFormat(v: string | undefined): 'wav' | 'flac' {
+  return v?.trim().toLowerCase() === 'flac' ? 'flac' : 'wav';
+}
+
 /** Worker scope behind config.aceServer.url. Declared here so the getter has
  *  no import cycle; services/engineWorkers.ts owns what goes in it. A
  *  secondary worker sets scopedUrl; the primary leaves it undefined. */
@@ -348,6 +353,8 @@ export const config = {
     dir: resolveDataDir(process.env.DATA_DIR),
     /** Where /api/download/:id/save writes; '' = browser download only. */
     downloadDir: resolveDataPath(process.env.DOWNLOAD_DIR || ''),
+    /** What services/audio/songFormat.ts stores finished renders as. */
+    songSaveFormat: parseSongSaveFormat(process.env.SONG_SAVE_FORMAT),
     get dbPath() {
       return path.join(this.dir, 'hotstep.db');
     },
@@ -503,7 +510,7 @@ export const EXPOSED_ENV_KEYS = [
   'LABEL_GENIUS_CONCURRENCY', 'LABEL_GENIUS_MIN_INTERVAL_MS',
   'LABEL_CAPTION_CONCURRENCY', 'LABEL_CAPTION_MIN_INTERVAL_MS',
   // Paths
-  'LYRICS_EXPORT_DIR', 'MUSCRIPTOR_MODELS_DIR', 'DOWNLOAD_DIR',
+  'LYRICS_EXPORT_DIR', 'MUSCRIPTOR_MODELS_DIR', 'DOWNLOAD_DIR', 'SONG_SAVE_FORMAT',
   // Training workers
   'TRAINING_WORKERS', 'TRAINING_WORKER_TOKEN', 'WORKER_TOKEN',
 ] as const;
@@ -633,6 +640,8 @@ export function reloadEnvConfig(envText?: string): string[] {
   apply('WORKER_TOKEN', v => { config.workers.acceptToken = v; }, () => config.workers.acceptToken);
   apply('DOWNLOAD_DIR', v => { config.data.downloadDir = resolveDataPath(v); },
     () => config.data.downloadDir);
+  apply('SONG_SAVE_FORMAT', v => { config.data.songSaveFormat = parseSongSaveFormat(v); },
+    () => config.data.songSaveFormat);
   apply('LYRICS_EXPORT_DIR', v => {
     config.lireek.exportDir = resolveDataPath(v) || path.join(config.data.dir, 'lyrics');
   }, () => config.lireek.exportDir);

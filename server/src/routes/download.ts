@@ -2,7 +2,7 @@
 //
 // GET /api/songs/:id/download?format=wav|flac|opus|mp3&bitrate=192&version=original|mastered|noadapter
 //
-// Converts the source WAV to the requested format, embeds metadata tags
+// Converts the source WAV or FLAC to the requested format, embeds metadata tags
 // and cover art (when available), and streams it back with a
 // Content-Disposition header for browser download.
 
@@ -12,6 +12,7 @@ import path from 'path';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { config, getFFmpegPath } from '../config.js';
+import { isFlac, readAudioAsWav } from '../services/audio/songFormat.js';
 import { getDb } from '../db/database.js';
 import { markDownloadedByAudioUrl } from '../db/lireekDb.js';
 import { revealCommand, saveIntoDir } from '../services/downloadSave.js';
@@ -31,7 +32,13 @@ function getMp3CodecPath(): string {
   return path.join(path.dirname(config.aceServer.exe), `mp3-codec${ext}`);
 }
 
-/** Convert WAV to target format with optional metadata embedding */
+/** Write the source's audio as an untagged WAV: a copy, or a decode when it is stored as FLAC. */
+function writeWav(sourcePath: string, outputPath: string): void {
+  if (isFlac(sourcePath)) fs.writeFileSync(outputPath, readAudioAsWav(sourcePath));
+  else fs.copyFileSync(sourcePath, outputPath);
+}
+
+/** Convert a render to the target format with optional metadata embedding */
 async function convertAudio(
   sourcePath: string,
   format: string,
@@ -43,13 +50,14 @@ async function convertAudio(
 
   // WAV without metadata — fast copy, no conversion
   if (format === 'wav' && !hasMeta) {
-    fs.copyFileSync(sourcePath, outputPath);
+    writeWav(sourcePath, outputPath);
     return;
   }
 
   // MP3 without metadata — use mp3-codec.exe if available (faster, no ffmpeg dep)
   // When metadata IS present, we must use ffmpeg so ID3 tags get written.
-  if (format === 'mp3' && !hasMeta) {
+  // The codec reads WAV only, so a FLAC source takes the ffmpeg path as well.
+  if (format === 'mp3' && !hasMeta && !isFlac(sourcePath)) {
     const codec = getMp3CodecPath();
     if (fs.existsSync(codec)) {
       await execFileAsync(codec, [
@@ -65,7 +73,7 @@ async function convertAudio(
   if (!ffmpegPath) {
     // No ffmpeg — for WAV, fall back to raw copy (no metadata)
     if (format === 'wav') {
-      fs.copyFileSync(sourcePath, outputPath);
+      writeWav(sourcePath, outputPath);
       return;
     }
     throw new Error(`Cannot convert to ${format} — ffmpeg not available`);

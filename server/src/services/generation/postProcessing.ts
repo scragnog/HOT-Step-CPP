@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { performance } from 'perf_hooks';
 import { config } from '../../config.js';
+import { isFlac, readAudioAsWav } from '../audio/songFormat.js';
 import { aceClient } from '../../services/aceClient.js';
 import { runMastering } from '../../routes/mastering.js';
 import { applyVstChain, vstChainActive } from '../../routes/vst.js';
@@ -433,14 +434,16 @@ export async function runPostProcessingChain(
     const audioFilename = path.basename(audioUrl);
     const rawWavPath = path.join(config.data.audioDir, audioFilename);
 
-    if (!rawWavPath.endsWith('.wav')) { masteredUrls.push(''); continue; }
+    const rawIsFlac = isFlac(rawWavPath);
+    if (!rawIsFlac && !rawWavPath.endsWith('.wav')) { masteredUrls.push(''); continue; }
 
-    const ext2 = path.extname(audioFilename);
-    const base2 = path.basename(audioFilename, ext2);
-    const processedFilename = `${base2}_mastered${ext2}`;
+    // Every stage reads and writes WAV, so a song stored as FLAC is worked on as
+    // a decoded copy and the caller stores the master the way Settings asks.
+    const processedFilename = `${path.parse(audioFilename).name}_mastered.wav`;
     const processedPath = path.join(config.data.audioDir, processedFilename);
 
-    fs.copyFileSync(rawWavPath, processedPath);
+    if (rawIsFlac) fs.writeFileSync(processedPath, readAudioAsWav(rawWavPath));
+    else fs.copyFileSync(rawWavPath, processedPath);
     let anyStageRan = false;
     const trackQuality: TrackQualityScores = {};
 
@@ -455,7 +458,8 @@ export async function runPostProcessingChain(
         if (!params.parallelQualityEval) {
           setStage(`Quality check (unmastered)${totalTracks > 1 ? ` (${i+1}/${totalTracks})` : ''}...`);
         }
-        const result = evaluateAudioQuality(rawWavPath);
+        // No stage has run yet, so the working copy still holds the raw audio.
+        const result = evaluateAudioQuality(rawIsFlac ? processedPath : rawWavPath);
         trackQuality.unmastered = result;
         log('INFO', formatQualityLog(result, `Unmastered ${audioFilename}`));
       } catch (qeErr: any) {

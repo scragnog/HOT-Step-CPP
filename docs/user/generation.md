@@ -371,7 +371,7 @@ Post-processing never overwrites the render. It works on a copy, and the song ke
 the original and the processed file; the Library lets you play either. If the master
 switch was off when a song was made, Run Post-Processing in the track's menu runs the
 chain on it later, with your current settings and even with the master switch off. It
-needs the raw WAV render. A song that has already been processed is refused, so a chain
+needs the raw WAV or FLAC render. A song that has already been processed is refused, so a chain
 cannot be stacked twice; Remove Post-Processed Version in the same menu deletes the
 processed copy. See [Library](studios/library.md).
 

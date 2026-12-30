@@ -66,6 +66,7 @@ function getResolvedDefaults(): Record<string, string> {
     CUDA_VISIBLE_DEVICES: config.aceServer.cudaVisibleDevices,
     SERVER_PORT: String(config.server.port),
     DATA_DIR: config.data.dir,
+    SONG_SAVE_FORMAT: config.data.songSaveFormat,
     MUSCRIPTOR_MODELS_DIR: MUSCRIPTOR_MODELS_DIR,
     LLM_TIMEOUT_MS: String(config.lireek.llmTimeoutMs),
   };

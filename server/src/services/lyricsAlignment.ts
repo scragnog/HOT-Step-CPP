@@ -30,6 +30,7 @@
 import fs from 'fs';
 import { HOP_SEC, fileEnvelope } from './audioActivity.js';
 import { removeSlice, sliceToWav } from './audioSlice.js';
+import { readAudioAsWav } from './audio/songFormat.js';
 import { vocalStems } from './vocalStemCache.js';
 import { normaliseWord, pairByText } from './textPairing.js';
 import { alignerLyrics } from './lyricsPronunciation.js';
@@ -1974,7 +1975,7 @@ export async function runSongAlignment(req: AlignmentRequest): Promise<Alignment
         // Spelled the way it is sung, not the way it is written; the map that
         // folds the spans back onto these words travels with it.
         const sung = alignerLyrics(lyrics);
-        const aligned = await yue2Align(fs.readFileSync(audioPath), sung.text);
+        const aligned = await yue2Align(readAudioAsWav(audioPath), sung.text);
         ctcModel = aligned.model;
         const json = yue2LyricsJson(lyrics, aligned.words, sung);
         ctcLines = json.lines;

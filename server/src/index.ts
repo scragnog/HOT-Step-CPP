@@ -241,6 +241,8 @@ app.use('/audio', express.static(config.data.audioDir, {
       res.setHeader('Content-Type', 'audio/mpeg');
     } else if (filePath.endsWith('.wav')) {
       res.setHeader('Content-Type', 'audio/wav');
+    } else if (filePath.endsWith('.flac')) {
+      res.setHeader('Content-Type', 'audio/flac');
     }
   },
 }));

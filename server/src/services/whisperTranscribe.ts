@@ -19,6 +19,7 @@ import { pipeline } from 'stream/promises';
 import { config } from '../config.js';
 import { planWhisperWindows } from './audioActivity.js';
 import { removeSlice, sliceToWav } from './audioSlice.js';
+import { isFlac, withWavFile } from './audio/songFormat.js';
 
 const execFileAsync = promisify(execFile);
 let resolvedWhisperExe: string | null = null;
@@ -794,6 +795,8 @@ export async function transcribeTrack(
   sourceLyrics: string,
   options: TranscribeTrackOptions = {},
 ): Promise<WhisperResult | null> {
+  // The window plan reads samples and the CLI reads the file, both as WAV.
+  if (isFlac(audioPath)) return withWavFile(audioPath, wav => transcribeTrack(wav, sourceLyrics, options));
   const plan = planWhisperWindows(audioPath, {
     maxWindowSec: options.maxWindowSec ?? config.whisper.windowSec,
   });

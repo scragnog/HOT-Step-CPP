@@ -8,6 +8,7 @@ import { engineReady } from '../../../engineState.js';
 import { aceClient, type AceJobStatus } from '../../aceClient.js';
 import { isEngineSuspended } from '../../aceEngineProcess.js';
 import { wavDurationSec } from '../../audioCrop.js';
+import { storeRenders } from '../../audio/songFormat.js';
 import { captionTitle, libraryAudioFilename } from '../../library/audioFilename.js';
 import { flashCoverInput } from './cover.js';
 import { flashCodesPath, validFlashCodes } from './codes.js';
@@ -729,7 +730,7 @@ async function finishJob(
   const filename = libraryAudioFilename(title, 'wav');
   const filepath = path.join(config.data.audioDir, filename);
   fs.writeFileSync(filepath, wav, { flag: 'wx' });
-  const audioUrl = '/audio/' + filename;
+  let audioUrl = '/audio/' + filename;
   const id = randomUUID();
   // The engine reports the files that rendered the song, defaults resolved.
   const { flash_plan: { models, music_codes: codes, ...plan }, abc } = detail;
@@ -772,6 +773,8 @@ async function finishJob(
       quality = scoreRawTracks([audioUrl], log)[0];
     }
     ctx.signal.throwIfAborted();
+    // Last: nothing reads or writes these files after this, and no row or client has the URLs yet.
+    [audioUrl, masteredUrl] = await storeRenders([audioUrl, masteredUrl], log);
     const { submission } = ctx.envelope;
     const stored = {
       source: firstText(submission, ['source']) || undefined,
@@ -791,7 +794,7 @@ async function finishJob(
       duration, bpm, plan.keyscale, plan.timesignature, JSON.stringify(stored),
       masteredUrl, quality?.unmastered || quality?.mastered ? JSON.stringify(quality) : null, 'flash');
   } catch (error) {
-    fs.rmSync(filepath, { force: true });
+    fs.rmSync(path.join(config.data.audioDir, path.basename(audioUrl)), { force: true });
     fs.rmSync(codesPath, { force: true });
     fs.rmSync(lrcPath, { force: true });
     if (masteredUrl) fs.rmSync(path.join(config.data.audioDir, path.basename(masteredUrl)), { force: true });

@@ -10,14 +10,15 @@
 // JSON and points an <audio> element straight at the URL, which streams over
 // Range requests the way the browser has always been good at.
 //
-// Everything the app renders is WAV, so there is no decoder here — the header
-// says where the samples are and how wide they are, and we stride over them.
-// Anything else (mp3/flac, which only exist as explicit downloads) reports
+// Renders are WAV: the header says where the samples are and how wide they are,
+// and we stride over them. A render stored as FLAC is decoded to a temporary WAV
+// first. Anything else (mp3, which only exists as an explicit download) reports
 // unsupported and the UI draws a flat strip rather than failing.
 
 import fs from 'fs';
 import path from 'path';
 import { config } from '../../config.js';
+import { isFlac, readAudioAsWav } from './songFormat.js';
 
 /** Bumped when the on-disk shape changes, which invalidates every cache file. */
 const PEAKS_VERSION = 1;
@@ -136,6 +137,15 @@ function computeFromFile(filePath: string): PeaksData {
     ...base, duration: 0, sampleRate, channels, min: [], max: [], unsupported: reason,
   });
 
+  if (isFlac(filePath)) {
+    const wav = path.join(cacheDir(), `decode_${process.pid}.wav`);
+    try {
+      fs.writeFileSync(wav, readAudioAsWav(filePath));
+      return { ...computeFromFile(wav), srcSize: stat.size, srcMtimeMs: stat.mtimeMs };
+    } finally {
+      fs.rmSync(wav, { force: true });
+    }
+  }
   if (path.extname(filePath).toLowerCase() !== '.wav') {
     return unsupported(`unsupported extension ${path.extname(filePath)}`);
   }

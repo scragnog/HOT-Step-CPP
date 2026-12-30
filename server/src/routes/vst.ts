@@ -13,6 +13,7 @@ import path from 'path';
 import { execFile, spawn, ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import { config } from '../config.js';
+import { isFlac, readAudioAsWav } from '../services/audio/songFormat.js';
 import type {
   VstPlugin, ChainEntry, ChainConfig, ScanPluginsResponse, GetChainResponse, UpdateChainResponse,
   GuiResponse, ProcessResponse, MonitorStartResponse, MonitorStopResponse, MonitorSwitchResponse,
@@ -394,6 +395,18 @@ function resolveTrackPath(trackPath: string): string {
   return path.join(config.data.audioDir, filename);
 }
 
+/** The WAV vst-host plays for a track: the file itself, or a decoded copy of a FLAC song.
+ *  One copy exists at a time; the host loads a track whole, so the last one is free to go. */
+function monitorInput(track: string): string {
+  const dir = path.join(config.data.dir, 'tmp', 'vst-monitor');
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* still being loaded: the next call takes it */ }
+  if (!isFlac(track)) return track;
+  fs.mkdirSync(dir, { recursive: true });
+  const wav = path.join(dir, `${Date.now()}.wav`);
+  fs.writeFileSync(wav, readAudioAsWav(track));
+  return wav;
+}
+
 // POST /monitor/start — Start real-time monitoring
 router.post('/monitor/start', async (req, res) => {
   if (!monitorSupported) {
@@ -447,7 +460,8 @@ router.post('/monitor/start', async (req, res) => {
     fs.writeFileSync(tempChainFile, JSON.stringify(chainData), 'utf-8');
 
     // Write initial control file
-    writeMonitorControl({ track: absTrackPath, action: 'play' }, true);
+    const input = monitorInput(absTrackPath);
+    writeMonitorControl({ track: input, action: 'play' }, true);
     monitorPaused = false;
     monitorCurrentTrack = absTrackPath;
 
@@ -456,7 +470,7 @@ router.post('/monitor/start', async (req, res) => {
     const child = spawn(exe, [
       '--monitor',
       '--chain', tempChainFile,
-      '--input', absTrackPath,
+      '--input', input,
       '--control', monitorControlFile(),
       '--status', monitorStatusFile(),
     ], {
@@ -522,7 +536,7 @@ router.post('/monitor/switch', (req, res) => {
   }
 
   console.log(`[VST] Monitor switching track → ${path.basename(absTrackPath)}`);
-  writeMonitorControl({ track: absTrackPath, action: 'play' });
+  writeMonitorControl({ track: monitorInput(absTrackPath), action: 'play' });
   monitorCurrentTrack = absTrackPath;
   monitorPaused = false;
   res.json({ ok: true } satisfies MonitorSwitchResponse);
@@ -695,7 +709,8 @@ router.post('/monitor/restart', async (_req, res) => {
       })),
     };
     fs.writeFileSync(tempChainFile, JSON.stringify(chainData), 'utf-8');
-    writeMonitorControl({ track, action: 'play' }, true);
+    const input = monitorInput(track);
+    writeMonitorControl({ track: input, action: 'play' }, true);
     monitorCurrentTrack = track;
 
     console.log(`[VST] Restarting monitor: ${enabled.length} plugin(s), track=${path.basename(track)}`);
@@ -703,7 +718,7 @@ router.post('/monitor/restart', async (_req, res) => {
     const child = spawn(exe, [
       '--monitor',
       '--chain', tempChainFile,
-      '--input', track,
+      '--input', input,
       '--control', monitorControlFile(),
       '--status', monitorStatusFile(),
     ], { stdio: ['ignore', 'pipe', 'pipe'] });

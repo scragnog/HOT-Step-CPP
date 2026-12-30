@@ -15,6 +15,7 @@ import multer from 'multer';
 import { config, getFFmpegPath } from '../config.js';
 import { getUserId } from './auth.js';
 import { precomputePeaks } from '../services/audio/peaks.js';
+import { isFlac, readAudioAsWav, storeRenders } from '../services/audio/songFormat.js';
 import { getDb } from '../db/database.js';
 import type {
   UploadReferenceResponse, ListReferencesResponse, DeleteReferenceResponse, RunMasteringResponse,
@@ -147,7 +148,9 @@ export async function runMastering(targetPath: string, referencePath: string, ou
   try {
     // Step 1: Convert inputs to WAV
     console.log(`[Mastering] Preparing inputs...`);
-    await convertToWav(targetPath, tempTargetWav);
+    // convertToWav resamples FLAC to 48 kHz, which suits a reference; the song keeps its own rate.
+    if (isFlac(targetPath)) fs.writeFileSync(tempTargetWav, readAudioAsWav(targetPath));
+    else await convertToWav(targetPath, tempTargetWav);
     await convertToWav(referencePath, tempRefWav);
 
     // Step 2: Run mastering.exe on WAV files
@@ -318,19 +321,28 @@ router.post('/run', async (req, res) => {
       return;
     }
 
-    // Output path: same name with _mastered suffix
+    // Output path: same name with _mastered suffix. A FLAC song is mastered to
+    // WAV first, then stored the way Settings asks.
     const ext = path.extname(audioFilename);
     const base = path.basename(audioFilename, ext);
-    const masteredFilename = `${base}_mastered${ext}`;
-    const masteredPath = path.join(config.data.audioDir, masteredFilename);
-    const masteredUrl = `/audio/${masteredFilename}`;
+    const outputFilename = `${base}_mastered${isFlac(audioFilename) ? '.wav' : ext}`;
 
     // Run mastering
-    await runMastering(targetPath, referencePath, masteredPath);
+    await runMastering(targetPath, referencePath, path.join(config.data.audioDir, outputFilename));
+    const [masteredUrl] = await storeRenders([`/audio/${outputFilename}`],
+      (level, msg) => console[level === 'WARNING' ? 'warn' : 'log'](`[Mastering] ${msg}`));
+    const masteredPath = path.join(config.data.audioDir, path.basename(masteredUrl));
 
     // Update DB with mastered URL
     getDb().prepare('UPDATE songs SET mastered_audio_url = ? WHERE id = ?')
       .run(masteredUrl, songId);
+    // The master this one replaces can be under the other extension, when the setting changed in between.
+    const oldMaster = path.basename(song.mastered_audio_url || '');
+    if (oldMaster !== path.basename(masteredUrl) && [`${base}_mastered.wav`, `${base}_mastered.flac`].includes(oldMaster)) {
+      try { fs.rmSync(path.join(config.data.audioDir, oldMaster), { force: true }); } catch (err: any) {
+        console.warn(`[Mastering] Could not delete ${oldMaster}: ${err.message}`);
+      }
+    }
 
     // Build the waveform for the new file now, so switching to the mastered
     // variant in the player does not wait on it.

@@ -444,6 +444,7 @@ Configuration for engine, server, providers, downloads and storage, with album-p
 | Generation timeout | 10 minutes to 6 hours, per track. |
 | AI services | API keys and endpoints for Gemini, OpenAI, Anthropic, Ollama, LM Studio, llama.cpp, Unsloth and OpenAI-compatible servers, applied live. |
 | Download defaults | WAV, FLAC, Opus or MP3, bitrate, mastered or original, and optional latent file. A Download folder saves downloaded tracks there instead of the browser's download location; zip exports still go through the browser. |
+| Song storage | New songs and masters are stored as WAV, or as FLAC to save space. |
 | Filename trigger | Use an adapter's filename as its trigger word, prepended, appended or replacing the caption. |
 | Display language and theme | Interface language, light or dark theme, and generic artwork sets. |
 | Settings and Lyric Studio backup | Export versioned JSON and preview a validated replacement before confirming import. [Details](docs/user/settings-backup.md). |

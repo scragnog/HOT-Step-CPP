@@ -40,6 +40,7 @@ import { libraryAudioFilename } from '../../library/audioFilename.js';
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
+import { storeRenders } from '../../audio/songFormat.js';
 import { requireAdapterFiles } from '../../generation/adapterFiles.js';
 import { runPostProcessingChain, scoreRawTracks } from '../../generation/postProcessing.js';
 import type { PostProcessParams } from '../../generation/postProcessing.js';
@@ -1881,6 +1882,9 @@ async function finishYue2Job(
       (Number.isFinite(requestedBpm) && requestedBpm > 0 ? requestedBpm : 0);
     const keyScale = abcKeyString(suppliedScore) ||
       (typeof job.params.keyScale === 'string' ? job.params.keyScale.trim() : '');
+
+    // Last: nothing reads or writes these files after this, and no row or client has the URLs yet.
+    for (const urls of [audioUrls, masteredUrls]) urls.splice(0, urls.length, ...await storeRenders(urls, log));
 
     // ── Persist: one song row per track ──
     const songIds: string[] = [];

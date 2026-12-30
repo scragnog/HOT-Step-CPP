@@ -16,6 +16,7 @@ import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
 import { config, getFFmpegPath } from '../config.js';
+import { isFlac, readAudioAsWav } from './audio/songFormat.js';
 
 
 /** Extensions the C++ engine can decode natively */
@@ -76,7 +77,8 @@ function isEngineCompatibleWav(filePath: string): boolean {
  * - WAV 24/32-bit, float, or non-PCM: converted to 48 kHz stereo PCM16 via ffmpeg
  * - Other formats (FLAC, OGG, M4A, etc.): converted via ffmpeg
  *
- * Converted files are cached as `<original>.engine.wav` next to the original.
+ * Converted files are cached as `<original>.engine.wav` next to the original,
+ * except for library songs stored as FLAC (see songWavForEngine).
  */
 export function ensureEngineFormat(filePath: string, cacheDir?: string): Buffer {
   return fs.readFileSync(engineFormatPath(filePath, cacheDir));
@@ -90,6 +92,11 @@ export function engineFormatPath(filePath: string, cacheDir?: string): string {
   // MP3: always engine-compatible
   if (ext === '.mp3') {
     return filePath;
+  }
+
+  // A library song stored as FLAC goes to the engine as the WAV it was made from.
+  if (!cacheDir && isFlac(filePath) && path.dirname(path.resolve(filePath)) === path.resolve(config.data.audioDir)) {
+    return songWavForEngine(filePath);
   }
 
   // WAV: only compatible if 16-bit PCM
@@ -156,6 +163,27 @@ export function engineFormatPath(filePath: string, cacheDir?: string): string {
   console.log(`[audioConvert] Done in ${elapsed}s → ${path.basename(wavPath)} (${size} MB)`);
 
   return wavPath;
+}
+
+/** Decoded copies of FLAC songs live in tmp/ for a day after their last use: beside the
+ *  song they would undo the disk space FLAC saves. Keyed by size and mtime, because a
+ *  crop or fade rewrites the song under the same name. */
+function songWavForEngine(filePath: string): string {
+  const dir = path.join(config.data.dir, 'tmp', 'song-wav');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const name of fs.readdirSync(dir)) {
+    const old = path.join(dir, name);
+    try { if (Date.now() - fs.statSync(old).mtimeMs > 86_400_000) removeSync(old, { force: true }); } catch { /* in use */ }
+  }
+  const stat = fs.statSync(filePath);
+  const wav = path.join(dir, `${path.basename(filePath)}.${stat.size}.${Math.trunc(stat.mtimeMs)}.wav`);
+  if (!fs.existsSync(wav)) {
+    fs.writeFileSync(`${wav}.part`, readAudioAsWav(filePath));
+    fs.renameSync(`${wav}.part`, wav);
+  }
+  const out = engineFormatPath(wav, dir);
+  for (const used of [wav, out]) fs.utimesSync(used, new Date(), new Date());
+  return out;
 }
 
 /**

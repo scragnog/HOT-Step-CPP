@@ -7,12 +7,12 @@
 //
 // This measures a short-term RMS envelope and returns windows that start and
 // end in a quiet gap, capped at a length the CLI can finish. It reads WAV
-// directly (the app's renders are WAV) and answers one whole-file window for
+// directly (renders are WAV, or FLAC read back as WAV) and answers one whole-file window for
 // anything it cannot decode, so a missing decode is a slower run, never a
 // failed one.
 
-import fs from 'fs';
 import path from 'path';
+import { readAudioAsWav } from './audio/songFormat.js';
 import { parseWavHeader } from './audioCrop.js';
 
 export interface AudioWindow {
@@ -42,10 +42,10 @@ function wavFormatTag(buf: Buffer): number {
   return 1;
 }
 
-/** Mono mix of a WAV file's samples, or null when it is not a WAV we can read. */
+/** Mono mix of a WAV or FLAC file's samples, or null when it is neither. */
 export function decodeWavMono(filePath: string): DecodedWav | null {
   try {
-    const buf = fs.readFileSync(filePath);
+    const buf = readAudioAsWav(filePath);
     const info = parseWavHeader(buf);
     const bytesPerSample = info.bitsPerSample / 8;
     const frameSize = bytesPerSample * info.numChannels;

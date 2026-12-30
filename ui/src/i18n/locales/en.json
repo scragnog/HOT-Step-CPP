@@ -2925,6 +2925,8 @@
     "settings.env.lyricsExportDirDesc": "Where exported lyrics files are saved.",
     "settings.env.downloadDir": "Download folder",
     "settings.env.downloadDirDesc": "Save downloaded tracks into this folder instead of the browser's download location. Leave empty for normal browser downloads. Bulk zip export still goes through the browser.",
+    "settings.env.songSaveFormat": "Save songs as",
+    "settings.env.songSaveFormatDesc": "How new songs and masters are stored in the library. FLAC takes about two thirds of the space. A render that peaks above full scale stays WAV, because FLAC would clip it. Songs you already have don't change.",
     "settings.env.muscriptorModelsDir": "MuScriptor models directory",
     "settings.env.muscriptorModelsDirDesc": "Where MIDI Studio keeps the MuScriptor transcription weights. Leave empty for the default under the data directory. Needs a restart.",
     "settings.ai.llmTimeout": "LLM call timeout (ms)",
