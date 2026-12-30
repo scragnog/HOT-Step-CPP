@@ -55,6 +55,9 @@ test('Refine and Regenerate use the cached provider without mounting the picker'
     throw new Error('Stop after capturing the request');
   });
   const regenerate = t.mock.method(lireekApi, 'regenerateSection', async () => ({ body: 'Refrain' }));
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (input, init) => input === '/api/remote-access/session'
+    ? Response.json({ enabled: true, loginNeeded: false }) : originalFetch(input, init));
   t.mock.method(authApi, 'autoLogin', async () => ({ token: 'test-token', user: null }));
   await act(async () => root.render(createElement(QueryClientProvider, { client }, createElement(AuthProvider))));
 

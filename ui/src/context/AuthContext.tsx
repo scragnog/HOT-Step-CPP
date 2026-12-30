@@ -70,7 +70,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .catch(err => { console.error('[Auth] Auto-login failed:', err); resetUnauthorizedCooldown(); })
       .finally(() => { if (active) setIsLoading(false); });
 
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let checkingSession = false;
+    let recheckRequested = false;
     const checkSession = async () => {
+      if (checkingSession) { recheckRequested = true; return; }
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+      checkingSession = true;
       try {
         const response = await fetch('/api/remote-access/session');
         if (!response.ok) throw new Error('Session check failed');
@@ -79,7 +86,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (session.loginNeeded) { setRemoteState('login'); setIsLoading(false); }
         else { setStarted(true); setRemoteState('ready'); login(); }
       } catch (err) {
-        if (active) { console.error('[Auth] Session check failed:', err); setRemoteState('checking'); setIsLoading(false); }
+        if (active) {
+          console.error('[Auth] Session check failed:', err);
+          retryTimer = setTimeout(() => { void checkSession(); }, 2000);
+        }
+      } finally {
+        checkingSession = false;
+        if (active && recheckRequested) { recheckRequested = false; void checkSession(); }
       }
     };
     const originalFetch = globalThis.fetch;
@@ -113,7 +126,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setOnUnauthorized(() => { void checkSession(); });
     const onLoggedIn = () => { resetUnauthorizedCooldown(); void checkSession(); };
     window.addEventListener('remote-login-complete', onLoggedIn);
-    return () => { active = false; setOnUnauthorized(null); window.removeEventListener('remote-login-complete', onLoggedIn); if (globalThis.fetch === observedFetch) globalThis.fetch = originalFetch; if (xhrPrototype && originalSend && xhrPrototype.send === observedSend) xhrPrototype.send = originalSend; };
+    return () => { active = false; clearTimeout(retryTimer); setOnUnauthorized(null); window.removeEventListener('remote-login-complete', onLoggedIn); if (globalThis.fetch === observedFetch) globalThis.fetch = originalFetch; if (xhrPrototype && originalSend && xhrPrototype.send === observedSend) xhrPrototype.send = originalSend; };
   }, []);
 
   const updateUsername = async (name: string) => {
