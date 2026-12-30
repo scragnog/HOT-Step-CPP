@@ -102,12 +102,18 @@ export async function separateOne(
   onFraction: (f: number) => void,
 ): Promise<void> {
   let body: Buffer;
+  let scratch: string | undefined;
   try {
     // Convert into our own scratch dir, never beside the source: the source is
     // the user's dataset folder and the scanner walks it.
-    body = ensureEngineFormat(srcPath, path.join(config.data.dir, 'tmp', 'yue2-stems'));
+    const scratchRoot = path.join(config.data.dir, 'tmp', 'yue2-stems');
+    fs.mkdirSync(scratchRoot, { recursive: true });
+    scratch = fs.mkdtempSync(path.join(scratchRoot, 'convert-'));
+    body = ensureEngineFormat(srcPath, scratch);
   } catch {
     body = fs.readFileSync(srcPath);  // the engine decodes more than we convert
+  } finally {
+    if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   }
 
   const started = await fetch(`${ACE_URL}/supersep/separate?level=${level}`, {
