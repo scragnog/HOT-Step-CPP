@@ -137,6 +137,7 @@ export function coverSetupFromSong(db: Database.Database, songId: string, userId
   set('coverVoices', c.voices);
   set('keepChords', c.keepChords);
   set('instrumentalMode', p.yue2InstrumentalMode);
+  set('coverRenderer', p.yue2Renderer);
   set('coverTempoMode', c.tempoMode);
   set('coverBpm', c.coverBpm);
   const flash = p.backend === 'flash';

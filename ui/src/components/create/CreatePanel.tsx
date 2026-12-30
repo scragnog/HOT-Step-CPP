@@ -20,6 +20,7 @@ import type { StylePreset } from './stylePresetData';
 import { queueStylePool } from './stylePool';
 import { Yue2Continuation } from './Yue2Continuation';
 import { FlashCodesChip } from './FlashCodesChip';
+import { Yue2RendererSelect, type Yue2Renderer } from './Yue2RendererSelect';
 import type { Yue2Continuation as ContinuationSection } from '../../../../server/src/contracts/yue2Continuation';
 import { Fold } from '@/components/shared/controls/Fold';
 import { MetadataSection } from './MetadataSection';
@@ -32,7 +33,7 @@ import { applyCreateDraft, applySongEngineParams, createContentParams, createYue
 import { useStudioDraftMirror } from '@/services/studioDraftMirror';
 import { StudioDraftPicker } from '@/components/shared/overlays/StudioDraftPicker';
 import { useBackendStore } from '@/stores/backendStore';
-import { setBackendParamFor, setYue2ScoreInputs } from '@/stores/globalParamsStore';
+import { flashRendererParams, setBackendParamFor, setYue2ScoreInputs } from '@/stores/globalParamsStore';
 import { expandWildcards, hasWildcards, randomWildcardSeed } from '@/utils/wildcardUtils';
 import {
   MM3_CAPTION_SOURCES_KEY, clearMm3CaptionSources, pickNearestBpmTrack,
@@ -104,6 +105,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
   const [yue2FlashCodes, setYue2FlashCodes] = useState(() =>
     scoreDraft.caption === caption && scoreDraft.lyrics === lyrics ? draftFlashCodes : '');
   useLayoutEffect(() => { draftFlashCodes = yue2FlashCodes; }, [yue2FlashCodes]);
+  const [yue2Renderer, setYue2Renderer] = usePersistedState<Yue2Renderer>('hs-yue2Renderer', 'yue2');
 
   // ── Compose-time caption helpers (MDMAchine) ──
   const [loraTrigger, setLoraTrigger] = usePersistedState('hs-lora-trigger', '');
@@ -391,7 +393,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     'hs-title': title, 'hs-artist': artist, 'hs-subject': subject, 'hs-bpm': bpm, 'hs-keyScale': keyScale,
     'hs-timeSignature': timeSignature, 'hs-duration': duration, 'hs-vocalLanguage': vocalLanguage,
     'hs-vocalGender': vocalGender, 'hs-sourceLatentUrl': sourceLatentUrl,
-    'hs-mm3CaptionSources': mm3Sources, 'hs-yue2CaptionDataset': yue2DatasetChoice,
+    'hs-mm3CaptionSources': mm3Sources, 'hs-yue2CaptionDataset': yue2DatasetChoice, 'hs-yue2Renderer': yue2Renderer,
     ...(yue2Ds.datasetId ? { [`hs-yue2CaptionSource:ds:${yue2Ds.datasetId}`]: yue2Selection } : {}),
   }, activeBackendId ? { backendId: activeBackendId } : {});
   // A loaded draft goes through the same persisted keys the form reads, so
@@ -505,6 +507,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     if (yue2Reuse) {
       const replay = createYue2Replay(gpData);
       setContinuation(replay.continuation);
+      setYue2Renderer(gpData.yue2?.flash ? 'flash' : 'yue2');
       // Old covers, builds and continuations could carry a stray ID they never used.
       const { yue2FlashCodes: codes, ...shared } = replay.shared;
       if (typeof codes === 'string' && !reuseData.scoreOnly && !replay.continuation && !gpData.yue2Cover && !gpData.yue2Build) {
@@ -634,6 +637,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       resolvedCaption, resolvedLyrics });
     // Build by section supplies its own tokens. Only the one-shot draft owns the chip.
     if (mode !== 'build' && yue2Ui && yue2FlashCodes) return { ...params, yue2FlashCodes };
+    if (mode !== 'build' && yue2Ui && yue2Renderer === 'flash') Object.assign(params, flashRendererParams());
     // A mismatch decision belongs to the caption the user reviewed.
     if (mode !== 'pool' && yue2Ui && !yue2CotOff && yue2Abc.trim()) {
       const choice = mismatchAllowed ? { side: 'mismatch allowed', semitones: 0 }
@@ -947,6 +951,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       {/* Generate button */}
       {yue2Ui && yue2FlashCodes && <div className="px-4 pb-3"><FlashCodesChip songId={yue2FlashCodes}
         onClear={() => setYue2FlashCodes('')} /></div>}
+      {yue2Ui && !yue2FlashCodes && <div className="px-4 pb-3"><Yue2RendererSelect value={yue2Renderer} onChange={setYue2Renderer} /></div>}
       {yue2Ui && !yue2FlashCodes && <div className="px-4 pb-3"><Yue2Continuation value={continuation} onChange={setContinuation} /></div>}
       <div className="px-4 py-3 border-t border-zinc-200 dark:border-white/5 space-y-2">
         {yue2Ui && yue2AbcSupplied && !yue2CotOff && !yue2FlashCodes && (

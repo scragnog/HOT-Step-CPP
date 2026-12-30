@@ -17,6 +17,7 @@ import { Search, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalParamsStore } from '../../context/GlobalParamsContext';
+import { flashRendererParams } from '@/stores/globalParamsStore';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { DEFAULT_SETTINGS, type AppSettings } from '../settings/SettingsPanel';
 import { apiClient, ApiError } from '../../services/httpClient';
@@ -41,6 +42,7 @@ import { VOCAL_LANGUAGES } from '@/constants/languages';
 import { useStudioDraftMirror } from '../../services/studioDraftMirror';
 import { studioDraftsApi } from '../../services/studioDraftsApi';
 import { applyReopenedEngine } from './reopenEngine';
+import type { Yue2Renderer } from '@/components/create/Yue2RendererSelect';
 import { SavedCovers } from './SavedCovers';
 import { exportPrepare, structureHash, withoutAlignment, type PrepareV2 } from '@/utils/lyrics/yue2Prepare';
 import { normalizeAbc } from '../../../../server/src/contracts/yue2Prepare';
@@ -292,6 +294,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   // Cover's own AR strength; it replaces the adapter picker's AR scale in every Cover request.
   const [coverArStrength, setCoverArStrength] = useState(COVER_AR_DEFAULT);
   const [coverLyricSchedule, setCoverLyricSchedule] = useState<'off' | 'bias' | 'mask'>(() => restore('coverLyricSchedule', 'off'));
+  const [coverRenderer, setCoverRenderer] = useState<Yue2Renderer>(() => restore('coverRenderer', 'yue2'));
   const [captionMode, setCaptionMode] = useState(() => restore('captionMode', 'custom'));
   const [captionTracks, setCaptionTracks] = useState<Yue2SourceTrack[]>([]);
   const readinessQuery = useQuery({ ...snapshotOptions<Yue2CoverReadiness>('cover', leadSheetReadinessPath(leadSheetSource, dettatoRepair)), enabled: leadSheetMode && !!token });
@@ -513,6 +516,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   useEffect(() => { persist('coverCfgScale', coverCfgScale); }, [coverCfgScale]);
   useEffect(() => { persist('coverGuide', coverGuide); }, [coverGuide]);
   useEffect(() => { persist('coverLyricSchedule', coverLyricSchedule); }, [coverLyricSchedule]);
+  useEffect(() => { persist('coverRenderer', coverRenderer); }, [coverRenderer]);
   useEffect(() => { persist('captionMode', captionMode); }, [captionMode]);
   useEffect(() => { persist('sheetAbc', sheetAbc); }, [sheetAbc]);
   useEffect(() => { persist('scoreSections', scoreSections); }, [scoreSections]);
@@ -524,7 +528,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   const hasCover = !!(sourceFileName || sourceAudioUrl || sourceLatentUrl || songTitle || songArtist || lyrics ||
     sheetAbc || docAbc || buildSessionId || artistCaption || mm3Cover.plank);
   const draft = useStudioDraftMirror('cover', token, { 'cover-studio-mm3Cover': mm3Cover, 'cover-studio-leadSheetSource': leadSheetSource, 'cover-studio-dettatoRepair': dettatoRepair, 'cover-studio-sheetScoreSource': sheetScoreSource, 'cover-studio-chordQuality': chordQuality, 'cover-studio-heartmulaTags': heartmulaTags, 'cover-studio-heartmulaSeed': heartmulaSeed, 'cover-studio-sa3Transform': sa3Transform, 'cover-studio-sa3Seed': sa3Seed, 'cover-studio-sa3Adapter': sa3Adapter, 'cover-studio-sourceFileName': sourceFileName, 'cover-studio-sourceAudioUrl': sourceAudioUrl, 'cover-studio-sourceAssetId': sourceAssetId, 'cover-studio-sourceSongId': sourceSongId, 'cover-studio-metadata': metadata, 'cover-studio-analysis': analysis, 'cover-studio-songArtist': songArtist, 'cover-studio-songTitle': songTitle, 'cover-studio-lyrics': lyrics, 'cover-studio-lyricsSource': lyricsSource, 'cover-studio-datasetAnalysis': datasetAnalysis, 'cover-studio-selectedArtistId': selectedArtistId, 'cover-studio-selectedPreset': selectedPreset, 'cover-studio-artistCaption': artistCaption, 'cover-studio-audioCoverStrength': audioCoverStrength, 'cover-studio-coverNoiseStrength': coverNoiseStrength, 'cover-studio-coverNoiseMethod': coverNoiseMethod, 'cover-studio-tempoScale': tempoScale, 'cover-studio-pitchShift': pitchShift, 'cover-studio-bpmCorrection': bpmCorrection, 'cover-studio-bpmOverride': bpmOverride, 'cover-studio-keyOverride': keyOverride, 'cover-studio-noFsq': noFsq, 'cover-studio-coverInstrumental': instrumental, 'cover-studio-sourceLatentUrl': sourceLatentUrl, 'cover-studio-coverVocalLanguage': leadSheetMode ? flashLanguage : vocalLanguage, 'cover-studio-coverTimbreOverride': timbreOverridePath, 'cover-studio-sepLevel': sepLevel,
-    'cover-studio-sourceMode': sourceMode, 'cover-studio-advancedMode': advancedMode, 'cover-studio-pairMode': renderMode, 'cover-studio-yue2Ar': yue2Ar, 'cover-studio-yue2Nar': yue2Nar, 'cover-studio-coverVoices': coverVoices, 'cover-studio-keepChords': keepChords, 'cover-studio-instrumentalMode': instrumentalMode, 'cover-studio-coverTempoMode': coverTempoMode, 'cover-studio-coverBpm': coverBpm, 'cover-studio-coverKeyShift': coverKeyShift, 'cover-studio-flashKeyShift': flashKeyShift, 'cover-studio-flashVocalOctave': vocalOctave, 'cover-studio-coverCfgScale': coverCfgScale, 'cover-studio-coverGuide': coverGuide, 'cover-studio-coverLyricSchedule': coverLyricSchedule, 'cover-studio-captionMode': captionMode, 'cover-studio-sheetAbc': sheetAbc, 'cover-studio-scoreSections': scoreSections, ...prep.draftFields, 'cover-studio-scoreTempoScale': scoreTempoScale, 'cover-studio-sheetAudioUrl': sheetAudioUrl, 'cover-studio-approvedSheet': approvedSheet, 'cover-studio-selectedYue2ArtistId': selectedYue2ArtistId, 'cover-studio-selectedYue2LyricsSetId': selectedYue2LyricsSetId, 'cover-studio-coveringBand': coveringBand, 'cover-studio-buildMode': buildMode, 'cover-studio-buildSessionId': buildSessionId, 'cover-studio-buildLyricsDraft': buildLyricsDraft },
+    'cover-studio-sourceMode': sourceMode, 'cover-studio-advancedMode': advancedMode, 'cover-studio-pairMode': renderMode, 'cover-studio-yue2Ar': yue2Ar, 'cover-studio-yue2Nar': yue2Nar, 'cover-studio-coverVoices': coverVoices, 'cover-studio-keepChords': keepChords, 'cover-studio-instrumentalMode': instrumentalMode, 'cover-studio-coverTempoMode': coverTempoMode, 'cover-studio-coverBpm': coverBpm, 'cover-studio-coverKeyShift': coverKeyShift, 'cover-studio-flashKeyShift': flashKeyShift, 'cover-studio-flashVocalOctave': vocalOctave, 'cover-studio-coverCfgScale': coverCfgScale, 'cover-studio-coverGuide': coverGuide, 'cover-studio-coverLyricSchedule': coverLyricSchedule, 'cover-studio-coverRenderer': coverRenderer, 'cover-studio-captionMode': captionMode, 'cover-studio-sheetAbc': sheetAbc, 'cover-studio-scoreSections': scoreSections, ...prep.draftFields, 'cover-studio-scoreTempoScale': scoreTempoScale, 'cover-studio-sheetAudioUrl': sheetAudioUrl, 'cover-studio-approvedSheet': approvedSheet, 'cover-studio-selectedYue2ArtistId': selectedYue2ArtistId, 'cover-studio-selectedYue2LyricsSetId': selectedYue2LyricsSetId, 'cover-studio-coveringBand': coveringBand, 'cover-studio-buildMode': buildMode, 'cover-studio-buildSessionId': buildSessionId, 'cover-studio-buildLyricsDraft': buildLyricsDraft },
     { ...(backendId ? { backendId } : {}), ...(sourceAssetId ? { sourceAssetId } : {}), ...(sourceSongId ? { sourceSongId } : {}) }, hasCover);
   const resetCoverActivity = () => {
     coverOpenRef.current++;
@@ -619,6 +623,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     setCoverCfgScale((f['cover-studio-coverCfgScale'] ?? 1) as never);
     setCoverGuide({ ...COVER_GUIDE_DEFAULT, ...((f['cover-studio-coverGuide'] ?? {}) as object) });
     setCoverLyricSchedule((f['cover-studio-coverLyricSchedule'] ?? 'off') as never);
+    setCoverRenderer(f['cover-studio-coverRenderer'] === 'flash' ? 'flash' : 'yue2');
     setCaptionMode((f['cover-studio-captionMode'] ?? 'custom') as never);
     const savedPrepare = f[PREPARE_DRAFT_KEY] as PrepareV2 | undefined;
     const savedAbc = (f['cover-studio-sheetAbc'] as string) ?? savedPrepare?.abc ?? '';
@@ -1556,7 +1561,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
       masteringReference: batchPreset.reference_track_path || '',
     } : undefined;
     const engineParams = { ...gp.getGlobalParams(overrides) as Record<string, unknown>,
-      ...(renderInstrumental ? { yue2InstrumentalMode: instrumentalMode } : {}) };
+      ...(renderInstrumental ? { yue2InstrumentalMode: instrumentalMode } : {}),
+      ...(yue2Mode && coverRenderer === 'flash' ? flashRendererParams() : {}) };
     const aceMode = !leadSheetMode && !mm3Mode && !audioTransformMode;
     return {
       expectedBackend: useBackendStore.getState().activeBackendId, engineParams,
@@ -2346,6 +2352,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
           cfgScale={coverCfgScale} onCfgScale={setCoverCfgScale}
           arStrength={coverArStrength} onArStrength={v => setCoverArStrength(clampCoverAr(v))}
           lyricSchedule={coverLyricSchedule} onLyricSchedule={setCoverLyricSchedule}
+          renderer={coverRenderer} onRenderer={setCoverRenderer}
           guide={coverGuide} onGuide={setCoverGuide} hasSourceAudio={sourceMode === 'audio'}
           canGenerate={canGenerate} isGenerating={isGenerating} onGenerate={handleGenerate}
         />

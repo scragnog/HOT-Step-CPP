@@ -887,6 +887,13 @@ other code, so adherence only decides how the composer picks among them.
 Falling, Arc, Dip), and **Adherence wobble** swings it up and down with a period
 and depth, so the render drifts away from the source and back.
 
+**Renderer** (YuE2 covers) picks what turns the composed cover into audio. **YuE2** is
+its own renderer. **Flash DiT** has ACE Music Flash render the same music, so the cover
+keeps YuE2's melody and word timing with Flash's sound. The choice belongs to Cover
+Studio and to the saved cover, and is not shared with Create. Build by section always
+renders with YuE2. What Flash is given and its 10 minute limit are under
+[YuE2](../backends.md#yue2).
+
 **AR strength** (0 to 10, default 0.6) is Cover Studio's own setting, shown on
 both Prepare and Build. It replaces the adapter picker's AR scale for every
 Cover render, including 0. Values above 0.6 hurt adherence to the score: on

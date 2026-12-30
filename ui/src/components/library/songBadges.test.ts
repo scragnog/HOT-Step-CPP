@@ -14,6 +14,10 @@ test('YuE2 badges use rendered values and include zero AR strength', () => {
   assert.deepEqual(buildSongBadges(s), [{ label: 'ar', value: '0' }, { label: 'vae', value: 'Standard' }]);
 });
 
+test('a YuE2 song Flash rendered shows no YuE2 VAE badge', () => {
+  assert.deepEqual(buildSongBadges(song('yue2', { yue2VaeVariant: 'legacy', yue2Request: { vae_variant: 'standard' }, yue2: { flash: { dit: 'd.gguf' } } })), []);
+});
+
 test('backend badges never read another backend\'s leftover settings', () => {
   const stale = { guidanceScale: 99, inferMethod: 'euler', ditModel: 'ace-BF16.gguf' };
   assert.deepEqual(buildSongBadges(song('minimax-m3', { ...stale, mm3: { cfg_flow: 0 }, mm3LmAdapterScale: 0.5 })),

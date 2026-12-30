@@ -392,6 +392,28 @@ function flashPlanText(value: unknown, label: string): string | undefined {
   return value.trim() || undefined;
 }
 
+function flashSolver(input: Readonly<Record<string, unknown>>): string {
+  const sampler = input.flashSampler ?? DEFAULT_SAMPLER;
+  if (!SAMPLERS.includes(sampler as typeof SAMPLERS[number])) throw new Error('Flash solver must be ab3, midpoint or euler');
+  return sampler as string;
+}
+
+export interface FlashDitOptions { models: BackendModelSelection; sampler: string; steps: number; guidance: number }
+
+/** Flash's DiT settings and file picks for a song YuE2 composes (yue2/flashRender.ts), captured at submit. */
+export function flashDitOptions(raw: unknown = {}): FlashDitOptions {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('YuE2 Flash renderer settings must be an object');
+  const input = raw as Record<string, unknown>;
+  return { models: flashSelection(), sampler: flashSolver(input), steps: knob(input, 'flashSteps'), guidance: knob(input, 'flashGuidance') };
+}
+
+/** Those picks as installed files. The LM never runs, but its file holds the tokenizer. */
+export async function flashDitFiles(models: BackendModelSelection): Promise<Record<string, string>> {
+  const listed = await props();
+  if (!listed?.synth_ready) throw new Error('Renderer: Flash needs the Flash LM, DiT and decoder. Get them in the Model Manager.');
+  return Object.fromEntries(ROLES.map(role => [role, flashModelDefault(role, models[role] ?? '', listed[role])]));
+}
+
 function flashPlanOptions(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const bpm = input.flashPlanBpm;
   if (bpm !== undefined && bpm !== 0 && (typeof bpm !== 'number' || !(bpm >= 0.08 && bpm <= 300))) {
@@ -450,8 +472,7 @@ export function flashOptions(
   if (typeof stream !== 'boolean') throw new Error('Flash streaming must be on or off');
   const loopGuard = input.flashLoopGuard ?? true;
   if (typeof loopGuard !== 'boolean') throw new Error('Flash loop guard must be on or off');
-  const sampler = input.flashSampler ?? DEFAULT_SAMPLER;
-  if (!SAMPLERS.includes(sampler as typeof SAMPLERS[number])) throw new Error('Flash solver must be ab3, midpoint or euler');
+  const sampler = flashSolver(input);
   const redo = String(input.flashRedo ?? '16');
   if (!REDO.includes(redo)) throw new Error('Flash seam redo must be 12, 16 or 32 frames');
   const abc = input.flashAbc ?? true;
@@ -662,7 +683,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   return finishJob(job, ctx, engineJob, wire, knobs, inputTitle, started);
 }
 
-async function submitFlash(body: object): Promise<{ job_id: string; streaming?: boolean }> {
+export async function submitFlash(body: object): Promise<{ job_id: string; streaming?: boolean }> {
   const response = await fetch(config.aceServer.url + '/flash/synth', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

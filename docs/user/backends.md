@@ -408,6 +408,26 @@ What sets it apart:
   LM counts as trained on the base model.
 - Lyric timestamps come from a forced aligner run after the render, switched on per
   render in the Post-Processing cluster. It needs the `mms-fa-f32.gguf` model.
+- **Renderer**, in Create and in Cover Studio, picks what turns YuE2's codec frames into
+  audio. **YuE2** (default) is the NAR half and VAE described above. **Flash DiT** hands
+  the frames to [ACE Music Flash](#ace-music-v1-flash): the same notes, structure and
+  word timing with Flash's sound, the reverse of Flash's own **Renderer: YuE2**. The
+  whole song sits 40 ms later than YuE2's render of it.
+  - It needs Flash's LM, DiT and decoder files, and uses the DiT and decoder chosen in
+    Flash mode with that mode's native solver, steps and guidance. The LM file only
+    supplies the tokenizer. Flash's DiT adapter, sampler plugins and Loop Guard are not
+    used, and YuE2's NAR adapter and NAR settings have no effect. The AR adapter still
+    shapes the music.
+  - Flash's DiT also reads a plan, which YuE2 does not write. It gets the song's caption
+    and lyrics, and the tempo, metre and key of the score YuE2 composed from. With Chain of
+    Thought off there is no score, so it gets Song Info's BPM and key. A blank one reads as
+    not given. The caption goes in without the adapter's trigger word.
+  - Flash renders up to 10 minutes; YuE2 can compose 15. A higher **Max Song Length** is
+    lowered to 10 minutes for the job, so YuE2 stops composing there, and the log says so.
+  - Each song renders once, so **Variations** is off, and these songs do not join a queue
+    batch.
+  - Each studio keeps its own choice and sends it with its own jobs. Build by section and
+    **Render with YuE2: same music** always render with YuE2.
 
 ### What changes what on YuE2
 

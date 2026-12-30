@@ -175,6 +175,14 @@ export function yue2RendererSnapshot(): Record<string, unknown> {
     && (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean')));
 }
 
+/** The fields a YuE2 job carries for Renderer: Flash, with Flash mode's DiT settings. The studio adds
+ *  them to its own job; they never enter backendParams, which every studio sends (#526). */
+export function flashRendererParams(): Record<string, unknown> {
+  const bp = readScoped<Record<string, unknown>>('hs-backendParams', {}, 'flash') ?? {};
+  return { yue2Renderer: 'flash', yue2Flash: Object.fromEntries(['flashSampler', 'flashSteps', 'flashGuidance']
+    .filter(key => bp[key] !== undefined).map(key => [key, bp[key]])) };
+}
+
 /** The YuE2 LM tab's planner/composer sampler settings and CFG, whichever
  *  backend is active: training previews render with them. */
 export function yue2SamplerSnapshot(): Record<string, number | string> {

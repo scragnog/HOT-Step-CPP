@@ -325,13 +325,23 @@ function yue2Facts(gp: any): FactGroup[] {
   if (plan.length) groups.push({ title: 'Plan', facts: plan });
 
   const render: Fact[] = [];
-  add(render, 'ODE steps', num(y.ode_steps ?? gp.yue2OdeSteps ?? req.ode_steps));
-  if (gp.yue2NarSolver || req.ode_method) add(render, 'Solver', pretty(String(gp.yue2NarSolver || req.ode_method)));
-  if (gp.yue2NarScheduler || req.scheduler) add(render, 'Schedule', pretty(String(gp.yue2NarScheduler || req.scheduler)));
+  if (y.flash) {
+    // Renderer: Flash. YuE2's own renderer and VAE never ran.
+    add(render, 'Renderer', 'Flash');
+    if (y.flash.dit) add(render, 'Flash DiT', basename(y.flash.dit), { title: y.flash.dit });
+    if (y.flash.decoder) add(render, 'Flash decoder', basename(y.flash.decoder), { title: y.flash.decoder });
+    if (y.flash.sampler) add(render, 'Solver', pretty(String(y.flash.sampler)));
+    if (y.flash.steps) add(render, 'DiT steps', num(y.flash.steps));
+    if (y.flash.guidance > 1) add(render, 'Guidance', num(y.flash.guidance));
+  } else {
+    add(render, 'ODE steps', num(y.ode_steps ?? gp.yue2OdeSteps ?? req.ode_steps));
+    if (gp.yue2NarSolver || req.ode_method) add(render, 'Solver', pretty(String(gp.yue2NarSolver || req.ode_method)));
+    if (gp.yue2NarScheduler || req.scheduler) add(render, 'Schedule', pretty(String(gp.yue2NarScheduler || req.scheduler)));
+  }
   add(render, 'CFG scale', num(y.cfg_scale ?? gp.yue2CfgScale));
   if (y.cfg_lyrics !== undefined) add(render, 'Lyrics CFG', num(y.cfg_lyrics));
-  if (gp.yue2NarCacheRatio) add(render, 'NAR cache', num(gp.yue2NarCacheRatio));
-  if (y.vae_variant || gp.yue2VaeVariant) add(render, 'VAE', pretty(String(y.vae_variant || gp.yue2VaeVariant)));
+  if (gp.yue2NarCacheRatio && !y.flash) add(render, 'NAR cache', num(gp.yue2NarCacheRatio));
+  if (!y.flash && (y.vae_variant || gp.yue2VaeVariant)) add(render, 'VAE', pretty(String(y.vae_variant || gp.yue2VaeVariant)));
   if (y.instrumental !== undefined) add(render, 'Vocals', y.instrumental ? 'Instrumental' : 'Sung');
   if (render.length) groups.push({ title: 'Render', facts: render });
 

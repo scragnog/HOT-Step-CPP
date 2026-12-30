@@ -153,6 +153,11 @@ test('Create Edit of a cover keeps the cover marker out of Custom-Gen (#478)', (
   assert.equal('yue2Cover' in replay.shared, false);
 });
 
+test('Create Edit keeps the Flash renderer choice out of the shared YuE2 settings', () => {
+  const replay = createYue2Replay({ yue2Renderer: 'flash', yue2Flash: { flashSteps: 8 }, yue2Cot: 'full' });
+  assert.deepEqual(replay.shared, { yue2Cot: 'full' });
+});
+
 test('Create Edit does not carry a Build session marker into one-shot Generate', () => {
   const replay = createYue2Replay({ yue2Build: { session: 'abc' }, yue2Cot: 'full' });
   assert.deepEqual(replay.shared, { yue2Cot: 'full' });

@@ -20,7 +20,7 @@ export function flashYue2Settings(raw: unknown): Record<string, unknown> {
     throw new Error('Flash YuE2 renderer settings must be an object');
   }
   return Object.fromEntries(Object.entries(raw ?? {}).filter(([key, value]) =>
-    /^yue2[A-Z]/.test(key) && key !== 'yue2FlashCodes' && ['string', 'number', 'boolean'].includes(typeof value)));
+    /^yue2[A-Z]/.test(key) && !['yue2FlashCodes', 'yue2Renderer'].includes(key) && ['string', 'number', 'boolean'].includes(typeof value)));
 }
 
 /** The YuE2 pick and settings a Flash job renders with, captured when it is submitted. */

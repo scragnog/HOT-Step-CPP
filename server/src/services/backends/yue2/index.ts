@@ -34,6 +34,8 @@ import { coverScoreChoices, transformCoverScore, type CoverScoreChoices } from '
 import { EMPTY_COVER_SCORE_ERROR, hasSoundingScore, hasSoundingVocalBar } from './scoreHealth.js';
 import { yue2CoverGuide, type Yue2CoverGuide } from './sourceGuide.js';
 import { runYue2Generation, yue2FixedSeed } from './generate.js';
+import { flashDitOptions } from '../flash/index.js';
+import { flashRendersYue2 } from './flashRender.js';
 import { yue2Continuation } from './continuation.js';
 import {
   yue2Props, yue2PropsCached, yue2SelectModel, yue2Unload, TIMEOUT_DRAIN,
@@ -448,6 +450,8 @@ function resolveRequest(submission: Readonly<Record<string, unknown>>): Resolved
     if (key.startsWith('yue2')) options[key] = submission[key];
   }
   if (continuation) options.yue2Continuation = continuation;
+  if (![undefined, 'yue2', 'flash'].includes(submission.yue2Renderer as string | undefined)) throw new Error('YuE2 renderer must be yue2 or flash');
+  if (flashRendersYue2(submission)) options.yue2Flash = flashDitOptions(submission.yue2Flash);
   if (cover && coverAbc) {
     const choices = coverScoreChoices(cover);
     // `choices` spreads the raw cover, so a resubmitted cover carries its old clockScore: drop it, recompute below.

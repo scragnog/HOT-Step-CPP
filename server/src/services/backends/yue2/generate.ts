@@ -34,6 +34,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { clampYue2SemanticSampling } from './semanticGuard.js';
 import { applyContinuation, buildContinuation, jobContinuation } from './continuation.js';
 import { readFlashCodes } from '../flash/codes.js';
+import type { FlashDitOptions } from '../flash/index.js';
+import { flashRendersYue2, prepareFlashRender, renderWithFlash, type Yue2FlashRender } from './flashRender.js';
 
 import { config } from '../../../config.js';
 import { libraryAudioFilename } from '../../library/audioFilename.js';
@@ -898,6 +900,8 @@ export interface Yue2PreparedJob {
   /** Cover provenance captured into the envelope at submit, undefined for an
    *  ordinary job. */
   cover?: Yue2CoverSubmission;
+  /** Renderer: Flash, resolved before composing. */
+  flash?: Yue2FlashRender;
   /** Seconds a built song's saved audio starts late, faded in (yue2Takes setBuildTrim). */
   trimStart?: number;
 }
@@ -1022,10 +1026,14 @@ async function prepareYue2Job(job: GenerationJob, attempt?: GenerationAttempt, s
   log('INFO', `[YuE2] Style sent: ${req.style}`);
   if (req.lyrics) log('DEBUG', `[YuE2] Lyrics sent (${req.lyrics.length} chars):\n${req.lyrics}`);
 
+  const flash = flashRendersYue2(job.params)
+    ? await prepareFlashRender(
+      (job.envelope.options.yue2 as { yue2Flash: FlashDitOptions }).yue2Flash, req, caption, text => log('INFO', `[Flash] ${text}`)) : undefined;
+
   const retained = applyRetainedPlan(job, req);
   const autoReplan = retained ? yue2RetainedPlans.get(job)!.autoReplan : undefined;
   yue2RetainedPlans.delete(job);
-  return { job, req, abcSupplied: section ? false : abcSupplied, ...(retained ? { abcPlanned: true } : {}), ...(autoReplan ? { autoReplan } : {}), caption, halves, timing, pipelineStart, log, attempt, cover: captured?.cover, trimStart };
+  return { job, req, abcSupplied: section ? false : abcSupplied, ...(retained ? { abcPlanned: true } : {}), ...(autoReplan ? { autoReplan } : {}), caption, halves, timing, pipelineStart, log, attempt, cover: captured?.cover, trimStart, flash };
 }
 
 // ── Auto-replan ──
@@ -1221,7 +1229,8 @@ export function yue2FixedSeed(params: any): boolean {
  *  depend on what else happened to be queued. */
 export function yue2MayShareBatch(params: any): boolean {
   // Followers are claimed before their codes load, and batch song entries cannot carry codec_ids.
-  if (params?.yue2Build || params?.yue2FlashCodes) return false;
+  // Flash renders one song after another, so a batch would hold its other jobs up.
+  if (params?.yue2Build || params?.yue2FlashCodes || flashRendersYue2(params)) return false;
   return params?.yue2Coalesce !== false && !yue2FixedSeed(params);
 }
 
@@ -1454,7 +1463,8 @@ export async function runYue2Generation(job: GenerationJob, deps: Yue2Generation
   try {
     setAll(j => { j.status = 'running'; j.stage = 'YuE2: submitting...'; j.progress = 2; });
     const submitStart = performance.now();
-    sub = await yue2Synth(req);
+    // Flash renders: stop after the codes, so YuE2's renderer and decoder never load.
+    sub = await yue2Synth(lead.flash ? { ...req, semantic_only: true } : req);
     // /yue2/synth answers with the job id and nothing else (#177). The seed and
     // the instrumental flag come from what we sent; a random seed (-1) is only
     // known once the job reports its tracks, and is recorded then.
@@ -1564,17 +1574,23 @@ export async function runYue2Generation(job: GenerationJob, deps: Yue2Generation
     // doesn't populate them yet just yields an empty object.
     finalDetail = await yue2FinalDetail(sub.job_id);
 
-    const audioRes = await aceClient.getJobResult(sub.job_id);
-    const audioBuffer = Buffer.from(await audioRes.arrayBuffer());
-    if (audioBuffer.length === 0) {
-      throw new Error('YuE2 returned an empty audio body');
+    if (lead.flash) {
+      const flashStart = performance.now();
+      parts = await renderWithFlash(job, deps, lead.flash, finalDetail.tracks ?? [], req, text => log('INFO', text));
+      lead.timing.push({ name: 'Flash render', ms: Math.round(performance.now() - flashStart) });
+    } else {
+      const audioRes = await aceClient.getJobResult(sub.job_id);
+      const audioBuffer = Buffer.from(await audioRes.arrayBuffer());
+      if (audioBuffer.length === 0) {
+        throw new Error('YuE2 returned an empty audio body');
+      }
+      const contentType = audioRes.headers.get('content-type') || 'audio/wav';
+      // One WAV, or multipart/mixed with one WAV part per track, song-major
+      // (yue2-job.h) — the same shape ACE's batch path emits.
+      parts = contentType.startsWith('multipart/mixed')
+        ? splitMultipartMixed(audioBuffer, contentType)
+        : [audioBuffer];
     }
-    const contentType = audioRes.headers.get('content-type') || 'audio/wav';
-    // One WAV, or multipart/mixed with one WAV part per track, song-major
-    // (yue2-job.h) — the same shape ACE's batch path emits.
-    parts = contentType.startsWith('multipart/mixed')
-      ? splitMultipartMixed(audioBuffer, contentType)
-      : [audioBuffer];
     if (parts.length === 0) throw new Error('YuE2 returned a multipart body with no parts');
     const perSong = Math.max(1, req.synth_batch_size ?? 1);
     trackDetails = finalDetail.tracks && finalDetail.tracks.length === parts.length
@@ -1914,10 +1930,12 @@ async function finishYue2Job(
         // fields above use the engine's per-track score and seeds.
         ...(cover ? { yue2Cover: cover } : {}),
         yue2: {
-          ode_steps: req.ode_steps,
+          // What rendered the codes: Flash's files and settings, or YuE2's.
+          ...(p.flash ? { flash: { dit: p.flash.files.dit, decoder: p.flash.files.decoder, sampler: p.flash.sampler,
+            steps: p.flash.steps, guidance: p.flash.guidance } }
+            : { ode_steps: req.ode_steps, vae_variant: req.vae_variant }),
           cfg_scale: req.cfg_scale,
           ...(req.cfg_lyrics !== undefined ? { cfg_lyrics: req.cfg_lyrics } : {}),
-          vae_variant: req.vae_variant,
           instrumental: instrumental,
           end_reason: td.end_reason ?? finalDetail.end_reason,
           stage_end_reasons: td.stage_end_reasons ?? finalDetail.stage_end_reasons,

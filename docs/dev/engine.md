@@ -52,6 +52,19 @@ the stop token the LM wrote, or `length` or `context` when a limit ended the mus
 with `flashRenderer: 'yue2'` sends `compose_only: true` (Flash stops after the music tokens) and
 then renders the tokens the same way in one job (`server/src/services/backends/flash/yue2Render.ts`).
 
+The reverse is a YuE2 job with `yue2Renderer: 'flash'`
+(`server/src/services/backends/yue2/flashRender.ts`). YuE2 runs with `semantic_only: true`, then
+each song's codes go to `/flash/synth` as `music_codes`, which skips the LM. The request also
+carries what the DiT reads from a plan: the caption, the lyrics, and the BPM, key and metre of the
+score. `yue2Flash` holds the solver, steps and guidance (`flashSampler`, `flashSteps`,
+`flashGuidance`); the file picks are read from `flash_models` at submit. Both fields belong to the
+job. Never put them in `backendParams`, which every studio sends. The server lowers
+`semantic_max_tokens` to 15000 (600 s), the most `music_codes` takes; the engine refuses more.
+Measured on four songs of 148 to 188 s: chroma similarity to YuE2's own render of the same codes
+was 0.97 to 0.98 (0.99 for a second YuE2 render, 0.45 for a different song), and word starts were
+41 ms late at the median. A native Flash song shows the same one-frame offset against YuE2's
+render of its codes, so it comes from the two decoders.
+
 Optional fields set what upstream's API exposes, with upstream's ranges. Missing
 fields use these defaults:
 

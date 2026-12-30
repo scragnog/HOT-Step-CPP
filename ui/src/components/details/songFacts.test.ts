@@ -23,6 +23,17 @@ test('HeartMuLa details use the saved backend and actual model pick', () => {
   assert.equal(requestOnly.find(f => f.label === 'Seed')?.value, '0');
 });
 
+test('YuE2 details name Flash as the renderer in place of YuE2\'s own', () => {
+  const facts = (gp: object) => Object.fromEntries(buildFactGroups(normalizeSong({ backend: 'yue2',
+    generation_params: JSON.stringify({ backend: 'yue2', yue2OdeSteps: 32, yue2VaeVariant: 'standard', ...gp }) }))
+    .flatMap(g => g.facts).map(f => [f.label, f.value]));
+  const flash = facts({ yue2: { flash: { dit: 'dit.gguf', decoder: 'dec.gguf', sampler: 'midpoint', steps: 0, guidance: 1 } } });
+  assert.deepEqual([flash.Renderer, flash['Flash DiT'], flash['Flash decoder']], ['Flash', 'dit.gguf', 'dec.gguf']);
+  assert.deepEqual([flash['ODE steps'], flash.VAE], [undefined, undefined]);
+  const own = facts({ yue2: { ode_steps: 32, vae_variant: 'standard' } });
+  assert.deepEqual([own.Renderer, own['ODE steps'], own.VAE], [undefined, '32', 'Standard']);
+});
+
 test('Flash details show the solver, sampling and the files that rendered it', () => {
   const facts = (gp: object) => Object.fromEntries(buildFactGroups(normalizeSong({ backend: 'flash',
     generation_params: JSON.stringify({ backend: 'flash', seed: 7, flashDepth: 2, ...gp }) }))

@@ -39,7 +39,7 @@ export function buildSongBadges(song: Song): SongBadge[] {
   switch (songBackend(song)) {
     case 'yue2':
       if (gp.yue2Adapters?.ar?.path) add('ar', gp.yue2Adapters.ar.scales?.global);
-      add('vae', pretty(gp.yue2?.vae_variant ?? gp.yue2Request?.vae_variant ?? gp.yue2VaeVariant));
+      if (!gp.yue2?.flash) add('vae', pretty(gp.yue2?.vae_variant ?? gp.yue2Request?.vae_variant ?? gp.yue2VaeVariant));
       break;
     case 'minimax-m3':
       add('cfg', gp.mm3?.cfg_flow ?? gp.mm3Request?.cfg_flow);

@@ -4,6 +4,7 @@ import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { EditableSlider } from '@/components/shared/controls/EditableSlider';
 import { StyleGenreSelect } from '@/components/create/StyleGenreSelect';
+import { Yue2RendererSelect, type Yue2Renderer } from '@/components/create/Yue2RendererSelect';
 import { StylePresetSelect } from '@/components/create/StylePresetSelect';
 import { transposeKey } from '@/components/cover-studio/source/coverStudioUtils';
 import type { Yue2SourceTrack } from '@/utils/lyrics/yue2CaptionSource';
@@ -62,6 +63,8 @@ interface Props {
   onArStrength: (value: number) => void;
   lyricSchedule: 'off' | 'bias' | 'mask';
   onLyricSchedule: (value: 'off' | 'bias' | 'mask') => void;
+  renderer: Yue2Renderer;
+  onRenderer: (value: Yue2Renderer) => void;
   /** Follow source (audio sources only): the recording steers the composer too. */
   guide: CoverGuideState;
   onGuide: (value: CoverGuideState) => void;
@@ -200,6 +203,7 @@ export const Yue2CoverPanel: React.FC<Props> = p => {
     formatDisplay={v => v === 0 ? 'Source key' : `${v > 0 ? '+' : ''}${v} st → ${transposeKey(keyLabel, v)}`}
     helpText={keyLabel ? `Source: ${keyLabel}. Shift within twelve semitones.` : 'No supported score key found.'} />;
   const arStrengthEl = <CoverArStrength value={p.arStrength} onChange={p.onArStrength} />;
+  const rendererEl = <Yue2RendererSelect value={p.renderer} onChange={p.onRenderer} />;
   const g = p.guide;
   const setG = (patch: Partial<CoverGuideState>) => p.onGuide({ ...g, ...patch });
   const tokenizer = useYue2Tokenizer();
@@ -293,12 +297,13 @@ export const Yue2CoverPanel: React.FC<Props> = p => {
         {pitchEl}{bpmEl}
         <div className="col-span-2">{arStrengthEl}</div>
         {guideEl && <div className="col-span-2">{guideEl}</div>}
+        <div className="col-span-2">{rendererEl}</div>
         <div className="col-span-2">{advancedEl}</div>
         <div className="col-span-2">{generateEl}</div>
       </div>
       : <div className="space-y-3">
         {renderModeEl}{artistGridEl}{sourceEl}{captionSourceEl}{captionEl}{instrumentalEl}{instrumentalModeEl}
-        {voicesEl}{keepChordsEl}{tempoEl}{bpmEl}{pitchEl}{arStrengthEl}{guideEl}{advancedEl}{generateEl}
+        {voicesEl}{keepChordsEl}{tempoEl}{bpmEl}{pitchEl}{arStrengthEl}{guideEl}{rendererEl}{advancedEl}{generateEl}
       </div>}
   </div>
   );
