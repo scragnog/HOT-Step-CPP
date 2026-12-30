@@ -916,7 +916,7 @@ SuperSepResult * supersep_run(
 
     // Stems from stage 1 that feed into later stages
     float *s1_vocals = nullptr, *s1_drums = nullptr, *s1_other = nullptr;
-    int s1_vocal_frames = 0, s1_drum_frames = 0, s1_other_frames = 0;
+    int s1_vocal_frames = 0, s1_drum_frames = 0;
 
     // ── STAGE 0: Leap Xe vocal/instrumental front door ───────────────
     // BS-Roformer-Leap Xe is the strongest vocal/instrumental separator we
