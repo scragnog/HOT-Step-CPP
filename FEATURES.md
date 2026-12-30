@@ -434,6 +434,7 @@ Configuration for engine, server, providers, downloads and storage, with album-p
 
 | Feature | What it does |
 |---|---|
+| Time format | Use the browser locale or choose 24-hour or 12-hour timestamps. Logs keep 24-hour time. |
 | Environment editor | Edits `.env` with only changed keys written, and a Restart now button when a key needs it. |
 | GPU device picker | Lists NVIDIA cards by name and VRAM and stores a stable GPU UUID. |
 | Multi-GPU workers (experimental) | Opt-in per-card engines for machines with two or more NVIDIA cards, plus a worker status list. With two or more cards ticked, jobs run in parallel, one per card. [Details](docs/user/studios/settings.md) |

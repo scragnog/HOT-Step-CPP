@@ -4,6 +4,7 @@
 // say. Records themselves (what a revision and a workflow hold, migration, loading) are records.ts. Pure functions of
 // the definitions and the desk; the page's store (src/app/store/workflows.ts) keeps the lists and writes them.
 
+import { formatShortTime } from '../../../utils/format/dateUtils.ts';
 import type { Draft, EngineId, Json, Revision, Tier, Value, Workflow } from '../definitions/types.ts';
 import { SAVED_VERSION } from '../definitions/types.ts';
 import { ENGINE_IDS, engineName, engineShort } from '../definitions/engines.ts';
@@ -696,7 +697,7 @@ export function draftSub(ix: Index, d: StoredDraft, engine: EngineId, now: numbe
 /** When a draft was saved: the time today, Yesterday and the time, then the date (F-18). */
 export function draftWhen(t: number, now: number, lang = 'en'): Slot {
   const d = new Date(t), n = new Date(now), day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), dd = Math.round((day(n) - day(d)) / 864e5);
-  const tm = d.toLocaleTimeString(lang, { hour: 'numeric', minute: '2-digit' });
+  const tm = formatShortTime(d, lang, 'numeric');
   return dd === 0 ? tm : dd === 1 ? msg('draft.yesterday', { time: tm }) : d.toLocaleDateString(lang, { month: 'short', day: 'numeric', ...(d.getFullYear() !== n.getFullYear() ? { year: 'numeric' as const } : {}) });
 }
 /** A draft's content on a desk: every content value of the draft's engine reset, then the draft's applied, cleaned. */

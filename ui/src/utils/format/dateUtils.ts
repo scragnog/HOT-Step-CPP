@@ -7,6 +7,17 @@
 // raw server value and return `fallback` (default '') when it does not parse,
 // so a bad timestamp never renders as "Invalid Date".
 
+import { readJsonString } from '../storage/storageJson.ts';
+
+export const TIME_FORMAT_KEY = 'hs-timeFormat';
+
+// Explicit cycles keep midnight at 00:00 or 12:00 AM across locales.
+// Automatic leaves the browser's locale defaults intact.
+function hourCycle(): Intl.DateTimeFormatOptions['hourCycle'] {
+  const format = readJsonString(TIME_FORMAT_KEY);
+  return format === '24h' ? 'h23' : format === '12h' ? 'h12' : undefined;
+}
+
 export type RawDate = string | number | Date | null | undefined;
 
 /** Parse the server's timestamp shapes. A space-separated string without T/Z
@@ -36,13 +47,25 @@ export function formatDayYear(value: RawDate, fallback = ''): string {
 /** "Oct 21, 2026, 3:42 PM" — training run rows. */
 export function formatDateTime(value: RawDate, fallback = ''): string {
   const d = toDisplayDate(value);
-  return d ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : fallback;
+  return d ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', hourCycle: hourCycle() }) : fallback;
 }
 
 /** "Oct 21, 03:42" — pipeline monitor rows. */
 export function formatDayTime(value: RawDate, fallback = ''): string {
   const d = toDisplayDate(value);
-  return d ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : fallback;
+  return d ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: hourCycle() }) : fallback;
+}
+
+/** Local date and time including seconds, as shown in archive previews. */
+export function formatLocalDateTime(value: RawDate, fallback = ''): string {
+  const d = toDisplayDate(value);
+  return d ? d.toLocaleString(undefined, { hourCycle: hourCycle() }) : fallback;
+}
+
+/** Clock without seconds, for the run picker and saved drafts. */
+export function formatShortTime(value: RawDate, locale?: string, hour: 'numeric' | '2-digit' = '2-digit'): string {
+  const d = toDisplayDate(value);
+  return d ? d.toLocaleTimeString(locale, { hour, minute: '2-digit', hourCycle: hourCycle() }) : '';
 }
 
 /** "Just now" / "3h ago" / "5d ago", then "Oct 21" beyond a week — the song

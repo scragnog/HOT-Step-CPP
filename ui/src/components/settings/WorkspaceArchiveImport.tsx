@@ -9,6 +9,7 @@ import { dataFolderApi } from '../../services/dataFolderApi';
 import { queryManager } from '../../queries/invalidation';
 import { ConfirmDialog } from '@/components/shared/overlays/ConfirmDialog';
 import { FileBrowserModal } from '@/components/shared/overlays/FileBrowserModal';
+import { formatLocalDateTime } from '@/utils/format/dateUtils';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 
 const gb = (n: number) => `${(n / 1e9).toFixed(2)} GB`;
@@ -117,7 +118,7 @@ export function WorkspaceArchiveImport({ exporting }: { exporting: boolean }) {
   const tooSmall = free !== null && need > free;
   const canStart = !busy && !!preview && !!preview.target && problems.length === 0 && !tooSmall;
   const pct = job?.progress && job.progress.bytesTotal > 0 ? Math.min(100, Math.round(100 * job.progress.bytesDone / job.progress.bytesTotal)) : 0;
-  const date = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(); };
+  const date = (iso: string) => formatLocalDateTime(iso, iso);
 
   return <div className="space-y-2">
     <p className="font-semibold">{t('settings.workspaceArchive.import.title')}</p>

@@ -34,6 +34,7 @@ import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { Yue2LadderReview, type Yue2LadderReviewHandle } from '@/components/training-studio/runs/Yue2LadderReview';
 import { Yue2SplitChart } from '@/components/training-studio/charts/Yue2SplitChart';
 import { errorMessage } from '@/utils/format/errorMessage';
+import { formatShortTime } from '@/utils/format/dateUtils';
 import { formatDecimal } from '@/utils/format/format';
 import { byNumber } from '@/utils/sort';
 
@@ -172,7 +173,7 @@ export const RefinePanel: React.FC = () => {
   // Short enough to survive the picker's middle-ellipsis (about 40 chars).
   const runLabel = (r: Yue2AitkRunRecord) => {
     const last = lastOf(r); const d = new Date(r.createdAt);
-    const when = `${d.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' })} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
+    const when = `${d.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' })} ${formatShortTime(d)}`;
     return `${when} · s${last?.step ?? '?'}${last?.kl !== undefined ? ` KL${formatDecimal(last.kl, 2)}` : ''} · ${r.checkpoints.length}ck · ${r.live ? 'running' : r.status}${r.origin ? ` · ${r.origin.worker}` : ''}`;
   };
   // "Use this rung": with Further training for NAR on, the decoder trains on

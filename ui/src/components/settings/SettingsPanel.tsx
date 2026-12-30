@@ -37,6 +37,8 @@ import {
 } from './SettingsPrimitives';
 import './SettingsPanel.css';
 import { COVER_SETS, FALLBACK_SET, getCoverSet, setCoverSet, type CoverSet } from '@/utils/storage/defaultCover';
+import { usePersistedState } from '@/hooks/usePersistedState';
+import { TIME_FORMAT_KEY } from '@/utils/format/dateUtils';
 import { isPresent } from '@/utils/guards';
 
 // Defined in app/appSettings.ts so the studio shell can read them without this panel.
@@ -54,6 +56,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onNukeComplete,
 }) => {
   const { t, i18n } = useTranslation();
+  const [timeFormat, setTimeFormat] = usePersistedState(TIME_FORMAT_KEY, 'auto');
   const [coverSet, setCoverSetState] = useState<CoverSet>(getCoverSet);
   const classicSkins = themesFor('classic');
   const [skin, setSkin] = useState(() => { const id = document.documentElement.getAttribute('data-skin') ?? ''; return classicSkins.some(t => t.id === id) ? id : ''; });
@@ -685,6 +688,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           options={SUPPORTED_LANGUAGES.map(l => ({ value: l.code, label: `${l.flag} ${l.name}` }))}
           onChange={(v) => i18n.changeLanguage(v)}
           defaultValue={FALLBACK_LANGUAGE}
+        />
+
+        <SelectRow
+          id="setting-time-format"
+          label={t('settings.general.timeFormat', 'Time format')}
+          description={t('settings.general.timeFormatDesc', 'Automatic follows your browser locale. Logs always use 24-hour time.')}
+          value={timeFormat}
+          options={[
+            { value: 'auto', label: t('settings.general.timeAuto', 'Automatic') },
+            { value: '24h', label: t('settings.general.time24', '24-hour') },
+            { value: '12h', label: t('settings.general.time12', '12-hour') },
+          ]}
+          onChange={setTimeFormat}
+          defaultValue="auto"
         />
 
         <SelectRow
