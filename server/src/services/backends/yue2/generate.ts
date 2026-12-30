@@ -1215,6 +1215,8 @@ export function yue2FixedSeed(params: any): boolean {
  *  renders alone: batched decoding rounds differently, so its melody would
  *  depend on what else happened to be queued. */
 export function yue2MayShareBatch(params: any): boolean {
+  // Followers are claimed before their codes load, and batch song entries cannot carry codec_ids.
+  if (params?.yue2Build || params?.yue2FlashCodes) return false;
   return params?.yue2Coalesce !== false && !yue2FixedSeed(params);
 }
 
