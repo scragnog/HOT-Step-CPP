@@ -976,7 +976,11 @@ Notes the usage text does not cover:
   names none). A TensorRT engine also keeps to the length it was built for. The context holds
   the prompt and the song together. A song that would pass it is cut there, with a warning in
   the log. A prompt that fills it alone fails the job. For both this and a refused LM,
-  `GET /job?id=` gives the reason in `"error"`.
+  `GET /job?id=` gives the reason in `"error"`. A raw TensorRT LM also reads at most 2048
+  tokens of prompt.
+- `/understand` keeps to the same context. The audio takes 5 tokens a second. The text that
+  follows stops at 4096 tokens or when the context is full, with a warning in the log, and
+  audio that fills the context alone fails the job.
 - `--max-batch` is clamped to 1..9. It caps `lm_batch_size` on `/lm`; the LM's KV cache is
   sized per job to its own batch (two sets per song), so a batch-1 job uses the same memory
   at any `--max-batch`. Under `--keep-loaded`, a job with another batch size evicts the

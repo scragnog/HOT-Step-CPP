@@ -1193,6 +1193,14 @@ if(BUILD_TESTING)
     target_link_libraries(lm-speculative-test PRIVATE acestep-core)
     add_test(NAME lm-speculative COMMAND lm-speculative-test ${CMAKE_CURRENT_BINARY_DIR})
 
+    # Prompts too long for a raw TensorRT LM fail the job. No engine, no models.
+    if(TRT_ENABLED)
+        add_executable(lm-trt-input-test tests/test-lm-trt-input.cpp)
+        link_ggml_backends(lm-trt-input-test)
+        target_link_libraries(lm-trt-input-test PRIVATE acestep-core)
+        add_test(NAME lm-trt-input COMMAND lm-trt-input-test ${CMAKE_CURRENT_BINARY_DIR})
+    endif()
+
     # pp_vae_reencode: which rows of a batch are re-encoded, and its failures. No models.
     add_executable(pp-vae-rows-test tests/test-pp-vae-rows.cpp)
     link_ggml_backends(pp-vae-rows-test)

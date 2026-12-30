@@ -18,6 +18,7 @@
 #include "timer.h"
 #include "vae-enc.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -292,6 +293,15 @@ int ace_understand_generate(AceUnderstand *      ctx,
     std::vector<int> prompt = build_understand_prompt(*bpe, codes.data(), (int) codes.size());
     fprintf(stderr, "[Understand-Prompt] %zu tokens (%zu codes + framing)\n", prompt.size(), codes.size());
 
+    // The context holds the prompt and the text the LM writes.
+    const int max_seq    = model->cfg.max_seq_len;
+    const int max_tokens = std::min(4096, max_seq - (int) prompt.size());
+    if (max_tokens <= 0) {
+        lm_set_error("this audio takes " + std::to_string(prompt.size()) + " tokens and the LM's context holds " +
+                     std::to_string(max_seq) + ", which leaves no room for the description. Use a shorter clip.");
+        return -1;
+    }
+
     // Step 4: prefill
     Timer              t_gen;
     std::vector<float> logits(V);
@@ -306,7 +316,6 @@ int ace_understand_generate(AceUnderstand *      ctx,
     std::mt19937     rng((uint32_t) seed);
     std::vector<int> gen_tokens;
     bool             past_think = false;
-    int              max_tokens = 4096;
 
     for (int step = 0; step < max_tokens; step++) {
         if (cancel && cancel(cancel_data)) {
@@ -349,6 +358,10 @@ int ace_understand_generate(AceUnderstand *      ctx,
 
     fprintf(stderr, "[Understand-Decode] %zu tokens, %.0fms (%.1f tok/s)\n", gen_tokens.size(), t_gen.ms(),
             (float) gen_tokens.size() / (t_gen.ms() / 1000.0f));
+    if ((int) gen_tokens.size() == max_tokens) {
+        fprintf(stderr, "[Understand] WARNING: the text was cut at %d tokens (prompt %zu, context %d)\n", max_tokens,
+                prompt.size(), max_seq);
+    }
 
     // Step 6: decode tokens to text, parse CoT metadata + lyrics
     std::string text   = bpe_decode(*bpe, gen_tokens);

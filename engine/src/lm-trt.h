@@ -40,6 +40,7 @@
 #define LM_TRT_HEAD_DIM    128
 #define LM_TRT_HIDDEN     2560
 #define LM_TRT_VOCAB    217204
+#define LM_TRT_MAX_INPUT  2048   // tokens one forward reads: the engine's profile and the buffers below
 
 // Phase 2 partial vocab: logits[offset:] = audio codes
 #define LM_TRT_PARTIAL_OFFSET 151645
@@ -236,7 +237,7 @@ inline bool lm_trt_build(
     profile->setDimensions("input_ids",
         nvinfer1::OptProfileSelector::kOPT, nvinfer1::Dims2(1, 1));
     profile->setDimensions("input_ids",
-        nvinfer1::OptProfileSelector::kMAX, nvinfer1::Dims2(1, 2048));
+        nvinfer1::OptProfileSelector::kMAX, nvinfer1::Dims2(1, LM_TRT_MAX_INPUT));
 
     // position_ids: [1, S]
     profile->setDimensions("position_ids",
@@ -244,7 +245,7 @@ inline bool lm_trt_build(
     profile->setDimensions("position_ids",
         nvinfer1::OptProfileSelector::kOPT, nvinfer1::Dims2(1, 1));
     profile->setDimensions("position_ids",
-        nvinfer1::OptProfileSelector::kMAX, nvinfer1::Dims2(1, 2048));
+        nvinfer1::OptProfileSelector::kMAX, nvinfer1::Dims2(1, LM_TRT_MAX_INPUT));
 
     // attention_mask: [1, total_len]  (total = past + seq)
     profile->setDimensions("attention_mask",
@@ -463,8 +464,8 @@ inline bool lm_trt_load(
     }
 
     // Allocate scratch buffers for inputs/outputs
-    // input_ids, position_ids: [1, max_seq=2048] int64 ÔÇö matches profile max
-    size_t ids_bytes = 1 * 2048 * sizeof(int64_t);
+    // input_ids, position_ids: [1, LM_TRT_MAX_INPUT] int64 ÔÇö matches profile max
+    size_t ids_bytes = 1 * LM_TRT_MAX_INPUT * sizeof(int64_t);
     cudaMalloc(&ctx->d_input_ids,    ids_bytes);
     cudaMalloc(&ctx->d_position_ids, ids_bytes);
 
@@ -478,8 +479,8 @@ inline bool lm_trt_load(
         cudaMemcpy(ctx->d_attn_mask, ones.data(), mask_bytes, cudaMemcpyHostToDevice);
     }
 
-    // logits: [1, max_seq=2048, vocab] fp32 ÔÇö must match profile max seq_len
-    size_t logits_bytes = 1ULL * 2048 * ctx->vocab_size * sizeof(float);
+    // logits: [1, LM_TRT_MAX_INPUT, vocab] fp32 ÔÇö must match profile max seq_len
+    size_t logits_bytes = 1ULL * LM_TRT_MAX_INPUT * ctx->vocab_size * sizeof(float);
     cudaMalloc(&ctx->d_logits, logits_bytes);
 
     // Zero all KV cache buffers ÔÇö first forward reads past_len=1 of
@@ -564,7 +565,7 @@ inline void lm_trt_copy_kv(LmTrt* ctx, int src, int dst) {
 // sync:       if true, synchronize stream before returning (default).
 //             Set false for batched CFG to defer sync to caller.
 //
-// Returns true on success.
+// Returns true on success, false for more than LM_TRT_MAX_INPUT tokens.
 inline bool lm_trt_forward(
     LmTrt*       ctx,
     const int*   token_ids,     // host, length n_tokens
@@ -574,6 +575,10 @@ inline bool lm_trt_forward(
     int          partial_offset = 0,  // 0 = full vocab, >0 = slice
     bool         sync = true
 ) {
+    if (n_tokens > LM_TRT_MAX_INPUT) {
+        fprintf(stderr, "[LM-TRT] ERROR: %d tokens in one forward, the engine reads %d\n", n_tokens, LM_TRT_MAX_INPUT);
+        return false;
+    }
     int kv_pos  = ctx->kv_pos[kv_set];
     int kv_len  = kv_pos + n_tokens;  // total sequence length after this forward
     int batch   = 1;

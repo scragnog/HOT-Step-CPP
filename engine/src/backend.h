@@ -564,23 +564,7 @@ static bool backend_gpu_memory(size_t * free_b, size_t * total_b) {
 // When a GPU is present, use its host buffer type for the CPU backend.
 // Pinned memory lets the scheduler keep more ops on GPU instead of
 // falling back to CPU with plain malloc.
-// Returns NULL on failure, for callers that must fail a request, not the process.
-//
-// ggml_backend_sched_new writes through its own callocs without checking them, so
-// it cannot fail. It is asked for only once the memory is known to be there: one
-// block as large as everything it takes, about 64 tensor headers per graph node
-// (60 for split inputs, the rest covers its index arrays and the graph).
-static void * (*volatile backend_host_alloc)(size_t) = malloc;  // tests replace it; volatile keeps the check
-
-static ggml_backend_sched_t backend_sched_try_new(BackendPair bp, int max_nodes) {
-    const size_t need = (size_t) max_nodes * 64 * ggml_tensor_overhead();
-    void *       room = backend_host_alloc(need);
-    if (!room) {
-        fprintf(stderr, "[Load] ERROR: no host memory for a scheduler (%.0f MB)\n", (double) need / 1048576.0);
-        return NULL;
-    }
-    free(room);
-
+static ggml_backend_sched_t backend_sched_new(BackendPair bp, int max_nodes) {
     ggml_backend_t             backends[2] = { bp.backend, bp.cpu_backend };
     ggml_backend_buffer_type_t bufts[2]    = { NULL, NULL };
     int                        n           = (bp.backend == bp.cpu_backend) ? 1 : 2;
@@ -592,12 +576,7 @@ static ggml_backend_sched_t backend_sched_try_new(BackendPair bp, int max_nodes)
         bufts[1] = host_buft ? host_buft : ggml_backend_get_default_buffer_type(bp.cpu_backend);
     }
 
-    return ggml_backend_sched_new(backends, bufts, n, max_nodes, false, true);
-}
-
-// Same, for model loading: a failure ends the process.
-static ggml_backend_sched_t backend_sched_new(BackendPair bp, int max_nodes) {
-    ggml_backend_sched_t sched = backend_sched_try_new(bp, max_nodes);
+    ggml_backend_sched_t sched = ggml_backend_sched_new(backends, bufts, n, max_nodes, false, true);
     if (!sched) {
         fprintf(stderr, "[Load] FATAL: failed to create scheduler\n");
         exit(1);

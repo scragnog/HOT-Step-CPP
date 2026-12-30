@@ -121,6 +121,23 @@ static void lm_prompt_too_long(int prompt_len, int max_seq) {
                  std::to_string(max_seq) + ", which leaves no room for the song. Shorten the lyrics or the caption.");
 }
 
+// False, with the reason for the job, when a prompt leaves no room for the song or
+// is more than a raw TensorRT engine reads in one pass.
+static bool lm_prompt_fits(Qwen3LM * m, int prompt_len) {
+    if (prompt_len >= lm_max_seq(m)) {
+        lm_prompt_too_long(prompt_len, lm_max_seq(m));
+        return false;
+    }
+#ifdef HOT_STEP_TRT
+    if (s_use_trt && prompt_len > LM_TRT_MAX_INPUT) {
+        lm_set_error("the prompt takes " + std::to_string(prompt_len) + " tokens and this LM's TensorRT engine reads " +
+                     std::to_string(LM_TRT_MAX_INPUT) + " at most. Shorten the lyrics or the caption.");
+        return false;
+    }
+#endif
+    return true;
+}
+
 // A TRT-LLM engine loads no Qwen3LM and only writes the codes of one song. Every
 // other step needs the model, or the TensorRT engine that stands in for it.
 static bool lm_has_model(Qwen3LM * m) {
@@ -224,8 +241,7 @@ static std::vector<std::string> generate_phase1_batch(Qwen3LM *                m
     bool use_cfg = cfg_scale > 1.0f && uncond_tokens && !uncond_tokens->empty();
 
     const int prompt_len = (int) std::max(prompt_tokens.size(), use_cfg ? uncond_tokens->size() : 0);
-    if (prompt_len >= lm_max_seq(m)) {
-        lm_prompt_too_long(prompt_len, lm_max_seq(m));
+    if (!lm_prompt_fits(m, prompt_len)) {
         return {};
     }
     max_new_tokens = std::min(max_new_tokens, lm_max_seq(m) - prompt_len);
@@ -648,8 +664,7 @@ static std::vector<std::string> run_phase2_batch(Qwen3LM *                      
     std::vector<int>         cfg_steps(N);  // from the song's length, whatever the cache leaves of it
     for (int i = 0; i < N; i++) {
         const int song = lm_duration_token_budget(dur[i], audio_code_hz);
-        if (budget[i] == 0) {
-            lm_prompt_too_long(prompt_len[i], lm_max_seq(m));
+        if (!lm_prompt_fits(m, prompt_len[i])) {
             return {};
         }
         if (budget[i] < song) {
@@ -1950,6 +1965,9 @@ static int lm_generate_impl(AceLm *                  ctx,
             }
         }
         if (dump_logits && lm_has_model(model)) {
+            if (!lm_prompt_fits(model, (int) dbg_prompt.size())) {
+                return -1;
+            }
             std::vector<float> dbg_logits(vocab_size);
             lm_forward(model, dbg_prompt.data(), (int) dbg_prompt.size(), 0, dbg_logits.data());
             FILE * f = fopen(dump_logits, "wb");

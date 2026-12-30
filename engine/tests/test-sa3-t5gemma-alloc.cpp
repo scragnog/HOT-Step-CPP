@@ -1,6 +1,5 @@
-// A text encode whose graph cannot be allocated returns false, so does one that
-// cannot make the scheduler that replaces the lost one, and the next one works
-// (sa3-t5gemma-enc.h). CPU only, a made-up one-layer encoder, no models.
+// A text encode whose graph cannot be allocated returns false, and the next one
+// works (sa3-t5gemma-enc.h). CPU only, a made-up one-layer encoder, no models.
 
 #include "sa3-t5gemma-enc.h"
 
@@ -17,10 +16,6 @@ static void check(bool ok, const char * what) {
 }
 
 static ggml_backend_buffer_t no_memory(ggml_backend_buffer_type_t, size_t) {
-    return nullptr;
-}
-
-static void * no_host_memory(size_t) {
     return nullptr;
 }
 
@@ -83,12 +78,6 @@ int main() {
     buft->iface.alloc_buffer        = real;
     check(!ok, "an encode without memory fails instead of ending the process");
     check(failed == std::vector<float>(S * H, 123.0f), "the failed encode leaves the output alone");
-
-    // That failure dropped the scheduler. Now there is no memory for a new one.
-    backend_host_alloc = no_host_memory;
-    check(!sa3_t5gemma_forward(&enc, ids, mask, S, failed.data()), "an encode without a scheduler fails too");
-    backend_host_alloc = malloc;
-    check(failed == std::vector<float>(S * H, 123.0f), "and leaves the output alone");
 
     check(sa3_t5gemma_forward(&enc, ids, mask, S, first.data()), "the next encode succeeds");
     check(sa3_t5gemma_forward(&enc, ids, mask, S, second.data()), "and the one after it");

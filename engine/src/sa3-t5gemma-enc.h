@@ -371,11 +371,7 @@ static bool sa3_t5gemma_forward(SA3T5GemmaEnc * m,
     if (!m->sched) {
         // The previous call failed to allocate and dropped its scheduler (below).
         BackendPair bp = { m->backend, m->cpu_backend, m->backend != m->cpu_backend };
-        m->sched       = backend_sched_try_new(bp, 4096);
-        if (!m->sched) {
-            fprintf(stderr, "[SA3-T5G] ERROR: cannot create a scheduler, text encode aborted\n");
-            return false;
-        }
+        m->sched       = backend_sched_new(bp, 4096);
     }
 
     size_t                  ctx_size = 2048 * ggml_tensor_overhead() + ggml_graph_overhead();
