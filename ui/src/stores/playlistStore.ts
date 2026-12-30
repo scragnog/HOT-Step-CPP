@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { studioDraftsApi, type PlaylistDocument } from '../services/studioDraftsApi';
-import { getPlaybackState, next } from './playbackStore';
+import { getPlaybackState, next, refreshTrackUrls, type LibraryAudio } from './playbackStore';
 import { errorMessage } from '@/utils/format/errorMessage';
 import { writeJson } from '@/utils/storage/storageJson';
 import { emit } from '@/utils/appEvents';
@@ -185,6 +185,16 @@ function write(items: PlaylistItem[], immediate = false, command?: unknown): voi
 // ── Public API ───────────────────────────────────────────────────────────────
 
 export function getPlaylist(): PlaylistItem[] { return read(); }
+
+/** A saved playlist can arrive after the library, or be replaced by a command
+ *  response. Resolve its URLs locally without writing back a server revision. */
+export function refreshPlaylist(library: LibraryAudio): void {
+  const items = read();
+  const refreshed = items.map(item => refreshTrackUrls(item, library));
+  if (refreshed.every((item, i) => item === items[i])) return;
+  _snapshot = refreshed;
+  announce();
+}
 
 export function addToPlaylist(item: PlaylistItem): void {
   const list = read();

@@ -102,13 +102,14 @@ import {
   toggleAB as pbToggleAB,
   exitABMode as pbExitABMode,
   stop as pbStop,
+  refreshPlayback,
   songToTrack,
   playFromList,
   play as pbPlay,
 } from './stores/playbackStore';
 import type { Song, GenerationParams } from './types';
 import type { CreateIntent } from '../../server/src/contracts/resolution';
-import { addToPlaylist, usePlaylist, DELETE_CONFIRM_KEY, type PlaylistItem } from './stores/playlistStore';
+import { addToPlaylist, refreshPlaylist, usePlaylist, DELETE_CONFIRM_KEY, type PlaylistItem } from './stores/playlistStore';
 import { DisguiseModeProvider } from './hooks/useDisguiseMode';
 import { ABCompareModal } from './components/shared/overlays/ABCompareModal';
 import { useABCompareSelector, playAB, openModal as openABModal, clear as clearAB } from './stores/abCompareStore';
@@ -206,7 +207,12 @@ const AppContent: React.FC = () => {
   const [pendingDeleteItem, setPendingDeleteItem] = useState<PlaylistItem | null>(null);
   const [deleteConfirmDismissed, setDeleteConfirmDismissed] = useState(false);
   const [selectedSong, setSelectedSong] = useState<Song | null>(null);
-  const { remove: removeFromPlaylist } = usePlaylist();
+  const { items: playlistItems, remove: removeFromPlaylist } = usePlaylist();
+
+  // A different tab can replace a file without sending us a post-processing event.
+  const libraryAudio = useMemo(() => new Map(songs.map(song => [song.id, song])), [songs]);
+  useEffect(() => { refreshPlayback(libraryAudio); }, [libraryAudio, songsQuery.dataUpdatedAt]);
+  useEffect(() => { refreshPlaylist(libraryAudio); }, [libraryAudio, playlistItems]);
 
   // Resizable panel widths (persisted)
   const [createPanelWidth, setCreatePanelWidth] = usePersistedState('ace-createPanelWidth', 490);

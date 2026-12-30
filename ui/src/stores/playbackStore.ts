@@ -414,17 +414,24 @@ function scheduleAutoAdvance(reason: string, delayMs: number): void {
 // ── Engine mirror ────────────────────────────────────────────────────────────
 //
 // The engine is the truth about what the audio is doing; this copies it into
-// the shape the UI already reads. One direction only — nothing here writes
-// back — so there is no loop to reason about.
+// the shape the UI already reads.
 
 /** Errors are reported once per track, not once per notification. */
 let _reportedErrorFor: string | null = null;
+// The library replaced this file during playback. Keep it until the next pause.
+let refreshOnPause: PlaybackTrack | null = null;
 
 engine.subscribe(() => {
   if (_audible.kind !== 'file') return;
   const e = engine.getSnapshot();
   // A late notification about a track we have already left.
   if (e.trackId && _state.currentTrack && e.trackId !== _state.currentTrack.id) return;
+
+  if (refreshOnPause && refreshOnPause === _state.currentTrack && e.trackId === refreshOnPause.id
+      && !e.playing && !e.loading && !e.error) {
+    reloadSources(refreshOnPause, e);
+    return;
+  }
 
   const updates: Partial<PlaybackState> = {
     isPlaying: e.playing,
@@ -460,9 +467,20 @@ engine.onEnded(() => {
 
 // ── Loading ──────────────────────────────────────────────────────────────────
 
+function engineTrack(track: PlaybackTrack): engine.EngineTrack {
+  return {
+    id: track.id,
+    title: track.title,
+    original: track.audioUrl,
+    mastered: track.masteredAudioUrl || undefined,
+    noAdapter: track.noAdapterAudioUrl || undefined,
+  };
+}
+
 /** Core play logic — hands the track to whichever player can play it.
  *  `autoplay: false` loads the file without starting it; see `cue`. */
 function loadTrack(track: PlaybackTrack, opts: { autoplay?: boolean } = {}): void {
+  refreshOnPause = null;
   // Auto-exit A/B mode when playing a regular track
   if (_state.abMode) {
     setState({ abMode: false, abTrackA: null, abTrackB: null });
@@ -520,16 +538,7 @@ function loadTrack(track: PlaybackTrack, opts: { autoplay?: boolean } = {}): voi
     duration: track.duration ?? 0,
   });
 
-  engine.load(
-    {
-      id: track.id,
-      title: track.title,
-      original: track.audioUrl,
-      mastered: track.masteredAudioUrl || undefined,
-      noAdapter: track.noAdapterAudioUrl || undefined,
-    },
-    { autoplay: opts.autoplay !== false }
-  );
+  engine.load(engineTrack(track), { autoplay: opts.autoplay !== false });
   engine.setVolume(_state.volume);
   engine.setRate(_state.playbackRate);
 }
@@ -601,19 +610,65 @@ export function cue(track: PlaybackTrack): void {
   loadTrack(target, { autoplay: false });
 }
 
-/** A song in the player changed on the server (post-processing finished or
- *  was removed). Refresh the held copy: the queue entry, the persisted list
- *  and the loaded audio's variants, without restarting playback. */
-export function patchTrack(id: string, patch: Partial<PlaybackTrack>): void {
-  const edit = (t: PlaybackTrack) => (t.id === id ? { ...t, ...patch } : t);
+export type LibraryAudio = ReadonlyMap<string, Pick<PlaybackTrack,
+  'audioUrl' | 'masteredAudioUrl' | 'noAdapterAudioUrl' | 'streamJobId'>>;
+
+/** Only the file URLs belong to the library. Keep the queue's metadata and order. */
+export function refreshTrackUrls(track: PlaybackTrack, library: LibraryAudio): PlaybackTrack {
+  const song = library.get(track.id);
+  if (track.streamJobId || !song?.audioUrl || song.streamJobId) return track;
+  const { audioUrl, masteredAudioUrl = '', noAdapterAudioUrl = '' } = song;
+  if (track.audioUrl === audioUrl && (track.masteredAudioUrl || '') === masteredAudioUrl
+      && (track.noAdapterAudioUrl || '') === noAdapterAudioUrl) return track;
+  return { ...track, audioUrl, masteredAudioUrl, noAdapterAudioUrl };
+}
+
+function reloadSources(track: PlaybackTrack, state: engine.EngineState, variant = state.variant): void {
+  refreshOnPause = null; // load synchronously notifies the engine subscriber
+  cancelAutoAdvance();
+  _reportedErrorFor = null;
+  const sources = engineTrack(track);
+  engine.load(sources, {
+    autoplay: state.playing, startAt: state.currentTime,
+    variant: sources[variant] ? variant : 'original',
+  });
+}
+
+function editTracks(edit: (track: PlaybackTrack) => PlaybackTrack): void {
+  const previous = _state.currentTrack;
   const trackList = _state.trackList.map(edit);
-  const currentTrack = _state.currentTrack && edit(_state.currentTrack);
-  if (!trackList.some(t => t.id === id) && currentTrack?.id !== id) return;
+  const currentTrack = previous && edit(previous);
+  const listChanged = trackList.some((t, i) => t !== _state.trackList[i]);
+  if (!listChanged && currentTrack === previous) return;
   setState({ trackList, currentTrack });
-  persistTrackList();
-  if (currentTrack?.id === id && _audible.kind === 'file' && 'masteredAudioUrl' in patch) {
-    engine.updateSources({ mastered: patch.masteredAudioUrl || undefined, noAdapter: currentTrack.noAdapterAudioUrl || undefined });
+  if (listChanged) persistTrackList();
+  if (!previous || !currentTrack || currentTrack === previous || _audible.kind !== 'file') return;
+  const state = engine.getSnapshot();
+  if (state.trackId !== currentTrack.id) return;
+
+  // updateSources changes the alternatives, but leaves the loaded file in place
+  // and cannot replace the original. A playing file can finish uninterrupted.
+  const sources = engineTrack(currentTrack);
+  if (refreshOnPause === previous || previous.audioUrl !== currentTrack.audioUrl
+      || engineTrack(previous)[state.variant] !== sources[state.variant]) {
+    if (state.playing || (state.loading && !engine.getElement().paused)) refreshOnPause = currentTrack;
+    else reloadSources(currentTrack, state);
+  } else {
+    engine.updateSources({ mastered: sources.mastered, noAdapter: sources.noAdapter });
   }
+}
+
+export function refreshPlayback(library: LibraryAudio): void {
+  editTracks(track => refreshTrackUrls(track, library));
+}
+
+/** Same-tab post-processing events can arrive before the library refetch. */
+export function patchTrack(id: string, patch: Partial<PlaybackTrack>): void {
+  const keys = Object.keys(patch) as (keyof PlaybackTrack)[];
+  editTracks(track => {
+    if (track.id !== id || track.streamJobId || keys.every(key => track[key] === patch[key])) return track;
+    return { ...track, ...patch };
+  });
 }
 
 /** Play a track within a navigable list */
@@ -646,6 +701,7 @@ export function togglePlay(): void {
 /** Stop playback entirely — silences every player, resets position, and
  *  collapses the player bar. */
 export function stop(): void {
+  refreshOnPause = null;
   // Stops LISTENING, not rendering: an MM3 render keeps going and still saves
   // the finished file. Deliberately does not close the stream — reopening is
   // impossible (the engine consumes chunks as they are read), so a stop that
@@ -777,6 +833,10 @@ const TO_ENGINE: Record<PlaybackVariant, engine.Variant> = {
  */
 export function setPlaybackVariant(variant: PlaybackVariant): void {
   if (!_state.currentTrack || _state.abMode || isStreamDeck()) return;
+  if (refreshOnPause === _state.currentTrack) {
+    reloadSources(refreshOnPause, engine.getSnapshot(), TO_ENGINE[variant]);
+    return;
+  }
   engine.setVariant(TO_ENGINE[variant]);
 }
 
