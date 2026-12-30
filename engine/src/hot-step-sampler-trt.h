@@ -202,6 +202,7 @@ static int dit_trt_generate(DitTrt *              trt,
             solver_plugin->display_name.c_str(), solver_plugin->name.c_str());
 
     SolverState solver_state;
+    SolverStatusLog solver_status_log;
     solver_state.seeds            = seeds;
     solver_state.batch_n          = N;
     solver_state.n_per            = n_per;
@@ -694,6 +695,7 @@ static int dit_trt_generate(DitTrt *              trt,
                 t_curr, t_next, n_total,
                 solver_state, evaluate_velocity, vt.data(),
                 g_hotstep_params.plugin_params);
+            solver_status_log.note(solver_state, step);
 
             // DCW
             sampler_apply_dcw(xt.data(), vt.data(), N, T, Oc, t_curr, t_next, step, num_steps);
@@ -713,6 +715,7 @@ static int dit_trt_generate(DitTrt *              trt,
             fprintf(stderr, "\n");
             fflush(stderr);
         }
+        solver_status_log.emit(solver_plugin->name);
 
         memcpy(output, xt.data(), n_total * sizeof(float));
     }

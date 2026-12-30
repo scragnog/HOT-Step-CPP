@@ -808,6 +808,7 @@ static inline bool sa3_refine_run_backend(Sa3Backend * be,
     } else {
         int64_t seed64 = (int64_t) seed;  // lives across the whole sampling loop below
         SolverState solver_state;
+        SolverStatusLog solver_status_log;
         std::vector<float> tm_v_snap;  // ACE-view velocity snapshot for multi-eval solvers
         if (use_lua_solver) {
             solver_state.seeds   = &seed64;   // request seed so Lua stochastic solvers honour it (was nullptr -> seed 0)
@@ -866,6 +867,7 @@ static inline bool sa3_refine_run_backend(Sa3Backend * be,
                 lua_call_solver_step(*solver_plugin, tm_x.data(), vt_readonly, t_curr, t_next,
                                      n_lat, solver_state, sa3_model_fn_ace, tm_v.data(),
                                      sp->plugin_params, sa3_lua_ctx);
+                solver_status_log.note(solver_state, i);
 
                 sa3_from_ace_view(tm_x.data(), x.data(), Oc, T);
 
@@ -914,6 +916,7 @@ static inline bool sa3_refine_run_backend(Sa3Backend * be,
             fprintf(stderr, "[SA3] step %d/%d t=%.4f->%.4f%s%s\n", i + 1, steps, t_curr, t_next,
                     use_lua_solver ? " [lua-solver]" : "", use_lua_guidance ? " [lua-guidance]" : "");
         }
+        if (use_lua_solver) solver_status_log.emit(solver_plugin->name);
     }
 
     // HOT-Step diagnostic: latent statistics + optional raw dump. The Lua

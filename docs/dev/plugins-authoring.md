@@ -139,6 +139,12 @@ end
 velocity the main loop computes. `vt` is a snapshot taken before the step, so it
 still holds the original velocity after `model_fn` overwrites `vt_buf`.
 
+An adaptive solver can return a number that says how the step ended, as
+`dopri5.lua` does: 0 for reached `t_prev`, 1 for ran out of sub-steps, 2 for
+stopped on NaN or Inf. In the last two cases leave the last good state in `xt`.
+ACE and SA3 then write one `[Solver] <name>: ...` line per generation with the
+number of steps affected. Other solvers return nothing.
+
 ACE, MM3 and Flash never call `step()` for the final step: the engine finishes with its own
 update to `t = 0` (`x0 = xt - vt * t_curr`). SA3 and YuE2 call `step()` for every
 step, the last one with `t_prev = 0`. YuE2 passes no `model_fn`, so it refuses
@@ -766,7 +772,8 @@ The `require()` function loads companion Lua files from the plugin's own folder 
    the seed fixed and compare against the same render with Euler and the linear
    scheduler.
 4. A Lua error during a call prints `[Plugins] ERROR in solver '<name>' step(): ...`
-   (the same for `schedule()`, `guide()`, `post_step()` and `process()`). The render
+   (the same for `schedule()`, `guide()`, `post_step()` and `process()`). An error
+   object that is not a string or a number shows as its type. The render
    carries on with whatever the failed call left in its buffers, so check the log
    even when audio comes out. A full-loop solver's error, or a missing `sample()`,
    fails the job instead, and a failed `process()` falls back to the built-in

@@ -1180,6 +1180,15 @@ if(BUILD_TESTING)
     target_link_libraries(flash-plugins-test PRIVATE yyjson luajit)
     add_test(NAME flash-plugins COMMAND flash-plugins-test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
+    # Lua solver bridge (lua-plugin.h) with the shipped DOPRI5 plugin: error text and
+    # recovery, how a DOPRI5 step ends, and its summary line in the log. No models.
+    foreach(_lua_test lua-solver-error-stress lua-dopri5-status lua-dopri5-log)
+        add_executable(${_lua_test}-test tests/test-${_lua_test}.cpp)
+        link_ggml_backends(${_lua_test}-test)
+        target_link_libraries(${_lua_test}-test PRIVATE yyjson luajit)
+        add_test(NAME ${_lua_test} COMMAND ${_lua_test}-test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..)
+    endforeach()
+
     # MM3 planning-stage VRAM ladder (mm3-vram-fit.h): pure arithmetic.
     add_executable(mm3-vram-fit-test tests/test-mm3-vram-fit.cpp)
     add_test(NAME mm3-vram-fit COMMAND mm3-vram-fit-test)

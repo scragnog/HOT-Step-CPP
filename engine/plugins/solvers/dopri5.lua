@@ -63,6 +63,16 @@ local function erk_step(x, k1, t, h, n_elem, model_fn, vt_buf, xt_fa, num_extra,
     return result, ks
 end
 
+local function has_non_finite(a, n)
+    for i = 0, n-1 do
+        if a[i] ~= a[i] or math.abs(a[i]) == math.huge then return true end
+    end
+    return false
+end
+
+-- Returns how the step ended, for the engine's log: 0 = reached t_prev, 1 = ran
+-- out of sub-steps, 2 = stopped on NaN/Inf. For 1 and 2, xt holds the last
+-- accepted sub-step.
 function step(xt, vt, t_curr, t_prev, n, model_fn, vt_buf)
     local atol = 1e-3
     local rtol = 1e-2
@@ -79,6 +89,7 @@ function step(xt, vt, t_curr, t_prev, n, model_fn, vt_buf)
     for i = 0, n-1 do x_cur[i] = xt[i]; v_cur[i] = vt[i] end
 
     local sub = 0
+    local non_finite = false
     while sub < max_sub and (t - t_end) > 1e-10 do
         h = math.min(h, t - t_end)
         local k1 = v_cur
@@ -100,8 +111,14 @@ function step(xt, vt, t_curr, t_prev, n, model_fn, vt_buf)
             err_sq_sum = err_sq_sum + ratio * ratio
         end
         local err_norm = math.sqrt(err_sq_sum / n)
+        non_finite = err_norm ~= err_norm or err_norm == math.huge
 
-        if err_norm <= 1 then
+        if non_finite then
+            -- A smaller step can dodge an overflow in a later stage, but not a
+            -- bad starting point: every attempt starts from x_cur and k1.
+            if has_non_finite(k1, n) or has_non_finite(x_cur, n) then break end
+            h = h * 0.2
+        elseif err_norm <= 1 then
             t = t - h
             x_cur = x_next
             v_cur = ks[7] -- FSAL
@@ -117,4 +134,6 @@ function step(xt, vt, t_curr, t_prev, n, model_fn, vt_buf)
     end
 
     for i = 0, n-1 do xt[i] = x_cur[i] end
+    if (t - t_end) <= 1e-10 then return 0 end
+    return non_finite and 2 or 1
 end

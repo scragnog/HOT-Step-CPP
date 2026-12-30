@@ -76,6 +76,11 @@ struct SolverState {
     float              aflops_prev_t     = 0.0f; // source timestep of previous w
     float              aflops_prev_t_dst = 0.0f; // destination timestep of previous step
 
+    // ── DOPRI5: how the last step ended ─────────────────────────
+    // 0 = reached t_prev, 1 = ran out of sub-steps, 2 = stopped on NaN/Inf.
+    // For 1 and 2, xt holds the last accepted sub-step.
+    int                dopri5_status = 0;
+
     // ── Scratch buffer for multi-eval solvers ────────────────────
     // Pre-allocated by the sampler loop, sized [n_total].
     // Multi-eval solvers (RK4, Heun, etc.) use this for intermediate xt.
