@@ -19,6 +19,8 @@ interface Fixture {
    *  parsed JSON body (or undefined) and must send the response itself. */
   route: (req: http.IncomingMessage, res: http.ServerResponse, body: unknown) => void;
   generateCalls: Array<Record<string, unknown>>;
+  /** Set = the login answers with a redirect to this base. */
+  loginRedirect?: string;
 }
 
 const fixture: Fixture = {
@@ -56,6 +58,7 @@ before(async () => {
       try { body = raw ? JSON.parse(raw) : undefined; } catch { body = undefined; }
 
       if (req.url === '/api/auth/auto' && req.method === 'GET') {
+        if (fixture.loginRedirect) { res.writeHead(302, { location: `${fixture.loginRedirect}${req.url}` }).end(); return; }
         freshLogin();
         const respond = () => {
           res.writeHead(200, { 'content-type': 'application/json' });
@@ -631,5 +634,26 @@ test('HOTSTEP_TOKEN travels on the login and the call; unset, no such header', a
   } finally {
     server.off('request', tap);
     delete process.env.HOTSTEP_TOKEN;
+  }
+});
+
+test('a redirect to another origin is not followed, so the tool token stays put', async () => {
+  const leaked: string[] = [];
+  const other = http.createServer((req, res) => { leaked.push(req.url!); res.writeHead(200).end('{}'); });
+  await new Promise<void>(resolve => other.listen(0, '127.0.0.1', resolve));
+  const elsewhere = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+  process.env.HOTSTEP_TOKEN = 'tool-secret';
+  try {
+    fixture.loginRedirect = elsewhere;
+    httpMod.resetToken();
+    assert.match((await httpMod.request('GET', '/api/songs')).text, /HTTP 302/);
+    delete fixture.loginRedirect;
+    fixture.route = (req, res) => { res.writeHead(302, { location: `${elsewhere}${req.url}` }).end(); };
+    assert.equal((await httpMod.request('GET', '/api/songs')).status, 302);
+    assert.deepEqual(leaked, []);
+  } finally {
+    delete fixture.loginRedirect;
+    delete process.env.HOTSTEP_TOKEN;
+    await new Promise(resolve => other.close(resolve));
   }
 });

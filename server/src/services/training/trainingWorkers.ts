@@ -616,7 +616,8 @@ export function workerFetch(w: WorkerInfo, pathAndQuery: string, init: RequestIn
   const headers = new Headers(init.headers);
   const token = workerToken(w.name);
   if (token) headers.set(TOKEN_HEADER, token);
-  return fetch(`${w.url}${pathAndQuery}`, { ...init, headers });
+  // Manual: fetch carries a custom header such as the token along to whatever origin a redirect names.
+  return fetch(`${w.url}${pathAndQuery}`, { ...init, headers, redirect: 'manual' });
 }
 
 export async function workerJson<T>(w: WorkerInfo, pathAndQuery: string, init?: RequestInit): Promise<T> {

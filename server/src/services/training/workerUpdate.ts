@@ -261,8 +261,8 @@ export function startUpdate(name: string, url: string, token: string): WorkerUpd
   void (async () => {
     let bundle = '';
     try {
-      const response = await fetch(`${url}/api/training/worker/status`, { headers: token ? { 'x-hotstep-worker-token': token } : {}, signal: AbortSignal.timeout(8000) });
-      const remote = await response.json() as { commit?: string; idle?: boolean; error?: string };
+      const response = await fetch(`${url}/api/training/worker/status`, { headers: token ? { 'x-hotstep-worker-token': token } : {}, signal: AbortSignal.timeout(8000), redirect: 'manual' });
+      const remote = await response.json().catch(() => ({})) as { commit?: string; idle?: boolean; error?: string };
       if (!response.ok || !remote.commit) throw new Error(remote.error || `Worker status HTTP ${response.status}; this worker may need a one-time bootstrap`);
       if (!remote.idle) throw new Error('Worker has an active or queued job');
       const head = currentCommit();
@@ -274,7 +274,7 @@ export function startUpdate(name: string, url: string, token: string): WorkerUpd
       job.status = 'uploading'; job.cancellable = false;
       const sent = await fetch(`${url}/api/training/worker/update?base=${remote.commit}&target=${head}`, {
         method: 'POST', headers: { 'content-type': 'application/octet-stream', ...(token ? { 'x-hotstep-worker-token': token } : {}) },
-        body: Readable.toWeb(fs.createReadStream(bundle)) as ReadableStream, duplex: 'half',
+        body: Readable.toWeb(fs.createReadStream(bundle)) as ReadableStream, duplex: 'half', redirect: 'manual',
       } as RequestInit);
       if (!sent.ok) {
         const error = await sent.json().catch(() => ({})) as { error?: string };

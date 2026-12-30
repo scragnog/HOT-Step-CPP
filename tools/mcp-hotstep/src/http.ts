@@ -51,7 +51,7 @@ function toolHeader(): Record<string, string> {
 
 /** No timeout of its own — shares whatever signal the caller built. */
 async function login(signal: AbortSignal): Promise<string> {
-  const res = await fetch(`${BASE_URL}/api/auth/auto`, { headers: toolHeader(), signal });
+  const res = await fetch(`${BASE_URL}/api/auth/auto`, { headers: toolHeader(), signal, redirect: 'manual' });
   const text = await res.text();
   if (!res.ok) throw new Error(`auto-login failed: HTTP ${res.status} ${text}`);
   let data: { token?: string };
@@ -95,6 +95,7 @@ export async function request<T = unknown>(
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,
+      redirect: 'manual', // fetch would take the tool token to another origin
     });
 
     let res = await send();
