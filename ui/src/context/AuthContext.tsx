@@ -8,6 +8,8 @@ import { queryClient } from '@/queries/client';
 import { getSessionEpoch, startAuthSession } from '@/queries/keys';
 import { getAuthToken, resetUnauthorizedCooldown, setAuthToken, setOnUnauthorized } from '@/services/axiosClient';
 import type { User } from '@/types';
+import { RemoteLogin } from '@/components/settings/RemoteLogin';
+import { useTranslation } from 'react-i18next';
 
 interface AuthContextValue {
   user: User | null;
@@ -32,10 +34,13 @@ const AuthContext = createContext<AuthContextValue>({
 export const useAuth = () => useContext(AuthContext);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { t } = useTranslation();
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [sessionEpoch, setSessionEpoch] = useState(getSessionEpoch);
   const [isLoading, setIsLoading] = useState(true);
+  const [remoteState, setRemoteState] = useState<'checking' | 'login' | 'ready'>('checking');
+  const [started, setStarted] = useState(false);
 
   useEffect(() => {
     // Re-runnable auto-login: runs once on mount, and again via the axios
@@ -65,9 +70,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .catch(err => { console.error('[Auth] Auto-login failed:', err); resetUnauthorizedCooldown(); })
       .finally(() => { if (active) setIsLoading(false); });
 
-    login();
-    setOnUnauthorized(login);
-    return () => { active = false; setOnUnauthorized(null); };
+    const checkSession = async () => {
+      try {
+        const response = await fetch('/api/remote-access/session');
+        if (!response.ok) throw new Error('Session check failed');
+        const session = await response.json() as { loginNeeded: boolean };
+        if (!active) return;
+        if (session.loginNeeded) { setRemoteState('login'); setIsLoading(false); }
+        else { setStarted(true); setRemoteState('ready'); login(); }
+      } catch (err) {
+        if (active) { console.error('[Auth] Session check failed:', err); setRemoteState('checking'); setIsLoading(false); }
+      }
+    };
+    const originalFetch = globalThis.fetch;
+    const observedFetch: typeof fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (response.status === 401) {
+        const url = new URL(response.url || String(args[0]), window.location.href);
+        if (url.origin === window.location.origin) {
+          void response.clone().json().then((body: { code?: string }) => {
+            if (active && body.code === 'login_required') setRemoteState('login');
+          }).catch(() => {});
+        }
+      }
+      return response;
+    };
+    globalThis.fetch = observedFetch;
+    const xhrPrototype = typeof XMLHttpRequest === 'undefined' ? null : XMLHttpRequest.prototype;
+    const originalSend = xhrPrototype?.send;
+    const observedSend: typeof XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, body) {
+      this.addEventListener('loadend', () => {
+        if (!active || this.status !== 401) return;
+        try {
+          if (new URL(this.responseURL, window.location.href).origin === window.location.origin &&
+              JSON.parse(this.responseText).code === 'login_required') setRemoteState('login');
+        } catch { /* Non-JSON and cross-origin responses are not remote-login signals. */ }
+      }, { once: true });
+      return originalSend!.call(this, body);
+    };
+    if (xhrPrototype) xhrPrototype.send = observedSend;
+    void checkSession();
+    setOnUnauthorized(() => { void checkSession(); });
+    const onLoggedIn = () => { resetUnauthorizedCooldown(); void checkSession(); };
+    window.addEventListener('remote-login-complete', onLoggedIn);
+    return () => { active = false; setOnUnauthorized(null); window.removeEventListener('remote-login-complete', onLoggedIn); if (globalThis.fetch === observedFetch) globalThis.fetch = originalFetch; if (xhrPrototype && originalSend && xhrPrototype.send === observedSend) xhrPrototype.send = originalSend; };
   }, []);
 
   const updateUsername = async (name: string) => {
@@ -78,7 +124,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   return (
     <AuthContext.Provider value={{ user, token, sessionEpoch, isAuthenticated: !!token, isLoading, updateUsername }}>
-      {children}
+      {started && <div style={{ display: remoteState === 'ready' ? 'contents' : 'none' }}>{children}</div>}
+      {remoteState === 'login' && <RemoteLogin onComplete={() => window.dispatchEvent(new Event('remote-login-complete'))} />}
+      {remoteState === 'checking' && <div role="alert">{t('remote.checking', 'Checking connection to HOT-Step…')} <button onClick={() => window.location.reload()}>{t('remote.retry', 'Retry')}</button></div>}
     </AuthContext.Provider>
   );
 };

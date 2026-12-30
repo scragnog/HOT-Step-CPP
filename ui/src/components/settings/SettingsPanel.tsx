@@ -1,3 +1,4 @@
+import { RemoteAccessPanel } from './RemoteAccessPanel';
 // SettingsPanel.tsx — Application settings with persistent state
 //
 // All settings use localStorage via usePersistedState and survive page refreshes.
@@ -327,6 +328,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <EnvPasswordRow envKey="TRAINING_WORKER_TOKEN" label={t('settings.env.trainingWorkerToken', 'Training worker token')}
                 description={t('settings.env.trainingWorkerTokenDesc', 'Sent to the training workers above. Must match the Worker token set on each worker.')}
                 value={envValues.TRAINING_WORKER_TOKEN || ''} onChange={handleEnvChange} />
+              <EnvPasswordRow envKey="TRAINING_WORKER_TOKENS" label={t('settings.env.trainingWorkerTokens', 'Training worker tokens')}
+                description={t('settings.env.trainingWorkerTokensDesc', 'Per-worker tokens as Name=token, separated by commas. Unlisted workers use the shared token.')}
+                value={envValues.TRAINING_WORKER_TOKENS || ''} onChange={handleEnvChange} />
               <EnvPasswordRow envKey="WORKER_TOKEN" label={t('settings.env.workerToken', 'Worker token (this PC as a worker)')}
                 description={t('settings.env.workerTokenDesc', 'Set only on a PC that trains for another. When set, API calls from other machines must carry this token.')}
                 value={envValues.WORKER_TOKEN || ''} onChange={handleEnvChange} />
@@ -669,6 +673,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       {/* ═══════════════ GENERAL TAB ═══════════════ */}
       {activeTab === 'general' && (
       <>
+      <RemoteAccessPanel />
       <div className="settings-section">
         <div className="settings-section-header">
           <Gauge size={16} className="settings-section-icon" />
