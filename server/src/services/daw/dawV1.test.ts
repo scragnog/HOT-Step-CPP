@@ -11,7 +11,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'daw-route-'));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'daw-route-'));
+process.env.DATA_DIR = dataDir;
 const { default: dawRouter, dawBodyErrorHandler } = await import('../../routes/dawV1.js');
 const { __setCaller } = await import('./dawFacade.js');
 
@@ -21,7 +22,10 @@ app.use('/api/v1/daw', dawRouter, dawBodyErrorHandler);
 const server = http.createServer(app);
 await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/daw`;
-test.after(() => { server.close(); });
+test.after(() => {
+  server.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
 
 const posts: any[] = [];
 __setCaller(async (method, route, body) => {
@@ -87,4 +91,44 @@ test('an invalid backendOverride is ignored too, not a 400 as on /api/generate',
   assert.equal(posts.length, 1);
   assert.equal(posts[0].expectedBackend, 'ace');
   assert.ok(!('backendOverride' in posts[0]));
+});
+
+test('stems refuses Turbo and selects an installed base for extract when Turbo is loaded', async () => {
+  const turbo = 'acestep-v15-turbo-Q8_0.gguf';
+  const baseModel = 'acestep-v15-base-Q8_0.gguf';
+  const dit = [turbo];
+  posts.length = 0;
+  const prev = __setCaller(async (method, route, body) => {
+    if (route === '/api/models') return { status: 200, data: { models: { dit }, defaults: { synth_model: turbo } } };
+    if (route === '/api/generate/status/up0') return { status: 200, data: { status: 'succeeded' } };
+    return prev(method, route, body);
+  });
+  async function extract(fields: Record<string, string> = {}) {
+    const form = new FormData();
+    form.set('request', JSON.stringify({ mode: 'stems', stems: { op: 'keep', names: ['bass'] }, ...fields }));
+    form.set('src_audio', new Blob(['RIFF0000WAVE']), 'mix.wav');
+    const res = await fetch(base + '/generate', { method: 'POST', body: form });
+    return { status: res.status, body: await res.json() as any };
+  }
+  try {
+    const missing = await extract();
+    assert.equal(missing.status, 422);
+    assert.equal(missing.body.error.code, 'base_model_required');
+    dit.push(baseModel);
+    const alias = await extract({ model: 'turbo' });
+    assert.equal(alias.status, 400);
+    assert.equal(alias.body.error.code, 'bad_request');
+    for (const key of ['model', 'dit_model']) {
+      const exact = await extract({ [key]: turbo });
+      assert.equal(exact.status, 422);
+      assert.equal(exact.body.error.code, 'base_model_required');
+    }
+    assert.equal(posts.length, 0);
+    const picked = await extract();
+    assert.equal(picked.status, 202);
+    assert.equal(picked.body.dit_model, baseModel);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].taskType, 'extract');
+    assert.equal(posts[0].ditModel, baseModel);
+  } finally { __setCaller(prev); }
 });

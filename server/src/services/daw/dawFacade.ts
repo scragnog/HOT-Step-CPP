@@ -11,7 +11,9 @@ import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { config, getFFmpegPath } from '../../config.js';
 import { registerBusyCheck, trackBusy } from '../../dataroot/pointer.js';
-import { DawError, DAW_API_VERSION, ditKind, isBaseModel, mapJobStatus, type DawGenerateRequest } from './dawSchema.js';
+import { STEM_TRACK_NAMES } from '../../contracts/stemSeparation.js';
+import { buildCapabilitiesV2, checkPluginSelection } from './dawCapabilities.js';
+import { DawError, DAW_API_VERSION, ditKind, isBaseModel, mapJobStatus, stemsToRender, type DawGenerateRequest } from './dawSchema.js';
 
 /** 127.0.0.0/8, ::1, and IPv4-mapped ::ffff:127.0.0.0/8. */
 import { etaKey, estimate, recordRun, getFigures, getLoaded, setLoaded, etaByBackend, type EtaBackend } from './dawEta.js';
@@ -107,7 +109,7 @@ async function httpCall(method: string, route: string, body?: unknown, retry = t
     headers: { Authorization: `Bearer ${await getToken()}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     // Metadata lookups must not hang a DAW request on a stuck server.
-    ...(method === 'GET' && (route === '/api/models' || route === '/api/backends') ? { signal: AbortSignal.timeout(10_000) } : {}),
+    ...(method === 'GET' && (route === '/api/models' || route === '/api/backends' || route === '/api/plugins') ? { signal: AbortSignal.timeout(10_000) } : {}),
   });
   // Tokens live in memory upstream; mint a fresh one after a server restart.
   if (r.status === 401 && retry) { token = null; return httpCall(method, route, body, false); }
@@ -134,6 +136,22 @@ export async function getStatus() {
   return { ...st, eta: { backend: key, loaded: getLoaded(), ...f }, eta_by_backend: etaByBackend() };
 }
 
+async function getPluginRegistry() {
+  const plugins = await call('GET', '/api/plugins').catch(() => null);
+  return plugins?.status === 200 ? plugins.data : null;
+}
+
+export async function assertPluginsCompatible(req: DawGenerateRequest): Promise<void> {
+  if (!req.solver && !req.scheduler && !req.guidance_mode) return;
+  const msg = checkPluginSelection(req, await getPluginRegistry());
+  if (msg) throw new DawError(422, 'unsupported_option', msg);
+}
+
+export async function getCapabilitiesV2() {
+  const [st, plugins] = await Promise.all([getStatusBase(), getPluginRegistry()]);
+  return buildCapabilitiesV2(st.capabilities, st.dit_models, plugins);
+}
+
 async function getStatusBase() {
   const [health, models, caps] = await Promise.all([
     call('GET', '/api/health').catch(() => null),
@@ -153,8 +171,17 @@ async function getStatusBase() {
     dit_models: ditModels,
     non_turbo_available: ditModels.some((m) => m.kind !== 'turbo'),
     base_available: dit.some(isBaseModel),
-    capabilities: caps?.data ?? null,
+    capabilities: withStems(caps?.data),
   };
+}
+
+/** The backend manifest, plus `stems` (the track names the engine can separate)
+ *  while ACE is the active backend and its stems flag is on. Left off for every
+ *  other backend, so a client can read "no list" as "no stem control". */
+function withStems(manifest: any): any {
+  if (!manifest) return null;
+  if (manifest.backend !== 'ace' || manifest.features?.stems !== true) return manifest;
+  return { ...manifest, stems: [...STEM_TRACK_NAMES] };
 }
 
 /** Installed DiT names and the loaded one, for base-model gating. */
@@ -233,6 +260,8 @@ interface FacadeJob {
   fitTo?: number;
   /** YuE2 only: requested length; longer takes are trimmed on export. */
   trimTo?: number;
+  /** Mode 'stems': the stem each take renders, in take order. */
+  stemNames?: string[];
   seq?: SeqState;
   eta?: { key: EtaBackend; takes: number; durationS: number; estS: number; cold: boolean; recorded?: boolean };
   /** Last time a poll saw the job still running (facade getJob or sequential runner). */
@@ -244,6 +273,8 @@ interface FacadeJob {
 const MAX_DONE_GAP_MS = 3000;
 interface SeqState {
   takes: number;
+  /** Mode 'stems': the request body for take i (the extract call for one stem). Default: the job's params. */
+  takeParams?: Record<string, unknown>[];
   upstreamIds: string[];
   /** Terminal status body per finished take. */
   results: any[];
@@ -286,7 +317,13 @@ const randomSeed = () => Math.floor(Math.random() * 0x7fffffff);
 export async function submitGenerate(id: string, req: DawGenerateRequest, params: Record<string, unknown>): Promise<string> {
   const now = await loadedNow();
   const backend = now.activeId;
-  const takes = req.takes ?? 1;
+  // Stems: the engine extracts one named track per call, so the job is one extract call per
+  // stem, run back to back under one facade id (the SA3 sequential runner, per-take params).
+  const stemNames = req.mode === 'stems' && req.stems ? stemsToRender(req.stems) : undefined;
+  if (req.mode === 'stems' && backend !== 'ace') {
+    throw new DawError(400, 'unsupported_mode', `mode 'stems' needs the ACE-Step generator; the active backend is ${backend ?? 'unknown'}`);
+  }
+  const takes = stemNames ? stemNames.length : req.takes ?? 1;
   const key = etaKey(backend, req.dit_model ?? now.loadedModel);
   const durationS = req.duration_s ?? 30;
   // Real resident backend wins; the last facade job is only a fallback.
@@ -297,12 +334,16 @@ export async function submitGenerate(id: string, req: DawGenerateRequest, params
   const fitTo = backend === 'ace' && req.mode === 'text2music' && req.duration_s !== undefined ? req.duration_s : undefined;
   // SA3 ignores batchSize; YuE2 caps songs per job at max_lm_batch. Either
   // way, run N single-take jobs with distinct seeds under one facade id.
-  const sequential = takes > 1 && (backend === 'sa3' || (backend === 'yue2' && (await batchMax(backend)) < takes));
+  const sequential = !!stemNames || (takes > 1 && (backend === 'sa3' || (backend === 'yue2' && (await batchMax(backend)) < takes)));
   if (sequential) {
-    const seeds = Array.from({ length: takes }, (_, i) => req.seed !== undefined ? req.seed + i : randomSeed());
-    const first = await submitOne(params, seeds[0]);
-    const seq: SeqState = { takes, upstreamIds: [first], results: [], current: 0, cancelled: false };
-    const j: FacadeJob = { id, upstreamId: first, seeds, backend, ditModel: req.dit_model ?? null, trimTo, seq, eta, createdAt: Date.now() };
+    // Each extracted stem uses the same seed. Other sequential jobs vary it per take.
+    const seeds = stemNames
+      ? Array<number>(takes).fill(req.seed ?? randomSeed())
+      : Array.from({ length: takes }, (_, i) => req.seed !== undefined ? req.seed + i : randomSeed());
+    const takeParams = stemNames?.map((n) => ({ ...params, trackName: n }));
+    const first = await submitOne(takeParams?.[0] ?? params, seeds[0]);
+    const seq: SeqState = { takes, takeParams, upstreamIds: [first], results: [], current: 0, cancelled: false };
+    const j: FacadeJob = { id, upstreamId: first, seeds, backend, ditModel: req.dit_model ?? null, trimTo, stemNames, seq, eta, createdAt: Date.now() };
     jobs.set(id, j);
     seq.done = trackBusy('DAW multi-take', runSequential(j, params)).catch((e) => { seq.failed = e?.message ?? String(e); });
     return id;
@@ -372,7 +413,7 @@ async function runSequential(j: FacadeJob, params: Record<string, unknown>): Pro
     if (i > 0) {
       if (seq.cancelled) return;
       let next: string;
-      try { next = await submitOne(params, j.seeds[i]); } catch (e: any) { return fail(i, e?.message ?? String(e)); }
+      try { next = await submitOne(seq.takeParams?.[i] ?? params, j.seeds[i]); } catch (e: any) { return fail(i, e?.message ?? String(e)); }
       seq.upstreamIds.push(next);
       seq.current = i;
       j.upstreamId = next;
@@ -450,6 +491,7 @@ export async function getJob(id: string) {
   const out: ReturnType<typeof mapJobStatus> & { take_count?: number; takes_done?: number } =
     mapJobStatus(id, j.seq ? await sequentialStatus(j) : await upstreamStatus(j), j.seeds);
   if (j.seq) { out.take_count = j.seq.takes; out.takes_done = out.takes.length; }
+  if (j.stemNames) (out.takes as Array<Record<string, unknown>>).forEach((t, i) => { t.stem = j.stemNames![i]; });
   if (j.fitTo !== undefined) {
     for (const t of out.takes as Array<Record<string, unknown>>) t.duration_s = j.fitTo;
   }

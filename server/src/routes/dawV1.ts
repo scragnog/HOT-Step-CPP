@@ -9,11 +9,11 @@ import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
 import {
-  cancelJob, checkUploadMagic, dawAuthError, dawKey, getDitInfo, getJob, getStatus, getUnderstand, newId, newTmpDir,
+  assertPluginsCompatible, cancelJob, checkUploadMagic, dawAuthError, dawKey, getCapabilitiesV2, getDitInfo, getJob, getStatus, getUnderstand, newId, newTmpDir,
   startSweeper, startUnderstand, submitGenerate, takeWavPath,
   jobEtaS,
 } from '../services/daw/dawFacade.js';
-import { DawError, errorBody, modeNeedsSource, parseDawRequest, resolveDitModel, toGenerateParams } from '../services/daw/dawSchema.js';
+import { BASE_ONLY_MODES, DawError, errorBody, modeNeedsSource, parseDawRequest, resolveDitModel, toGenerateParams } from '../services/daw/dawSchema.js';
 
 const router = Router();
 startSweeper();
@@ -74,6 +74,7 @@ const fileOf = (req: Request, field: string): Express.Multer.File | undefined =>
   (req.files as Record<string, Express.Multer.File[]> | undefined)?.[field]?.[0];
 
 router.get('/status', wrap(async (_req, res) => { res.json(await getStatus()); }));
+router.get('/capabilities', wrap(async (_req, res) => { res.json(await getCapabilitiesV2()); }));
 
 router.post('/understand', assignId, withUpload([{ name: 'audio', maxCount: 1 }]), wrap(async (req, res) => {
   const f = fileOf(req, 'audio');
@@ -91,9 +92,10 @@ router.post('/generate', assignId, withUpload([{ name: 'src_audio', maxCount: 1 
     try { raw = JSON.parse(raw); } catch { throw new DawError(400, 'bad_request', 'request is not valid JSON'); }
   } else if (raw === undefined) raw = req.body;
   const dawReq = parseDawRequest(raw);
+  await assertPluginsCompatible(dawReq);
   const src = fileOf(req, 'src_audio');
   if (modeNeedsSource(dawReq.mode) && !src) throw new DawError(400, 'bad_request', `mode ${dawReq.mode} needs src_audio`);
-  if (dawReq.mode === 'lego' || dawReq.model !== undefined) {
+  if (BASE_ONLY_MODES.has(dawReq.mode) || dawReq.model !== undefined) {
     const { dit, loaded } = await getDitInfo();
     dawReq.dit_model = resolveDitModel(dawReq, dit, loaded);
   }

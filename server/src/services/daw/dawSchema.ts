@@ -5,17 +5,19 @@
 // /api/generate/status payload back into the DAW job shape. Kept pure so the
 // mapping is unit-testable without a running server.
 
+import { STEM_TRACK_NAMES } from '../../contracts/stemSeparation.js';
+
 export const DAW_API_VERSION = 1;
 
-export const DAW_MODES = ['lego', 'repaint', 'complete', 'text2music'] as const;
+export const DAW_MODES = ['lego', 'repaint', 'complete', 'text2music', 'stems'] as const;
 export type DawMode = typeof DAW_MODES[number];
 
 /** Modes that need a source clip and default to skipping the LM. */
-const SOURCE_MODES: ReadonlySet<DawMode> = new Set(['lego', 'repaint', 'complete']);
+const SOURCE_MODES: ReadonlySet<DawMode> = new Set(['lego', 'repaint', 'complete', 'stems']);
 
 export type DawErrorCode =
   | 'engine_not_ready' | 'engine_suspended' | 'bad_request' | 'not_found'
-  | 'unsupported_mode' | 'backend_mismatch' | 'upstream_error' | 'unauthorized' | 'base_model_required' | 'unknown_model';
+  | 'unsupported_mode' | 'backend_mismatch' | 'upstream_error' | 'unauthorized' | 'base_model_required' | 'unknown_model' | 'unsupported_option';
 
 export class DawError extends Error {
   constructor(public status: number, public code: DawErrorCode, message: string) { super(message); }
@@ -25,8 +27,12 @@ export function errorBody(code: DawErrorCode, message: string) {
   return { api: DAW_API_VERSION, error: { code, message } };
 }
 
+/** Keep or remove named stems from the source clip (mode 'stems', ACE only). */
+export interface DawStemsPick { op: 'keep' | 'remove'; names: string[] }
+
 export interface DawGenerateRequest {
   mode: DawMode;
+  stems?: DawStemsPick;
   caption: string;
   lyrics?: string;
   negative?: string;
@@ -141,7 +147,34 @@ export function parseDawRequest(raw: unknown): DawGenerateRequest {
     throw new DawError(400, 'bad_request', 'model must be "turbo", "base" or an installed DiT model name');
   }
   if (mode === 'repaint' && !out.region) throw new DawError(400, 'bad_request', 'repaint needs a region');
+  if (mode === 'stems') out.stems = parseStemsPick(r.stems);
   return out;
+}
+
+/** Validate the `stems` field: op keep|remove plus names the engine lists. Names are deduped, order kept. */
+function parseStemsPick(raw: unknown): DawStemsPick {
+  const g = raw as Record<string, unknown> | null | undefined;
+  if (!g || typeof g !== 'object' || Array.isArray(g)) {
+    throw new DawError(400, 'bad_request', "mode 'stems' needs stems: { op: 'keep' | 'remove', names: [...] }");
+  }
+  if (g.op !== 'keep' && g.op !== 'remove') throw new DawError(400, 'bad_request', "stems.op must be 'keep' or 'remove'");
+  if (!Array.isArray(g.names) || g.names.some((n) => typeof n !== 'string')) {
+    throw new DawError(400, 'bad_request', 'stems.names must be an array of stem names');
+  }
+  const names = [...new Set(g.names as string[])];
+  if (names.length === 0) throw new DawError(400, 'bad_request', 'pick at least one stem');
+  const known: readonly string[] = STEM_TRACK_NAMES;
+  const unknown = names.filter((n) => !known.includes(n));
+  if (unknown.length) throw new DawError(400, 'bad_request', `unknown stem ${unknown.join(', ')}; the engine lists: ${known.join(', ')}`);
+  if (g.op === 'remove' && known.every((n) => names.includes(n))) {
+    throw new DawError(400, 'bad_request', 'removing every stem leaves nothing to render');
+  }
+  return { op: g.op, names };
+}
+
+/** The stems to render, in engine order for remove and pick order for keep. One engine call each. */
+export function stemsToRender(pick: DawStemsPick): string[] {
+  return pick.op === 'keep' ? [...pick.names] : STEM_TRACK_NAMES.filter((n) => !pick.names.includes(n));
 }
 
 export function modeNeedsSource(mode: DawMode): boolean {
@@ -151,7 +184,7 @@ export function modeNeedsSource(mode: DawMode): boolean {
 /** Translate a validated DAW request into a POST /api/generate body. */
 export function toGenerateParams(req: DawGenerateRequest, sourceAudioPath?: string): Record<string, unknown> {
   const p: Record<string, unknown> = {
-    taskType: req.mode,
+    taskType: req.mode === 'stems' ? 'extract' : req.mode,
     caption: req.caption,
     skipLm: req.skip_lm ?? modeNeedsSource(req.mode),
   };
@@ -234,10 +267,8 @@ export function ditKind(name: string): 'turbo' | 'sft' | 'base' | 'other' {
   return 'other';
 }
 
-/** Modes the engine runs only on a pure base model (lego warns "turbo output incoherent").
- *  Repaint is not gated: the engine has no base check for it and the UI's Repaint Studio
- *  submits it with whatever model is selected. */
-const BASE_ONLY_MODES: ReadonlySet<DawMode> = new Set(['lego']);
+/** The engine warns that Turbo produces incoherent results for lego and extract. */
+export const BASE_ONLY_MODES: ReadonlySet<DawMode> = new Set(['lego', 'stems']);
 
 const BASE_HINT = 'install acestep-v15-base or acestep-v15-xl-base from Model Manager';
 
