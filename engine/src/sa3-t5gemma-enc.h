@@ -357,13 +357,26 @@ static bool sa3_t5gemma_load(SA3T5GemmaEnc * m, const char * gguf_path) {
 // output:    [S * H] float (CPU, caller-allocated), token-major: out[s*H + h].
 // The learned padding substitution is applied (rows at attn_mask==0 are the
 // padding_embedding vector), matching the SA3 conditioner output.
-static void sa3_t5gemma_forward(SA3T5GemmaEnc * m,
+// Returns false (output untouched) when the compute graph cannot be allocated,
+// e.g. VRAM exhausted. Callers must fail the request, not the process; the next
+// call starts from a fresh scheduler.
+static bool sa3_t5gemma_forward(SA3T5GemmaEnc * m,
                                 const int32_t * token_ids,
                                 const uint8_t * attn_mask,
                                 int             S,
                                 float *         output) {
     const SA3T5GemmaConfig & c = m->cfg;
     const int                H = c.hidden_size;
+
+    if (!m->sched) {
+        // The previous call failed to allocate and dropped its scheduler (below).
+        BackendPair bp = { m->backend, m->cpu_backend, m->backend != m->cpu_backend };
+        m->sched       = backend_sched_try_new(bp, 4096);
+        if (!m->sched) {
+            fprintf(stderr, "[SA3-T5G] ERROR: cannot create a scheduler, text encode aborted\n");
+            return false;
+        }
+    }
 
     size_t                  ctx_size = 2048 * ggml_tensor_overhead() + ggml_graph_overhead();
     struct ggml_init_params gp       = { ctx_size, NULL, true };
@@ -414,8 +427,15 @@ static void sa3_t5gemma_forward(SA3T5GemmaEnc * m,
     ggml_build_forward_expand(graph, out);
 
     if (!ggml_backend_sched_alloc_graph(m->sched, graph)) {
-        fprintf(stderr, "[SA3-T5G] FATAL: failed to allocate graph (%d tokens)\n", S);
-        exit(1);
+        fprintf(stderr, "[SA3-T5G] ERROR: failed to allocate graph (%d tokens), text encode aborted\n", S);
+        ggml_free(ctx);
+        // A failed reserve leaves ggml's graph allocator holding the old tensor
+        // assignments with a NULL buffer; sched_reset does not clear them and the
+        // next alloc on this scheduler dereferences it (access violation on the
+        // 2nd request). Drop the scheduler; the next call makes a new one.
+        ggml_backend_sched_free(m->sched);
+        m->sched = nullptr;
+        return false;
     }
 
     ggml_backend_tensor_set(t_ids, token_ids, 0, (size_t) S * sizeof(int32_t));
@@ -462,6 +482,7 @@ static void sa3_t5gemma_forward(SA3T5GemmaEnc * m,
             }
         }
     }
+    return true;
 }
 
 static void sa3_t5gemma_free(SA3T5GemmaEnc * m) {

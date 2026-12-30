@@ -1123,8 +1123,7 @@ struct Sa3GgmlRefine final : Sa3Backend {
             mask[i]  = (i < n_tokens) ? 1 : 0;
         }
         // output token-major [256,768] == ONNX [1,256,768]
-        sa3_t5gemma_forward(&text_enc_m, ids32, mask, SA3_TOK_LEN, out);
-        return true;
+        return sa3_t5gemma_forward(&text_enc_m, ids32, mask, SA3_TOK_LEN, out);
     }
     bool seconds_embed(float seconds, float * out) override {
         sa3_seconds_embed(seconds_m, seconds, out);
@@ -1174,7 +1173,7 @@ static inline bool sa3_ggml_load(Sa3GgmlRefine * m, const char * dir, const char
 static inline void sa3_ggml_free(Sa3GgmlRefine * m) {
     if (!m) return;
     // Module free functions tolerate never-loaded (zero-initialised) members.
-    if (m->text_enc_m.sched) sa3_t5gemma_free(&m->text_enc_m);
+    if (m->text_enc_m.backend) sa3_t5gemma_free(&m->text_enc_m);  // sched is NULL after a failed encode
     if (m->same_enc_m.sched) sa3_same_free(&m->same_enc_m);
     if (m->same_dec_m.sched) sa3_same_free(&m->same_dec_m);
     if (m->dit_m.sched)      sa3_dit_free(&m->dit_m);

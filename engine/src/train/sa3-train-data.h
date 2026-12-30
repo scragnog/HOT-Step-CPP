@@ -295,13 +295,14 @@ static bool sa3t_read_padding(const std::string & base_gguf, std::vector<float> 
 }
 
 // T5Gemma on 256 padded ids with n valid, then the base padding embedding on padded rows.
-static void sa3t_text_encode(SA3T5GemmaEnc * t5, const int32_t * ids, int n, const std::vector<float> & pad,
+static bool sa3t_text_encode(SA3T5GemmaEnc * t5, const int32_t * ids, int n, const std::vector<float> & pad,
                              std::vector<float> & out) {
     uint8_t mask[SA3T_TOK];
     for (int i = 0; i < SA3T_TOK; i++) mask[i] = i < n ? 1 : 0;
     out.resize((size_t) SA3T_TOK * SA3T_TEXT_DIM);
-    sa3_t5gemma_forward(t5, ids, mask, SA3T_TOK, out.data());
+    if (!sa3_t5gemma_forward(t5, ids, mask, SA3T_TOK, out.data())) return false;
     for (int s = n; s < SA3T_TOK; s++) std::copy(pad.begin(), pad.end(), out.begin() + (size_t) s * SA3T_TEXT_DIM);
+    return true;
 }
 
 // ── manifest + cache ───────────────────────────────────────────────────────

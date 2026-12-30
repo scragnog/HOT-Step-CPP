@@ -564,7 +564,8 @@ static bool backend_gpu_memory(size_t * free_b, size_t * total_b) {
 // When a GPU is present, use its host buffer type for the CPU backend.
 // Pinned memory lets the scheduler keep more ops on GPU instead of
 // falling back to CPU with plain malloc.
-static ggml_backend_sched_t backend_sched_new(BackendPair bp, int max_nodes) {
+// Returns NULL on failure, for callers that must fail a request, not the process.
+static ggml_backend_sched_t backend_sched_try_new(BackendPair bp, int max_nodes) {
     ggml_backend_t             backends[2] = { bp.backend, bp.cpu_backend };
     ggml_backend_buffer_type_t bufts[2]    = { NULL, NULL };
     int                        n           = (bp.backend == bp.cpu_backend) ? 1 : 2;
@@ -576,7 +577,12 @@ static ggml_backend_sched_t backend_sched_new(BackendPair bp, int max_nodes) {
         bufts[1] = host_buft ? host_buft : ggml_backend_get_default_buffer_type(bp.cpu_backend);
     }
 
-    ggml_backend_sched_t sched = ggml_backend_sched_new(backends, bufts, n, max_nodes, false, true);
+    return ggml_backend_sched_new(backends, bufts, n, max_nodes, false, true);
+}
+
+// Same, for model loading: a failure ends the process.
+static ggml_backend_sched_t backend_sched_new(BackendPair bp, int max_nodes) {
+    ggml_backend_sched_t sched = backend_sched_try_new(bp, max_nodes);
     if (!sched) {
         fprintf(stderr, "[Load] FATAL: failed to create scheduler\n");
         exit(1);

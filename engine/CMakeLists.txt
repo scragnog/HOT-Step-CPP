@@ -1203,6 +1203,14 @@ if(BUILD_TESTING)
     target_link_libraries(mm3-dit-dora-test PRIVATE yyjson luajit)
     add_test(NAME mm3-dit-dora COMMAND mm3-dit-dora-test)
 
+    # SA3 text encoder: a graph that cannot be allocated fails the call and the
+    # next one works. CPU, made-up weights: no models.
+    add_executable(sa3-t5gemma-alloc-test tests/test-sa3-t5gemma-alloc.cpp)
+    link_ggml_backends(sa3-t5gemma-alloc-test)
+    target_link_libraries(sa3-t5gemma-alloc-test PRIVATE yyjson)
+    add_test(NAME sa3-t5gemma-alloc COMMAND sa3-t5gemma-alloc-test)
+    set_tests_properties(sa3-t5gemma-alloc PROPERTIES ENVIRONMENT "GGML_BACKEND=CPU" TIMEOUT 60)
+
     add_executable(sa3-dora-load-test tests/test-sa3-dora-load.cpp)
     link_ggml_backends(sa3-dora-load-test)
     target_link_libraries(sa3-dora-load-test PRIVATE yyjson)
