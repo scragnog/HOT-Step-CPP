@@ -13,11 +13,12 @@ const { parseWav, wavHeader } = await import('../streamSessions/wav.js');
 const { getPeaks } = await import('./peaks.js');
 const { cropWavFile, fadeWavFile } = await import('../audioCrop.js');
 const { decodeWavMono } = await import('../audioActivity.js');
-const { ensureEngineFormat } = await import('../audioConvert.js');
+const { ensureEngineFormat, engineFormatPath } = await import('../audioConvert.js');
 const { runPostProcessingChain } = await import('../generation/postProcessing.js');
 const { initDb, closeDb, getDb } = await import('../../db/database.js');
 
-const audioDir = config.data.audioDir;
+const audioDir = path.join(dataDir, 'audio');
+assert.equal(config.data.audioDir, audioDir, 'test must use its isolated library');
 fs.mkdirSync(audioDir, { recursive: true });
 const at = (name: string) => path.join(audioDir, name);
 const RATE = 44100;
@@ -52,6 +53,26 @@ test.beforeEach(() => {
   assert.equal(config.data.audioDir, audioDir);
   config.data.songSaveFormat = 'flac';
   logs.length = 0;
+});
+
+test('engine conversion follows edits to a float WAV in the library', async () => {
+  const file = at('edited-float.wav');
+  fs.writeFileSync(file, makeWav('f32'));
+  const before = ensureEngineFormat(file);
+  await edit('edited-float.wav', wav => cropWavFile(wav, 0, 1));
+  const after = ensureEngineFormat(file);
+  assert.ok(parseWav(after).frames < parseWav(before).frames);
+  assert.ok(!fs.existsSync(file + '.engine.wav'));
+});
+
+test('external files and explicit cache directories keep their existing cache paths', () => {
+  const external = path.join(dataDir, 'external.wav');
+  const library = at('explicit.wav');
+  const cache = path.join(dataDir, 'explicit-cache');
+  fs.writeFileSync(external, makeWav('f32'));
+  fs.writeFileSync(library, makeWav('f32'));
+  assert.equal(engineFormatPath(external), external + '.engine.wav');
+  assert.equal(engineFormatPath(library, cache), path.join(cache, 'explicit.wav.engine.wav'));
 });
 
 test('only an explicit flac turns the setting on', () => {
@@ -344,7 +365,9 @@ test('crop, fade, download and mastering routes take a FLAC song', async (t) => 
   assert.ok(fs.readFileSync(at('r_mastered.wav')).equals(live));
   assert.equal(row('s1').mastered_audio_url, '/audio/r_mastered.wav');
 
+  fs.writeFileSync(at('r_mastered.wav.engine.wav'), 'old cache');
   assert.equal((await remaster()).status, 200);
+  assert.ok(!fs.existsSync(at('r_mastered.wav.engine.wav')));
   const remastered = row('s1').mastered_audio_url;
   assert.match(remastered, /^\/audio\/r_mastered_[0-9a-f]{8}\.(flac|wav)$/);
   assert.deepEqual(masters(), [path.basename(remastered)]);

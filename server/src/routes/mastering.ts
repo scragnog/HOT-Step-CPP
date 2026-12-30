@@ -353,6 +353,7 @@ router.post('/run', async (req, res) => {
     if (path.basename(oldMaster).startsWith(`${base}_mastered`)
         && !getDb().prepare('SELECT 1 FROM songs WHERE ? IN (audio_url, mastered_audio_url, noadapter_audio_url)').get(oldMaster)) {
       discard(oldMaster);
+      discard(oldMaster + '.engine.wav');
     }
 
     // Build the waveform for the new file now, so switching to the mastered

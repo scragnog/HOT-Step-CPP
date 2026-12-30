@@ -8,7 +8,7 @@
  *   - Portable mode: server/ffmpeg.exe (bundled in release)
  *   - Dev mode: ffmpeg-static npm package
  *
- * Converted files are cached alongside the original so re-runs skip conversion.
+ * Converted files are cached so re-runs skip conversion.
  */
 import { removeSync } from './fsRemove.js';
 import { execFile, execFileSync } from 'child_process';
@@ -78,7 +78,7 @@ function isEngineCompatibleWav(filePath: string): boolean {
  * - Other formats (FLAC, OGG, M4A, etc.): converted via ffmpeg
  *
  * Converted files are cached as `<original>.engine.wav` next to the original,
- * except for library songs stored as FLAC (see songWavForEngine).
+ * except for library FLACs and WAVs needing conversion (see songWavForEngine).
  */
 export function ensureEngineFormat(filePath: string, cacheDir?: string): Buffer {
   return fs.readFileSync(engineFormatPath(filePath, cacheDir));
@@ -94,14 +94,15 @@ export function engineFormatPath(filePath: string, cacheDir?: string): string {
     return filePath;
   }
 
-  // A library song stored as FLAC goes to the engine as the WAV it was made from.
-  if (!cacheDir && isFlac(filePath) && path.dirname(path.resolve(filePath)) === path.resolve(config.data.audioDir)) {
-    return songWavForEngine(filePath);
-  }
-
   // WAV: only compatible if 16-bit PCM
   if (ext === '.wav' && isEngineCompatibleWav(filePath)) {
     return filePath;
+  }
+
+  // Library songs use a versioned temporary cache so edits cannot reuse old audio.
+  if (!cacheDir && (isFlac(filePath) || ext === '.wav')
+      && path.dirname(path.resolve(filePath)) === path.resolve(config.data.audioDir)) {
+    return songWavForEngine(filePath);
   }
 
   // Everything else needs conversion (or WAV with non-16-bit format)
@@ -109,7 +110,7 @@ export function engineFormatPath(filePath: string, cacheDir?: string): string {
   // Check for cached conversion.
   //
   // The cache sits beside the source by default, which is right for the two
-  // folders this was written for (data/references, data/audio) and WRONG for a
+  // folders this was written for (data/references) and WRONG for a
   // user's dataset: a training run would leave a ~50 MB .engine.wav next to
   // every track, in a folder the dataset scanner walks, so they come back as
   // untitled unlabelled rows. Callers working outside our own data dirs pass
@@ -165,7 +166,7 @@ export function engineFormatPath(filePath: string, cacheDir?: string): string {
   return wavPath;
 }
 
-/** Decoded copies of FLAC songs live in tmp/ for a day after their last use: beside the
+/** Copies of library songs live in tmp/ for a day after their last use: beside the
  *  song they would undo the disk space FLAC saves. Keyed by size and mtime, because a
  *  crop or fade rewrites the song under the same name. */
 function songWavForEngine(filePath: string): string {

@@ -37,6 +37,7 @@ test('every delete route removes all of a song\'s files and no other song\'s', a
 
     const addSong = (id: string, userId: string) => {
       const files = [...suffixes, ...sidecars].map(s => id + s);
+      files.push(...suffixes.filter(s => s.endsWith('.wav')).map(s => id + s + '.engine.wav'));
       for (const file of files) fs.writeFileSync(path.join(config.data.audioDir, file), 'x');
       db.prepare(`INSERT INTO songs (id, user_id, title, ${columns}) VALUES (?, ?, 'fixture', ${columns.map(() => '?')})`)
         .run(id, userId, ...suffixes.map(s => `/audio/${id}${s}`));
@@ -75,6 +76,7 @@ test('every delete route removes all of a song\'s files and no other song\'s', a
     addSong('take', user.id);
     db.prepare("UPDATE songs SET kick_stem_url = 'extracting:job' WHERE id = 'take'").run();
     fs.rmSync(path.join(config.data.audioDir, 'take_kick.wav'));
+    fs.rmSync(path.join(config.data.audioDir, 'take_kick.wav.engine.wav'));
     const response = await fetch(`${base}/songs/take`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
     assert.equal(response.status, 200);
     assert.deepEqual(fs.readdirSync(config.data.audioDir).sort(), [...kept].sort());

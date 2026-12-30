@@ -46,6 +46,9 @@ function deleteSongFiles(song: Record<string, string | null>): void {
     if (!url || url.startsWith('extracting:')) continue;
     const filepath = path.join(config.data.audioDir, path.basename(url));
     if (fs.existsSync(filepath)) fs.unlinkSync(filepath);
+    if (column.endsWith('audio_url') || column.endsWith('stem_url')) {
+      try { fs.rmSync(filepath + '.engine.wav', { force: true }); } catch { /* best effort */ }
+    }
   }
   if (!song.audio_url) return;
   const stem = path.basename(song.audio_url).replace(/\.[^.]+$/, '');
