@@ -362,6 +362,8 @@ export function planScoreFromLyrics(abc: string, lyrics: string, words: Yue2Alig
 export interface SuggestBlock { id: string; tag: string | null; text: string }
 
 export interface SectionSuggestions {
+  /** Unambiguous full-label matches, section id -> block id. */
+  exact: Record<string, string>;
   /** Section id -> the blocks sung there in order, or 'instrumental'. */
   assignments: Record<string, string[] | 'instrumental'>;
   /** Sections that sing a copy of a block placed elsewhere ("reuse for Chorus 2 and 3"). */
@@ -386,6 +388,15 @@ export const suggestionLyrics = (blocks: SuggestBlock[]) => blocks.map(b => `[${
 export function suggestSections(abc: string, sectionIds: string[], blocks: SuggestBlock[], words?: Yue2AlignWord[]): SectionSuggestions {
   const { spans, barSeconds, songEnd } = scoreSpans(abc);
   if (spans.length !== sectionIds.length) throw new Error('The section ids do not match the score\'s sections.');
+  const labelKey = (label: string) => label.trim().replace(/:\s*$/, '').replace(/\s+/g, '').toLowerCase();
+  const exact: Record<string, string> = {};
+  const keys = new Set(spans.map(span => labelKey(span.label)).filter(Boolean));
+  for (const key of keys) {
+    const sections = spans.flatMap((span, i) => labelKey(span.label) === key ? [i] : []);
+    const matches = blocks.filter(block => block.tag && labelKey(block.tag) === key);
+    if (sections.length !== matches.length) continue;
+    sections.forEach((s, i) => { if (matches[i].text.trim()) exact[sectionIds[s]] = matches[i].id; });
+  }
   let placed: Array<number | null>;
   let recording = false;
   const split = words && splitLyricBlocks(suggestionLyrics(blocks));
@@ -450,5 +461,5 @@ export function suggestSections(abc: string, sectionIds: string[], blocks: Sugge
       reuse.push({ sectionId: id, blockId: source.id });
     }
   });
-  return { assignments, reuse, uncertain: [...uncertain], unplaced, recording };
+  return { exact, assignments, reuse, uncertain: [...uncertain], unplaced, recording };
 }

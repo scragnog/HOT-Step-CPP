@@ -3,8 +3,7 @@
 // a row by a click, a drag or the Assign menu; a row that already has words
 // asks whether to append or swap. The score is locked here: nothing in this
 // view can change a section, a boundary or a label (the hook refuses it too).
-// Suggestions are requested on arrival, once per score, using the recording
-// when available. They are proposals the user accepts row by row.
+// Exact label matches are applied on arrival; other suggestions are proposals.
 //
 // Ready (the last step) shows the ordered pair that Generate and Build send.
 
@@ -12,6 +11,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Play, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { assignmentProblem } from '../../../../../server/src/contracts/yue2Prepare';
+import type { PrepareV2 } from '../../../../../server/src/contracts/yue2Prepare';
 import { sectionColours } from '@/utils/abc/abcSections';
 import { countLyricTags, exportPrepare, structureConfirmed } from '@/utils/lyrics/yue2Prepare';
 import { lrcToPlainLyrics, parseAllLrcLines } from '@/utils/lyrics/lrcUtils';
@@ -44,6 +44,30 @@ const suggestedOnArrival = new Set<string>();
 interface Proposal { guard: ReturnType<Prepare['captureGuard']>; reply: Yue2AssignmentSuggestions; off: string[] }
 
 const firstLine = (text: string) => text.split('\n').find(line => line.trim())?.trim() ?? '';
+
+export function availableExactPairs(doc: PrepareV2, exact: Record<string, string>): PrepareSuggestions {
+  const used = new Set(Object.values(doc.assignments).flatMap(a => a.kind === 'words' ? a.blockIds : []));
+  return Object.fromEntries(Object.entries(exact).flatMap(([sectionId, blockId]) =>
+    doc.sectionIds.includes(sectionId) && !doc.assignments[sectionId] && !used.has(blockId)
+      && !doc.excluded.includes(blockId) && doc.blocks.some(b => b.id === blockId && b.text.trim())
+      ? [[sectionId, [blockId]]] : []));
+}
+
+export const hasUnassignedSections = (doc: PrepareV2) => doc.sectionIds.some(id => !doc.assignments[id]);
+
+export function filterArrivalSuggestions(doc: PrepareV2, reply: Yue2AssignmentSuggestions): Yue2AssignmentSuggestions {
+  const used = new Set(Object.values(doc.assignments).flatMap(a => a.kind === 'words' ? a.blockIds : []));
+  const assignments: PrepareSuggestions = {};
+  for (const [id, value] of Object.entries(reply.assignments)) {
+    if (doc.assignments[id]) continue;
+    if (value === 'instrumental') assignments[id] = value;
+    else {
+      const available = value.filter(block => !used.has(block) && !doc.excluded.includes(block));
+      if (available.length) assignments[id] = available;
+    }
+  }
+  return { ...reply, assignments, reuse: reply.reuse.filter(item => !doc.assignments[item.sectionId]) };
+}
 
 export const PrepareLyrics: React.FC<Props> = ({ prep, lyrics, onLyricsText, suggest, scorePlaying, onPlayScore, activeSection, wide }) => {
   const { t } = useTranslation();
@@ -107,27 +131,41 @@ export const PrepareLyrics: React.FC<Props> = ({ prep, lyrics, onLyricsText, sug
   // ── Suggestions ──
   const [asking, setAsking] = useState(false);
   const [proposal, setProposal] = useState<Proposal | null>(null);
-  const ask = async (useRecording: boolean) => {
+  const [followup, setFollowup] = useState(false);
+  const ask = async (useRecording: boolean, mode: 'initial' | 'followup' | 'manual' = 'manual') => {
     const guard = prep.captureGuard();
     setAsking(true); setMessage('');
     try {
       const reply = await suggest(useRecording && prep.recordingAlignmentAvailable);
-      if (reply.sourceKey !== guard.sourceKey || reply.structureHash !== guard.structureHash || reply.lyricRevision !== guard.lyricRevision) {
+      if (reply.sourceKey !== guard.sourceKey || reply.structureHash !== guard.structureHash || reply.lyricRevision !== guard.lyricRevision || !prep.matchesGuard(guard)) {
         setMessage(t('cover.prepare.lyrics.staleReply')); return;
       }
-      setProposal({ guard, reply, off: reply.uncertain.map(id => `row:${id}`) });
+      const current = prep.getSnapshot().doc;
+      if (mode === 'initial') {
+        const exact = availableExactPairs(current, reply.exact);
+        if (Object.keys(exact).length && !prep.applySuggestions(guard, exact)) return;
+        setFollowup(hasUnassignedSections(prep.getSnapshot().doc));
+        return;
+      }
+      const offered = mode === 'followup' ? filterArrivalSuggestions(current, reply) : reply;
+      setProposal({ guard, reply: offered, off: offered.uncertain.map(id => `row:${id}`) });
     } catch (e) { setMessage((e as Error).message); }
     finally { setAsking(false); }
   };
   const stale = !!proposal && !prep.matchesGuard(proposal.guard);
   // On arrival, with blocks to place and a section still empty, ask once for this score.
-  const arrivalKey = `${doc.sourceKey}|${prep.captureGuard().structureHash}|${doc.sectionIds.join(',')}`;
-  const anyEmpty = doc.sectionIds.some(id => !doc.assignments[id]);
+  const arrivalKey = `${doc.sourceKey}|${prep.captureGuard().structureHash}|${doc.sectionIds.join(',')}|${doc.paste}`;
+  const anyEmpty = hasUnassignedSections(doc);
   useEffect(() => {
     if (locked || ready || asking || proposal || !doc.blocks.length || !anyEmpty || suggestedOnArrival.has(arrivalKey)) return;
     suggestedOnArrival.add(arrivalKey);
-    void ask(prep.recordingAlignmentAvailable);
+    void ask(false, 'initial');
   }, [locked, ready, doc.blocks.length, anyEmpty, arrivalKey, prep.recordingAlignmentAvailable]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!followup || asking) return;
+    setFollowup(false);
+    if (hasUnassignedSections(prep.getSnapshot().doc)) void ask(prep.recordingAlignmentAvailable, 'followup');
+  }, [followup, asking]); // eslint-disable-line react-hooks/exhaustive-deps
   const reuseGroups = useMemo(() => {
     const groups = new Map<string, string[]>();
     for (const r of proposal?.reply.reuse ?? []) groups.set(r.blockId, [...(groups.get(r.blockId) ?? []), r.sectionId]);

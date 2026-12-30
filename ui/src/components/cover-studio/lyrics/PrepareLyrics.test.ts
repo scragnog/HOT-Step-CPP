@@ -3,9 +3,11 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createYue2Prepare, PREPARE_DRAFT_KEY } from '@/components/cover-studio/build/useYue2Prepare';
-import { PrepareLyrics } from './PrepareLyrics';
+import { PrepareLyrics, availableExactPairs, filterArrivalSuggestions, hasUnassignedSections } from './PrepareLyrics';
 import { PrepareStructure } from './PrepareStructure';
 import type { Prepare } from '@/components/cover-studio/build/prepareView';
+import type { PrepareV2 } from '../../../../../server/src/contracts/yue2Prepare';
+import type { Yue2AssignmentSuggestions } from '@/services/yue2CoverApi';
 
 const ABC = [
   'X:1', 'M:4/4', 'L:1/8', 'Q:1/4=120', 'K:C',
@@ -130,4 +132,24 @@ test('locked structure offers an enabled continue action', () => {
   c.showStep('structure');
   const out = html(c, 'structure');
   assert.match(out, /<button type="button" class="rounded-lg bg-emerald-600[^>]*>Continue to lyrics<\/button>/);
+});
+
+const doc = { sectionIds: ['a', 'b', 'c', 'd'], assignments: { a: { kind: 'words', blockIds: ['x'] } },
+  blocks: [{ id: 'x', text: 'one' }, { id: 'y', text: 'two' }, { id: 'z', text: 'three' }], excluded: ['z'] } as PrepareV2;
+
+test('exact suggestions preserve assigned sections, assigned blocks and excluded blocks', () => {
+  assert.deepEqual(availableExactPairs(doc, { a: 'y', b: 'x', c: 'z', d: 'y' }), { d: ['y'] });
+});
+
+test('no arrival follow-up is needed once every section is assigned', () => {
+  assert.equal(hasUnassignedSections(doc), true);
+  assert.equal(hasUnassignedSections({ ...doc, assignments: Object.fromEntries(doc.sectionIds.map(id => [id, { kind: 'instrumental' }])) }), false);
+});
+
+test('arrival filtering preserves occupied sections while leaving the original manual proposal intact', () => {
+  const reply = { assignments: { a: ['y'], b: ['x'], c: ['z'], d: ['y'] }, reuse: [{ sectionId: 'a', blockId: 'y' }, { sectionId: 'd', blockId: 'x' }] } as Yue2AssignmentSuggestions;
+  const filtered = filterArrivalSuggestions(doc, reply);
+  assert.deepEqual(filtered.assignments, { d: ['y'] });
+  assert.deepEqual(filtered.reuse, [{ sectionId: 'd', blockId: 'x' }]);
+  assert.deepEqual(reply.assignments, { a: ['y'], b: ['x'], c: ['z'], d: ['y'] });
 });

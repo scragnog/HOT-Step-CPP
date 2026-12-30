@@ -82,6 +82,7 @@ export interface Yue2ScorePlan {
 
 /** POST /sections/suggest: proposals for a Prepare document, never applied by the server. */
 export interface Yue2AssignmentSuggestions {
+  exact: Record<string, string>;
   /** What it was computed for; drop the reply if the document no longer matches. */
   sourceKey: string;
   structureHash: string;

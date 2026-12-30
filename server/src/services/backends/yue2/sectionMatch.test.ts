@@ -164,6 +164,14 @@ test('score to lyrics: a kept marker with another label is untouched', () => {
 const ids = ['s0', 's1', 's2', 's3', 's4', 's5'];
 const b = (id: string, tag: string | null, text = `${id} words`) => ({ id, tag, text });
 
+test('exact labels pair in order only for equal counts and worded blocks', () => {
+  const abc = 'X:1\nM:4/4\nL:1/4\nQ:1/4=120\nK:C\n% Chorus 3\nV: Vocal\nC D E F|\n% Chorus 4:\nV: Vocal\nC D E F|\n% Verse\nV: Vocal\nC D E F|\n% Verse\nV: Vocal\nC D E F|\n% Bridge\nV: Vocal\nC D E F|\n';
+  const result = suggestSections(abc, ['a', 'b', 'c', 'd', 'e'], [b('x', 'chorus 3'), b('y', ' CHORUS   4 '), b('z', 'Verse'), b('empty', 'Bridge', '')]);
+  assert.deepEqual(result.exact, { a: 'x', b: 'y' });
+  const repeats = suggestSections(abc, ['a', 'b', 'c', 'd', 'e'], [b('x', 'verse'), b('y', 'Verse:')]);
+  assert.deepEqual(repeats.exact, { c: 'x', d: 'y' });
+});
+
 test('instant suggestions go by tag kind and order, offer one pasted chorus as a reuse, and leave the score alone', () => {
   const result = suggestSections(score, ids, [b('b1', 'Verse 1'), b('b2', 'Chorus'), b('b3', 'Verse 2')]);
   assert.deepEqual(result.assignments, { s0: 'instrumental', s1: ['b1'], s2: ['b2'], s3: ['b3'], s5: 'instrumental' });

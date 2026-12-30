@@ -602,15 +602,18 @@ The notes and section boundaries stay locked while you assign words.
 - **Exclude** keeps a block in the draft without singing it. **Instrumental**
   marks a section as wordless, and **Mark every empty section Instrumental**
   does that for every section still without words.
-- Suggestions are made when you first arrive at this step, once per confirmed
-  structure, as long as a section still needs words. When the source recording is
-  available they use it from the start (see below); otherwise they come from the
-  tags and the order. They
+- On arrival, matching section labels and lyric tags are paired automatically
+  when both sides have the same number of occurrences. Case, spacing and a
+  trailing colon do not affect the match. Existing assignments are kept, and
+  the pairs remain editable. Empty tags are not paired automatically.
+- Other suggestions are made when you first arrive at this step, as long as a
+  section still needs words. When the source recording is available they use it
+  (see below); otherwise they come from the tags and the order. They
   mark doubtful ones **not sure** and list blocks left unplaced. **Suggest from tags
   and order** makes them again at any time, for instance after discarding the
   recording suggestions. Pick which
-  suggestions to take and press **Accept selected**, or **Discard**. Nothing
-  changes until you accept, and suggestions are dropped if the score or lyrics
+  suggestions to take and press **Accept selected**, or **Discard**. These
+  proposals are dropped if the score or lyrics
   change while they are being made.
 - **Use the recording to improve suggestions** asks again using the recording.
   The arrival suggestions already do this when a recording is available. It listens to the vocal in the source recording
