@@ -1,4 +1,7 @@
 import { StylePresetSelect } from '@/components/create/StylePresetSelect';
+import { StylePresetPool } from '@/components/create/StylePresetPool';
+import type { StylePreset } from '@/components/create/stylePresetData';
+import { coverStyleInputs } from './coverStylePool';
 import { coverRefusal } from './coverCompatibility';
 // CoverStudio.tsx — Main Cover Studio orchestrator
 // Composes: SourcePanel, ArtistSettingsPanel
@@ -1636,7 +1639,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     }
   };
 
-  const submitCoverWorkflow = (batchPresets?: readonly AlbumPreset[]) => {
+  const submitCoverWorkflow = (batchPresets?: readonly AlbumPreset[], styles?: readonly StylePreset[]) => {
     if (!token) return;
     const backend = useBackendStore.getState().activeBackendId;
     const renderSourceKey = sourceKey;
@@ -1646,7 +1649,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     const queueTitle = songArtist ? `${songTitle || 'Cover'} (${songArtist} Cover)` : (songTitle || 'Cover');
     const queueArtist = audioTransformMode || useOriginalRecording ? ''
       : yue2Mode ? targetYue2Artist : artists.find(a => a.id === selectedArtistId)?.name || '';
-    const inputs = batchPresets
+    const inputs = styles ? coverStyleInputs(coverRenderInput(), styles) : batchPresets
       ? batchPresets.map(preset => structuredClone(coverRenderInput(preset)))
       : [coverRenderInput()];
     if (!inputs.length) return;
@@ -1768,19 +1771,19 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   };
 
   /** Why a YuE2 cover of the approved score cannot start yet, or '' when it can. */
-  const yue2CoverBlock = (): string => {
+  const yue2CoverBlock = (caption = resolvedCaption): string => {
     if (!confirmedPair) return prepareBlock || 'Confirm the score structure and lyrics first';
     if (!approvedStructure)
       return 'Approve the confirmed score first';
-    return yue2CoverContentMissing({ caption: resolvedCaption, lyrics: renderLyrics, instrumental: renderInstrumental }) || '';
+    return yue2CoverContentMissing({ caption, lyrics: renderLyrics, instrumental: renderInstrumental }) || '';
   };
 
-  const flashCoverBlock = () => {
+  const flashCoverBlock = (caption = artistCaption) => {
     if (!token || sourceMode !== 'audio' || !sourceAssetId || !coverDraftId || !coverDraftRevision)
       return t('cover.flash.uploadRequired', 'Upload a source recording.');
     if (!approvedStructure)
       return t('cover.flash.approveRequired', 'Confirm the score and lyrics, then approve the score in Prepare.');
-    if (!artistCaption.trim()) return t('cover.flash.captionRequired', 'Enter a caption for the cover.');
+    if (!caption.trim()) return t('cover.flash.captionRequired', 'Enter a caption for the cover.');
     return '';
   };
 
@@ -1829,6 +1832,24 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     }
     submitCoverWorkflow();
   };
+
+  const stylePoolBlock = (pool: readonly StylePreset[]) => {
+    if (!pool.length) return '';
+    if (sourceChanging || !token) return t('cover.missingSrcOrLyrics');
+    if (flashMode) return flashCoverBlock(pool[0].value);
+    if (mm3Mode) return sourceAudioUrl && coverDraftId && coverDraftRevision && mm3CoverReady(mm3Cover, sourceAudioUrl) ? '' : t('cover.missingSrcOrLyrics');
+    if (audioTransformMode) return sourceAudioUrl && coverDraftId && coverDraftRevision ? '' : t('cover.missingSrcOrLyrics');
+    if (sourceMode === 'audio' && !sourceAudioUrl) return t('cover.missingSrcOrLyrics');
+    if (sourceDraftPending({ sourceMode, sourceAssetId, coverDraftId, coverDraftRevision })) return 'Source is still being prepared';
+    if (yue2Mode) {
+      if (renderMode !== 'base' && (!activeYue2Ar || !activeYue2Nar)) return 'Choose both YuE2 adapter halves';
+      return yue2CoverBlock(pool[0].value);
+    }
+    return !instrumental && !lyrics.trim() ? 'Enter lyrics or enable Instrumental mode' : '';
+  };
+  const stylePool = (onCaptionChange: (value: string) => void) => <StylePresetPool
+    onCaptionChange={onCaptionChange} queueBlockReason={stylePoolBlock}
+    onQueue={pool => { if (!stylePoolBlock(pool)) submitCoverWorkflow(undefined, pool); }} />;
 
   // Cancel the currently-running cover. The poll sees the cancelled status,
   // resolves, and the queue advances to the next item.
@@ -1946,6 +1967,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
         <div className="relative z-10 flex flex-wrap items-center justify-end gap-1.5 [container-type:inline-size]"><StylePresetSelect caption={artistCaption} onCaptionChange={setArtistCaption} /></div>
         <textarea aria-label={t('cover.sa3.caption', 'Caption')} value={artistCaption} onChange={e => setArtistCaption(e.target.value)} rows={5}
           className="w-full rounded-lg border border-zinc-300 dark:border-white/10 bg-white dark:bg-black/20 p-3 text-sm text-zinc-900 dark:text-white" />
+        {stylePool(setArtistCaption)}
       </div>
       <ParamLabel label={t('cover.targetArtist')} info={t('cover.sa3.artistInfo', 'Choose an artist from Lyric Studio to draft a caption with the Caption LLM. This does not load an ACE adapter.')} />
       <StyledSelect accent="cyan" value={selectedArtistId == null ? '' : String(selectedArtistId)}
@@ -2253,7 +2275,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
           sourceReady={!sourceChanging && !isAnalyzing} prepareSource={prepareMm3Source}
           duration={metadata?.duration || 0} artists={artists} albums={allSets} presets={allPresets}
           canGenerate={canGenerate} generating={isGenerating} onGenerate={handleGenerate} onCancel={handleCancel}
-          footer={null} /> : heartmulaMode ? <HeartmulaCoverPanel
+          stylePool={stylePool(setArtistCaption)} footer={null} /> : heartmulaMode ? <HeartmulaCoverPanel
           tags={heartmulaTags} onTags={setHeartmulaTags} seed={heartmulaSeed} onSeed={setHeartmulaSeed}
           canGenerate={canGenerate} generating={isGenerating} error={heartmulaError || (sourceMode !== 'audio' || !sourceAssetId
             ? t('cover.heartmula.uploadRequired', 'Upload a source recording before submitting a HeartMuLa cover.') : '')}
@@ -2263,6 +2285,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
             <div className="relative z-10 flex flex-wrap items-center justify-end gap-1.5 [container-type:inline-size]"><StylePresetSelect caption={artistCaption} onCaptionChange={setArtistCaption} /></div>
             <textarea aria-label={t('cover.sa3.caption', 'Caption')} value={artistCaption} onChange={e => setArtistCaption(e.target.value)} rows={5}
               className="w-full rounded-lg border border-zinc-300 dark:border-white/10 bg-white dark:bg-black/20 p-2 text-sm text-zinc-900 dark:text-white" />
+            {stylePool(setArtistCaption)}
           </div>
           <div className="space-y-2">
             <ParamLabel label={t('metadataSection.vocalLanguage')} info={t('cover.flash.languageInfo')} />
@@ -2293,6 +2316,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
             {t('cover.yue2BaseIgnoresLora')}</p>}
           <Yue2CoverPanel
           caption={artistCaption} onCaptionChange={value => { setArtistCaption(value); setCaptionMode('custom'); }}
+          stylePool={stylePool(value => { setArtistCaption(value); setCaptionMode('custom'); })}
           captionMode={captionMode} onCaptionMode={selectCaptionSource}
           captionTracks={captionTracks}
           artists={yue2Artists} loadingArtists={isLoadingArtists || isLoadingYue2Artists} selectedArtistId={selectedYue2ArtistId}
@@ -2336,6 +2360,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
           bpmCorrection={bpmCorrection}
           keyOverride={keyOverride}
           artistCaption={artistCaption} onArtistCaptionChange={setArtistCaption}
+          stylePool={stylePool(setArtistCaption)}
           canGenerate={canGenerate}
           isGenerating={isGenerating} genProgress={genProgress} genStage={genStage}
           onGenerate={handleGenerate} onCancel={handleCancel}

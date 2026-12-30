@@ -40,6 +40,7 @@ interface ArtistSettingsPanelProps {
   keyOverride: string | null;
   artistCaption: string;
   onArtistCaptionChange: (v: string) => void;
+  stylePool?: React.ReactNode;
   canGenerate: boolean;
   isGenerating: boolean;
   genProgress: number;
@@ -62,6 +63,7 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
     noFsq, onNoFsqChange, instrumental, onInstrumentalChange,
     tempoScale, onTempoScale, pitchShift, onPitchShift, analysis, bpmCorrection, keyOverride,
     artistCaption, onArtistCaptionChange,
+    stylePool,
     canGenerate, isGenerating, genProgress, genStage, onGenerate, onQueuePresets, onCancel,
     isGeneratingCaption, onRegenerateCaption,
   } = props;
@@ -213,6 +215,7 @@ export const ArtistSettingsPanel: React.FC<ArtistSettingsPanelProps> = (props) =
           placeholder="Describe the target style, e.g. 'indie rock, breathy female vocal, lo-fi production, dreamy reverb, 2010s alternative'"
           className="w-full h-24 resize-none rounded-xl bg-white dark:bg-black/20 border border-zinc-200 dark:border-white/10 px-3 py-2 text-xs text-zinc-900 dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-purple-500 transition-colors leading-relaxed"
         />
+        {stylePool}
       </div>
 
       <div className="border-t border-zinc-200 dark:border-white/5" />

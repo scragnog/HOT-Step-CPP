@@ -14,7 +14,7 @@ source choice; MuScriptor and dettato chords are estimates.
 ![Cover Studio](../../images/hot-step-cover-studio.webp)
 
 
-Style presets are shared with Create. Use **Presets** or **Manage presets** in the caption panel for ACE-Step, Flash, Stable Audio 3, YuE2 and the editable custom MM3 caption. Applying a preset replaces the caption without changing the source or lead sheet.
+Style presets are shared with Create. Use **Presets** or **Manage presets** in the caption panel for ACE-Step, Flash, Stable Audio 3, YuE2 and the editable custom MM3 caption. Applying a preset replaces the caption without changing the source or lead sheet. In **Preset pool**, select styles and choose **Random from pool** to replace the caption, or **Add to queue** to queue a cover for each selected caption using the same prepared source and settings.
 
 ## Where to find it
 

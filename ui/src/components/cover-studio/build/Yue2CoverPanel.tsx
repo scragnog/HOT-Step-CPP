@@ -14,6 +14,7 @@ import { useYue2Tokenizer, YUE2_TOKENIZER_LABELS, type Yue2TokenizerId } from '.
 interface Props {
   caption: string;
   onCaptionChange: (value: string) => void;
+  stylePool?: React.ReactNode;
   captionMode: string;
   onCaptionMode: (value: string) => void;
   artists: Artist[];
@@ -165,6 +166,7 @@ export const Yue2CoverPanel: React.FC<Props> = p => {
     <textarea value={p.caption} onChange={e => p.onCaptionChange(e.target.value)}
       placeholder="Style caption: genre, instruments, mood and vocal style" aria-label="YuE2 style caption"
       className="block w-full h-24 resize-none rounded-xl bg-white dark:bg-black/20 border border-zinc-200 dark:border-white/10 px-3 py-2 text-xs text-zinc-900 dark:text-white" />
+    {p.stylePool}
   </div>;
   const instrumentalEl = <div className="flex items-center justify-between">
     <ParamLabel label="Instrumental" info="Skip lyrics and render the approved melody without vocals." />

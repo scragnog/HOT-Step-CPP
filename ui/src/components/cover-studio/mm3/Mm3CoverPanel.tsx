@@ -25,11 +25,11 @@ interface PlankRow { file: string; source?: string; caption?: string; duration?:
 interface JobSummary { status: string; phase: string; error: string | null; startedAt: number | null; result?: { lyrics?: string; mm3Caption?: string } }
 
 export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName, caption, onCaption, lyrics, onLyrics,
-  sourceReady, prepareSource, duration, artists, albums, presets, canGenerate, generating, onGenerate, onCancel, footer }: {
+  sourceReady, prepareSource, duration, artists, albums, presets, canGenerate, generating, onGenerate, onCancel, stylePool, footer }: {
   sourceReady: boolean; prepareSource: (signal: AbortSignal) => Promise<Mm3SourceFacts>; duration: number;
   artists: Artist[]; albums: LyricsSet[]; presets: AlbumPreset[];
   settings: Mm3CoverSettings; onSettings: Dispatch<SetStateAction<Mm3CoverSettings>>; sourceAudioUrl: string; sourceName: string;
-  caption: string; onCaption: (v: string) => void; lyrics: string; onLyrics: (v: string) => void;
+  caption: string; onCaption: (v: string) => void; lyrics: string; onLyrics: (v: string) => void; stylePool?: ReactNode;
   canGenerate: boolean; generating: boolean; onGenerate: () => void; onCancel: () => void; footer: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -289,6 +289,7 @@ export function Mm3CoverPanel({ settings, onSettings, sourceAudioUrl, sourceName
       <ParamLabel label={t('cover.sa3.caption', 'Caption')} info={t('cover.mm3.captionInfo', 'The target style for the cover, in MM3 caption format; do not describe the source.')} />
       {trackTitle === 'custom' && <div className="relative z-10 flex flex-wrap items-center justify-end gap-1.5 [container-type:inline-size]"><StylePresetSelect caption={caption} onCaptionChange={onCaption} /></div>}
       <textarea aria-label={t('cover.sa3.caption', 'Caption')} value={caption} readOnly={trackTitle !== 'custom'} onChange={e => onCaption(e.target.value)} rows={5} className={inputClass} />
+      {trackTitle === 'custom' && stylePool}
     </div>
     <label className="block space-y-2">
       <ParamLabel label={t('cover.mm3.lyrics', 'Lyrics')} info={t('cover.mm3.lyricsInfo', 'The source\'s words are kept; lyrics here give the planner context.')} />
