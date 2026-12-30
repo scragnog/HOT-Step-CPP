@@ -4289,6 +4289,8 @@
     "palette.empty": "No matches",
     "palette.studio": "Studio",
     "player.fullScreen.title": "Now playing",
+    "player.levelMeter.title": "Output level, dBFS",
+    "player.levelMeter.peakRms": "Peak / RMS",
     "player.fullScreen.nowPlaying": "Now playing",
     "player.fullScreen.open": "Open the full-screen player",
     "player.fullScreen.close": "Close the full-screen player",

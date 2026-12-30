@@ -106,7 +106,7 @@ synced lyrics bar, and, when both slots are filled, the A/B mini-bar.
 
 On a phone, tap the song title or cover in the mini player to open the
 full-screen player, covering the viewport even with Disco mode enabled:
-large cover art, title and backend, a big waveform you
+large cover art, title and backend, left and right peak and RMS levels in dBFS, a big waveform you
 can tap to seek plus a scrub bar with a large thumb, and big transport
 buttons. Close it with the chevron at the top, by swiping down, or with the
 Android back button. Closing and reopening keeps Back within the app;
