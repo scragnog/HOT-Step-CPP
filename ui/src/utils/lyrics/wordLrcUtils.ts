@@ -92,7 +92,7 @@ export interface LyricsJson {
  * `?_t=`, which would otherwise defeat the extension match entirely.
  */
 export function sidecarUrl(audioUrl: string, suffix: string): string {
-  return audioUrl.split('?')[0].replace(/(?:_mastered|_noadapter)?\.\w+$/, suffix);
+  return audioUrl.split('?')[0].replace(/(?:_mastered(?:_[0-9a-f]{8})?|_noadapter)?\.\w+$/, suffix);
 }
 
 /** Fetch .lyrics.json for the given audio URL: the word timings, or null when

@@ -25,6 +25,14 @@ import { parseWav, wavHeader, type ParsedWav } from '../streamSessions/wav.js';
 const execFileAsync = promisify(execFile);
 const TIMEOUT_MS = 300_000;
 
+const errorText = (err: unknown): string => err instanceof Error ? err.message : String(err);
+
+/** Make sure a file is on the disk, before the copy it replaces can go. */
+function flush(file: string): void {
+  const fd = fs.openSync(file, 'r+');
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+
 export const isFlac = (file: string): boolean => path.extname(file).toLowerCase() === '.flac';
 
 function ffmpegPath(): string {
@@ -111,9 +119,7 @@ export async function encodeFlac(wavPath: string, flacPath: string): Promise<voi
     const source = md5Of(await run(['-i', wavPath, '-map', '0:a:0', '-c:a', 'flac',
       ...(bits === 16 ? ['-sample_fmt', 's16'] : ['-sample_fmt', 's32', '-bits_per_raw_sample', '24']),
       '-f', 'flac', part, ...md5]));
-    // On disk before the WAV can go.
-    const fd = fs.openSync(part, 'r+');
-    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    flush(part);
     const info = flacInfo(part);
     if (info.frames !== wav.frames || info.sampleRate !== wav.sampleRate || info.channels !== wav.channels || info.bitsPerSample !== bits) {
       throw new Error(`the FLAC holds ${info.frames} samples at ${info.sampleRate} Hz, ${info.channels} ch, ${info.bitsPerSample} bit; `
@@ -141,32 +147,92 @@ export async function storeRenders(urls: string[], log: Log): Promise<string[]> 
 
 async function storeRender(url: string, log: Log): Promise<string> {
   if (!/\.wav$/i.test(url)) return url;
+  // A log that cannot be written has no say in which file the song points at.
+  const say: Log = (level, message) => { try { log(level, message); } catch { /* the audio matters more */ } };
+  const mb = (file: string) => (fs.statSync(file).size / 1048576).toFixed(1);
   const name = path.basename(url);
   const wavPath = path.join(config.data.audioDir, name);
   const flacName = name.replace(/\.wav$/i, '.flac');
   const flacPath = path.join(config.data.audioDir, flacName);
+  let sizes = '';
   try {
-    // A master is made again under the same name; anything else already there is another song's audio.
-    if (fs.existsSync(flacPath) && !/_mastered\.flac$/i.test(flacName)) throw new Error(`${flacName} already exists`);
-    const before = fs.statSync(wavPath).size;
+    if (fs.existsSync(flacPath)) throw new Error(`${flacName} already exists`);
     await encodeFlac(wavPath, flacPath);
-    try { fs.unlinkSync(wavPath); } catch (err) {
-      fs.rmSync(flacPath, { force: true });
-      throw err;
+    try {
+      sizes = ` (${mb(wavPath)} MB → ${mb(flacPath)} MB)`;
+      fs.unlinkSync(wavPath);
+    } catch (err) {
+      // With the WAV gone all the same, the FLAC is the only copy left and has to stay.
+      if (fs.existsSync(wavPath)) {
+        fs.rmSync(flacPath, { force: true });
+        throw err;
+      }
     }
-    log('INFO', `[FLAC] Saved ${flacName} (${(before / 1048576).toFixed(1)} MB → ${(fs.statSync(flacPath).size / 1048576).toFixed(1)} MB)`);
-    return url.replace(/\.wav$/i, '.flac');
   } catch (err) {
-    log('WARNING', `[FLAC] Kept ${name} as WAV: ${err instanceof Error ? err.message : String(err)}`);
+    say('WARNING', `[FLAC] Kept ${name} as WAV: ${errorText(err)}`);
     return url;
   }
+  say('INFO', `[FLAC] Saved ${flacName}${sizes}`);
+  return url.replace(/\.wav$/i, '.flac');
 }
 
-/** Change an audio file in place with an edit that only knows WAV. */
-export async function editAudioFile<T>(file: string, edit: (wav: string) => T): Promise<T> {
-  return withWavFile(file, async wav => {
-    const result = edit(wav);
-    if (wav !== file) await encodeFlac(wav, file);
-    return result;
-  });
+/** Put `source` in `file`'s place. Windows refuses to rename over a file the player
+ *  has open, but does let it be written to. */
+function replaceFile(source: string, file: string): void {
+  try { fs.renameSync(source, file); } catch { fs.copyFileSync(source, file); }
+  flush(file);
+}
+
+function sameBytes(a: string, b: string): boolean {
+  try { return fs.readFileSync(a).equals(fs.readFileSync(b)); } catch { return false; }
+}
+
+/** One file of a group edit. `edit` changes the copy it is given; for a FLAC that copy is a WAV. */
+export interface FileEdit { file: string; edit: (copy: string) => void }
+
+/** Edit files that belong together, so that all of them change or none does. Every edit
+ *  runs on a copy, and the files are replaced once all the copies are ready. When a
+ *  replacement or `commit` (the matching database change) fails, all of them are put back. */
+export async function editFiles(edits: FileEdit[], commit: () => void = () => {}): Promise<void> {
+  const id = randomUUID();
+  const items = edits.map(e => ({ ...e, next: `${e.file}.${id}.new`, backup: `${e.file}.${id}.bak` }));
+  const stranded = new Set<string>();
+  try {
+    for (const { file, edit, next } of items) {
+      if (isFlac(file)) {
+        await withWavFile(file, async wav => { edit(wav); await encodeFlac(wav, next); });
+      } else {
+        fs.copyFileSync(file, next);
+        edit(next);
+      }
+    }
+    const replaced: typeof items = [];
+    try {
+      for (const item of items) {
+        fs.copyFileSync(item.file, item.backup);
+        flush(item.backup);
+        replaced.push(item);
+        replaceFile(item.next, item.file);
+      }
+      commit();
+    } catch (err) {
+      for (const { file, backup } of replaced) {
+        // A file that could not be replaced is often still whole, and just as locked now.
+        if (sameBytes(file, backup)) continue;
+        try { replaceFile(backup, file); } catch {
+          // No backup left means the rename put it back and only the flush failed.
+          if (fs.existsSync(backup) && !sameBytes(file, backup)) stranded.add(backup);
+        }
+      }
+      if (!stranded.size) throw err;
+      throw new Error(`${errorText(err)}. Not every file could be put back; the audio from before the edit is in `
+        + [...stranded].map(f => path.basename(f)).join(', '), { cause: err });
+    }
+  } finally {
+    for (const { next, backup } of items) {
+      for (const file of [next, ...(stranded.has(backup) ? [] : [backup])]) {
+        try { fs.rmSync(file, { force: true }); } catch { /* a leftover copy; the edit itself is settled */ }
+      }
+    }
+  }
 }

@@ -744,6 +744,7 @@ async function finishJob(
     : [{ name: 'Flash render', ms: total }];
   let masteredUrl = '';
   let duration: number;
+  let rendered = false;
   try {
     duration = wavDurationSec(filepath);
     if (!(duration > 0)) throw new Error('Flash returned an invalid WAV');
@@ -773,6 +774,7 @@ async function finishJob(
       quality = scoreRawTracks([audioUrl], log)[0];
     }
     ctx.signal.throwIfAborted();
+    rendered = true;
     // Last: nothing reads or writes these files after this, and no row or client has the URLs yet.
     [audioUrl, masteredUrl] = await storeRenders([audioUrl, masteredUrl], log);
     const { submission } = ctx.envelope;
@@ -794,6 +796,11 @@ async function finishJob(
       duration, bpm, plan.keyscale, plan.timesignature, JSON.stringify(stored),
       masteredUrl, quality?.unmastered || quality?.mastered ? JSON.stringify(quality) : null, 'flash');
   } catch (error) {
+    // The song is finished and only its library row is missing, so its files are kept.
+    if (rendered) {
+      throw new Error(`The song was rendered but could not be added to the library: ${error instanceof Error ? error.message : String(error)}. `
+        + `Its audio is kept as ${path.basename(audioUrl)}`, { cause: error });
+    }
     fs.rmSync(path.join(config.data.audioDir, path.basename(audioUrl)), { force: true });
     fs.rmSync(codesPath, { force: true });
     fs.rmSync(lrcPath, { force: true });

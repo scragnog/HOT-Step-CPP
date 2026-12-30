@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -7,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 const dataDir = fs.mkdtempSync(path.resolve('.test-song-format-'));
 process.env.DATA_DIR = dataDir;
 const { config, parseSongSaveFormat, reloadEnvConfig } = await import('../../config.js');
-const { encodeFlac, editAudioFile, flacInfo, readAudioAsWav, storeRenders } = await import('./songFormat.js');
+const { encodeFlac, editFiles, flacInfo, readAudioAsWav, storeRenders } = await import('./songFormat.js');
 const { parseWav, wavHeader } = await import('../streamSessions/wav.js');
 const { getPeaks } = await import('./peaks.js');
 const { cropWavFile, fadeWavFile } = await import('../audioCrop.js');
@@ -43,6 +44,7 @@ function samples(wav: Buffer): Float32Array {
 }
 const logs: string[] = [];
 const log = (_level: string, message: string) => { logs.push(message); };
+const edit = (name: string, change: (wav: string) => void) => editFiles([{ file: at(name), edit: change }]);
 const store = (...names: string[]) => storeRenders(names.map(n => n && `/audio/${n}`), log);
 
 test.beforeEach(() => {
@@ -88,7 +90,7 @@ test('a float render is kept to 24 bits, and a second trip changes nothing', asy
   let worst = 0;
   for (let i = 0; i < was.length; i++) worst = Math.max(worst, Math.abs(was[i] - is[i]));
   assert.ok(worst <= 1 / 8388608, `off by ${worst}`);
-  await editAudioFile(at('f.flac'), () => {});
+  await edit('f.flac', () => {});
   assert.ok(readAudioAsWav(at('f.flac')).equals(back));
 });
 
@@ -129,16 +131,88 @@ test('any failure keeps the WAV and leaves no FLAC or partial file', async (t) =
   unlink.mock.restore();
 });
 
-test('an existing FLAC is only replaced by a new master', async () => {
-  fs.writeFileSync(at('c.flac'), 'another song');
-  fs.writeFileSync(at('c.wav'), makeWav('s16'));
-  assert.deepEqual(await store('c.wav'), ['/audio/c.wav']);
-  assert.equal(fs.readFileSync(at('c.flac'), 'utf8'), 'another song');
+test('once the WAV is gone, the song points at the FLAC whatever else fails', async (t) => {
+  const wav = makeWav('s16');
+  fs.writeFileSync(at('log.wav'), wav);
+  assert.deepEqual(await storeRenders(['/audio/log.wav'], () => { throw new Error('ENOSPC'); }), ['/audio/log.flac']);
+  assert.ok(readAudioAsWav(at('log.flac')).equals(wav));
 
-  fs.writeFileSync(at('c_mastered.flac'), 'old master');
-  fs.writeFileSync(at('c_mastered.wav'), makeWav('s16'));
-  assert.deepEqual(await store('c_mastered.wav'), ['/audio/c_mastered.flac']);
-  assert.equal(flacInfo(at('c_mastered.flac')).frames, RATE * 2);
+  fs.writeFileSync(at('gone.wav'), wav);
+  const unlink = t.mock.method(fs, 'unlinkSync', (file: string) => { fs.rmSync(file); throw new Error('EIO'); });
+  assert.deepEqual(await store('gone.wav'), ['/audio/gone.flac']);
+  unlink.mock.restore();
+  assert.ok(readAudioAsWav(at('gone.flac')).equals(wav));
+});
+
+test('an existing FLAC is never replaced', async () => {
+  for (const name of ['c', 'c_mastered']) {
+    fs.writeFileSync(at(`${name}.flac`), 'other audio');
+    fs.writeFileSync(at(`${name}.wav`), makeWav('s16'));
+    assert.deepEqual(await store(`${name}.wav`), [`/audio/${name}.wav`]);
+    assert.equal(fs.readFileSync(at(`${name}.flac`), 'utf8'), 'other audio');
+  }
+});
+
+test('a group edit changes every file or none', async (t) => {
+  for (const ext of ['wav', 'flac']) {
+    const names = [`g1.${ext}`, `g2.${ext}`];
+    for (const n of ['g1', 'g2']) fs.writeFileSync(at(`${n}.wav`), makeWav('s16'));
+    if (ext === 'flac') await store('g1.wav', 'g2.wav');
+    const before = names.map(n => fs.readFileSync(at(n)));
+    const crop = (commit?: () => void, last = (wav: string) => { cropWavFile(wav, 0, 1); }) => editFiles([
+      { file: at(names[0]), edit: wav => { cropWavFile(wav, 0, 1); } }, { file: at(names[1]), edit: last }], commit);
+    const untouched = () => {
+      assert.deepEqual(names.map(n => fs.readFileSync(at(n)).equals(before[names.indexOf(n)])), [true, true]);
+      assert.deepEqual(fs.readdirSync(audioDir).filter(f => /^g\d\./.test(f)).sort(), names);
+    };
+
+    await assert.rejects(crop(undefined, () => { throw new Error('bad edit'); }), /bad edit/);
+    untouched();
+    await assert.rejects(crop(() => { throw new Error('database is locked'); }), /database is locked/);
+    untouched();
+
+    // Another program holds the second file: no rename over it, and no write into it.
+    const real = { rename: fs.renameSync, copy: fs.copyFileSync };
+    const held = (to: unknown) => { if (to === at(names[1])) throw new Error('EBUSY'); };
+    const mocks = [
+      t.mock.method(fs, 'renameSync', (from: string, to: string) => { held(to); real.rename(from, to); }),
+      t.mock.method(fs, 'copyFileSync', (from: string, to: string) => { held(to); real.copy(from, to); }),
+    ];
+    await assert.rejects(crop(), /EBUSY/);
+    untouched();
+    for (const m of mocks) m.mock.restore();
+
+    // Replaced, but the disk does not confirm it, neither then nor when it is put back.
+    const open = fs.openSync;
+    const flush = t.mock.method(fs, 'openSync', (file: string, flags: string) => {
+      if (file === at(names[0]) && flags === 'r+') throw new Error('EIO');
+      return open(file, flags);
+    });
+    await assert.rejects(crop(), /^Error: EIO$/);
+    untouched();
+    flush.mock.restore();
+
+    // A file that can be neither replaced nor put back: its audio stays in the named backup.
+    let writes = 0;
+    const stuck = (from: string, to: string) => { if (to === at(names[0]) && writes++) throw new Error('EBUSY'); real.copy(from, to); };
+    const broken = [t.mock.method(fs, 'renameSync', stuck), t.mock.method(fs, 'copyFileSync', stuck)];
+    await assert.rejects(crop(() => { throw new Error('database is locked'); }), (err: Error) => {
+      const backup = /before the edit is in (\S+)$/.exec(err.message)![1];
+      assert.ok(fs.readFileSync(at(backup)).equals(before[0]));
+      fs.rmSync(at(backup));
+      return true;
+    });
+    for (const m of broken) m.mock.restore();
+    fs.writeFileSync(at(names[0]), before[0]);
+    untouched();
+
+    // The player streaming a file is no obstacle.
+    const reader = fs.openSync(at(names[1]), 'r');
+    try { await crop(); } finally { fs.closeSync(reader); }
+    for (const n of names) assert.equal(parseWav(readAudioAsWav(at(n))).frames, RATE);
+    assert.deepEqual(fs.readdirSync(audioDir).filter(f => /^g\d\./.test(f)).sort(), names);
+    for (const n of names) fs.rmSync(at(n));
+  }
 });
 
 test('readers and edits give a FLAC song what they give its WAV', async () => {
@@ -152,9 +226,9 @@ test('readers and edits give a FLAC song what they give its WAV', async () => {
   assert.ok(ensureEngineFormat(at('x.flac')).equals(ensureEngineFormat(at('w.wav'))));
 
   const cropped = cropWavFile(at('w.wav'), 0.25, 1.5);
-  assert.deepEqual(await editAudioFile(at('x.flac'), f => cropWavFile(f, 0.25, 1.5)), cropped);
+  await edit('x.flac', f => { assert.deepEqual(cropWavFile(f, 0.25, 1.5), cropped); });
   fadeWavFile(at('w.wav'), 'out', 0.5, 'linear');
-  await editAudioFile(at('x.flac'), f => fadeWavFile(f, 'out', 0.5, 'linear'));
+  await edit('x.flac', f => { fadeWavFile(f, 'out', 0.5, 'linear'); });
   const edited = fs.readFileSync(at('w.wav'));
   assert.ok(readAudioAsWav(at('x.flac')).equals(edited));
   // The engine copy is keyed by the file's state, so it follows the edit.
@@ -173,11 +247,12 @@ test('readers and edits give a FLAC song what they give its WAV', async () => {
   assert.deepEqual(flacMaster, wavMaster);
 });
 
-test('crop and download routes take a FLAC song', async (t) => {
+test('crop, fade, download and mastering routes take a FLAC song', async (t) => {
   const express = (await import('express')).default;
   const { default: authRoutes } = await import('../../routes/auth.js');
   const { default: songRoutes } = await import('../../routes/songs.js');
   const { default: downloadRoutes } = await import('../../routes/download.js');
+  const { default: masteringRoutes } = await import('../../routes/mastering.js');
   initDb();
   t.after(closeDb);
   const app = express();
@@ -185,6 +260,7 @@ test('crop and download routes take a FLAC song', async (t) => {
   app.use('/api/auth', authRoutes);
   app.use('/api/songs', songRoutes);
   app.use('/api/download', downloadRoutes);
+  app.use('/api/mastering', masteringRoutes);
   const server = app.listen(0, '127.0.0.1');
   t.after(() => new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve())));
   await new Promise<void>(resolve => server.once('listening', resolve));
@@ -200,11 +276,88 @@ test('crop and download routes take a FLAC song', async (t) => {
   assert.ok(mp3.toString('latin1', 0, 3) === 'ID3' || mp3[0] === 0xff, 'an MP3, not a renamed FLAC');
 
   getDb().prepare("INSERT INTO songs (id, user_id, title, audio_url, duration) VALUES ('s1', ?, 'T', '/audio/r.flac', 2)").run(user.id);
-  const crop = () => fetch(`${base}/songs/s1/crop`, { method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ inPoint: 0.5, outPoint: 2 }) });
+  const post = (route: string, body: object) => fetch(`${base}/${route}`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  const crop = () => post('songs/s1/crop', { inPoint: 0.5, outPoint: 2 });
   const [first, second] = await Promise.all([crop(), crop()]);
   assert.deepEqual([first.status, second.status].sort(), [200, 409]);
   assert.equal(flacInfo(at('r.flac')).frames, RATE * 1.5);
+
+  // A master that cannot be edited fails the request with nothing changed, so a retry edits once.
+  const row = (id: string) => getDb().prepare('SELECT audio_url, mastered_audio_url, duration FROM songs WHERE id = ?').get(id) as
+    { audio_url: string; mastered_audio_url: string; duration: number };
+  fs.writeFileSync(at('r_mastered.wav'), 'not audio');
+  fs.writeFileSync(at('r.lrc'), '[00:01.00] a\n');
+  getDb().prepare("UPDATE songs SET mastered_audio_url = '/audio/r_mastered.wav' WHERE id = 's1'").run();
+  const files = () => ['r.flac', 'r_mastered.wav', 'r.lrc'].map(n => createHash('md5').update(fs.readFileSync(at(n))).digest('hex'));
+  const before = files();
+  const cut = () => post('songs/s1/crop', { inPoint: 0.25, outPoint: 1.5 });
+  const fade = () => post('songs/s1/fade', { kind: 'out', lengthSec: 0.5, curve: 'linear' });
+  for (const request of [cut, fade]) assert.equal((await request()).status, 500);
+  assert.deepEqual(files(), before);
+  assert.equal(row('s1').duration, 1.5);
+  fs.writeFileSync(at('r_mastered.wav'), readAudioAsWav(at('r.flac')));
+  for (const request of [cut, fade]) assert.equal((await request()).status, 200);
+  assert.equal(flacInfo(at('r.flac')).frames, RATE * 1.25);
+  assert.ok(readAudioAsWav(at('r.flac')).equals(fs.readFileSync(at('r_mastered.wav'))));
+  assert.match(fs.readFileSync(at('r.lrc'), 'utf8'), /00:00\.75/);
+  assert.equal(row('s1').duration, 1.25);
+
+  const exe = path.join(path.dirname(config.aceServer.exe), process.platform === 'win32' ? 'mastering.exe' : 'mastering');
+  if (!fs.existsSync(exe)) { t.diagnostic('mastering tool not built: re-mastering not checked'); return; }
+  fs.writeFileSync(path.join(config.data.dir, 'references', 'ref.wav'), makeWav('s16', 0.5));
+  const remaster = () => post('mastering/run', { songId: 's1', referenceName: 'ref.wav' });
+  const masters = () => fs.readdirSync(audioDir).filter(f => f.startsWith('r_mastered')).sort();
+  const live = fs.readFileSync(at('r_mastered.wav'));
+  // The database refuses the new master: the old one has to be there still, and named by the row.
+  getDb().exec("CREATE TRIGGER full BEFORE UPDATE ON songs BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  assert.equal((await remaster()).status, 500);
+  getDb().exec('DROP TRIGGER full');
+  assert.deepEqual(masters(), ['r_mastered.wav']);
+  assert.ok(fs.readFileSync(at('r_mastered.wav')).equals(live));
+  assert.equal(row('s1').mastered_audio_url, '/audio/r_mastered.wav');
+
+  assert.equal((await remaster()).status, 200);
+  const remastered = row('s1').mastered_audio_url;
+  assert.match(remastered, /^\/audio\/r_mastered_[0-9a-f]{8}\.(flac|wav)$/);
+  assert.deepEqual(masters(), [path.basename(remastered)]);
+  // Another song using the same file keeps it.
+  getDb().prepare("INSERT INTO songs (id, user_id, title, audio_url) VALUES ('s2', ?, 'T', ?)").run(user.id, remastered);
+  assert.equal((await remaster()).status, 200);
+  assert.deepEqual(masters(), [remastered, row('s1').mastered_audio_url].map(u => path.basename(u)).sort());
+});
+
+test('a Flash song whose library row fails keeps its audio', async (t) => {
+  const { flashBackend } = await import('../backends/flash/index.js');
+  const { setEngineReady } = await import('../../engineState.js');
+  initDb();
+  t.after(closeDb);
+  setEngineReady(true, 'test');
+  const wav = makeWav('s16');
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === '/flash/props') return Response.json({ lm: ['lm.gguf'], dit: ['dit.gguf'], decoder: ['decoder.gguf'] });
+    if (pathname === '/flash/synth') return Response.json({ job_id: '1' });
+    if (pathname === '/job') return searchParams.has('result') ? new Response(new Uint8Array(wav))
+      : Response.json({ status: 'done', flash_plan: { models: {}, bpm: 120, keyscale: 'C major', timesignature: '4' } });
+    return new Response(null, { status: 503 });
+  });
+  const ctx = {
+    envelope: { common: { caption: 'Kept song', lyrics: '', seed: 42 }, models: {}, options: { flash: { flashStream: false } }, submission: {}, userId: 'nobody' },
+    attempt: { effective: { models: {} }, engineJobIds: [] }, hooks: { onEngineJob() {}, onArtifact() {} },
+    pollUntilDone: async () => {}, signal: new AbortController().signal,
+  } as never;
+  const flashFiles = () => fs.readdirSync(audioDir).filter(f => f.startsWith('kept-song'));
+  getDb().exec("CREATE TRIGGER full BEFORE INSERT ON songs BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  const job = { id: 'flash-row', params: { postProcessingEnabled: false } } as never;
+  await assert.rejects(flashBackend.generate(job, ctx), (err: Error) => {
+    assert.match(err.message, /could not be added to the library: disk full/);
+    assert.deepEqual(flashFiles(), [/kept as (\S+)$/.exec(err.message)![1]]);
+    return true;
+  });
+  assert.match(flashFiles()[0], /\.flac$/);
+  assert.ok(readAudioAsWav(at(flashFiles()[0])).equals(wav));
+  getDb().exec('DROP TRIGGER full');
 });
 
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));

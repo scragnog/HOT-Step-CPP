@@ -184,10 +184,11 @@ export function buildLrcFromLyricsJson(json: unknown, meta: LrcMeta = {}): strin
  * Sidecars are written once, beside the BASE render: mastering and the
  * no-adapter reference re-render the same performance, they do not re-sing it.
  * A naive extension swap on `_mastered.wav` looks for a file nothing writes.
+ * Mastering a song again names the file `_mastered_<8 hex digits>`.
  */
 export function sidecarPath(audioDir: string, audioUrl: string, ext: string): string {
   const base = path.basename(String(audioUrl || '').split('?')[0]);
-  const stem = base.replace(/(?:_mastered|_noadapter)?\.[^.]+$/, '') || base;
+  const stem = base.replace(/(?:_mastered(?:_[0-9a-f]{8})?|_noadapter)?\.[^.]+$/, '') || base;
   return path.join(audioDir, stem + ext);
 }
 

@@ -10,6 +10,7 @@ import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
+import { randomUUID } from 'crypto';
 import { promisify } from 'util';
 import multer from 'multer';
 import { config, getFFmpegPath } from '../config.js';
@@ -321,32 +322,42 @@ router.post('/run', async (req, res) => {
       return;
     }
 
-    // Output path: same name with _mastered suffix. A FLAC song is mastered to
-    // WAV first, then stored the way Settings asks.
-    const ext = path.extname(audioFilename);
-    const base = path.basename(audioFilename, ext);
-    const outputFilename = `${base}_mastered${isFlac(audioFilename) ? '.wav' : ext}`;
-
-    // Run mastering
-    await runMastering(targetPath, referencePath, path.join(config.data.audioDir, outputFilename));
-    const [masteredUrl] = await storeRenders([`/audio/${outputFilename}`],
-      (level, msg) => console[level === 'WARNING' ? 'warn' : 'log'](`[Mastering] ${msg}`));
-    const masteredPath = path.join(config.data.audioDir, path.basename(masteredUrl));
-
-    // Update DB with mastered URL
-    getDb().prepare('UPDATE songs SET mastered_audio_url = ? WHERE id = ?')
-      .run(masteredUrl, songId);
-    // The master this one replaces can be under the other extension, when the setting changed in between.
-    const oldMaster = path.basename(song.mastered_audio_url || '');
-    if (oldMaster !== path.basename(masteredUrl) && [`${base}_mastered.wav`, `${base}_mastered.flac`].includes(oldMaster)) {
-      try { fs.rmSync(path.join(config.data.audioDir, oldMaster), { force: true }); } catch (err: any) {
-        console.warn(`[Mastering] Could not delete ${oldMaster}: ${err.message}`);
+    // A new name each time, so the row keeps a working master until the new one
+    // is finished. A FLAC song is mastered to WAV first, then stored the way
+    // Settings asks.
+    const { name: base, ext } = path.parse(audioFilename);
+    let masteredUrl = `/audio/${base}_mastered_${randomUUID().slice(0, 8)}${isFlac(audioFilename) ? '.wav' : ext}`;
+    const fileOf = (url: string) => path.join(config.data.audioDir, path.basename(url));
+    const discard = (url: string) => {
+      try { fs.rmSync(fileOf(url), { force: true }); } catch (err: any) {
+        console.warn(`[Mastering] Could not delete ${path.basename(url)}: ${err.message}`);
       }
+    };
+
+    let oldMaster = '';
+    try {
+      await runMastering(targetPath, referencePath, fileOf(masteredUrl));
+      [masteredUrl] = await storeRenders([masteredUrl],
+        (level, msg) => console[level === 'WARNING' ? 'warn' : 'log'](`[Mastering] ${msg}`));
+      // Read again: the row can have changed while mastering ran.
+      const row = getDb().prepare('SELECT mastered_audio_url FROM songs WHERE id = ?').get(songId) as { mastered_audio_url: string | null } | undefined;
+      if (!row) throw new Error('The song was deleted while it was being mastered');
+      getDb().prepare('UPDATE songs SET mastered_audio_url = ? WHERE id = ?').run(masteredUrl, songId);
+      oldMaster = row.mastered_audio_url || '';
+    } catch (err) {
+      discard(masteredUrl);
+      throw err;
+    }
+
+    // Only now can the master it replaces go, unless another song uses that file too.
+    if (path.basename(oldMaster).startsWith(`${base}_mastered`)
+        && !getDb().prepare('SELECT 1 FROM songs WHERE ? IN (audio_url, mastered_audio_url, noadapter_audio_url)').get(oldMaster)) {
+      discard(oldMaster);
     }
 
     // Build the waveform for the new file now, so switching to the mastered
     // variant in the player does not wait on it.
-    precomputePeaks(masteredPath);
+    precomputePeaks(fileOf(masteredUrl));
 
     console.log(`[Mastering] Song ${songId} mastered → ${masteredUrl}`);
     res.json({

@@ -225,7 +225,9 @@ test('duplicated snapshots share one canonical key across areas', () => {
   assert.notDeepEqual(sharedKeys.workflowJob('j', 0), sharedKeys.workflowJob('j', 5), 'after filter stays in the key');
   assert.equal(typeof (sharedKeys.workflowJob('j')[2] as { session?: number }).session, 'number');
   // Every variant of a track reads one sidecar entry.
-  assert.deepEqual(lrcOptions('/audio/x_mastered.wav?_t=1').queryKey, lrcOptions('/audio/x.wav').queryKey);
+  for (const variant of ['x_mastered.wav?_t=1', 'x_mastered_0a1b2c3d.flac']) {
+    assert.deepEqual(lrcOptions(`/audio/${variant}`).queryKey, lrcOptions('/audio/x.wav').queryKey);
+  }
 });
 
 test('lyric sidecars: missing is cached as none, failures throw, crop/retranscribe invalidate', async () => {

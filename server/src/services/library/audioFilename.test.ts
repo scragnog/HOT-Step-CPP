@@ -98,6 +98,8 @@ test('readers resolve both old and new library names', t => {
     fs.writeFileSync(path.join(root, `${stem}_mastered.wav`), 'x');
     assert.equal(resolveSongAudioPath(root, `/audio/${name}`), fs.realpathSync(path.join(root, name)));
     assert.equal(resolveSongAudioPath(root, `/audio/${stem}_mastered.wav`), fs.realpathSync(path.join(root, `${stem}_mastered.wav`)));
-    assert.equal(sidecarPath(root, `/audio/${stem}_mastered.wav`, '.lrc'), path.join(root, `${stem}.lrc`));
+    for (const suffix of ['_mastered', '_mastered_0a1b2c3d']) {
+      assert.equal(sidecarPath(root, `/audio/${stem}${suffix}.wav`, '.lrc'), path.join(root, `${stem}.lrc`));
+    }
   }
 });

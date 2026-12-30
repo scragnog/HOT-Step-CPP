@@ -15,7 +15,7 @@ import { deleteAudioGenerationsByJobIds } from '../db/lireekDb.js';
 import { cleanupDeletedSongs } from '../services/compare/store.js';
 import { cropWavFile, cropLrcFile, cropLyricsJsonFile, fadeWavFile } from '../services/audioCrop.js';
 import { FADE_CURVES } from '../contracts/fade.js';
-import { editAudioFile, readAudioAsWav } from '../services/audio/songFormat.js';
+import { editFiles, readAudioAsWav, type FileEdit } from '../services/audio/songFormat.js';
 import { analyzeAndSaveDiscoData } from '../services/disco-analyzer.js';
 import {
   startRePostProcess, checkPpEligibility, requestedPpStages, revertPostProcessing,
@@ -635,14 +635,15 @@ router.post('/:id/crop', async (req, res) => {
       res.status(404).json({ error: 'Audio file not found' });
       return;
     }
-    const result = await editAudioFile(audioPath, wav => cropWavFile(wav, inPoint, outPoint));
+    let newDuration = 0;
+    const edits: FileEdit[] = [{ file: audioPath, edit: wav => { newDuration = cropWavFile(wav, inPoint, outPoint).newDurationSec; } }];
 
     // 2. Crop mastered audio (if exists)
     if (song.mastered_audio_url) {
       const masteredFilename = path.basename(song.mastered_audio_url);
       const masteredPath = path.join(config.data.audioDir, masteredFilename);
-      if (fs.existsSync(masteredPath)) {
-        await editAudioFile(masteredPath, wav => cropWavFile(wav, inPoint, outPoint));
+      if (masteredPath !== audioPath && fs.existsSync(masteredPath)) {
+        edits.push({ file: masteredPath, edit: wav => { cropWavFile(wav, inPoint, outPoint); } });
       }
     }
 
@@ -652,21 +653,25 @@ router.post('/:id/crop', async (req, res) => {
     const lrcFilename = audioFilename.replace(/\.[^.]+$/, '.lrc');
     const lrcPath = path.join(config.data.audioDir, lrcFilename);
     if (fs.existsSync(lrcPath)) {
-      cropLrcFile(lrcPath, inPoint, outPoint);
+      edits.push({ file: lrcPath, edit: copy => cropLrcFile(copy, inPoint, outPoint) });
     }
     const lyricsJsonPath = path.join(config.data.audioDir, audioFilename.replace(/\.[^.]+$/, '.lyrics.json'));
     if (fs.existsSync(lyricsJsonPath)) {
-      try { cropLyricsJsonFile(lyricsJsonPath, inPoint, outPoint); } catch (err: any) {
-        console.warn(`[Songs] Crop: word-level lyrics not cropped: ${err.message}`);
-      }
+      edits.push({ file: lyricsJsonPath, edit: copy => {
+        try { cropLyricsJsonFile(copy, inPoint, outPoint); } catch (err: any) {
+          console.warn(`[Songs] Crop: word-level lyrics not cropped: ${err.message}`);
+        }
+      } });
     }
 
-    // 4. Update duration in DB
-    getDb().prepare('UPDATE songs SET duration = ? WHERE id = ?')
-      .run(result.newDurationSec, req.params.id);
+    // 4. Swap them all in, with the new duration. A failure leaves every file as it
+    //    was, so trying again cannot crop one of them twice.
+    await editFiles(edits, () => {
+      getDb().prepare('UPDATE songs SET duration = ? WHERE id = ?').run(newDuration, song.id);
+    });
 
-    console.log(`[Songs] Cropped ${req.params.id}: ${inPoint.toFixed(1)}s–${outPoint.toFixed(1)}s → ${result.newDurationSec.toFixed(1)}s`);
-    res.json({ cropped: true, newDuration: result.newDurationSec });
+    console.log(`[Songs] Cropped ${song.id}: ${inPoint.toFixed(1)}s–${outPoint.toFixed(1)}s → ${newDuration.toFixed(1)}s`);
+    res.json({ cropped: true, newDuration });
   } catch (err: any) {
     console.error(`[Songs] Crop failed:`, err.message);
     res.status(500).json({ error: err.message });
@@ -699,11 +704,15 @@ router.post('/:id/fade', async (req, res) => {
 
   editing.add(song.id);
   try {
-    const applied = await editAudioFile(audioPath, wav => fadeWavFile(wav, kind, lengthSec, curve));
+    let applied = 0;
+    const edits: FileEdit[] = [{ file: audioPath, edit: wav => { applied = fadeWavFile(wav, kind, lengthSec, curve); } }];
     if (song.mastered_audio_url) {
       const masteredPath = path.join(config.data.audioDir, path.basename(song.mastered_audio_url));
-      if (fs.existsSync(masteredPath)) await editAudioFile(masteredPath, wav => fadeWavFile(wav, kind, lengthSec, curve));
+      if (masteredPath !== audioPath && fs.existsSync(masteredPath)) {
+        edits.push({ file: masteredPath, edit: wav => { fadeWavFile(wav, kind, lengthSec, curve); } });
+      }
     }
+    await editFiles(edits);
     console.log(`[Songs] Fade ${kind} ${applied.toFixed(2)}s (${curve}) on ${song.id}`);
     res.json({ faded: true, lengthSec: applied });
   } catch (err: any) {
