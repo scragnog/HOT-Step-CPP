@@ -15,7 +15,7 @@
 // finish linked on the worker itself.
 import fs from 'fs';
 import path from 'path';
-import { timingSafeEqual, createHash } from 'crypto';
+import { randomUUID, timingSafeEqual, createHash } from 'crypto';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import type { NextFunction, Request, Response } from 'express';
@@ -30,7 +30,9 @@ import { latestGenerationLyrics, PUSHED_PREVIEW_LYRICS } from './yue2JointTrainR
 import { samplesMissingYue2Caption } from './yue2CaptionJob.js';
 import { countMm3Captions } from './mm3Train.js';
 import { mm3AdapterRoot, readMm3RunManifest } from './mm3Runs.js';
-import { flashAdapterRoot, flashDitRunDir, flashRunDir } from './flashTrain.js';
+import { buildSamples } from './datasetScan.js';
+import { flashPrepared, flashTransferManifest } from './flashPrepare.js';
+import { flashAdapterRoot, flashCorpusDir, flashDitRunDir, flashRunDir } from './flashTrain.js';
 import { flashManifestPath, readFlashManifestSnapshot } from './flashRuns.js';
 import { flashLatentEncoderFor, flashPreparationNeeded, type FlashStatusResponse } from '../../contracts/flashTraining.js';
 import type { TrainingDatasetRow } from './types.js';
@@ -51,7 +53,7 @@ type FileStamp = { size: number; mtimeMs: number };
 /** Audio and sidecars under the dataset folder (the scanner's own skip rules:
  *  dotted folders and node_modules), plus the label files under __labels/.
  *  Backups (.bak, .prev) never train, so they never travel. */
-function datasetFiles(root: string, recursive: boolean, slug: string): Record<string, FileStamp> {
+function datasetFiles(root: string, recursive: boolean, slug: string, flash: boolean): Record<string, FileStamp> {
   const out: Record<string, FileStamp> = {};
   const walk = (dir: string, prefix: string, deep: boolean) => {
     let entries: fs.Dirent[];
@@ -64,7 +66,8 @@ function datasetFiles(root: string, recursive: boolean, slug: string): Record<st
       }
       if (!e.isFile() || /\.(bak|prev|part)$/i.test(e.name) || e.name.startsWith('.hotstep-')) continue;
       const st = fs.statSync(path.join(dir, e.name));
-      out[rel] = { size: st.size, mtimeMs: Math.round(st.mtimeMs) };
+      // Flash floors to whole seconds. Rounding 999.8 ms would change the second.
+      out[rel] = { size: st.size, mtimeMs: flash ? Math.floor(st.mtimeMs) : Math.round(st.mtimeMs) };
     }
   };
   walk(root, '', recursive);
@@ -110,12 +113,16 @@ export function workerTokenGate(req: Request, res: Response, next: NextFunction)
 export const workerDatasetsDir = () => path.join(trainingBaseDir, 'worker-datasets');
 const workerDatasetRoot = (slug: string) => path.join(workerDatasetsDir(), slugify(slug));
 
-export function workerDatasetFiles(slug: string): Record<string, FileStamp> {
-  return datasetFiles(workerDatasetRoot(slug), true, slugify(slug));
+export function workerDatasetFiles(slug: string, flash = false): Record<string, FileStamp> {
+  return datasetFiles(workerDatasetRoot(slug), true, slugify(slug), flash);
+}
+
+function requireIdleDataset(datasetId: string) {
+  if (queue.activeJobForDataset(datasetId)) throw Object.assign(new Error('A job is running for this dataset on the worker'), { status: 409 });
 }
 
 export async function receiveDatasetFile(datasetId: string, slug: string, rel: string, mtimeMs: number, body: NodeJS.ReadableStream): Promise<void> {
-  if (queue.activeJobForDataset(datasetId)) throw Object.assign(new Error('A job is running for this dataset on the worker'), { status: 409 });
+  requireIdleDataset(datasetId);
   const dest = resolveDatasetFile(workerDatasetRoot(slug), slugify(slug), rel);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   const part = `${dest}.part`;
@@ -126,7 +133,8 @@ export async function receiveDatasetFile(datasetId: string, slug: string, rel: s
 
 /** The dataset row, under the controller's id and slug, pointing at the
  *  pushed folder. A new row, or the settings of an existing one refreshed. */
-export async function upsertPushedDataset(id: string, row: TrainingDatasetRow): Promise<void> {
+export async function upsertPushedDataset(id: string, row: TrainingDatasetRow, flash = false) {
+  if (flash) requireIdleDataset(id);
   const slug = slugify(row.slug);
   const sourceDir = workerDatasetRoot(slug);
   if (!fs.existsSync(sourceDir)) throw Object.assign(new Error('Push the dataset files first'), { status: 400 });
@@ -146,7 +154,63 @@ export async function upsertPushedDataset(id: string, row: TrainingDatasetRow): 
     repo.updateDataset(id, settings);
   }
   const ds = repo.getDataset(id)!;
-  syncCounters(ds, (await detailFor(ds)).samples);
+  const { samples } = await detailFor(ds);
+  syncCounters(ds, samples);
+  if (flash) return flashPrepared(ds.slug, samples, ds.customTag)?.stale !== false;
+}
+
+/** Keep the live corpus in place through the upload and the worker's own
+ *  source check. A job might have started while the files were in flight. */
+export async function receiveFlashCorpus(id: string, slug: string, upload: (dir: string) => Promise<Express.Multer.File[]>): Promise<boolean> {
+  const pushed = () => {
+    requireIdleDataset(id);
+    const ds = repo.getDataset(id);
+    if (!ds || ds.slug !== slug || ds.sourceDir !== workerDatasetRoot(slug)) {
+      throw Object.assign(new Error('Push this dataset to the worker first'), { status: 409 });
+    }
+    return ds;
+  };
+  const dir = flashCorpusDir(pushed().slug);
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  const stage = fs.mkdtempSync(dir + '-upload-');
+  try {
+    // Multer assigns random filenames. Only move expected parts to paths
+    // derived from the validated manifest, never to a supplied filename.
+    const parts = await upload(stage);
+    const files = new Map(parts.map(f => [f.fieldname, f]));
+    const manifest = files.get('manifest.jsonl');
+    const source = files.get('source.json');
+    if (!manifest || !source || files.size !== parts.length) return false;
+    const ds = pushed();
+    const samples = await buildSamples(ds);
+    if (flashPrepared(slug, samples, ds.customTag)?.stale === false) return false;
+    const transfer = flashTransferManifest(fs.readFileSync(manifest.path, 'utf8'), samples, 'receive');
+    if (!transfer || files.size !== transfer.files.length + 2) return false;
+    for (const rel of transfer.files) {
+      const file = files.get(rel);
+      if (!file?.size) return false;
+      const dest = resolveDatasetFile(stage, slug, rel);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.renameSync(file.path, dest);
+    }
+    fs.unlinkSync(manifest.path);
+    fs.writeFileSync(path.join(stage, 'manifest.jsonl'), transfer.manifest);
+    fs.renameSync(source.path, path.join(stage, 'source.json'));
+    if (flashPrepared(slug, samples, ds.customTag, stage)?.stale !== false) return false;
+    requireIdleDataset(id);
+    const previous = dir + '-previous-' + randomUUID();
+    const replacing = fs.existsSync(dir);
+    if (replacing) fs.renameSync(dir, previous);
+    try { fs.renameSync(stage, dir); }
+    catch (err) {
+      if (replacing) fs.renameSync(previous, dir);
+      throw err;
+    }
+    if (replacing) fs.rmSync(previous, { recursive: true, force: true });
+    return true;
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 export interface WorkerLinkedLog { seg: string; rel: string; size: number; mtimeMs: number }
@@ -527,11 +591,37 @@ export async function workerStatus(w: WorkerInfo): Promise<{ name: string; url: 
   }
 }
 
+/** One streaming request per prepared set. An incomplete local cache is
+ *  optional: leave the worker's normal Prepare path to rebuild it. */
+async function pushFlashCorpus(w: WorkerInfo, url: string, ds: TrainingDatasetRow) {
+  const samples = await buildSamples(ds);
+  if (flashPrepared(ds.slug, samples, ds.customTag)?.stale !== false) return;
+  const dir = flashCorpusDir(ds.slug);
+  const transfer = flashTransferManifest(fs.readFileSync(path.join(dir, 'manifest.jsonl'), 'utf8'), samples, 'send');
+  if (!transfer) return;
+  const form = new FormData();
+  const manifest = new Blob([transfer.manifest]);
+  form.append('manifest.jsonl', manifest, 'manifest.jsonl');
+  let bytes = manifest.size;
+  for (const rel of ['source.json', ...transfer.files]) {
+    const file = resolveDatasetFile(dir, ds.slug, rel);
+    if (!fs.lstatSync(path.dirname(file), { throwIfNoEntry: false })?.isDirectory() ||
+        !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+    const blob = await fs.openAsBlob(file);
+    if (!blob.size) return;
+    form.append(rel, blob, path.basename(rel));
+    bytes += blob.size;
+  }
+  await workerJson(w, url, { method: 'POST', body: form });
+  return { sent: transfer.files.length + 2, bytes };
+}
+
 /** Send whatever the worker's copy lacks (by size and mtime), the preview
  *  lyrics this machine's Lyric Studio would have picked, then the row. */
-export async function pushDataset(w: WorkerInfo, ds: TrainingDatasetRow): Promise<{ sent: number; skipped: number; bytes: number }> {
+export async function pushDataset(w: WorkerInfo, ds: TrainingDatasetRow, family: DispatchFamily = 'yue2'): Promise<{ sent: number; skipped: number; bytes: number }> {
   const base = `/api/training/worker/datasets/${encodeURIComponent(ds.id)}`;
-  const q = `slug=${encodeURIComponent(ds.slug)}`;
+  const flash = family === 'flash';
+  const q = `slug=${encodeURIComponent(ds.slug)}${flash ? '&flash=1' : ''}`;
   const { files: theirs } = await workerJson<{ files: Record<string, FileStamp> }>(w, `${base}/files?${q}`);
   const put = async (rel: string, body: BodyInit, mtimeMs: number, size?: number) => {
     const r = await workerFetch(w, `${base}/file?${q}&rel=${encodeURIComponent(rel)}&mtime=${mtimeMs}`, {
@@ -541,25 +631,28 @@ export async function pushDataset(w: WorkerInfo, ds: TrainingDatasetRow): Promis
     if (!r.ok) throw new Error(`${w.name}: sending ${rel} failed: ${((await r.json().catch(() => ({}))) as { error?: string }).error || `HTTP ${r.status}`}`);
   };
   let sent = 0, skipped = 0, bytes = 0;
-  for (const [rel, st] of Object.entries(datasetFiles(ds.sourceDir, ds.recursive, ds.slug))) {
+  for (const [rel, st] of Object.entries(datasetFiles(ds.sourceDir, ds.recursive, ds.slug, flash))) {
     const t = theirs[rel];
-    if (t && t.size === st.size && Math.abs(t.mtimeMs - st.mtimeMs) < 2000) { skipped++; continue; }
+    if (t && t.size === st.size && (flash ? t.mtimeMs === st.mtimeMs : Math.abs(t.mtimeMs - st.mtimeMs) < 2000)) { skipped++; continue; }
     const abs = resolveDatasetFile(ds.sourceDir, ds.slug, rel);
     await put(rel, Readable.toWeb(fs.createReadStream(abs)) as ReadableStream, st.mtimeMs, st.size);
     sent++; bytes += st.size;
   }
   const gen = ds.lyricsSetId ? latestGenerationLyrics(ds.lyricsSetId) : undefined;
   if (gen) await put(PUSHED_PREVIEW_LYRICS, JSON.stringify(gen), Date.now());
-  await workerJson(w, base, jsonInit('POST', { row: ds }));
+  const { needsFlashCorpus } = await workerJson<{ needsFlashCorpus?: boolean }>(w, base, jsonInit('POST', { row: ds, flash: flash || undefined }));
+  if (flash && needsFlashCorpus) {
+    const corpus = await pushFlashCorpus(w, `${base}?${q}`, ds);
+    if (corpus) { sent += corpus.sent; bytes += corpus.bytes; }
+  }
   return { sent, skipped, bytes };
 }
 
 // Dispatch: caption here → push → queue on the worker's batch, per dataset,
 // so the worker starts training the first while the rest are still captioning.
 // MM3 skips the captioning: its `.mm3.txt` captions are made in the Enhance
-// panel beforehand and travel with the audio. Flash skips it too (its prepare
-// runs in the worker's batch), and reads the worker's Flash status after the
-// push instead.
+// panel beforehand and travel with the audio. Flash checks the worker's
+// status after the dataset and any current prepared set arrive.
 
 export type DispatchFamily = 'yue2' | 'mm3' | 'flash';
 export type DispatchItemStatus = 'pending' | 'captioning' | 'pushing' | 'queued' | 'failed';
@@ -616,7 +709,7 @@ async function runDispatch(w: WorkerInfo, state: DispatchState & { input: Dispat
       if (state.family === 'mm3') checkMm3Sendable(ds);
       else if (state.family === 'yue2' && state.input.recipe.autoCaption) { item.status = 'captioning'; await captionHere(ds, state.input.recipe.autoCaption as { provider?: string; model?: string }); }
       item.status = 'pushing';
-      const pushed = await pushDataset(w, ds);
+      const pushed = await pushDataset(w, ds, state.family);
       item.sent = pushed.sent; item.bytes = pushed.bytes;
       if (state.family === 'flash') await checkFlashOnWorker(w, ds.id, state.input.recipe);
       await queueOnWorker(w, state, item.datasetId);
@@ -657,7 +750,11 @@ async function checkFlashOnWorker(w: WorkerInfo, datasetId: string, recipe: Reco
   if (recipe.lm !== undefined && !s.lmModels?.some(model => model.filename === recipe.lm)) {
     throw new Error(`${w.name} does not have the selected Flash training LM ${recipe.lm} installed`);
   }
-  const prepares = flashPreparationNeeded(s.prepared, recipe.trainDit === true, false, (recipe.recipe as { rerank?: boolean } | undefined)?.rerank !== false) === 'full';
+  // Match flash-train's batch defaults. New scores require new tokens only with re-ranking.
+  const options = recipe.recipe as { rerank?: boolean; planScore?: { enabled?: boolean } } | undefined;
+  const wantsPlan = options?.planScore === undefined || options.planScore?.enabled === true;
+  const canScore = s.tracksWithScores === s.usableTracks || !s.missingSheetModels?.length;
+  const prepares = flashPreparationNeeded(s.prepared, recipe.trainDit === true, wantsPlan && canScore, options?.rerank !== false) === 'full';
   const missing = (s.missingModels ?? []).filter(file => prepares || file === 'flash-lm-bf16');
   if (missing.length) throw new Error(`${w.name} is missing Flash training files: ${missing.join(', ')}`);
   if (recipe.trainDit && !s.ditModelInstalled) throw new Error(`${w.name} has no Flash DiT training weights (flash-dit-bf16); install the Flash DiT Training Pack there, or turn DiT off`);

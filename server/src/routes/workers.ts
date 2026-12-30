@@ -8,6 +8,7 @@
 
 import express, { Router, type Request, type Response } from 'express';
 import fs from 'node:fs';
+import multer from 'multer';
 import { execFileSync } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import * as repo from '../services/training/datasetsRepo.js';
@@ -15,7 +16,7 @@ import { APP_VERSION, config } from '../config.js';
 import { aceClient } from '../services/aceClient.js';
 import { activeTraining, cachedDirtyCheckout, getUpdate, cancelUpdate, receiveUpdate, startUpdate, startupCommit } from '../services/training/workerUpdate.js';
 import {
-  deleteWorkerMirrorRun, getDispatch, getWorker, listWorkers, proxyToWorker, pullLinked, receiveDatasetFile, startDispatch,
+  deleteWorkerMirrorRun, getDispatch, getWorker, listWorkers, proxyToWorker, pullLinked, receiveDatasetFile, receiveFlashCorpus, startDispatch,
   upsertPushedDataset, workerAdapterFile, workerDatasetFiles, workerLinkedPairs, workerMirrorFile, workerMirrorManifest, workerStatus,
   workerMm3MirrorFile, workerMm3MirrorManifest, workerFlashMirrorFile, workerFlashMirrorManifest, type DispatchFamily,
 } from '../services/training/trainingWorkers.js';
@@ -64,7 +65,7 @@ workerRouter.post('/update', async (req: Request, res: Response) => {
 
 /** GET /api/training/worker/datasets/:id/files?slug= — what this worker already holds. */
 workerRouter.get('/datasets/:id/files', (req: Request, res: Response) => {
-  try { res.json({ files: workerDatasetFiles(String(req.query.slug ?? '')) }); } catch (err) { fail(res, err); }
+  try { res.json({ files: workerDatasetFiles(String(req.query.slug ?? ''), req.query.flash === '1') }); } catch (err) { fail(res, err); }
 });
 
 /** PUT /api/training/worker/datasets/:id/file?slug=&rel=&mtime= — raw file body. */
@@ -75,13 +76,22 @@ workerRouter.put('/datasets/:id/file', async (req: Request, res: Response) => {
   } catch (err) { fail(res, err); }
 });
 
-/** POST /api/training/worker/datasets/:id — body { row }: create or refresh the row. */
+/** POST /api/training/worker/datasets/:id — JSON refreshes the row, multipart sends its Flash corpus. */
 workerRouter.post('/datasets/:id', async (req: Request, res: Response) => {
   try {
+    const id = req.params.id as string;
+    if (req.is('multipart/form-data')) {
+      const installed = await receiveFlashCorpus(id, String(req.query.slug ?? ''), dest => new Promise((resolve, reject) => {
+        const upload = multer({ dest, limits: { fields: 0, files: 2 + config.training.maxScanFiles * 4 } }).any();
+        upload(req, res, err => err ? reject(err) : resolve(req.files as Express.Multer.File[]));
+      }));
+      res.json({ installed });
+      return;
+    }
     const row = req.body?.row;
     if (!row || typeof row.slug !== 'string' || typeof row.name !== 'string') { res.status(400).json({ error: 'row is required' }); return; }
-    await upsertPushedDataset(req.params.id as string, row);
-    res.json({ dataset: repo.getDataset(req.params.id as string) });
+    const needsFlashCorpus = await upsertPushedDataset(id, row, req.body.flash === true);
+    res.json({ dataset: repo.getDataset(id), needsFlashCorpus });
   } catch (err) { fail(res, err); }
 });
 

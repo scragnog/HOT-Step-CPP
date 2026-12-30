@@ -166,7 +166,7 @@ export function mergeFlashCorpusScores(slug: string, samples: TrainingSample[], 
 
 /** Add new scores against the original fingerprint, including when Stop or a crash cut the pass short. */
 export function updateFlashCorpusScores(slug: string, samples: TrainingSample[], unfinished: boolean): number {
-  const source = readSource(slug);
+  const source = readSource(flashCorpusDir(slug));
   if (!source) throw new Error('The prepared Flash corpus has no source record');
   const added = mergeFlashCorpusScores(slug, samples, source.samples);
   writeFlashSource(slug, source.samples, source.trigger, unfinished);
@@ -175,20 +175,19 @@ export function updateFlashCorpusScores(slug: string, samples: TrainingSample[],
 
 /** The trigger the corpus was prepared with, including legacy corpora without one. */
 export function readFlashCorpusTrigger(slug: string): string {
-  const trigger = readSource(slug)?.trigger;
+  const trigger = readSource(flashCorpusDir(slug))?.trigger;
   return typeof trigger === 'string' ? trigger : '';
 }
 
-function readSource(slug: string): Source | null {
+function readSource(dir: string): Source | null {
   try {
-    const s = JSON.parse(fs.readFileSync(path.join(flashCorpusDir(slug), 'source.json'), 'utf8')) as Source;
+    const s = JSON.parse(fs.readFileSync(path.join(dir, 'source.json'), 'utf8')) as Source;
     return Array.isArray(s.samples) ? s : null;
   } catch { return null; }
 }
 
 /** Songs and tokens in a finished corpus, from its manifest; null when there is none. */
-export function readFlashCorpus(slug: string): Omit<FlashPreparedCorpus, 'stale'> | null {
-  const dir = flashCorpusDir(slug);
+export function readFlashCorpus(slug: string, dir = flashCorpusDir(slug)): Omit<FlashPreparedCorpus, 'stale'> | null {
   let manifest: string;
   try { manifest = fs.readFileSync(path.join(dir, 'manifest.jsonl'), 'utf8'); } catch { return null; }
   let songs = 0, tokens = 0, topk = 0, latentEncoderId: string | undefined;
@@ -207,7 +206,7 @@ export function readFlashCorpus(slug: string): Omit<FlashPreparedCorpus, 'stale'
     } catch { /* a torn line is not a song */ }
   }
   if (!songs) return null;
-  const source = readSource(slug);
+  const source = readSource(dir);
   const preparedAt = source?.preparedAt ?? fs.statSync(path.join(dir, 'manifest.jsonl')).mtime.toISOString();
   return { songs, tokens, hasTopK: topk === songs, hasAbc: scoredSongs > 0, scoredSongs, preparedAt,
     ...(source?.scoresPending ? { scoresPending: true } : {}), ...(allLatents && latentEncoderId ? { latentEncoderId } : {}), ...(rerank ? { rerank } : {}) };
@@ -245,13 +244,43 @@ export function saveFlashTrainingScores(corpus: string, planDir: string): boolea
 }
 
 /** The corpus plus whether its source tracks or dataset trigger changed. */
-export function flashPrepared(slug: string, samples: TrainingSample[], customTag = ''): FlashPreparedCorpus | null {
-  const corpus = readFlashCorpus(slug);
+export function flashPrepared(slug: string, samples: TrainingSample[], customTag = '', dir = flashCorpusDir(slug)): FlashPreparedCorpus | null {
+  const corpus = readFlashCorpus(slug, dir);
   if (!corpus) return null;
-  const source = readSource(slug);
+  const source = readSource(dir);
   const was = source?.samples;
   const now = sourceRows(samples, flashScore);
   const stale = !was || (source.trigger ?? '') !== customTag.trim() || was.length !== now.length
-    || now.some((n, i) => { const w = was[i]; return w.id !== n.id || w.bytes !== n.bytes || w.mtimeS !== n.mtimeS || w.caption !== n.caption || w.lyrics !== n.lyrics || w.abc !== n.abc; });
+    || now.some((n, i) => { const w = was[i]; return !w || w.id !== n.id || w.bytes !== n.bytes || w.mtimeS !== n.mtimeS || w.caption !== n.caption || w.lyrics !== n.lyrics || w.abc !== n.abc; });
   return { ...corpus, stale };
+}
+
+/** flash-prepare writes a01, a02, ... in input order. Only the arrays named by
+ *  the manifest travel (re-ranking leaves the originals behind). The trainers
+ *  open those arrays, but score merging needs the local absolute audio path. */
+export function flashTransferManifest(text: string, samples: TrainingSample[], direction: 'send' | 'receive') {
+  const usable = flashUsableSamples(samples);
+  const lines = text.split('\n').filter(line => line.trim());
+  if (!usable.length || lines.length !== usable.length) return null;
+  const files: string[] = [];
+  const manifest: string[] = [];
+  for (const [i, line] of lines.entries()) {
+    let row;
+    try { row = JSON.parse(line); } catch { return null; }
+    const s = usable[i];
+    const id = 'a' + String(i + 1).padStart(Math.max(2, String(lines.length).length), '0');
+    if (row?.id !== id || !Number.isSafeInteger(row.n_tokens) || row.n_tokens <= 0) return null;
+    if (row.audio !== (direction === 'send' ? s.audioPath : s.sampleId)) return null;
+    const tokens = row.rerank ? 'rerank' : 'tokens';
+    const topk = row.rerank ? 'rerank' : 'topk';
+    if (row.tokens !== `${tokens}/${id}.npy` || row.topk_ids !== `${topk}/${id}.ids.npy` ||
+        row.topk_probs !== `${topk}/${id}.probs.npy`) return null;
+    files.push(row.tokens, row.topk_ids, row.topk_probs);
+    if (row.latents !== undefined || row.latent_encoder !== undefined) {
+      if (row.latents !== `latents/${id}.npy` || !row.latent_encoder) return null;
+      files.push(row.latents);
+    }
+    manifest.push(JSON.stringify({ ...row, audio: direction === 'send' ? s.sampleId : s.audioPath }));
+  }
+  return { files, manifest: manifest.join('\n') + '\n' };
 }

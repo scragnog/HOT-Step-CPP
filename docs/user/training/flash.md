@@ -371,12 +371,19 @@ run still trains on this PC only.
 
 - The worker must be on the same version as this PC. Update it from the Workers
   panel first; **Start batch** refuses a worker on another version.
-- Each dataset's files go to the worker (only the files it does not already
-  have). The app then reads the worker's own Flash status and fails that dataset
-  if the worker cannot train Flash, lacks the selected LM or a Training Pack file (the DiT training
-  weights too when DiT is on), or lacks the latent encoder its preparation would
-  need. The worker prepares each dataset if needed, then trains it on its own GPU.
-  To add datasets while the batch is being sent or running, use the same
+- HOT-Step sends the dataset files the worker lacks. If you already ran
+  **Prepare** on this PC and the set is still current, it also sends the
+  prepared set when the worker's copy is missing or out of date. An interrupted
+  upload leaves the previous set in place.
+- For a three-minute song, allow about 0.3 MB extra for music tokens and soft
+  targets, or 2.6 MB total with DiT latents. For 20 such songs with latents,
+  that's about 52 MB extra, roughly 42 seconds at 10 Mbps before overhead.
+- The worker checks the set against its own files and the trigger. It runs
+  Prepare if the set is missing, out of date or unsuitable for the recipe.
+  The worker needs the selected LM and, if DiT is on, the DiT training weights.
+  It only needs the token head, audio tokenizer and any selected latent encoder
+  when it has to rebuild the set.
+- To add datasets while the batch is being sent or running, use the same
   recipe. For a different recipe, wait for the batch to finish.
 - As each rung saves on the worker, its LM and DiT adapters and its preview
   takes are copied back here into `flash-lm-adapters/` and `flash-dit-adapters/`,
