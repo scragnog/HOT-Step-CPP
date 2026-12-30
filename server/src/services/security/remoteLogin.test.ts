@@ -12,7 +12,7 @@ import express, { type Request } from 'express';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-remote-'));
 process.env.HOT_STEP_DATA_ROOT = root;
 process.env.HOT_STEP_PROFILE_DIR = root;
-const { initDb, closeDb } = await import('../../db/database.js');
+const { initDb, closeDb, getDb } = await import('../../db/database.js');
 const s = await import('./remoteSessions.js');
 const { isLocalRequest, remoteLoginGate } = await import('./remoteLogin.js');
 const { serveUiDist } = await import('../uiDist.js');
@@ -91,6 +91,29 @@ test('setup key: missing, short, wrong and right; ten failures a minute stop eve
   assert.equal(login(KEY).code, 'too_many_tries');
   mock.timers.tick(60_000);
   assert.ok(login(KEY).token);
+});
+
+test('a setup key of grouped digits is a key, not a code', () => {
+  const key = '1234-5678-9012-3456-789';
+  assert.ok(login(key, key).token, 'a fresh pod has no code open');
+  const { code } = s.openCode();
+  assert.ok(login(key, key).token);
+  for (let i = 0; i < s.MAX_CODE_TRIES; i++) assert.equal(login(`${key.slice(0, -1)}0`, key).code, 'wrong_key');
+  assert.equal(s.currentCode()?.code, code, 'a mistyped key spends none of the code\'s tries');
+  assert.ok(login(`${code.slice(0, 4)}-${code.slice(4)}`, key).requestId);
+});
+
+test('a login that could not be saved leaves the approval for the next poll', () => {
+  const r = login(s.openCode().code);
+  s.answerRequest(r.requestId, true);
+  const before = s.listSessions().length;
+  getDb().pragma('query_only = ON');
+  try { assert.throws(() => s.pollRequest(r.requestId, r.pollSecret), /readonly/); }
+  finally { getDb().pragma('query_only = OFF'); }
+  const got = s.pollRequest(r.requestId, r.pollSecret) as { token: string };
+  assert.ok(s.findSession('browser', got.token));
+  assert.equal(s.listSessions().length, before + 1);
+  assert.equal(s.pollRequest(r.requestId, r.pollSecret), 'expired', 'still handed out once');
 });
 
 test('logins expire at 30 and 90 days, and a revoked one stops at once', () => {

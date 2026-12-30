@@ -119,7 +119,8 @@ export function login(entered: string, name: string, address: string, setupKey: 
   }
   const secret = entered.trim();
   const digits = secret.replace(/[\s-]/g, '');
-  if (/^\d+$/.test(digits) && digits.length < MIN_SETUP_KEY) {
+  // Length as typed, like the setup key's own rule: a key may be digits in groups.
+  if (/^\d+$/.test(digits) && secret.length < MIN_SETUP_KEY) {
     if (!open) return refuse(410, 'code_expired', 'That code has expired or was already used. Make a new one.');
     if (open.tries < MAX_CODE_TRIES && !sameSecret(digits, open.code)) {
       open.tries++;
@@ -133,17 +134,20 @@ export function login(entered: string, name: string, address: string, setupKey: 
   }
   if (setupKey.length < MIN_SETUP_KEY) return refuse(403, 'no_setup_key', 'This server has no setup key. Use a code from Settings.');
   if (!sameSecret(secret, setupKey)) return refuse(403, 'wrong_key', 'That setup key is wrong.');
+  const { token } = createSession('browser', name);
   console.log(`[RemoteLogin] ${name} (${address}) logged in with the setup key`);
-  return { token: createSession('browser', name).token };
+  return { token };
 }
 
-/** The waiting device asks for its answer. An allowed request is spent on the first ask. */
+/** The waiting device asks for its answer. An allowed request is spent once its login is saved, so a
+ *  failed write leaves it for the next ask. */
 export function pollRequest(id: string, pollSecret: string): { token: string } | 'waiting' | 'denied' | 'expired' {
   prune(Date.now());
   const r = waiting.get(id);
   if (!r || !sameSecret(pollSecret, r.pollSecret)) return 'expired';
   if (r.state !== 'allowed') return r.state;
+  const { token } = createSession('browser', r.name);
   waiting.delete(id);
   console.log(`[RemoteLogin] ${r.name} (${r.address}) was allowed and is logged in`);
-  return { token: createSession('browser', r.name).token };
+  return { token };
 }
