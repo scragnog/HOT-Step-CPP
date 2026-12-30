@@ -375,3 +375,11 @@ test('mounted hook persists mirror fields, restores on remount, and disables rec
     Object.assign(globalThis, saved);
   }
 });
+
+test('opening the score for editing keeps its confirmations until the score changes', () => {
+  const c = createYue2Prepare({ sourceKey: 'k', abc: '', lyrics: '' });
+  const before = c.getSnapshot().doc;
+  assert.ok(c.beginStructureEdit());
+  assert.equal(c.getSnapshot().editingStructure, true);
+  assert.equal(c.getSnapshot().doc, before);
+});

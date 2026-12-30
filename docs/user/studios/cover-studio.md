@@ -225,7 +225,13 @@ the mode and its sliders, launder settings, and the semantic bias when Match is 
 
    Enter a cover name and choose **Save as** to keep the source, score, lyrics
    and settings together. The name and save status appear in the same bar.
-   Edits autosave to a separate working copy. Use **Save** to update the named cover.
+   The first **Save as** of a new cover names the entry autosave already made;
+   **Save as** on a named cover makes a second one. A named cover changes only
+   when you press **Save**: nothing autosaves beside it, and unsaved edits stay
+   in this browser. Opening it, or moving between steps and pages, is not an
+   edit. **Edit ABC** and **Edit structure** keep your confirmations until you
+   change something. Sending a Library song to Cover Studio starts another
+   cover, after asking if the named one has unsaved edits.
    If you switched the source, the first save clears results tied to the old
    source. When prompted, press **Save** again to include the current source results.
 

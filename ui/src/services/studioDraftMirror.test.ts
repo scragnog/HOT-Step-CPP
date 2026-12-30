@@ -63,18 +63,18 @@ test('New cover detaches the autosave and drops pending writes for the previous 
   assert.deepEqual(h.docs.get('d2')?.body, cover('Second'));
 });
 
-test('New cover detaches the named save even after autosave created a working copy', async () => {
+test('New cover detaches the named save and keeps its unsaved edits out of the server', async () => {
   const h = harness();
   await h.mirror.saveNamed(cover('First'), 'First named cover');
-  await h.mirror.save(cover('First, working copy'));
+  await h.mirror.save(cover('First, unsaved'));
   h.mirror.detach();
   assert.equal(h.pointer(), null);
   assert.equal(h.another().mirror.namedDraft(), null);
   assert.equal(await h.mirror.saveNamed(cover('Second')), false);
   await h.mirror.save(cover('Second'));
   assert.equal(h.docs.get('d1')?.body.fields['cover-studio-draftName'], 'First named cover');
-  assert.deepEqual(h.docs.get('d2')?.body, cover('First, working copy'));
-  assert.deepEqual(h.docs.get('d3')?.body, cover('Second'));
+  assert.deepEqual(h.docs.get('d2')?.body, cover('Second'));
+  assert.equal(h.docs.size, 2);
 });
 
 test('renaming the loaded cover updates its Save target and keeps the working edits', async () => {
@@ -97,11 +97,9 @@ test('deleting a loaded cover detaches it and keeps the current form available f
   assert.equal(h.pointer(), null);
   assert.equal(h.mirror.namedDraft(), null);
   await h.mirror.save(cover('First, revised'));
-  assert.equal(h.docs.has('d1'), false);
-  assert.equal(h.docs.size, 1);
+  assert.equal(h.docs.size, 0);
   await h.mirror.save(cover('Second'));
-  assert.deepEqual(h.docs.get('d2')?.body, cover('First, revised'));
-  assert.deepEqual(h.docs.get('d3')?.body, cover('Second'));
+  assert.deepEqual(h.docs.get('d2')?.body, cover('Second'));
 });
 
 test('first save creates, later saves update with the expected revision, unchanged bodies are skipped', async () => {
@@ -253,7 +251,7 @@ test('normalizing the form on load does not create an autosave for an older name
   const h = harness();
   h.mirror.adopt(doc('named', 1, { 'hs-draftName': 'First take', 'hs-caption': 'original' }).document);
   const restored = body({ 'hs-caption': 'original', 'hs-instrumental': false });
-  h.mirror.captureNamedForm(JSON.stringify(restored));
+  h.mirror.captureLoadedForm(JSON.stringify(restored));
   await h.mirror.save(restored);
   assert.deepEqual(h.calls, []);
   assert.equal(h.mirror.namedDraft()?.saved, JSON.stringify(restored));
@@ -350,4 +348,50 @@ test('an empty answer to a save shows a readable error and the next edit recover
     assert.equal(error, '');
     assert.equal(mirror.unsaved(body({ caption: 'next' })), false);
   } finally { globalThis.fetch = realFetch; }
+});
+
+const coverForm = (fields: Record<string, unknown>): StudioDraftBody => ({ studio: 'cover', fields });
+
+test('a saved cover gets no copy from viewing or editing it; Save updates that record', async () => {
+  const h = harness();
+  const fields = { 'cover-studio-songTitle': 'Song', 'cover-studio-prepareStep': 'ready', 'cover-studio-buildMode': false };
+  h.docs.set('named', { revision: 1, body: coverForm({ ...fields, 'cover-studio-draftName': 'Mine' }) });
+  h.mirror.adopt({ id: 'named', ...h.docs.get('named')! } as never);
+  const viewed = coverForm({ ...fields, 'cover-studio-prepareStep': 'structure', 'cover-studio-buildMode': true,
+    'cover-studio-scoreSections': [] });
+  await h.mirror.save(viewed);
+  assert.equal(h.mirror.unsaved(viewed), false);
+  assert.equal(await h.mirror.saveNamed(viewed), false, 'nothing to save');
+  const edited = coverForm({ ...fields, 'cover-studio-songTitle': 'Renamed section' });
+  await h.mirror.save(edited);
+  assert.equal(h.mirror.unsaved(edited), true);
+  assert.deepEqual(h.calls, []);
+  assert.equal(await h.mirror.saveNamed(edited), true);
+  assert.deepEqual(h.calls, ['update named@1']);
+  assert.equal(h.docs.size, 1);
+});
+
+test('the first Save as of a new cover names its autosaved record, even with an autosave in flight', async () => {
+  const h = harness();
+  const autosaving = h.mirror.save(cover('First'));
+  assert.equal(await h.mirror.saveNamed(cover('First'), 'Mine'), true);
+  await autosaving;
+  assert.deepEqual(h.calls, ['create', 'update d1@1']);
+  assert.equal(h.docs.size, 1);
+  assert.equal(h.mirror.namedDraft()?.name, 'Mine');
+  assert.equal(h.mirror.unsaved(cover('First')), false);
+  await h.mirror.save(cover('First, edited'));
+  assert.equal(h.calls.length, 2);
+  // Save as from a saved cover still makes a second one.
+  assert.equal(await h.mirror.saveNamed(cover('First, edited'), 'Copy'), true);
+  assert.equal(h.docs.size, 2);
+});
+
+test('loading a nameless cover does not write the normalized form back into it', async () => {
+  const h = harness();
+  h.mirror.adopt({ id: 'old', revision: 1, body: cover('Old') } as never);
+  const restored = coverForm({ 'cover-studio-songTitle': 'Old', 'cover-studio-approvedSheet': null });
+  h.mirror.captureLoadedForm(JSON.stringify(restored));
+  await h.mirror.save(restored);
+  assert.deepEqual(h.calls, []);
 });

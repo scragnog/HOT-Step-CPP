@@ -706,10 +706,13 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   // ── "Send to Cover Studio" — load a library track as the cover source (#61) ──
   useEffect(() => {
     if (!coverSource || coverSourceConsumed(coverSource.timestamp)) return;
+    noteCoverSourceConsumed(coverSource.timestamp);
+    // Another track is another cover: it must not become the next Save of the saved one.
+    if (draft.named && !draft.reset(() => {},
+      t('cover.projects.resetPrompt', 'Start a new cover and discard the unsaved changes to this cover?'))) return;
     coverOpenRef.current++;
     setCompletedSource(null);
     setSourceMode('audio');
-    noteCoverSourceConsumed(coverSource.timestamp);
     const s = coverSource.song;
     captionRequestRef.current++;
     if (captionJobRef.current && token) void workflowApi.cancel(captionJobRef.current).catch(() => {});

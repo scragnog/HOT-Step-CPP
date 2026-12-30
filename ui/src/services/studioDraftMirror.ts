@@ -6,7 +6,9 @@ import type { ReadOptions } from './httpClient';
 // the server draft follows it after a short debounce. Each editor (one studio
 // in one tab) keeps its own draft id and expected revision, so a second tab or
 // another client can never be overwritten silently: a stale write gets 409 and
-// the local edit is saved as a new draft instead. The per-browser pointer only
+// the local edit is saved as a new draft instead. A saved (named) cover is the
+// exception: it changes only on Save, so nothing autosaves beside it and its
+// edits stay in this browser until then. The per-browser pointer only
 // says which draft a newly opened editor starts from. A failed save keeps the
 // edit local and retries on the next change. Loading a draft never starts a job.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -52,6 +54,28 @@ function withoutName(body: StudioDraftBody): StudioDraftBody {
   const fields = { ...body.fields };
   delete fields[key];
   return { ...body, fields };
+}
+
+/** Cover fields that follow what is on screen (the open page and Prepare step)
+ *  or are re-read from the score. Looking at a cover is not editing it. */
+const VIEW_FIELDS = ['cover-studio-buildMode', 'cover-studio-prepareStep', 'cover-studio-scoreSections'];
+
+function editsOf(serialized: string): string {
+  const body = JSON.parse(serialized) as StudioDraftBody;
+  const fields = { ...body.fields };
+  for (const key of VIEW_FIELDS) delete fields[key];
+  return JSON.stringify({ ...body, fields });
+}
+
+/** Whether the serialized form holds no edit against the saved one. */
+function sameEdits(saved: string | undefined, next: string): boolean {
+  return saved !== undefined && (saved === next || editsOf(saved) === editsOf(next));
+}
+
+/** Results of the old source that the server left out of a save. */
+function omittedResults(sent: StudioDraftBody, stored: StudioDraftBody): string[] {
+  return (DRAFT_SOURCE_RESULT_FIELDS[sent.studio] ?? [])
+    .filter(key => Object.hasOwn(sent.fields, key) && !Object.hasOwn(stored.fields, key));
 }
 
 function draftSourceFields(body: StudioDraftBody): StudioDraftBody['fields'] {
@@ -126,12 +150,17 @@ export function createDraftMirror(deps: DraftMirrorDeps) {
     deps.onNamedChange?.(value);
   }
 
+  /** What the form is compared with to tell whether it holds edits. */
+  const savedForm = (body: StudioDraftBody) =>
+    body.studio === 'cover' && named ? named.saved : current?.saved ?? detachedForm;
+
   async function drain(): Promise<void> {
     while (pending && !paused) {
       const { body } = pending;
       pending = null;
       const saved = JSON.stringify(body);
-      if (current?.saved === saved) continue;
+      if (body.studio === 'cover' && named) continue;
+      if (sameEdits(current?.saved, saved)) continue;
       const started = epoch;
       try {
         let document;
@@ -181,7 +210,7 @@ export function createDraftMirror(deps: DraftMirrorDeps) {
     /** Queue the latest body; resolves when everything queued so far is written or has failed. */
     save(body: StudioDraftBody): Promise<void> {
       const snapshot = withoutName(body);
-      if (!running && (current?.saved ?? detachedForm) === JSON.stringify(snapshot)) {
+      if (!running && sameEdits(savedForm(snapshot), JSON.stringify(snapshot))) {
         pending = null;
         return Promise.resolve();
       }
@@ -189,7 +218,7 @@ export function createDraftMirror(deps: DraftMirrorDeps) {
       return startDrain();
     },
     /** Whether `body` differs from what this editor last saved (or nothing was saved yet). */
-    unsaved(body: StudioDraftBody): boolean { return (current?.saved ?? detachedForm) !== JSON.stringify(withoutName(body)); },
+    unsaved(body: StudioDraftBody): boolean { return !sameEdits(savedForm(body), JSON.stringify(withoutName(body))); },
     namedDraft(): NamedDraft | null { return named; },
     /** Make a loaded draft this editor's draft. Queued and in-flight saves of the old form are dropped. */
     adopt(document: StudioDraftDocument, snapshot = withoutName(document.body)): void {
@@ -229,10 +258,15 @@ export function createDraftMirror(deps: DraftMirrorDeps) {
       });
     },
     /** A loaded form can supply defaults and normalize fields from older drafts. */
-    captureNamedForm(saved: string): void {
-      if (!named || current?.id !== named.id || named.saved === saved) return;
-      current = { ...current, saved };
-      setNamed({ ...named, saved });
+    captureLoadedForm(saved: string): void {
+      if (!current) return;
+      if (!named) {
+        current = { ...current, saved };
+        persist();
+      } else if (current.id === named.id && named.saved !== saved) {
+        current = { ...current, saved };
+        setNamed({ ...named, saved });
+      }
     },
     /** A name creates a new snapshot. Without one, update the loaded named revision. */
     async saveNamed(body: StudioDraftBody, newName?: string): Promise<boolean> {
@@ -240,19 +274,38 @@ export function createDraftMirror(deps: DraftMirrorDeps) {
       const name = newName === undefined ? target?.name : newName.trim();
       const snapshot = withoutName(body);
       const saved = JSON.stringify(snapshot);
-      if (!name || target?.saved === saved) return false;
+      if (!name || sameEdits(target?.saved, saved)) return false;
       const namedBody = { ...snapshot, fields: { ...snapshot.fields, [draftNameKey(body.studio)]: name } };
       const started = epoch;
       const seq = loadSeq;
       try {
+        // A new cover's autosaved record is that cover: its first Save as names
+        // it, rather than leaving a nameless twin behind.
+        if (newName !== undefined && body.studio === 'cover' && !named) {
+          await withAutosavePaused(async () => {
+            let result: { document: StudioDraftDocument } | undefined;
+            if (current) {
+              try {
+                result = await deps.api.update(current.id, current.revision, namedBody);
+                // The source changed since the autosave; written again on the new source, its results stay.
+                if (omittedResults(namedBody, result.document.body).length)
+                  result = await deps.api.update(result.document.id, result.document.revision, namedBody);
+              } catch (err) {
+                if (statusOf(err) !== HttpStatus.conflict && statusOf(err) !== HttpStatus.notFound) throw err;
+              }
+            }
+            result ??= await deps.api.create(namedBody);
+            if (started === epoch && seq === loadSeq) this.adopt(result.document, snapshot);
+          });
+          return true;
+        }
         const { document } = target
           ? await deps.api.update(target.id, target.revision, withSavedEmptySource(namedBody, target))
           : await deps.api.create(namedBody);
         if (started !== epoch || seq !== loadSeq) return true;
         if (!target) this.adopt(document, snapshot);
         else {
-          const omitted = (DRAFT_SOURCE_RESULT_FIELDS[body.studio] ?? [])
-            .filter(key => Object.hasOwn(snapshot.fields, key) && !Object.hasOwn(document.body.fields, key));
+          const omitted = omittedResults(snapshot, document.body);
           const fields = { ...snapshot.fields };
           for (const key of omitted) delete fields[key];
           const namedSaved = omitted.length ? JSON.stringify({ ...snapshot, fields }) : saved;
@@ -353,16 +406,18 @@ export function useStudioDraftMirror(studio: StudioDraftBody['studio'], token: s
   const body = JSON.stringify({ studio, fields, ...identity });
   const named = mirror.namedDraft();
   const timer = useRef<number | undefined>(undefined);
-  const restoringNamedForm = useRef(false);
+  const restoringForm = useRef(false);
+  // Bumped per load, so the capture below runs even when the draft matches the form.
+  const [loads, setLoads] = useState(0);
   useEffect(() => {
-    if (restoringNamedForm.current) {
-      restoringNamedForm.current = false;
-      mirror.captureNamedForm(body);
+    if (restoringForm.current) {
+      restoringForm.current = false;
+      mirror.captureLoadedForm(body);
     }
     if (!token || !hasContent) return;
     timer.current = window.setTimeout(() => { void mirror.save(JSON.parse(body)); }, 1000);
     return () => window.clearTimeout(timer.current);
-  }, [mirror, token, body, named, hasContent]);
+  }, [mirror, token, body, named, hasContent, loads]);
   const list = useCallback(async () => token ? (await studioDraftsApi.list(studio)).documents : [], [token, studio]);
   const bodyRef = useRef(body);
   bodyRef.current = body;
@@ -373,7 +428,8 @@ export function useStudioDraftMirror(studio: StudioDraftBody['studio'], token: s
       confirm: message => window.confirm(message),
       apply: draft => {
         window.clearTimeout(timer.current);
-        restoringNamedForm.current = !!mirror.namedDraft();
+        restoringForm.current = true;
+        setLoads(n => n + 1);
         apply(draft);
       },
     });
@@ -381,11 +437,11 @@ export function useStudioDraftMirror(studio: StudioDraftBody['studio'], token: s
   const save = useCallback(() => token ? mirror.saveNamed(JSON.parse(bodyRef.current)) : Promise.resolve(false), [token, mirror]);
   const saveAs = useCallback((name: string) => token ? mirror.saveNamed(JSON.parse(bodyRef.current), name) : Promise.resolve(false), [token, mirror]);
   return {
-    error: namedError || error, list, load, save, saveAs, named: named && { name: named.name, dirty: named.saved !== body },
+    error: namedError || error, list, load, save, saveAs, named: named && { name: named.name, dirty: !sameEdits(named.saved, body) },
     reset(apply, prompt) {
-      if ((named && named.saved !== body || hasContent && mirror.unsaved(JSON.parse(body))) && !window.confirm(prompt)) return false;
+      if ((named && !sameEdits(named.saved, body) || hasContent && mirror.unsaved(JSON.parse(body))) && !window.confirm(prompt)) return false;
       window.clearTimeout(timer.current);
-      restoringNamedForm.current = false;
+      restoringForm.current = false;
       mirror.detach();
       apply();
       return true;

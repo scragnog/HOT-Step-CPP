@@ -84,10 +84,10 @@ export function createYue2Prepare(initial: PrepareInitial) {
       if (step === 'ready' && 'error' in exportPrepare(state.doc)) return fail('Confirm the lyrics first.');
       state = { ...state, step, error: '' }; publish(); return true;
     },
+    /** Unlocks the score. Confirmations stand until something in it changes. */
     beginStructureEdit() {
       if (state.editingStructure) return true;
-      const doc = { ...state.doc, confirmed: { structure: null, lyrics: null } };
-      return accept(doc, 'structure', true);
+      return accept(state.doc, 'structure', true);
     },
     applyStructuralOp(op: PrepareStructuralOp, captured?: PrepareGuard) {
       if (captured && !matches(captured)) return fail('The score or lyrics changed; request a new result.');

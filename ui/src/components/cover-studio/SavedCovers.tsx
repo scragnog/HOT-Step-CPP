@@ -20,13 +20,13 @@ function lastStep(body: StudioDraftBody) {
   if (fields['cover-studio-buildMode'] === true) return 'build';
   const saved = fields[PREPARE_DRAFT_KEY];
   if (!fields['cover-studio-sheetAbc'] && !saved) return 'prepare';
+  const doc = prepareV2Problem(saved) ? null : saved as PrepareV2;
+  const confirmed = !!doc && structureConfirmed(doc);
+  // What is confirmed outranks whichever step happened to be on screen.
+  if (doc && confirmed && !('error' in exportPrepare(doc))) return 'ready';
   const step = fields[PREPARE_STEP_KEY];
   if (step === 'structure' || step === 'lyrics' || step === 'ready') return step;
-  if (!prepareV2Problem(saved)) {
-    const doc = saved as PrepareV2;
-    if (structureConfirmed(doc)) return 'error' in exportPrepare(doc) ? 'lyrics' : 'ready';
-  }
-  return 'prepare';
+  return confirmed ? 'lyrics' : 'prepare';
 }
 
 export function SavedCovers({ control, signedIn, locked, saveLocked, complete, onNew, apply, refuse }: {

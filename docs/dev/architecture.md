@@ -583,7 +583,9 @@ What the policy does not stop, so shell skins still get a code review:
   and Repaint mirror their autosaved fields through `ui/src/services/studioDraftMirror.ts`.
   Each editor keeps its own draft id and expected revision; the per-browser pointer
   `hs-studioDraft:<studio>` only seeds a newly opened editor. A 409 creates a new draft and
-  never overwrites the other writer's content. `StudioDraftPicker` loads a draft after a
+  never overwrites the other writer's content. A named Cover draft is written only by Save
+  (no autosaved copy beside it), and the Prepare step, the open page and the re-read score
+  sections do not count as edits to it. `StudioDraftPicker` loads a draft after a
   confirm if the editor has unsaved edits. Create's request content comes from
   `ui/src/components/create/createContent.ts`, shared by Generate and draft resume.
 - Files under the data dir: `audio/` (outputs, with YuE2 build sessions in `audio/takes/`),

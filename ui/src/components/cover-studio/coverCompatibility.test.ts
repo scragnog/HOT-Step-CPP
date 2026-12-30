@@ -42,10 +42,10 @@ test('autosave, Save and Save as retain both engines and the YuE2 build', async 
   assert.equal(await mirror.saveNamed(first, 'Original'), true);
   const edited: StudioDraftBody = { ...first, backendId: 'flash', fields: { ...first.fields, 'cover-studio-flashKeyShift': -3, 'cover-studio-coverVocalLanguage': 'uk' } };
   await mirror.save(edited);
-  assert.deepEqual(documents.get('2')?.body.fields, edited.fields);
+  assert.equal(documents.size, 1, 'a saved cover changes only on Save');
   assert.equal(await mirror.saveNamed(edited), true);
   assert.equal(await mirror.saveNamed(edited, 'Copy'), true);
-  for (const id of ['1', '3']) {
+  for (const id of ['1', '2']) {
     const fields = documents.get(id)!.body.fields;
     assert.equal(fields['cover-studio-coverKeyShift'], 4);
     assert.equal(fields['cover-studio-flashKeyShift'], -3);
