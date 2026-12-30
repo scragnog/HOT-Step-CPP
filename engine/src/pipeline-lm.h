@@ -8,6 +8,8 @@
 #include "request.h"
 #include "task-types.h"
 
+#include <string>
+
 struct AceLm;
 struct ModelStore;
 
@@ -66,6 +68,11 @@ int ace_lm_generate_multi(AceLm *            ctx,
 // Name of the first LM setting that differs between two requests, or NULL
 // when they can share one mixed batch.
 const char * ace_lm_batch_mismatch(const AceRequest * a, const AceRequest * b);
+
+// Why the last LM load or generate on this thread failed, in words for the user.
+// Empty when only the log knows. Reading it clears it, so a later job cannot
+// report it again.
+std::string ace_lm_last_error();
 
 void ace_lm_free(AceLm * ctx);
 

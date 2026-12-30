@@ -967,7 +967,14 @@ Notes the usage text does not cover:
 - `--noise-profile <wav>` is also accepted. It loads a noise profile for the
   spectral denoiser (`denoise_strength`).
 - `--draft-lm` auto-discovery is disabled in the code; only an explicit path enables
-  speculative decoding.
+  speculative decoding. The song must also fit the draft model's own KV cache (2048), about
+  5 minutes less the prompt; a longer one is cut there and the log says so.
+- An LM's `config.json` (or the copy inside its GGUF) can name its rate in `audio_code_hz`;
+  without it the rate is 5. Only 5 Hz LMs are supported, and the engine refuses to load any
+  other.
+- `--max-seq` holds the prompt and the song together. A song that would pass it is cut
+  there, with a warning in the log. A prompt that fills it alone fails the job. For both this
+  and a refused LM, `GET /job?id=` gives the reason in `"error"`.
 - `--max-batch` is clamped to 1..9. It caps `lm_batch_size` on `/lm`; the LM's KV cache is
   sized per job to its own batch (two sets per song), so a batch-1 job uses the same memory
   at any `--max-batch`. Under `--keep-loaded`, a job with another batch size evicts the

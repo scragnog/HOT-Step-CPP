@@ -1180,6 +1180,13 @@ if(BUILD_TESTING)
     target_link_libraries(flash-plugins-test PRIVATE yyjson luajit)
     add_test(NAME flash-plugins COMMAND flash-plugins-test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
+    # LM code rate, song budget and KV length from the config, and the refusal of
+    # LMs that are not 5 Hz. No models.
+    add_executable(lm-code-rate-budget-test tests/test-lm-code-rate-budget.cpp)
+    link_ggml_backends(lm-code-rate-budget-test)
+    target_link_libraries(lm-code-rate-budget-test PRIVATE yyjson)
+    add_test(NAME lm-code-rate-budget COMMAND lm-code-rate-budget-test ${CMAKE_CURRENT_BINARY_DIR})
+
     # pp_vae_reencode: which rows of a batch are re-encoded, and its failures. No models.
     add_executable(pp-vae-rows-test tests/test-pp-vae-rows.cpp)
     link_ggml_backends(pp-vae-rows-test)

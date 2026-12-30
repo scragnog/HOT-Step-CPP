@@ -15,7 +15,28 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
+
+// Why the last LM load or generate on this thread failed, in words for the user.
+// Empty when only the log knows.
+inline thread_local std::string lm_last_error;
+
+static void lm_set_error(const std::string & message) {
+    fprintf(stderr, "[LM] ERROR: %s\n", message.c_str());
+    lm_last_error = message;
+}
+
+// The DiT's code input and the song budget are built for 5 codes a second. An LM
+// at another rate would load and write codes that play at the wrong speed.
+static bool lm_check_code_rate(int audio_code_hz) {
+    if (audio_code_hz == 5) {
+        return true;
+    }
+    lm_set_error("this LM writes " + std::to_string(audio_code_hz) +
+                 " audio codes per second, and only 5 Hz ACE-Step LMs are supported. Pick another LM.");
+    return false;
+}
 
 // LM config (superset of encoder config)
 // Qwen3LMConfig is defined in config-json.h
@@ -193,6 +214,7 @@ static Qwen3LMConfig qw3lm_load_config(const char * path, bool is_st) {
         /*rms_norm_eps*/ 1e-6f,
         /*tie_embeddings*/ true,
         /*max_seq_len*/ 8192,
+        /*audio_code_hz*/ 5,
     };
 
     if (is_st) {
@@ -225,6 +247,9 @@ static Qwen3LMConfig qw3lm_load_config(const char * path, bool is_st) {
         c.rope_theta        = qw3lm_json_float(j, "rope_theta", c.rope_theta);
         c.rms_norm_eps      = qw3lm_json_float(j, "rms_norm_eps", c.rms_norm_eps);
         c.tie_embeddings    = qw3lm_json_bool(j, "tie_word_embeddings", c.tie_embeddings);
+        const int hz        = qw3lm_json_int(j, "audio_code_hz", 0);
+        lm_apply_code_rate(&c, hz > 0 ? hz : qw3lm_json_int(j, "lm_code_hz", 0), qw3lm_json_int(j, "max_seq_len", 0),
+                           qw3lm_json_int(j, "max_position_embeddings", 0));
         gf_close(&gf_tmp);
     }
 
@@ -348,15 +373,16 @@ static void qw3lm_copy_kv(Qwen3LM * m, int src, int dst) {
 static bool qw3lm_load(Qwen3LM * m, const char * path, int max_seq_len, int n_kv_sets) {
     *m = {};
 
-    qw3lm_init_backend(m);
-
     // Detect format: .gguf → GGUF path, directory → safetensors path
     bool is_st = !ends_with_gguf(path);
 
     m->cfg = qw3lm_load_config(path, is_st);
-    if (max_seq_len > 0) {
-        m->cfg.max_seq_len = max_seq_len;
+    if (!lm_check_code_rate(m->cfg.audio_code_hz)) {
+        return false;  // before the backend: nothing to release
     }
+    m->cfg.max_seq_len = lm_effective_max_seq(max_seq_len, m->cfg.max_seq_len, m->cfg.audio_code_hz);
+
+    qw3lm_init_backend(m);
     const Qwen3LMConfig & c = m->cfg;
 
     if (c.n_layers <= 0 || c.n_layers > QW3LM_MAX_LAYERS) {
@@ -813,6 +839,13 @@ static void qw3lm_forward(Qwen3LM * m, const int * token_ids, int n_tokens, int 
 // lm_offset/lm_count: partial LM head (0 = full vocab).
 static void qw3lm_forward_verify(Qwen3LM * m, const int * token_ids, int n_tokens, int kv_set, float * logits,
                                   int lm_offset = 0, int lm_count = 0) {
+    // As in qw3lm_forward, which leaves its own graph allocated in the scheduler.
+    if (m->batch_graph.graph.sched_allocated) {
+        static_graph_release(&m->batch_graph.graph, m->sched);
+        m->batch_graph.built = false;
+    }
+    ggml_backend_sched_reset(m->sched);
+
     const Qwen3LMConfig & c      = m->cfg;
     int                   kv_pos = m->kv_pos[kv_set];
     int                   kv_len = kv_pos + n_tokens;

@@ -6,9 +6,11 @@
 
 #include "yyjson.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 // ─── DiT config from config.json ─────────────────────────────────────
 
@@ -138,7 +140,61 @@ struct Qwen3LMConfig {
     float rms_norm_eps      = 0.0f;
     bool  tie_embeddings    = true;
     int   max_seq_len       = 8192;
+    int   audio_code_hz     = 5;  // audio codes per second of song
 };
+
+// Largest KV length a config above 5 Hz may ask for (KV memory guard).
+static constexpr int LM_MAX_SEQ_CEILING = 32768;
+
+// Codes a song may take: duration * rate + 100, the formula the 5 Hz LMs always
+// used. audio_code_hz <= 0 means 5. With max_seq_len, held to the KV columns
+// that prompt_len leaves free: each code after the first takes one. 0 = the
+// prompt already fills the cache, and the caller must fail the request.
+static inline int lm_duration_token_budget(float duration_s, int audio_code_hz, int max_seq_len = 0,
+                                           int prompt_len = 0) {
+    const int hz = audio_code_hz > 0 ? audio_code_hz : 5;
+    const int mt = (int) (duration_s * hz) + 100;
+    return max_seq_len > 0 ? std::max(0, std::min(mt, max_seq_len - prompt_len)) : mt;
+}
+
+// The budget of every row in a batch. Each is held to the room its own prompt
+// leaves, so a row with a long prompt cannot run past the cache on the budget
+// of a row with a short one.
+static inline std::vector<int> lm_row_budgets(const std::vector<float> & durations_s,
+                                              const std::vector<int> &   prompt_lens,
+                                              int                        audio_code_hz,
+                                              int                        max_seq_len) {
+    std::vector<int> budgets(durations_s.size());
+    for (size_t i = 0; i < budgets.size(); i++) {
+        budgets[i] = lm_duration_token_budget(durations_s[i], audio_code_hz, max_seq_len, prompt_lens[i]);
+    }
+    return budgets;
+}
+
+// KV length the loader should allocate. The engine's requested length wins for
+// 5 Hz LMs; an LM above 5 Hz whose config asks for more keeps its own, since
+// 25 codes a second fill 8192 in about 5 minutes.
+static inline int lm_effective_max_seq(int requested, int cfg_max_seq, int audio_code_hz) {
+    if (requested <= 0 || (audio_code_hz > 5 && cfg_max_seq > requested)) {
+        return cfg_max_seq;
+    }
+    return requested;
+}
+
+// Apply audio_code_hz / max_seq_len from parsed config values (shared by the
+// config.json and the GGUF acestep.config_json readers). hz/ms/mpe <= 0 = absent.
+// max_position_embeddings only raises max_seq_len for a > 5 Hz LM, capped at
+// LM_MAX_SEQ_CEILING, so 5 Hz configs keep 8192 whatever their mpe says.
+template<typename T> static inline void lm_apply_code_rate(T * cfg, int hz, int ms, int mpe) {
+    if (hz > 0) {
+        cfg->audio_code_hz = hz;
+    }
+    if (ms > 0) {
+        cfg->max_seq_len = std::min(ms, LM_MAX_SEQ_CEILING);
+    } else if (cfg->audio_code_hz > 5 && mpe > cfg->max_seq_len) {
+        cfg->max_seq_len = std::min(mpe, LM_MAX_SEQ_CEILING);
+    }
+}
 
 // Read Qwen3 LM config from config.json sidecar.
 // Maps HuggingFace Qwen3ForCausalLM config keys to Qwen3LMConfig fields.
@@ -179,6 +235,14 @@ static bool config_json_load_lm(T * cfg, const char * json_path) {
         cfg->rms_norm_eps = (float) yyjson_get_num(v);
     if ((v = yyjson_obj_get(root, "tie_word_embeddings")) && yyjson_is_bool(v))
         cfg->tie_embeddings = yyjson_get_bool(v);
+
+    // Any JSON number: a rate written as 25.0 must not read as absent.
+    const auto num = [root](const char * key) {
+        yyjson_val * n = yyjson_obj_get(root, key);
+        return n && yyjson_is_num(n) ? (int) yyjson_get_num(n) : 0;
+    };
+    const int hz = num("audio_code_hz");
+    lm_apply_code_rate(cfg, hz > 0 ? hz : num("lm_code_hz"), num("max_seq_len"), num("max_position_embeddings"));
 
     yyjson_doc_free(doc);
     return true;

@@ -1208,6 +1208,7 @@ static void lm_worker(std::shared_ptr<Job> job, AceRequest ace_req, int lm_batch
     AceLm * ctx = ace_lm_load(g_store, &p);
     if (!ctx) {
         fprintf(stderr, "[Server] FATAL: LM load failed\n");
+        job->result_error = ace_lm_last_error();
         job_set_phase(*job, JobPhase::FAILED);
         job->status.store(2);
         return;
@@ -1246,6 +1247,7 @@ static void lm_worker(std::shared_ptr<Job> job, AceRequest ace_req, int lm_batch
     ace_lm_free(ctx);
 
     if (rc != 0) {
+        job->result_error = ace_lm_last_error();
         bool cancelled = job->cancel.load();
         job_set_phase(*job, cancelled ? JobPhase::CANCELLED : JobPhase::FAILED);
         job->status.store(cancelled ? 3 : 2);
@@ -2337,6 +2339,7 @@ static void understand_worker(std::shared_ptr<Job> job, AceRequest ace_req, floa
     free(src_interleaved);
 
     if (rc != 0) {
+        job->result_error = ace_lm_last_error();
         job->status.store(job->cancel.load() ? 3 : 2);
         return;
     }

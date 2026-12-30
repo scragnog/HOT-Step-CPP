@@ -36,6 +36,7 @@
 #include <random>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <filesystem>
@@ -44,6 +45,7 @@ struct AceLm {
     ModelStore * store;
     AceLmParams  params;
     ModelKey     lm_key;
+    int          audio_code_hz = 5;  // from the config, for the TensorRT paths that load no Qwen3LM
 
     // Speculative decoding: lightweight draft model (0.6B)
     // Loaded once, kept resident, bypasses ModelStore.
@@ -96,6 +98,27 @@ static inline int lm_vocab_size(Qwen3LM * m) {
     if (s_use_trt) return LM_TRT_VOCAB;
 #endif
     return m->cfg.vocab_size;
+}
+
+// KV columns one sequence may use.
+static inline int lm_max_seq(Qwen3LM * m) {
+#ifdef HOT_STEP_TRT
+    if (s_use_trt) return s_trt_ctx->max_seq_len;
+#endif
+    return m->cfg.max_seq_len;
+}
+
+// KV columns lm_seed_prefix fills ahead of the prompt.
+static inline int lm_prefix_len(Qwen3LM * m) {
+#ifdef HOT_STEP_TRT
+    if (s_use_trt) return 0;
+#endif
+    return qw3lm_has_prefix(m) ? m->lora->pfx_n : 0;
+}
+
+static void lm_prompt_too_long(int prompt_len, int max_seq) {
+    lm_set_error("the prompt takes " + std::to_string(prompt_len) + " tokens and the LM's context holds " +
+                 std::to_string(max_seq) + ", which leaves no room for the song. Shorten the lyrics or the caption.");
 }
 
 // Safe partial head check: TRT never has a partial GPU head (slicing is in C++)
@@ -185,6 +208,13 @@ static std::vector<std::string> generate_phase1_batch(Qwen3LM *                m
                                                       void * cancel_data                         = nullptr) {
     int  V       = lm_vocab_size(m);
     bool use_cfg = cfg_scale > 1.0f && uncond_tokens && !uncond_tokens->empty();
+
+    const int prompt_len = (int) std::max(prompt_tokens.size(), use_cfg ? uncond_tokens->size() : 0);
+    if (prompt_len >= lm_max_seq(m)) {
+        lm_prompt_too_long(prompt_len, lm_max_seq(m));
+        return {};
+    }
+    max_new_tokens = std::min(max_new_tokens, lm_max_seq(m) - prompt_len);
 
     // KV sets: cond [0..N-1], uncond [N..2N-1] if CFG
     for (int i = 0; i < N; i++) {
@@ -552,10 +582,11 @@ static void apply_code_rep_penalty(float *                  compact_logits,
 // Batched Phase 2: N sequences with potentially different prompts.
 // aces.size() == N: each element gets its own lyrics/metadata.
 // aces.size() == 1: single prompt replicated for all N (prefill once, copy KV).
-// Returns N code strings. Seeds = base_seed + 0, 1, ..., N-1, and every
-// element shares the largest token budget. A mixed batch (requests from
-// different jobs) passes `seeds` and `budgets`: each element then keeps the
-// seed, token budget and CFG cutoff it would have run alone.
+// Returns N code strings, or none on failure. Seeds = base_seed + 0, 1, ..., N-1,
+// and every element gets the budget of the longest song. A mixed batch (requests
+// from different jobs) passes `seeds` and `durations`: each element then keeps
+// the seed, token budget and CFG cutoff it would have run alone. Either way an
+// element stops when its own prompt and codes fill the KV cache.
 static std::vector<std::string> run_phase2_batch(Qwen3LM *                      m,
                                                  BPETokenizer &                 bpe,
                                                  const std::vector<AcePrompt> & aces,
@@ -568,20 +599,21 @@ static std::vector<std::string> run_phase2_batch(Qwen3LM *                      
                                                  float                          cfg_cutoff_ratio,
                                                  const char *                   negative_prompt,
                                                  bool                           use_batch_cfg,
+                                                 int                            audio_code_hz,
                                                  bool (*cancel)(void *),
                                                  void * cancel_data,
                                                  const CodeRepPenalty & rep = CodeRepPenalty(),
                                                  const LmCodeSampling & cs  = LmCodeSampling(),
-                                                 const std::vector<uint32_t> * seeds   = nullptr,
-                                                 const std::vector<int> *      budgets = nullptr) {
+                                                 const std::vector<uint32_t> * seeds     = nullptr,
+                                                 const std::vector<float> *    durations = nullptr) {
     int  V             = lm_vocab_size(m);
     bool use_cfg       = cfg_scale > 1.0f;
     bool shared_prompt = ((int) aces.size() == 1);
 
     // Build per-element prompts
     std::vector<std::vector<int>> prompts(N), unconds(N);
-    std::vector<int>              budget(N);
-    int                           max_tokens = 0;
+    std::vector<int>              prompt_len(N);  // KV columns, the larger of cond and uncond
+    float                         longest = aces[0].duration;
     for (int i = 0; i < N; i++) {
         const AcePrompt & a   = shared_prompt ? aces[0] : aces[i];
         std::string       cot = build_cot_yaml(a);
@@ -593,17 +625,24 @@ static std::vector<std::string> run_phase2_batch(Qwen3LM *                      
         if (use_cfg) {
             unconds[i] = build_lm_prompt_uncond_with_cot(bpe, a, negative_prompt);
         }
-        int mt = (int) (a.duration * 5) + 100;
-        budget[i] = mt;
-        if (mt > max_tokens) {
-            max_tokens = mt;
-        }
+        prompt_len[i] = std::max((int) prompts[i].size() + lm_prefix_len(m), (int) unconds[i].size());
+        longest       = std::max(longest, a.duration);
     }
-    if (budgets) {
-        budget     = *budgets;
-        max_tokens = *std::max_element(budget.begin(), budget.end());
-    } else {
-        std::fill(budget.begin(), budget.end(), max_tokens);
+    const std::vector<float> dur        = durations ? *durations : std::vector<float>(N, longest);
+    const std::vector<int>   budget     = lm_row_budgets(dur, prompt_len, audio_code_hz, lm_max_seq(m));
+    const int                max_tokens = *std::max_element(budget.begin(), budget.end());
+    std::vector<int>         cfg_steps(N);  // from the song's length, whatever the cache leaves of it
+    for (int i = 0; i < N; i++) {
+        const int song = lm_duration_token_budget(dur[i], audio_code_hz);
+        if (budget[i] == 0) {
+            lm_prompt_too_long(prompt_len[i], lm_max_seq(m));
+            return {};
+        }
+        if (budget[i] < song) {
+            fprintf(stderr, "[LM-Phase2 Batch%d] WARNING: the KV cache (%d) leaves room for %d of %d codes\n", i,
+                    lm_max_seq(m), budget[i], song);
+        }
+        cfg_steps[i] = (int) (song * cfg_cutoff_ratio);
     }
     auto seed_of = [&](int i) -> uint32_t { return seeds ? (*seeds)[i] : base_seed + i; };
     if (seeds) {
@@ -761,8 +800,8 @@ static std::vector<std::string> run_phase2_batch(Qwen3LM *                      
             fprintf(stderr, "[LM-Phase2] Cancelled at step %d\n", step);
             return {};
         }
-        // An element past its own budget stops here. With a shared budget
-        // this never fires: the loop itself ends at max_tokens.
+        // An element past its own budget stops here. When all budgets are
+        // equal this never fires: the loop itself ends at max_tokens.
         for (int i = 0; i < N; i++) {
             if (!seqs[i].done && step >= budget[i]) {
                 seqs[i].done = true;
@@ -790,7 +829,7 @@ static std::vector<std::string> run_phase2_batch(Qwen3LM *                      
         for (int a = 0; a < n_active; a++) {
             int i = active_to_orig[a];
             // CFG cutoff: stop doing CFG after this ratio of the element's steps
-            bool cfg_i = use_cfg && (cfg_cutoff_ratio >= 1.0f || step < (int) (budget[i] * cfg_cutoff_ratio));
+            bool cfg_i = use_cfg && (cfg_cutoff_ratio >= 1.0f || step < cfg_steps[i]);
             unc_slot[a] = cfg_i ? n_active + n_unc : -1;
             if (cfg_i) {
                 batch_tokens[n_active + n_unc] = seqs[i].last_token;
@@ -916,6 +955,7 @@ static std::vector<std::string> run_phase2_trtllm(
     float                  cfg_scale,
     float                  cfg_cutoff_ratio,
     const char*            negative_prompt,
+    int                    audio_code_hz,
     bool (*cancel)(void*),
     void* cancel_data,
     const CodeRepPenalty & rep = CodeRepPenalty(),
@@ -936,8 +976,13 @@ static std::vector<std::string> run_phase2_trtllm(
         uncond_prompt = build_lm_prompt_uncond_with_cot(bpe, ace, negative_prompt);
     }
 
-    int max_tokens = (int)(ace.duration * 5) + 100;
-    int cfg_tokens = use_cfg ? (int)(max_tokens * cfg_cutoff_ratio) : 0;
+    const int prompt_len = (int) std::max(cond_prompt.size(), uncond_prompt.size());
+    int max_tokens = lm_duration_token_budget(ace.duration, audio_code_hz, trtllm->max_seq_len, prompt_len);
+    if (max_tokens == 0) {
+        lm_prompt_too_long(prompt_len, trtllm->max_seq_len);
+        return {};
+    }
+    int cfg_tokens = use_cfg ? (int)(lm_duration_token_budget(ace.duration, audio_code_hz) * cfg_cutoff_ratio) : 0;
 
     fprintf(stderr, "[LM-Phase2-TRTLLM] max_tokens=%d, cfg_scale=%.2f, cfg_cutoff=%d, prompt=%zu\n",
             max_tokens, cfg_scale, cfg_tokens, cond_prompt.size());
@@ -1069,6 +1114,7 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
                                                         float          cfg_scale,
                                                         float          cfg_cutoff_ratio,
                                                         const char *   negative_prompt,
+                                                        int            audio_code_hz,
                                                         bool (*cancel)(void *),
                                                         void * cancel_data) {
     int  V             = lm_vocab_size(target);
@@ -1078,7 +1124,27 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
     std::string       cot    = build_cot_yaml(ace);
     AceArtistToken art_spec = lm_art_spec();
         std::vector<int>  prompt = build_lm_prompt_with_cot(bpe, ace, cot, &art_spec);
-    int max_tokens = (int)(ace.duration * 5) + 100;
+    std::vector<int>  uncond;
+    if (use_cfg) {
+        uncond = build_lm_prompt_uncond_with_cot(bpe, ace, negative_prompt);
+    }
+    // Both models hold the whole song in their own cache; the draft's is small and
+    // has no prefix and no CFG prompt.
+    const int target_len = std::max((int) prompt.size() + lm_prefix_len(target), (int) uncond.size());
+    const int draft_len  = (int) prompt.size();
+    const int song       = lm_duration_token_budget(ace.duration, audio_code_hz);
+    const int max_tokens =
+        std::min(lm_duration_token_budget(ace.duration, audio_code_hz, lm_max_seq(target), target_len),
+                 lm_duration_token_budget(ace.duration, audio_code_hz, draft->cfg.max_seq_len, draft_len));
+    if (max_tokens == 0) {
+        const bool draft_full = draft_len >= draft->cfg.max_seq_len;
+        lm_prompt_too_long(draft_full ? draft_len : target_len, draft_full ? draft->cfg.max_seq_len : lm_max_seq(target));
+        return {};
+    }
+    if (max_tokens < song) {
+        fprintf(stderr, "[LM-Phase2] WARNING: the KV caches (target %d, draft %d) leave room for %d of %d codes\n",
+                lm_max_seq(target), draft->cfg.max_seq_len, max_tokens, song);
+    }
 
     fprintf(stderr, "[LM-Phase2] Speculative decode: draft=%dL/%d, target=%dL/%d, max_tokens=%d, CFG=%.2f\n",
             draft->cfg.n_layers, draft->cfg.hidden_size,
@@ -1099,7 +1165,6 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
     // Prefill target (uncond)
     std::vector<float> prefill_logits_uncond(V);
     if (use_cfg) {
-        std::vector<int> uncond = build_lm_prompt_uncond_with_cot(bpe, ace, negative_prompt);
         lm_forward(target, uncond.data(), (int) uncond.size(), 1, prefill_logits_uncond.data());
     }
 
@@ -1173,13 +1238,15 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
         int draft_saved_pos   = draft->kv_pos[0];
 
         // ── 1. DRAFT: generate K tokens with 0.6B (no CFG) ──
+        // Never past max_tokens, so neither cache can overflow.
+        const int block = std::min(K, max_tokens - (int) audio_codes.size());
         Timer t_draft_phase;
         int draft_last = last_token;
-        std::vector<int>   draft_tokens(K);
+        std::vector<int>   draft_tokens(block);
         std::vector<float> draft_logits_buf(V);  // full vocab (qw3lm_forward always returns V)
-        int actual_K = K;
+        int actual_K = block;
 
-        for (int k = 0; k < K; k++) {
+        for (int k = 0; k < block; k++) {
             qw3lm_forward(draft, &draft_last, 1, 0, draft_logits_buf.data());
 
             // Extract compact logits (EOS + audio codes) from full vocab
@@ -1216,7 +1283,7 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
         // Target unconditional forward (for CFG)
         std::vector<float> target_uncond_logits;
         bool do_cfg = use_cfg && (cfg_cutoff_ratio >= 1.0f ||
-                      (int) audio_codes.size() < (int)(max_tokens * cfg_cutoff_ratio));
+                      (int) audio_codes.size() < (int)(song * cfg_cutoff_ratio));
         if (do_cfg) {
             target_uncond_logits.resize((size_t) t_out_V * actual_K);
             qw3lm_forward_verify(target, draft_tokens.data(), actual_K, 1, target_uncond_logits.data(),
@@ -1357,9 +1424,19 @@ AceLm * ace_lm_load(ModelStore * store, const AceLmParams * params) {
         return NULL;
     }
 
+    lm_last_error.clear();
     AceLm * ctx = new AceLm();
     ctx->store  = store;
     ctx->params = *params;
+
+    // The TensorRT paths below load no Qwen3LM, whose loader checks this too.
+    if (!ends_with_gguf(params->model_path)) {
+        ctx->audio_code_hz = qw3lm_load_config(params->model_path, true).audio_code_hz;
+        if (!lm_check_code_rate(ctx->audio_code_hz)) {
+            delete ctx;
+            return NULL;
+        }
+    }
 
     // KV sets sized for worst case: CFG needs 2x batch.
     ctx->lm_key.kind          = MODEL_LM;
@@ -1503,6 +1580,7 @@ static int lm_generate_impl(AceLm *                  ctx,
                             void *                   cancel_data,
                             int                      mode,
                             std::vector<AcePrompt> * phase1_out) {
+    lm_last_error.clear();
     if (!ctx || !req || (!out && !phase1_out) || lm_batch_size < 1) {
         return -1;
     }
@@ -1886,13 +1964,15 @@ static int lm_generate_impl(AceLm *                  ctx,
             }
         }
 
+        const int code_hz = model ? model->cfg.audio_code_hz : ctx->audio_code_hz;
+
         // TRT-LLM Executor: highest priority, N=1 only
 #ifdef HOT_STEP_TRTLLM
         if (ctx->use_trtllm && lm_batch_size == 1) {
             const char * neg = (neg_prompt && neg_prompt[0]) ? neg_prompt : nullptr;
             batch_codes = run_phase2_trtllm(&ctx->lm_trtllm, *bpe, aces[0],
                                              temperature, top_p, top_k, seed, cfg_scale,
-                                             req->lm_cfg_cutoff_ratio, neg, cancel, cancel_data, rep, cs);
+                                             req->lm_cfg_cutoff_ratio, neg, code_hz, cancel, cancel_data, rep, cs);
         } else
 #endif
         // Speculative decode: draft model available + batch_size=1
@@ -1916,11 +1996,12 @@ static int lm_generate_impl(AceLm *                  ctx,
             }
             batch_codes = run_phase2_speculative(model, &ctx->draft, *bpe, aces[0],
                                                   temperature, top_p, top_k, seed, cfg_scale,
-                                                  req->lm_cfg_cutoff_ratio, neg, cancel, cancel_data);
+                                                  req->lm_cfg_cutoff_ratio, neg, code_hz, cancel, cancel_data);
         } else {
             batch_codes = run_phase2_batch(model, *bpe, aces, temperature, top_p, top_k, seed, lm_batch_size, cfg_scale,
                                            req->lm_cfg_cutoff_ratio,
-                                           neg_prompt, ctx->params.use_batch_cfg, cancel, cancel_data, rep, cs);
+                                           neg_prompt, ctx->params.use_batch_cfg, code_hz, cancel, cancel_data, rep,
+                                           cs);
         }
         if (batch_codes.empty()) {
             return -1;
@@ -2069,7 +2150,7 @@ int ace_lm_generate_multi(AceLm *            ctx,
     // given); batch it too if songs without lyrics make it dominate.
     std::vector<AcePrompt> aces;
     std::vector<uint32_t>  seeds;
-    std::vector<int>       budgets;  // each request's own token budget, as run_phase2_batch sets it alone
+    std::vector<float>     durations;  // the longest song of each request, as run_phase2_batch takes it alone
     std::vector<int64_t>   dit_seeds(n_reqs);
     for (int r = 0; r < n_reqs; r++) {
         std::vector<AcePrompt> a;
@@ -2081,14 +2162,14 @@ int ace_lm_generate_multi(AceLm *            ctx,
             std::random_device rd;
             dit_seeds[r] = (int64_t) rd();
         }
-        int budget = 0;
+        float longest = a[0].duration;
         for (const AcePrompt & e : a) {
-            budget = std::max(budget, (int) (e.duration * 5) + 100);
+            longest = std::max(longest, e.duration);
         }
         for (int b = 0; b < per[r]; b++) {
             aces.push_back(a[b < (int) a.size() ? b : 0]);
             seeds.push_back((uint32_t) reqs[r].lm_seed + (uint32_t) b);
-            budgets.push_back(budget);
+            durations.push_back(longest);
         }
     }
 
@@ -2112,8 +2193,8 @@ int ace_lm_generate_multi(AceLm *            ctx,
     fprintf(stderr, "[LM-Generate] mixed batch: %d requests, %d songs\n", n_reqs, N);
     std::vector<std::string> codes =
         run_phase2_batch(model, *bpe, aces, q.lm_temperature, q.lm_top_p, q.lm_top_k, seeds[0], N, q.lm_cfg_scale,
-                         q.lm_cfg_cutoff_ratio, q.lm_negative_prompt.c_str(), ctx->params.use_batch_cfg, cancel,
-                         cancel_data, rep, cs, &seeds, &budgets);
+                         q.lm_cfg_cutoff_ratio, q.lm_negative_prompt.c_str(), ctx->params.use_batch_cfg,
+                         model->cfg.audio_code_hz, cancel, cancel_data, rep, cs, &seeds, &durations);
     if (codes.empty()) {
         return -1;
     }
@@ -2142,6 +2223,10 @@ int ace_lm_generate_multi(AceLm *            ctx,
     }
     fprintf(stderr, "[Ace-LM] Total %.0fms | mixed batch of %d\n", t_total.ms(), N);
     return 0;
+}
+
+std::string ace_lm_last_error() {
+    return std::exchange(lm_last_error, {});
 }
 
 void ace_lm_free(AceLm * ctx) {
