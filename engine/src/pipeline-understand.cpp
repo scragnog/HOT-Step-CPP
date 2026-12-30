@@ -44,7 +44,7 @@ void ace_understand_default_params(AceUnderstandParams * p) {
     p->dit_path    = NULL;
     p->vae_path    = NULL;
     p->dump_dir    = NULL;
-    p->max_seq     = 8192;
+    p->max_seq     = 0;
     p->max_batch   = 1;
     p->use_fsm     = true;
     p->use_fa      = true;

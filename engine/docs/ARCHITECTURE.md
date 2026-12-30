@@ -784,7 +784,7 @@ Required:
   --request <json>       Input request JSON (carries lm_model)
 
 Debug:
-  --max-seq <N>          KV cache size (default: 8192)
+  --max-seq <N>          KV cache size (default: the model's, 8192 for ACE-Step 5 Hz)
   --no-fsm               Disable FSM constrained decoding
   --no-fa                Disable flash attention
   --no-batch-cfg         Split CFG into two separate forwards
@@ -894,7 +894,7 @@ Memory control:
   --vae-overlap <N>       Overlap frames per side (default: 64)
 
 Debug:
-  --max-seq <N>           KV cache size (default: 8192)
+  --max-seq <N>           KV cache size (default: the model's, 8192 for ACE-Step 5 Hz)
   --no-fsm                Disable FSM constrained decoding
   --no-fa                 Disable flash attention
   --dump <dir>            Dump tok_latents + tok_codes (skip LM)
@@ -939,7 +939,7 @@ Server:
   --allow-host <csv>      Extra hostnames accepted in the Host header, e.g. myhost
                           (case-insensitive, port ignored; also env ACESTEPCPP_ALLOWED_HOSTS)
   --max-batch <N>         LM batch limit (default: 4)
-  --max-seq <N>           KV cache size (default: 8192)
+  --max-seq <N>           KV cache size (default: the model's, 8192 for ACE-Step 5 Hz)
 
 Debug:
   --no-fsm                Disable FSM constrained decoding
@@ -972,9 +972,11 @@ Notes the usage text does not cover:
 - An LM's `config.json` (or the copy inside its GGUF) can name its rate in `audio_code_hz`;
   without it the rate is 5. Only 5 Hz LMs are supported, and the engine refuses to load any
   other.
-- `--max-seq` holds the prompt and the song together. A song that would pass it is cut
-  there, with a warning in the log. A prompt that fills it alone fails the job. For both this
-  and a refused LM, `GET /job?id=` gives the reason in `"error"`.
+- `--max-seq` overrides the context length in the LM's config (`max_seq_len`, 8192 when it
+  names none). A TensorRT engine also keeps to the length it was built for. The context holds
+  the prompt and the song together. A song that would pass it is cut there, with a warning in
+  the log. A prompt that fills it alone fails the job. For both this and a refused LM,
+  `GET /job?id=` gives the reason in `"error"`.
 - `--max-batch` is clamped to 1..9. It caps `lm_batch_size` on `/lm`; the LM's KV cache is
   sized per job to its own batch (two sets per song), so a batch-1 job uses the same memory
   at any `--max-batch`. Under `--keep-loaded`, a job with another batch size evicts the

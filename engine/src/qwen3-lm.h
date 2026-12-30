@@ -380,7 +380,7 @@ static bool qw3lm_load(Qwen3LM * m, const char * path, int max_seq_len, int n_kv
     if (!lm_check_code_rate(m->cfg.audio_code_hz)) {
         return false;  // before the backend: nothing to release
     }
-    m->cfg.max_seq_len = lm_effective_max_seq(max_seq_len, m->cfg.max_seq_len, m->cfg.audio_code_hz);
+    m->cfg.max_seq_len = lm_effective_max_seq(max_seq_len, m->cfg.max_seq_len);
 
     qw3lm_init_backend(m);
     const Qwen3LMConfig & c = m->cfg;

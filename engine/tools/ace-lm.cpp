@@ -17,9 +17,6 @@
 #include <vector>
 
 static void usage(const char * prog) {
-    AceLmParams d;
-    ace_lm_default_params(&d);
-
     fprintf(stderr, "acestep.cpp %s\n\n", ACE_VERSION);
     fprintf(stderr,
             "Usage: %s --models <dir> --request <json> [options]\n"
@@ -29,14 +26,14 @@ static void usage(const char * prog) {
             "  --request <json>       Input request JSON (carries lm_model)\n"
             "\n"
             "Debug:\n"
-            "  --max-seq <N>          KV cache size (default: %d)\n"
+            "  --max-seq <N>          KV cache size (default: the model's, 8192 for ACE-Step 5 Hz)\n"
             "  --no-fsm               Disable FSM constrained decoding\n"
             "  --no-fa                Disable flash attention\n"
             "  --no-batch-cfg         Split CFG into two separate forwards\n"
             "  --clamp-fp16           Clamp hidden states to FP16 range\n"
             "  --dump-logits <path>   Dump prefill logits (binary f32)\n"
             "  --dump-tokens <path>   Dump prompt token IDs (CSV)\n",
-            prog, d.max_seq);
+            prog);
 }
 
 int main(int argc, char ** argv) {

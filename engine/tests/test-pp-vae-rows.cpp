@@ -104,6 +104,18 @@ int main() {
         check(!pp_vae_decode_rows(latents, b.rows, decode_ok, no_memory), "an output allocation failure is passed up");
         check(b.original(0), "and keeps the row's audio");
     }
+    {
+        // The scratch buffers are vectors: out of host memory, they throw.
+        Batch      b;
+        const auto full = [](const float *, int, float *, int) -> int { throw std::bad_alloc(); };
+        check(pp_vae_guard([&] { return pp_vae_encode_rows({ 0, 1, 0 }, b.rows, latents, full) ? 0 : -1; }) == -1,
+              "running out of host memory in the encode is a failure, not an exception");
+        pp_vae_encode_rows({ 0, 1, 0 }, b.rows, latents, encode_ok);
+        check(pp_vae_guard([&] { return pp_vae_decode_rows(latents, b.rows, full) ? 0 : -1; }) == -1,
+              "and in the decode");
+        check(b.original(0) && b.original(1) && b.original(2), "and the audio is as it was");
+        check(pp_vae_guard([] { return 0; }) == 0, "a pass that works keeps its result");
+    }
     printf("%d failures\n", failures);
     return failures ? 1 : 0;
 }

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <vector>
 
 struct PpVaeLatents {
@@ -33,6 +34,17 @@ static void pp_vae_rms(const float * samples, int n_samples, float * rms_out, fl
     }
     *rms_out  = (float) sqrt(sum_sq / (double) total);
     *peak_out = peak;
+}
+
+// Runs the whole pass. Its scratch buffers throw when host memory runs out, and the
+// worker thread that runs the job would end the engine on that.
+template <class Pass> static int pp_vae_guard(Pass pass) {
+    try {
+        return pass();
+    } catch (const std::bad_alloc &) {
+        fprintf(stderr, "[PP-VAE] ERROR: out of host memory\n");
+        return -1;
+    }
 }
 
 // encode(pcm interleaved, T_audio, latents, max_T) returns the latent frames, <= 0 on failure.

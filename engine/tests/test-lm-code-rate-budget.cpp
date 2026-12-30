@@ -1,11 +1,12 @@
 // The LM's audio-code rate, song budget and KV length (config-json.h, qwen3-lm.h).
 // No model and no GPU:
 //   1. 5 Hz configs keep the numbers they always had (max_seq 8192, budget =
-//      duration * 5 + 100, the loader keeps the requested KV length);
-//   2. a 25 Hz config is read with its own rate and larger KV length;
+//      duration * 5 + 100);
+//   2. the KV length is the model's own unless --max-seq overrides it, and a
+//      TRT-LLM engine's is the one it was built for;
 //   3. a budget never passes the KV room its prompt leaves, 0 when there is none,
 //      row by row in a batch;
-//   4. the loader refuses an LM that is not 5 Hz, from config.json and from GGUF.
+//   4. a 25 Hz config is read with its own rate, and the loader refuses an LM that is not 5 Hz, from config.json and from GGUF.
 // Usage: lm-code-rate-budget-test [dir for temp files]
 
 #include "qwen3-lm.h"
@@ -39,6 +40,25 @@ static Qwen3LMConfig load_lm(const std::string & dir, const char * body) {
     return c;
 }
 
+// The KV length qw3lm_load settles on for a config: it is set before the weights,
+// which are not there, so the load itself fails.
+static int loaded_max_seq(const std::string & dir, const char * body, int max_seq_flag) {
+    static Qwen3LM m;
+    write_file(dir + "/config.json", body);
+    qw3lm_load(&m, dir.c_str(), max_seq_flag, 2);
+    return m.cfg.max_seq_len;
+}
+
+static int engine_max_seq(const std::string & dir, int seq, int input, int tokens, bool fmha, bool paged) {
+    char body[512];
+    snprintf(body, sizeof body,
+             "{\"build_config\":{\"max_seq_len\":%d,\"max_input_len\":%d,\"max_num_tokens\":%d,\"plugin_config\":"
+             "{\"remove_input_padding\":true,\"context_fmha\":%s,\"use_paged_context_fmha\":%s}}}",
+             seq, input, tokens, fmha ? "true" : "false", paged ? "true" : "false");
+    write_file(dir + "/config.json", body);
+    return lm_trtllm_engine_max_seq((dir + "/config.json").c_str());
+}
+
 static void check_refused(const char * what, const std::string & path) {
     static Qwen3LM m;
     lm_last_error.clear();
@@ -63,10 +83,24 @@ int main(int argc, char ** argv) {
         snprintf(what, sizeof what, "5Hz budget(%.0fs) unclamped at 8192/prompt 1500", d);
         check_int(what, lm_duration_token_budget(d, lm5.audio_code_hz, lm5.max_seq_len, 1500), (int) (d * 5) + 100);
     }
-    check_int("5Hz loader keeps requested max_seq 8192", lm_effective_max_seq(8192, lm5.max_seq_len, 5), 8192);
-    check_int("5Hz loader keeps requested max_seq 4096", lm_effective_max_seq(4096, lm5.max_seq_len, 5), 4096);
-    check_int("loader with no request keeps config", lm_effective_max_seq(0, lm5.max_seq_len, 5), 8192);
     check_int("rate <= 0 falls back to 5 Hz", lm_duration_token_budget(120.0f, 0), 700);
+
+    printf("== KV length: the model's, or --max-seq ==\n");
+    check_int("no limit named, no --max-seq", loaded_max_seq(dir, "{}", 0), 8192);
+    check_int("a 5 Hz model's own limit holds", loaded_max_seq(dir, "{\"max_seq_len\":4096}", 0), 4096);
+    check_int("a longer one too", loaded_max_seq(dir, "{\"max_seq_len\":16384}", 0), 16384);
+    check_int("--max-seq below it", loaded_max_seq(dir, "{\"max_seq_len\":4096}", 2048), 2048);
+    check_int("--max-seq above it", loaded_max_seq(dir, "{\"max_seq_len\":4096}", 8192), 8192);
+
+    printf("== TRT-LLM engine limits ==\n");
+    // Prompt in chunks; whole prompt in a packed batch; whole prompt, padded.
+    check_int("chunked: max_seq_len", engine_max_seq(dir, 4096, 1024, 2048, true, true), 4096);
+    check_int("packed: max_num_tokens holds the input", engine_max_seq(dir, 4096, 1024, 2048, true, false), 2049);
+    check_int("packed, with room to spare: max_seq_len", engine_max_seq(dir, 4096, 1024, 8192, true, false), 4096);
+    check_int("no FMHA: max_input_len holds the input", engine_max_seq(dir, 4096, 1024, 4096, false, false), 1025);
+    write_file(dir + "/config.json", "{\"build_config\":{}}");
+    check_int("no limits: unreadable", lm_trtllm_engine_max_seq((dir + "/config.json").c_str()), 0);
+    check_int("no file: unreadable", lm_trtllm_engine_max_seq((dir + "/none.json").c_str()), 0);
 
     printf("== 25Hz-LM-4B-DPO (audio_code_hz 25, mpe 16384) ==\n");
     Qwen3LMConfig lm25 = load_lm(dir,
@@ -78,8 +112,6 @@ int main(int argc, char ** argv) {
     check_int("25Hz budget(240s) = 240*25+100", lm_duration_token_budget(240.0f, lm25.audio_code_hz), 6100);
     check_int("25Hz budget(700s) clamped to 16384-1024",
               lm_duration_token_budget(700.0f, lm25.audio_code_hz, lm25.max_seq_len, 1024), 15360);
-    check_int("25Hz loader raises requested 8192 to 16384", lm_effective_max_seq(8192, lm25.max_seq_len, 25), 16384);
-    check_int("25Hz loader keeps a larger request 20000", lm_effective_max_seq(20000, lm25.max_seq_len, 25), 20000);
     check_refused("the loader refuses a 25 Hz config.json", dir);
 
     printf("== alias key, explicit max_seq_len, ceiling, odd values ==\n");

@@ -15,7 +15,7 @@ struct ModelStore;
 
 struct AceLmParams {
     const char * model_path;     // LM GGUF (required)
-    int          max_seq;        // KV cache length
+    int          max_seq;        // KV cache length, 0 = the model's
     int          max_batch;      // max lm_batch_size for generate
     bool         use_fsm;        // constrained decoding
     bool         use_fa;         // flash attention

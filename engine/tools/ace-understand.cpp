@@ -44,11 +44,11 @@ static void usage(const char * prog) {
             "  --vae-overlap <N>       Overlap frames per side (default: %d)\n"
             "\n"
             "Debug:\n"
-            "  --max-seq <N>           KV cache size (default: %d)\n"
+            "  --max-seq <N>           KV cache size (default: the model's, 8192 for ACE-Step 5 Hz)\n"
             "  --no-fsm                Disable FSM constrained decoding\n"
             "  --no-fa                 Disable flash attention\n"
             "  --dump <dir>            Dump tok_latents + tok_codes (skip LM)\n",
-            prog, d.vae_chunk, d.vae_overlap, d.max_seq);
+            prog, d.vae_chunk, d.vae_overlap);
 }
 
 int main(int argc, char ** argv) {

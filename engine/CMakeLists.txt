@@ -1187,6 +1187,12 @@ if(BUILD_TESTING)
     target_link_libraries(lm-code-rate-budget-test PRIVATE yyjson)
     add_test(NAME lm-code-rate-budget COMMAND lm-code-rate-budget-test ${CMAKE_CURRENT_BINARY_DIR})
 
+    # Speculative decode writes the song regular decode does. Random weights, no models.
+    add_executable(lm-speculative-test tests/test-lm-speculative.cpp)
+    link_ggml_backends(lm-speculative-test)
+    target_link_libraries(lm-speculative-test PRIVATE acestep-core)
+    add_test(NAME lm-speculative COMMAND lm-speculative-test ${CMAKE_CURRENT_BINARY_DIR})
+
     # pp_vae_reencode: which rows of a batch are re-encoded, and its failures. No models.
     add_executable(pp-vae-rows-test tests/test-pp-vae-rows.cpp)
     link_ggml_backends(pp-vae-rows-test)

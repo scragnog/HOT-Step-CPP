@@ -364,6 +364,14 @@ inline bool lm_trt_load(
     }
     fprintf(stderr, "[LM-TRT] Engine loaded (%zu bytes)\n", engine_size);
 
+    // The engine keeps the length it was built for, whatever is asked now.
+    const nvinfer1::Dims built =
+        ctx->engine->getProfileShape("attention_mask", 0, nvinfer1::OptProfileSelector::kMAX);
+    if (built.nbDims == 2 && built.d[1] > 0 && built.d[1] < max_seq_len) {
+        fprintf(stderr, "[LM-TRT] Engine was built for %lld tokens, not %d\n", (long long) built.d[1], max_seq_len);
+        ctx->max_seq_len = max_seq_len = (int) built.d[1];
+    }
+
     // Refit with base weights from ONNX
     auto refitter = nvinfer1::createInferRefitter(*ctx->engine, ctx->logger);
     if (!refitter) {

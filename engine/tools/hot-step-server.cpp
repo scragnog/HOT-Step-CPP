@@ -3259,9 +3259,7 @@ static void handle_props(const httplib::Request &, httplib::Response & res) {
 }
 
 static void usage(const char * prog) {
-    AceLmParams    lm_d;
     AceSynthParams synth_d;
-    ace_lm_default_params(&lm_d);
     ace_synth_default_params(&synth_d);
 
     fprintf(stderr, "acestep.cpp %s\n\n", ACE_VERSION);
@@ -3297,7 +3295,7 @@ static void usage(const char * prog) {
             "  --allow-host <csv>      Extra hostnames accepted in the Host header, e.g. myhost\n"
             "                          (case-insensitive, port ignored; also env ACESTEPCPP_ALLOWED_HOSTS)\n"
             "  --max-batch <N>         LM batch limit (default: %d)\n"
-            "  --max-seq <N>           KV cache size (default: %d)\n"
+            "  --max-seq <N>           KV cache size (default: the model's, 8192 for ACE-Step 5 Hz)\n"
             "\n"
             "Debug:\n"
             "  --no-fsm                Disable FSM constrained decoding\n"
@@ -3305,7 +3303,7 @@ static void usage(const char * prog) {
             "  --no-batch-cfg          Split CFG into two separate forwards (LM + DiT)\n"
             "  --clamp-fp16            Clamp hidden states to FP16 range\n"
             "  --backend-check         Load GGML backends without models, print a JSON report, exit\n",
-            prog, synth_d.vae_chunk, synth_d.vae_overlap, g_mp3_kbps, g_max_batch, lm_d.max_seq);
+            prog, synth_d.vae_chunk, synth_d.vae_overlap, g_mp3_kbps, g_max_batch);
 }
 
 int main(int argc, char ** argv) {

@@ -94,6 +94,13 @@ function step(xt, vt, t_curr, t_prev, n, model_fn, vt_buf)
         h = math.min(h, t - t_end)
         local k1 = v_cur
 
+        -- Every attempt starts from x_cur and k1, so no step size can fix a bad
+        -- one. The error norm cannot tell: an infinite x_cur scales it to 0.
+        if has_non_finite(k1, n) or has_non_finite(x_cur, n) then
+            non_finite = true
+            break
+        end
+
         -- Full DOPRI5 step (6 extra stages for 7 total including FSAL)
         -- Pass xt as scratch FloatArray for model_fn calls
         local x_next, ks = erk_step(x_cur, k1, t, h, n, model_fn, vt_buf, xt, 6, A, C, B)
@@ -114,10 +121,7 @@ function step(xt, vt, t_curr, t_prev, n, model_fn, vt_buf)
         non_finite = err_norm ~= err_norm or err_norm == math.huge
 
         if non_finite then
-            -- A smaller step can dodge an overflow in a later stage, but not a
-            -- bad starting point: every attempt starts from x_cur and k1.
-            if has_non_finite(k1, n) or has_non_finite(x_cur, n) then break end
-            h = h * 0.2
+            h = h * 0.2 -- a smaller step can dodge an overflow in a later stage
         elseif err_norm <= 1 then
             t = t - h
             x_cur = x_next

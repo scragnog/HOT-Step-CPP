@@ -30,8 +30,9 @@ struct Result {
 
 // One step from t = 1.0 to 0.9. field(x, eval) is the velocity at x on the
 // eval-th model call; k1 is what the sampler computed before the step.
-template <class F> static Result run(LuaPlugin & plugin, F field, float k1_first = NAN) {
+template <class F> static Result run(LuaPlugin & plugin, F field, float k1_first = NAN, float x_first = x0[0]) {
     std::vector<float> x = x0, v(n), vt_buf(n, 0.0f);
+    x[0] = x_first;
     for (int i = 0; i < n; i++) v[i] = field(x[i], 0);
     if (!std::isnan(k1_first)) v[0] = k1_first;
     int           evals    = 0;
@@ -60,11 +61,19 @@ int main() {
     check(r.status == 1, "stiff field: ran out of sub-steps", r.status);
     check(r.evals == 48, "stiff field: 8 attempts", r.evals);
 
-    // A bad start cannot be fixed by a smaller step: one attempt, then stop.
+    // A bad start cannot be fixed by a smaller step: stop before any evaluation.
     r = run(plugin, smooth, Inf);
     check(r.status == 2, "Inf k1: stopped on NaN/Inf", r.status);
-    check(r.evals == 6, "Inf k1: one attempt", r.evals);
+    check(r.evals == 0, "Inf k1: no evaluation", r.evals);
     check(r.x == x0, "Inf k1: x left where it was", r.x[0]);
+
+    // An infinite latent under a finite velocity scales the error norm to 0, which
+    // looks like a perfect step.
+    for (float bad : { Inf, -Inf, NaN }) {
+        r = run(plugin, smooth, NAN, bad);
+        check(r.status == 2, "bad latent, finite velocity: stopped on NaN/Inf", r.status);
+        check(r.evals == 0, "bad latent, finite velocity: no evaluation", r.evals);
+    }
 
     // A stage that overflows on the full step but not on a fifth of it: the retry
     // rescues the step, as it does without the status.

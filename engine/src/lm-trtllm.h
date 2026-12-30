@@ -12,6 +12,9 @@
 
 #ifdef HOT_STEP_TRTLLM
 
+#include "config-json.h"
+
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <chrono>
@@ -201,7 +204,12 @@ inline bool lm_trtllm_load(
         return false;
     }
 
-    ctx->max_seq_len = max_seq_len;
+    const int engine_max = lm_trtllm_engine_max_seq((engine_path / "config.json").string().c_str());
+    if (engine_max <= 0) {
+        fprintf(stderr, "[LM-TRTLLM] Cannot read the engine's limits from %s/config.json\n", engine_dir);
+        return false;
+    }
+    ctx->max_seq_len = std::min(max_seq_len, engine_max);
 
     try {
         // Register TRT-LLM custom plugins (GPTAttention, PagedKVCache, etc.)

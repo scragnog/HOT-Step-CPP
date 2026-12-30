@@ -17,7 +17,7 @@ struct AceUnderstandParams {
     const char * dit_path;     // DiT GGUF (required, has FSQ codebook)
     const char * vae_path;     // VAE GGUF (required, has encoder)
     const char * dump_dir;     // dump tok_latents + tok_codes (NULL = disabled)
-    int          max_seq;      // KV cache length
+    int          max_seq;      // KV cache length, 0 = the model's
     int          max_batch;    // must match ace_lm max_batch so the LM ModelKey is identical
                                // and the two pipelines share one LM instance
     bool         use_fsm;      // constrained decoding

@@ -171,14 +171,29 @@ static inline std::vector<int> lm_row_budgets(const std::vector<float> & duratio
     return budgets;
 }
 
-// KV length the loader should allocate. The engine's requested length wins for
-// 5 Hz LMs; an LM above 5 Hz whose config asks for more keeps its own, since
-// 25 codes a second fill 8192 in about 5 minutes.
-static inline int lm_effective_max_seq(int requested, int cfg_max_seq, int audio_code_hz) {
-    if (requested <= 0 || (audio_code_hz > 5 && cfg_max_seq > requested)) {
-        return cfg_max_seq;
+// KV length the loader should allocate: --max-seq when given, else the model's.
+static inline int lm_effective_max_seq(int requested, int cfg_max_seq) {
+    return requested > 0 ? requested : cfg_max_seq;
+}
+
+// The longest sequence a prebuilt TRT-LLM engine takes, prompt and song together,
+// from the config.json the build left beside it. 0 = unreadable. The decode sends
+// the whole sequence as input for every code, so the input limit counts too, and
+// which one holds depends on the build, as in TRT-LLM's own trtGptModel.h.
+static inline int lm_trtllm_engine_max_seq(const char * config_path) {
+    yyjson_doc * doc    = yyjson_read_file(config_path, 0, NULL, NULL);
+    yyjson_val * build  = yyjson_obj_get(yyjson_doc_get_root(doc), "build_config");
+    yyjson_val * plugin = yyjson_obj_get(build, "plugin_config");
+    const auto   num    = [build](const char * key) { return (int) yyjson_get_num(yyjson_obj_get(build, key)); };
+    const auto   on     = [plugin](const char * key) { return yyjson_get_bool(yyjson_obj_get(plugin, key)); };
+
+    const int max_seq   = num("max_seq_len");
+    int       max_input = max_seq - 1;
+    if (!on("use_paged_context_fmha")) {  // else the prompt is read in chunks
+        max_input = on("context_fmha") && on("remove_input_padding") ? num("max_num_tokens") : num("max_input_len");
     }
-    return requested;
+    yyjson_doc_free(doc);
+    return std::max(0, std::min(max_seq, max_input + 1));
 }
 
 // Apply audio_code_hz / max_seq_len from parsed config values (shared by the

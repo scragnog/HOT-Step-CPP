@@ -12,6 +12,7 @@
 
 #include "pipeline-synth-impl.h"
 #include "pipeline-synth-ops.h"
+#include "pp-vae-rows.h"
 #include "task-types.h"
 
 // LRC alignment (Phase 3)
@@ -918,7 +919,7 @@ int ace_synth_job_run_vae(AceSynth *    ctx,
     diag_vram("after VAE");
     const std::vector<char> & pp_rows = job->pp_vae_rows;
     if (rc == 0 && std::find(pp_rows.begin(), pp_rows.end(), 1) != pp_rows.end()) {
-        rc = ops_pp_vae_reencode(ctx, pp_rows, out, job->state);
+        rc = pp_vae_guard([&] { return ops_pp_vae_reencode(ctx, pp_rows, out, job->state); });
     }
     return rc;
 }

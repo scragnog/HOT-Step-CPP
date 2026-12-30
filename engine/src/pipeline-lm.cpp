@@ -121,6 +121,20 @@ static void lm_prompt_too_long(int prompt_len, int max_seq) {
                  std::to_string(max_seq) + ", which leaves no room for the song. Shorten the lyrics or the caption.");
 }
 
+// A TRT-LLM engine loads no Qwen3LM and only writes the codes of one song. Every
+// other step needs the model, or the TensorRT engine that stands in for it.
+static bool lm_has_model(Qwen3LM * m) {
+#ifdef HOT_STEP_TRT
+    if (s_use_trt) return true;
+#endif
+    if (!m) {
+        lm_set_error("this LM's TensorRT-LLM engine writes one song at a time, from complete metadata. Send one song "
+                     "with its lyrics, BPM, key, time signature and duration and turn the LM caption off, or pick a "
+                     "GGUF LM.");
+    }
+    return m != nullptr;
+}
+
 // Safe partial head check: TRT never has a partial GPU head (slicing is in C++)
 static inline bool lm_has_partial_head(Qwen3LM * m) {
 #ifdef HOT_STEP_TRT
@@ -1103,6 +1117,9 @@ static std::vector<std::string> run_phase2_trtllm(
 // Speculative decoding: Phase 2 audio code generation with draft model.
 // draft = 0.6B model (fast, no CFG), target = 4B model (verifies with CFG).
 // N=1 only (no batched spec decode). Returns 1-element vector.
+// Every code is sampled from the target, one draw each, as in run_phase2_batch.
+// The same seed still gives another song: backends round a block of tokens
+// differently from single ones, and one code is enough to part them.
 static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
                                                         Qwen3LM *      draft,
                                                         BPETokenizer & bpe,
@@ -1133,6 +1150,7 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
     const int target_len = std::max((int) prompt.size() + lm_prefix_len(target), (int) uncond.size());
     const int draft_len  = (int) prompt.size();
     const int song       = lm_duration_token_budget(ace.duration, audio_code_hz);
+    const int cfg_steps  = (int) (song * cfg_cutoff_ratio);
     const int max_tokens =
         std::min(lm_duration_token_budget(ace.duration, audio_code_hz, lm_max_seq(target), target_len),
                  lm_duration_token_budget(ace.duration, audio_code_hz, draft->cfg.max_seq_len, draft_len));
@@ -1227,24 +1245,32 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
 
     Timer t_decode;
 
-    while ((int) audio_codes.size() < max_tokens) {
+    while ((int) audio_codes.size() - 1 < max_tokens) {
+        const int step = (int) audio_codes.size() - 1;  // the first code came from the prefill
         if (cancel && cancel(cancel_data)) {
             fprintf(stderr, "[LM-Phase2] Cancelled\n");
             return {};
         }
 
-        // Save KV positions for rollback
-        int target_saved_pos  = target->kv_pos[0];
-        int draft_saved_pos   = draft->kv_pos[0];
+        // Save KV positions for rollback. The CFG prompt has its own length.
+        const int target_saved_pos = target->kv_pos[0];
+        const int uncond_saved_pos = target->kv_pos[1];
+        const int draft_saved_pos  = draft->kv_pos[0];
 
         // ── 1. DRAFT: generate K tokens with 0.6B (no CFG) ──
-        // Never past max_tokens, so neither cache can overflow.
-        const int block = std::min(K, max_tokens - (int) audio_codes.size());
+        // Never past max_tokens, so neither cache can overflow, nor past the CFG
+        // cutoff, which holds for a whole block.
+        const bool do_cfg = use_cfg && (cfg_cutoff_ratio >= 1.0f || step < cfg_steps);
+        int        block  = std::min(K, max_tokens - step);
+        if (do_cfg && cfg_cutoff_ratio < 1.0f) {
+            block = std::min(block, cfg_steps - step);
+        }
         Timer t_draft_phase;
         int draft_last = last_token;
         std::vector<int>   draft_tokens(block);
         std::vector<float> draft_logits_buf(V);  // full vocab (qw3lm_forward always returns V)
         int actual_K = block;
+        std::mt19937 draft_rng = rng;  // a copy: only the target's draws advance rng
 
         for (int k = 0; k < block; k++) {
             qw3lm_forward(draft, &draft_last, 1, 0, draft_logits_buf.data());
@@ -1256,9 +1282,6 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
                 compact[c + 1] = draft_logits_buf[AUDIO_CODE_BASE + c];
             }
 
-            // Use a copy of rng state that we DON'T advance — draft sampling
-            // uses a throwaway rng. Target verification uses the real rng.
-            std::mt19937 draft_rng(rng() + k);
             int compact_tok = sample_top_k_p(compact.data(), compact_V, temperature, top_p, top_k, draft_rng);
             int tok = (compact_tok == 0) ? TOKEN_IM_END : (AUDIO_CODE_BASE + compact_tok - 1);
 
@@ -1274,19 +1297,21 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
         total_drafted += actual_K;
         total_draft_ms += t_draft_phase.ms();
 
-        // ── 2. VERIFY: forward all K draft tokens through target (single pass) ──
+        // ── 2. VERIFY: forward the block through target (single pass) ──
+        // The logits after a token judge the next one, so the input is last_token
+        // and every draft but the final one: what the draft model itself was fed.
+        std::vector<int> verify_tokens(1, last_token);
+        verify_tokens.insert(verify_tokens.end(), draft_tokens.begin(), draft_tokens.begin() + actual_K - 1);
         Timer t_verify_phase;
         std::vector<float> target_cond_logits((size_t) t_out_V * actual_K);
-        qw3lm_forward_verify(target, draft_tokens.data(), actual_K, 0, target_cond_logits.data(),
+        qw3lm_forward_verify(target, verify_tokens.data(), actual_K, 0, target_cond_logits.data(),
                              t_lm_offset, t_lm_count);
 
         // Target unconditional forward (for CFG)
         std::vector<float> target_uncond_logits;
-        bool do_cfg = use_cfg && (cfg_cutoff_ratio >= 1.0f ||
-                      (int) audio_codes.size() < (int)(song * cfg_cutoff_ratio));
         if (do_cfg) {
             target_uncond_logits.resize((size_t) t_out_V * actual_K);
-            qw3lm_forward_verify(target, draft_tokens.data(), actual_K, 1, target_uncond_logits.data(),
+            qw3lm_forward_verify(target, verify_tokens.data(), actual_K, 1, target_uncond_logits.data(),
                                  t_lm_offset, t_lm_count);
             total_target_fwd += 2;
         } else {
@@ -1331,7 +1356,6 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
                     break;
                 }
                 audio_codes.push_back(target_tok - AUDIO_CODE_BASE);
-                if ((int) audio_codes.size() >= max_tokens) break;
             } else {
                 // REJECT: use target's correction token, stop
                 n_committed++;  // correction token counts for KV advance, NOT for alpha
@@ -1356,10 +1380,11 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
         }
 
         // ── 4. KV CACHE ROLLBACK ──
-        // Target processed actual_K tokens but only n_committed are valid
+        // All processed actual_K tokens. Kept: last_token and the committed ones but
+        // the newest, which is the next block's last_token.
         target->kv_pos[0] = target_saved_pos + n_committed;
-        if (use_cfg) {
-            target->kv_pos[1] = target_saved_pos + n_committed;
+        if (do_cfg) {
+            target->kv_pos[1] = uncond_saved_pos + n_committed;
         }
         // Draft: rollback to match
         draft->kv_pos[0] = draft_saved_pos + n_committed;
@@ -1407,7 +1432,7 @@ static std::vector<std::string> run_phase2_speculative(Qwen3LM *      target,
 
 void ace_lm_default_params(AceLmParams * p) {
     p->model_path       = NULL;
-    p->max_seq          = 8192;
+    p->max_seq          = 0;
     p->max_batch        = 1;
     p->use_fsm          = true;
     p->use_fa           = !HOT_STEP_FA_DISABLED;
@@ -1429,9 +1454,12 @@ AceLm * ace_lm_load(ModelStore * store, const AceLmParams * params) {
     ctx->store  = store;
     ctx->params = *params;
 
-    // The TensorRT paths below load no Qwen3LM, whose loader checks this too.
+    // The TensorRT paths below load no Qwen3LM, whose loader does this too.
+    int trt_max_seq = params->max_seq;
     if (!ends_with_gguf(params->model_path)) {
-        ctx->audio_code_hz = qw3lm_load_config(params->model_path, true).audio_code_hz;
+        const Qwen3LMConfig cfg = qw3lm_load_config(params->model_path, true);
+        ctx->audio_code_hz      = cfg.audio_code_hz;
+        trt_max_seq             = lm_effective_max_seq(params->max_seq, cfg.max_seq_len);
         if (!lm_check_code_rate(ctx->audio_code_hz)) {
             delete ctx;
             return NULL;
@@ -1448,8 +1476,8 @@ AceLm * ace_lm_load(ModelStore * store, const AceLmParams * params) {
     ctx->lm_key.adapter_path  = params->adapter_path ? params->adapter_path : "";
     ctx->lm_key.adapter_scale = params->adapter_scale;
 
-    fprintf(stderr, "[Ace-LM] Ready: path=%s, max_seq=%d, max_batch=%d, fa=%s, fsm=%s\n", params->model_path,
-            params->max_seq, params->max_batch, params->use_fa ? "yes" : "no", params->use_fsm ? "yes" : "no");
+    fprintf(stderr, "[Ace-LM] Ready: path=%s, max_seq=%s, max_batch=%d, fa=%s, fsm=%s\n", params->model_path,
+            params->max_seq > 0 ? std::to_string(params->max_seq).c_str() : "model", params->max_batch, params->use_fa ? "yes" : "no", params->use_fsm ? "yes" : "no");
     if (!params->use_batch_cfg) {
         fprintf(stderr, "[Ace-LM] Batched CFG disabled (split N=1 forwards)\n");
     }
@@ -1486,9 +1514,9 @@ AceLm * ace_lm_load(ModelStore * store, const AceLmParams * params) {
 
         if (!trtllm_dir.empty()) {
             fprintf(stderr, "[Ace-LM] TRT-LLM engine found at %s\n", trtllm_dir.c_str());
-            if (lm_trtllm_load(&ctx->lm_trtllm, trtllm_dir.c_str(), params->max_seq)) {
+            if (lm_trtllm_load(&ctx->lm_trtllm, trtllm_dir.c_str(), trt_max_seq)) {
                 ctx->use_trtllm = true;
-                fprintf(stderr, "[Ace-LM] TRT-LLM Executor ready: max_seq=%d\n", params->max_seq);
+                fprintf(stderr, "[Ace-LM] TRT-LLM Executor ready: max_seq=%d\n", ctx->lm_trtllm.max_seq_len);
             } else {
                 fprintf(stderr, "[Ace-LM] WARNING: TRT-LLM init failed, falling back\n");
             }
@@ -1522,7 +1550,7 @@ AceLm * ace_lm_load(ModelStore * store, const AceLmParams * params) {
             } else {
                 fprintf(stderr, "[Ace-LM] TRT engine not found, building...\n");
                 if (!lm_trt_build(onnx_path.c_str(), engine_path.c_str(),
-                                  params->max_seq)) {
+                                  trt_max_seq)) {
                     fprintf(stderr, "[Ace-LM] ERROR: TRT engine build failed\n");
                     delete ctx;
                     return NULL;
@@ -1532,7 +1560,7 @@ AceLm * ace_lm_load(ModelStore * store, const AceLmParams * params) {
             // Load engine + refit weights from ONNX
             int n_kv = 2 * params->max_batch;
             if (!lm_trt_load(&ctx->lm_trt, engine_path.c_str(), onnx_path.c_str(),
-                             params->max_seq, n_kv)) {
+                             trt_max_seq, n_kv)) {
                 fprintf(stderr, "[Ace-LM] ERROR: TRT engine load failed\n");
                 delete ctx;
                 return NULL;
@@ -1540,7 +1568,7 @@ AceLm * ace_lm_load(ModelStore * store, const AceLmParams * params) {
 
             ctx->use_trt = true;
             fprintf(stderr, "[Ace-LM] TRT LM ready: %d KV sets, max_seq=%d\n",
-                    n_kv, params->max_seq);
+                    n_kv, ctx->lm_trt.max_seq_len);
         }
     }
 #endif
@@ -1823,6 +1851,9 @@ static int lm_generate_impl(AceLm *                  ctx,
                 gen_lyrics ? "generate" : "keep", has_all_metas ? "complete" : "fill gaps", prompt.size(), fill_cfg,
                 lm_batch_size);
 
+        if (!lm_has_model(model)) {
+            return -1;
+        }
         auto phase1_texts = generate_phase1_batch(model, bpe, prompt, 2048, temperature, fill_top_p, fill_top_k, seed,
                                                   lm_batch_size, active_fsm, gen_lyrics, fill_cfg,
                                                   uncond.empty() ? nullptr : &uncond, !gen_lyrics, cancel, cancel_data);
@@ -1918,7 +1949,7 @@ static int lm_generate_impl(AceLm *                  ctx,
                 fprintf(stderr, "[LM-Debug] Tokens -> %s (%zu)\n", dump_tokens, dbg_prompt.size());
             }
         }
-        if (dump_logits) {
+        if (dump_logits && lm_has_model(model)) {
             std::vector<float> dbg_logits(vocab_size);
             lm_forward(model, dbg_prompt.data(), (int) dbg_prompt.size(), 0, dbg_logits.data());
             FILE * f = fopen(dump_logits, "wb");
@@ -1975,8 +2006,9 @@ static int lm_generate_impl(AceLm *                  ctx,
                                              req->lm_cfg_cutoff_ratio, neg, code_hz, cancel, cancel_data, rep, cs);
         } else
 #endif
-        // Speculative decode: draft model available + batch_size=1
-        if (ctx->draft_loaded && lm_batch_size == 1) {
+        // Speculative decode: draft model available + batch_size=1. The target is
+        // checked on the GGML model, which a TensorRT LM does not load.
+        if (ctx->draft_loaded && model && lm_batch_size == 1) {
             const char * neg = (neg_prompt && neg_prompt[0]) ? neg_prompt : nullptr;
             // The speculative path has never applied the repetition penalty:
             // draft and target sample from different distributions, and
@@ -1998,6 +2030,9 @@ static int lm_generate_impl(AceLm *                  ctx,
                                                   temperature, top_p, top_k, seed, cfg_scale,
                                                   req->lm_cfg_cutoff_ratio, neg, code_hz, cancel, cancel_data);
         } else {
+            if (!lm_has_model(model)) {
+                return -1;
+            }
             batch_codes = run_phase2_batch(model, *bpe, aces, temperature, top_p, top_k, seed, lm_batch_size, cfg_scale,
                                            req->lm_cfg_cutoff_ratio,
                                            neg_prompt, ctx->params.use_batch_cfg, code_hz, cancel, cancel_data, rep,
