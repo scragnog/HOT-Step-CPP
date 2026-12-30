@@ -413,6 +413,20 @@ test('a supplied score is moved for an instrumental whatever re-planning is, and
   }
 });
 
+test('Instrumental drops typed lyrics from Create to the wire, and words over a silent Vocal are reported (#552)', async () => {
+  const { resolveCreateIntent } = await import('../../generation/resolve/resolveIntent.js');
+  const silent = ['X:1', 'M:4/4', 'L:1/16', 'V: Vocal', 'V: Ins', 'K:C', '% verse', 'V: Vocal', '"C"z16|', 'V: Ins', 'c16|', ''].join('\n');
+  const send = (instrumental: boolean, yue2Abc = silent) => mapYue2Params(resolveCreateIntent(
+    { kind: 'create', params: { caption: 'jazz quartet', lyrics, instrumental, yue2Abc } }, 'yue2').request, pick);
+  const warned = (r: ReturnType<typeof send>) => r.notes.some(n => /Vocal line is silent/.test(n));
+  const on = send(true), off = send(false);
+  assert.equal(on.req.lyrics, undefined);
+  assert.equal(warned(on), false);
+  assert.equal(off.req.lyrics, lyrics);
+  assert.equal(warned(off), true);
+  assert.equal(warned(send(false, abc)), false);
+});
+
 test('re-plan seeds follow from the job seed, so a pinned seed replays the same plans', async () => {
   const { yue2ReplanSeed } = await import('./generate.js');
   assert.equal(yue2ReplanSeed(2110292260, 1), 2110292260);

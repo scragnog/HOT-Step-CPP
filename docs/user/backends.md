@@ -314,6 +314,8 @@ What sets it apart:
   still plans its score once before rendering, so the melody can move. That one plan
   renders whatever it is, with no redraw. With Chain of Thought off there is no score
   to move, so the melody may still come out as wordless vocals.
+  Reusing an instrumental's lead sheet with Instrumental off and words in the Lyrics box
+  logs a warning: the sheet gives those words no notes, so they can be sung anywhere.
 - Without the preview, the app plans first anyway and redraws the seed when the lead sheet
   is a runaway, has no vocal line, or hit its cap, up to **Re-plan tries** (3 by default).
   A missing `M:` meter is filled with `2/4` and logged; a missing `L:` note length or

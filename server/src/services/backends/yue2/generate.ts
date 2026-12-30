@@ -57,7 +57,7 @@ import { applyYue2DurationCap, YUE2_TRIM_FADE_SEC } from './durationCap.js';
 import { buildYue2LyricSchedule } from './lyricSchedule.js';
 import { openingScoreBpm } from './scoreClock.js';
 import { abcKeyString } from '../../training/abcSidecar.js';
-import { classifyYue2Score, lyricSectionTags, repairYue2ScoreHeader, suppliedScoreNorms, type Yue2ScoreHealth, yue2PlanUsable, yue2PickPlan, yue2PlanDraws, readYue2StyleNorms, type Yue2StyleNorms } from './scoreHealth.js';
+import { classifyYue2Score, hasSoundingVocalBar, lyricSectionTags, repairYue2ScoreHeader, suppliedScoreNorms, type Yue2ScoreHealth, yue2PlanUsable, yue2PickPlan, yue2PlanDraws, readYue2StyleNorms, type Yue2StyleNorms } from './scoreHealth.js';
 import {
   yue2PickFromModels, yue2ResolvePick, yue2StackFrom, yue2PlanStackFrom, yue2PlanScaleDiffers, yue2CoverFromSubmission,
   type Yue2PersistedSelection, type Yue2CoverSubmission,
@@ -678,6 +678,11 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
   const moveMelody = !!abcUsed && !lyrics && yue2MovesMelody(params, adapted);
   const abc = moveMelody ? yue2InstrumentalAbc(abcUsed!, notes, yue2InstrumentalMode(params)) : abcUsed;
   if (abcUsed && !lyrics && !moveMelody) notes.push('Instrumental: melody kept on Vocal, as the LM adapter trained it');
+  // GH #552: an instrumental's score reused with Instrumental off. The words have no notes, so the model sings them where it likes.
+  if (abc && lyrics && !hasSoundingVocalBar(abc, true)) {
+    notes.push('Lyrics were sent with a score whose Vocal line is silent, so the words can come out anywhere. '
+      + 'Turn on Instrumental for no singing, or clear the lead sheet to plan a sung one.');
+  }
 
   // Follow lyric tags (#434): the planner writes one section per [Tag] line,
   // in order, labelled with the tag's text, so the score pairs with the lyrics
