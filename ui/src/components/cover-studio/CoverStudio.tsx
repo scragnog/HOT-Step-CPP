@@ -332,6 +332,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [completedSource, setCompletedSource] = useState<string | null>(null);
   const coverOpenRef = useRef(0);
+  // Renders still reading the open cover (their draft is not made yet).
+  const [preparingRenders, setPreparingRenders] = useState(0);
   // The render workflow reports no percentage; the queue item carries the engine's.
   const genProgress = 0;
   const [genStage, setGenStage] = useState('');
@@ -1550,9 +1552,9 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
 
   /** Runs a render workflow job under its queue item: names its stage as it moves, then completes or
    *  fails the item. Resolves null on success, else the failure message. */
-  const trackCoverRender = async (qId: string, start: () => Promise<{ job: { id: string } }>): Promise<string | null> => {
+  const trackCoverRender = async (qId: string, start: () => Promise<{ job: { id: string } }>,
+    opened = coverOpenRef.current): Promise<string | null> => {
     let workflowId = '';
-    const opened = coverOpenRef.current;
     try {
       if (!token) throw new Error('Sign in first');
       const { job } = await start();
@@ -1596,6 +1598,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     if (!token) return;
     const backend = useBackendStore.getState().activeBackendId;
     const renderSourceKey = sourceKey;
+    // The cover this render belongs to: a later preset is submitted after another may be open.
+    const opened = coverOpenRef.current;
     setHeartmulaError('');
     const queueTitle = songArtist ? `${songTitle || 'Cover'} (${songArtist} Cover)` : (songTitle || 'Cover');
     const queueArtist = audioTransformMode || useOriginalRecording ? ''
@@ -1611,11 +1615,13 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     });
     setIsGenerating(true);
     void (async () => {
+      setPreparingRenders(n => n + 1);
       const draft = coverDraftFor();
+      void draft.catch(() => {}).then(() => setPreparingRenders(n => n - 1));
       for (const { qId, input } of submissions) {
         const submitted = draft.then(ref => coverWorkflowApi.render({ ...input, ...ref }));
-        void trackCoverRender(qId, () => submitted).then(failure => {
-          if (failure && backend === 'heartmula' && useBackendStore.getState().activeBackendId === backend && sourceKeyRef.current === renderSourceKey) setHeartmulaError(failure);
+        void trackCoverRender(qId, () => submitted, opened).then(failure => {
+          if (failure && backend === 'heartmula' && useBackendStore.getState().activeBackendId === backend && sourceKeyRef.current === renderSourceKey && opened === coverOpenRef.current) setHeartmulaError(failure);
         });
         // Wait for the queue acknowledgement before submitting the next preset.
         await submitted.catch(() => {});
@@ -1943,7 +1949,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
                 ? 'border-pink-500 text-pink-700 dark:text-pink-300' : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'}`}>{label}</button>)}
         </div>}
         <SavedCovers control={draft} signedIn={!!token}
-          locked={sourceChanging || (isUploading && sheetActivity !== 'transcribe') || isGenerating || sheetActivity === 'approve' || scoreDetailsSaving || build.busy}
+          locked={sourceChanging || (isUploading && sheetActivity !== 'transcribe') || preparingRenders > 0 || sheetActivity === 'approve' || scoreDetailsSaving || build.busy}
           saveLocked={sheetPreparing}
           complete={completedSource === sourceKey} onNew={newCover} apply={applyDraft} refuse={refuseCover} />
       </div>

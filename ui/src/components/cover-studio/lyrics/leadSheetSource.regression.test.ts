@@ -123,12 +123,13 @@ test('a restored recording that changes the source key does not start transcript
 
 test('Saved covers and New stay available during transcription, including its temporary upload', () => {
   const state = { sheetActivity: 'transcribe', sheetPreparing: true, sourceChanging: false, isUploading: false,
-    isGenerating: false, scoreDetailsSaving: false, build: { busy: false } };
+    preparingRenders: 0, scoreDetailsSaving: false, build: { busy: false } };
   assert.equal(handler('locked', state), false);
   assert.equal(handler('saveLocked', state), true);
   assert.equal(handler('locked', { ...state, isUploading: true }), false);
   assert.equal(handler('locked', { ...state, sheetActivity: 'approve' }), true);
-  assert.equal(handler('locked', { ...state, isGenerating: true }), true);
+  assert.equal(handler('locked', { ...state, isGenerating: true }), false, 'a queued render holds its own request');
+  assert.equal(handler('locked', { ...state, preparingRenders: 1 }), true, 'its draft is still being made');
 });
 
 test('opening a saved cover cancels only after confirmation and ignores a late same-source transcript', async () => {
