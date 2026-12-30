@@ -615,10 +615,19 @@ const AppContent: React.FC = () => {
   }, [navigateTo, setCreateTab]);
 
   // Send-to-Cover handler — loads a library track into Cover Studio (#61)
-  const [coverSource, setCoverSource] = useState<{ song: Song; timestamp: number } | null>(null);
+  const [coverSource, setCoverSource] = useState<{ song: Song; timestamp: number; reopen?: boolean } | null>(null);
   const handleSendToCover = useCallback((song: Song) => {
     setCoverSource({ song, timestamp: Date.now() });
     navigateTo('cover-studio');
+  }, [navigateTo]);
+  // "Reopen in Cover Studio" from the shared song menu (SongActionsMenu).
+  useEffect(() => {
+    const handler = (e: Event) => {
+      setCoverSource({ song: (e as CustomEvent).detail.song, timestamp: Date.now(), reopen: true });
+      navigateTo('cover-studio');
+    };
+    window.addEventListener('song-reopen-cover', handler);
+    return () => window.removeEventListener('song-reopen-cover', handler);
   }, [navigateTo]);
 
   // Metadata editor (#60)

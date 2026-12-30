@@ -28,7 +28,7 @@ import { LatentImport } from '@/components/shared/songs/LatentImport';
 import { CoverArtSubjectSection } from '@/components/shared/songs/CoverArtSubjectSection';
 import { AiGenerateModal, type AiGenerateResult } from './AiGenerateModal';
 import { Mm3ComposeButton } from './Mm3ComposeButton';
-import { applyCreateDraft, createContentParams, createYue2AdapterSelection, createYue2Replay, liveBackendRefusal, missingYue2AdapterFolder } from './createContent';
+import { applyCreateDraft, applySongEngineParams, createContentParams, createYue2AdapterSelection, createYue2Replay, liveBackendRefusal, missingYue2AdapterFolder } from './createContent';
 import { useStudioDraftMirror } from '@/services/studioDraftMirror';
 import { StudioDraftPicker } from '@/components/shared/overlays/StudioDraftPicker';
 import { useBackendStore } from '@/stores/backendStore';
@@ -501,29 +501,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
     if (gpData.timeSignature) setTimeSignature(gpData.timeSignature);
     if (gpData.duration) setDuration(typeof gpData.duration === 'string' ? parseFloat(gpData.duration) : gpData.duration);
     if (gpData.vocalLanguage) setVocalLanguage(gpData.vocalLanguage);
-    // Engine params — full reproducibility
-    if (gpData.inferenceSteps) gp.setInferenceSteps(gpData.inferenceSteps);
-    if (gpData.guidanceScale !== undefined) gp.setGuidanceScale(gpData.guidanceScale);
-    if (gpData.cfgIntervalStart !== undefined) gp.setCfgIntervalStart(gpData.cfgIntervalStart);
-    if (gpData.cfgIntervalEnd !== undefined) gp.setCfgIntervalEnd(gpData.cfgIntervalEnd);
-    if (gpData.retakeSeed !== undefined) gp.setRetakeSeed(gpData.retakeSeed);
-    if (gpData.retakeVariance !== undefined) gp.setRetakeVariance(gpData.retakeVariance);
-    if (gpData.cfgCutoffRatio !== undefined) gp.setCfgCutoffRatio(gpData.cfgCutoffRatio);
-    if (gpData.lmCfgCutoffRatio !== undefined) gp.setLmCfgCutoffRatio(gpData.lmCfgCutoffRatio);
-    if (gpData.cacheRatio !== undefined) gp.setCacheRatio(gpData.cacheRatio);
-    // baseSeed (the typed seed) over the rendered one, so reusing variation
-    // 2.1 does not shift the base by one and re-roll the wildcard expansion.
-    if (yue2Reuse && gpData.seed !== undefined) gp.setSeed(gpData.seed);
-    else if (gpData.baseSeed !== undefined) gp.setSeed(gpData.baseSeed);
-    else if (gpData.seed !== undefined) gp.setSeed(gpData.seed);
-    if (yue2Reuse && gpData.seed !== undefined) gp.setRandomSeed(false);
-    else if (gpData.randomSeed !== undefined) gp.setRandomSeed(gpData.randomSeed);
-    if (gpData.lmSeed !== undefined) gp.setLmSeed(gpData.lmSeed);
-    if (gpData.lmSeedFollowsDit !== undefined) gp.setLmSeedFollowsDit(gpData.lmSeedFollowsDit);
-    if (gpData.shift !== undefined) gp.setShift(gpData.shift);
-    if (gpData.inferMethod) gp.setInferMethod(gpData.inferMethod);
-    if (gpData.scheduler) gp.setScheduler(gpData.scheduler);
-    if (gpData.guidanceMode) gp.setGuidanceMode(gpData.guidanceMode);
+    applySongEngineParams(gpData, gp, yue2Reuse);
     if (yue2Reuse) {
       const replay = createYue2Replay(gpData);
       setContinuation(replay.continuation);
@@ -582,28 +560,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, activeJobC
       }
       gp.setBatchSize(1);
     } else if (gpData.batchSize) gp.setBatchSize(gpData.batchSize);
-    if (gpData.useCotCaption !== undefined) gp.setUseCotCaption(gpData.useCotCaption);
-    if (gpData.skipLm !== undefined) gp.setSkipLm(gpData.skipLm);
-    // Adapter
-    if (gpData.adapter || gpData.loraPath) gp.setAdapter(gpData.adapter || gpData.loraPath);
-    if (gpData.adapterScale ?? gpData.loraScale) gp.setAdapterScale(gpData.adapterScale ?? gpData.loraScale);
-    if (gpData.adapterGroupScales) gp.setAdapterGroupScales(gpData.adapterGroupScales);
-    if (gpData.adapterMode) gp.setAdapterMode(gpData.adapterMode);
-    // Model selection
-    if (gpData.ditModel) gp.setDitModel(gpData.ditModel);
-    if (gpData.lmModel) gp.setLmModel(gpData.lmModel);
-    if (gpData.vaeModel) gp.setVaeModel(gpData.vaeModel);
-    // DCW
-    if (gpData.dcwEnabled !== undefined) gp.setDcwEnabled(gpData.dcwEnabled);
-    if (gpData.dcwMode) gp.setDcwMode(gpData.dcwMode);
-    if (gpData.dcwLowScaler !== undefined) gp.setDcwLowScaler(gpData.dcwLowScaler);
-    if (gpData.dcwHighScaler !== undefined) gp.setDcwHighScaler(gpData.dcwHighScaler);
-    // Post-processing
-    if (gpData.postProcessingEnabled !== undefined) gp.setPostProcessingEnabled(gpData.postProcessingEnabled);
-    if (gpData.masteringEnabled !== undefined) gp.setMasteringEnabled(gpData.masteringEnabled);
-    if (gpData.masteringReference !== undefined) gp.setMasteringReference(gpData.masteringReference);
-    // Songs from before the dial, or rendered without a reference, carry no value: 1 is the old behaviour.
-    gp.setTimbreReferenceStrength(typeof gpData.timbreReferenceStrength === 'number' ? gpData.timbreReferenceStrength : 1);
   }, [reuseData?.timestamp]);
 
   // ── AI generation result handler ──

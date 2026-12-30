@@ -205,10 +205,26 @@ reference in every mode. **Seed**, **Planner seed** and **Generate cover** remai
 LM sampling and adapter scales come from the top bar. The saved song facts record
 the mode and its sliders, launder settings, and the semantic bias when Match is below 100.
 
+## Reopening a cover
+
+A song Cover Studio made has **Reopen in Cover Studio** in its track menu. It opens
+the setup that rendered that song: source recording, score, lyrics, engine, adapters,
+style and seed. The engine is switched for you. It asks first if the cover already open
+has unsaved changes, and it opens as a new cover, not over a saved one.
+
+The song's own settings are used, so editing a saved cover afterwards changes nothing here.
+Only what was stored comes back:
+
+- If the source recording has been deleted, the rest opens and a message says so.
+- A stem mix is not stored: the whole recording is loaded as the source.
+- YuE2 and HeartMuLa scores need approving again, as with any reopened cover.
+- Older covers, and songs saved from **Build by section**, open from the song alone, so
+  some studio controls stay at their defaults.
+
 ## ACE workflow
 
 1. Drop a source track of up to 200 MB into the upload zone (MP3, WAV, FLAC, OGG, M4A, Opus, AAC),
-   or send one over from [Library](library.md) with "Send to Cover Studio". A
+   or send one over from [Library](library.md) with "Use as cover source". A
    Library song uses its stored BPM and key when it has them. A
    `.latent`/`.hslat` file exported from an earlier HOT-Step generation can be
    imported instead of audio, and pre-fills lyrics, caption, BPM and key from its
@@ -310,8 +326,8 @@ source audio ID. A source identity can be a stored URL or ID; a recording
 hash is not currently saved with the song.
 
 Export Params retains the stored cover metadata and YuE2 score. Edit still
-opens Create and does not reload Cover Studio or its source. Use a saved
-Cover Studio draft to resume the workflow.
+opens Create and does not reload Cover Studio or its source; use
+[Reopen in Cover Studio](#reopening-a-cover) for that.
 
 ## YuE2 workflow
 

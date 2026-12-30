@@ -149,3 +149,54 @@ export function applyCreateDraft(body: { fields: Record<string, unknown> }, writ
 export function liveBackendRefusal(activeBackendId: () => string | null | undefined, nameOf: (backendId: string) => string) {
   return (body: { backendId?: string }) => createDraftBackendRefusal(body, activeBackendId(), nameOf);
 }
+
+/** The engine settings a saved song was rendered with, put back on the global
+ *  bar: Create's Reuse and Cover Studio's reopen. Batch size and the backend's
+ *  own knobs are the caller's. */
+export function applySongEngineParams(saved: Record<string, any>, gp: any, yue2: boolean): void {
+  // Engine params — full reproducibility
+  if (saved.inferenceSteps) gp.setInferenceSteps(saved.inferenceSteps);
+  if (saved.guidanceScale !== undefined) gp.setGuidanceScale(saved.guidanceScale);
+  if (saved.cfgIntervalStart !== undefined) gp.setCfgIntervalStart(saved.cfgIntervalStart);
+  if (saved.cfgIntervalEnd !== undefined) gp.setCfgIntervalEnd(saved.cfgIntervalEnd);
+  if (saved.retakeSeed !== undefined) gp.setRetakeSeed(saved.retakeSeed);
+  if (saved.retakeVariance !== undefined) gp.setRetakeVariance(saved.retakeVariance);
+  if (saved.cfgCutoffRatio !== undefined) gp.setCfgCutoffRatio(saved.cfgCutoffRatio);
+  if (saved.lmCfgCutoffRatio !== undefined) gp.setLmCfgCutoffRatio(saved.lmCfgCutoffRatio);
+  if (saved.cacheRatio !== undefined) gp.setCacheRatio(saved.cacheRatio);
+  // baseSeed (the typed seed) over the rendered one, so reusing variation
+  // 2.1 does not shift the base by one and re-roll the wildcard expansion.
+  if (yue2 && saved.seed !== undefined) gp.setSeed(saved.seed);
+  else if (saved.baseSeed !== undefined) gp.setSeed(saved.baseSeed);
+  else if (saved.seed !== undefined) gp.setSeed(saved.seed);
+  if (yue2 && saved.seed !== undefined) gp.setRandomSeed(false);
+  else if (saved.randomSeed !== undefined) gp.setRandomSeed(saved.randomSeed);
+  if (saved.lmSeed !== undefined) gp.setLmSeed(saved.lmSeed);
+  if (saved.lmSeedFollowsDit !== undefined) gp.setLmSeedFollowsDit(saved.lmSeedFollowsDit);
+  if (saved.shift !== undefined) gp.setShift(saved.shift);
+  if (saved.inferMethod) gp.setInferMethod(saved.inferMethod);
+  if (saved.scheduler) gp.setScheduler(saved.scheduler);
+  if (saved.guidanceMode) gp.setGuidanceMode(saved.guidanceMode);
+  if (saved.useCotCaption !== undefined) gp.setUseCotCaption(saved.useCotCaption);
+  if (saved.skipLm !== undefined) gp.setSkipLm(saved.skipLm);
+  // Adapter
+  if (saved.adapter || saved.loraPath) gp.setAdapter(saved.adapter || saved.loraPath);
+  if (saved.adapterScale ?? saved.loraScale) gp.setAdapterScale(saved.adapterScale ?? saved.loraScale);
+  if (saved.adapterGroupScales) gp.setAdapterGroupScales(saved.adapterGroupScales);
+  if (saved.adapterMode) gp.setAdapterMode(saved.adapterMode);
+  // Model selection
+  if (saved.ditModel) gp.setDitModel(saved.ditModel);
+  if (saved.lmModel) gp.setLmModel(saved.lmModel);
+  if (saved.vaeModel) gp.setVaeModel(saved.vaeModel);
+  // DCW
+  if (saved.dcwEnabled !== undefined) gp.setDcwEnabled(saved.dcwEnabled);
+  if (saved.dcwMode) gp.setDcwMode(saved.dcwMode);
+  if (saved.dcwLowScaler !== undefined) gp.setDcwLowScaler(saved.dcwLowScaler);
+  if (saved.dcwHighScaler !== undefined) gp.setDcwHighScaler(saved.dcwHighScaler);
+  // Post-processing
+  if (saved.postProcessingEnabled !== undefined) gp.setPostProcessingEnabled(saved.postProcessingEnabled);
+  if (saved.masteringEnabled !== undefined) gp.setMasteringEnabled(saved.masteringEnabled);
+  if (saved.masteringReference !== undefined) gp.setMasteringReference(saved.masteringReference);
+  // Songs from before the dial, or rendered without a reference, carry no value: 1 is the old behaviour.
+  gp.setTimbreReferenceStrength(typeof saved.timbreReferenceStrength === 'number' ? saved.timbreReferenceStrength : 1);
+}

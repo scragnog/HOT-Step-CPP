@@ -7,6 +7,7 @@ import { getUserId } from './auth.js';
 import { saveDraftSchema, type StudioDraftBody } from '../contracts/studioDrafts.js';
 import { StudioDrafts, validateDraft, withoutStaleSourceResults } from '../services/studioDrafts/index.js';
 import { WorkflowError } from '../services/workflows/workflowJobs.js';
+import { resolveSourceAudioPath } from '../services/generation/sourceAudio.js';
 
 const commandSchema = z.object({ expectedRevision: z.number().int().nonnegative(), command: z.unknown() });
 
@@ -31,6 +32,8 @@ export function createStudioDraftsRouter(store: StudioDrafts, userIdOf: (req: Re
     return { document: store.command(user(req), input.data.expectedRevision, input.data.command) };
   }));
   router.get('/handoffs/:id', handle(req => ({ document: store.handoff(user(req), String(req.params.id)) })));
+  router.get('/covers/:songId', handle(req => store.coverSetup(user(req), String(req.params.songId),
+    { dataDir: config.data.dir, audioPath: resolveSourceAudioPath })));
   router.get('/drafts', handle(req => ({ documents: store.drafts.listAll(user(req)).filter(d =>
     !req.query.studio || d.body.studio === req.query.studio) })));
   router.post('/drafts', handle(req => {

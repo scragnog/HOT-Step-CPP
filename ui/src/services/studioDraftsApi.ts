@@ -36,6 +36,9 @@ export const studioDraftsApi = {
     request<{ document: PlaylistDocument }>(`${path}/playlist/commands`, 'POST', { expectedRevision, command }),
   handoff: (documentId: string, options: ReadOptions = {}) =>
     request<{ document: WorkflowDocument }>(`${path}/handoffs/${id(documentId)}`, 'GET', undefined, options),
+  /** The setup that made one of the library's covers. */
+  coverSetup: (songId: string) =>
+    request<{ body: StudioDraftBody; sourceMissing: boolean; stemsDropped: boolean }>(`${path}/covers/${id(songId)}`, 'GET'),
   list: (studio?: StudioDraftBody['studio'], options: ReadOptions = {}) =>
     request<{ documents: StudioDraftDocument[] }>(`${path}/drafts${studio ? `?studio=${id(studio)}` : ''}`, 'GET', undefined, options),
   create: (body: StudioDraftBody) =>

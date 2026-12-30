@@ -36,6 +36,8 @@ import {
 } from '@/components/cover-studio/source/coverStudioUtils';
 import { VOCAL_LANGUAGES } from '@/constants/languages';
 import { useStudioDraftMirror } from '../../services/studioDraftMirror';
+import { studioDraftsApi } from '../../services/studioDraftsApi';
+import { applyReopenedEngine } from './reopenEngine';
 import { SavedCovers } from './SavedCovers';
 import { exportPrepare, structureHash, withoutAlignment, type PrepareV2 } from '@/utils/lyrics/yue2Prepare';
 import { normalizeAbc } from '../../../../server/src/contracts/yue2Prepare';
@@ -119,8 +121,9 @@ function buildSettingsOf(params: Record<string, unknown>): BuildSettings {
 }
 
 interface CoverStudioProps {
-  /** A library track to load as the cover source (from "Send to Cover Studio", #61). */
-  coverSource?: { song: Song; timestamp: number } | null;
+  /** A library track from the song menu: to cover ("Use as cover source", #61), or with `reopen`
+   *  to open the setup that made it (#531). */
+  coverSource?: { song: Song; timestamp: number; reopen?: boolean } | null;
 }
 
 export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
@@ -705,10 +708,22 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
       origin: data.metadataAvailable ? 'dataset' : 'analysis' };
   };
 
-  // ── "Send to Cover Studio" — load a library track as the cover source (#61) ──
+  // A cover being reopened from the library: fetched, then waiting for its engine.
+  const [reopening, setReopening] = useState<{ setup: Awaited<ReturnType<typeof studioDraftsApi.coverSetup>>;
+    params: Record<string, any>; ready: boolean } | null>(null);
+
+  // ── "Use as cover source" — load a library track as the cover source (#61) ──
   useEffect(() => {
     if (!coverSource || coverSourceConsumed(coverSource.timestamp)) return;
     noteCoverSourceConsumed(coverSource.timestamp);
+    if (coverSource.reopen) {
+      const song: any = coverSource.song;
+      void studioDraftsApi.coverSetup(String(song.id))
+        .then(setup => setReopening({ setup, params: song.generationParams || song.generation_params || {}, ready: false }))
+        // Transport failures already toast via the global handler.
+        .catch(() => {});
+      return;
+    }
     // Another track is another cover: it must not become the next Save of the saved one.
     if (draft.named && !draft.reset(() => {},
       t('cover.projects.resetPrompt', 'Start a new cover and discard the unsaved changes to this cover?'))) return;
@@ -780,6 +795,32 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     showToast(t('cover.loadedFromLibrary', 'Loaded source from library'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coverSource?.timestamp]);
+
+  // Reopen a cover (#531): give up the open one (asking first), select its
+  // engine, then fill the form on the next render, when that engine is live.
+  useEffect(() => {
+    if (!reopening) return;
+    const { setup, params, ready } = reopening;
+    const backend = setup.body.backendId ?? 'ace';
+    if (!ready) {
+      if (!newCover()) { setReopening(null); return; }
+      void (async () => {
+        if (useBackendStore.getState().activeBackendId !== backend) await useBackendStore.getState().switchBackend(backend);
+        if (useBackendStore.getState().activeBackendId === backend) { setReopening({ ...reopening, ready: true }); return; }
+        setReopening(null);
+        showToast(t('cover.projects.switchEngine', 'Select {{engine}} before opening this cover.', { engine: backend }));
+      })();
+      return;
+    }
+    setReopening(null);
+    applyReopenedEngine(params, backend);
+    applyDraft(setup.body);
+    const arScale = Number(params.yue2Pick?.lmAdapterArScale);
+    if (Number.isFinite(arScale)) setCoverArStrength(clampCoverAr(arScale));
+    if (setup.sourceMissing) showToast(t('cover.reopen.sourceGone', 'The source recording is gone. The rest of the cover is open; load the recording again to render it.'));
+    else if (setup.stemsDropped) showToast(t('cover.reopen.stemsDropped', 'This cover used a stem mix, which is not stored. The whole recording is loaded as the source.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reopening]);
 
   // ── Load artists on mount ──
   // Bulk snapshots avoid a per-artist and per-album request fan-out.

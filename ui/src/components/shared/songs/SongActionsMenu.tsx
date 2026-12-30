@@ -647,10 +647,19 @@ export const SongActionsMenu: React.FC<SongActionsMenuProps> = ({
               title={t('songActions.reuseScoreHint', 'Open Create with the ABC score of this track, so a new prompt, genre or singer keeps the same score')}
             />
           )}
+          {gp?.source === 'cover-studio' && (
+            <Item
+              icon={<Disc3 size={14} />}
+              label={t('songActions.reopenCover', 'Reopen in Cover Studio')}
+              title={t('songActions.reopenCoverHint', 'Open the source, score, lyrics and settings that made this cover')}
+              onClick={() => act(() => window.dispatchEvent(new CustomEvent('song-reopen-cover', { detail: { song } })))}
+              tone="text-cyan-400 hover:bg-cyan-500/10"
+            />
+          )}
           {onSendToCover && (
             <Item
               icon={<Disc3 size={14} />}
-              label={t('library.sendToCover', 'Send to Cover Studio')}
+              label={t('library.sendToCover', 'Use as cover source')}
               onClick={() => act(onSendToCover)}
               tone="text-cyan-400 hover:bg-cyan-500/10"
             />

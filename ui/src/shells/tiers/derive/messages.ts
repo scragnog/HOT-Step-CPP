@@ -244,7 +244,7 @@ export const EN: { [id: string]: string } = {
   'gen.menu.repaint.switch': 'Switches to ACE-Step 1.5 and puts Repaint on the desk',
   'gen.menu.reuse': 'Reuse its {box}',
   'gen.menu.reuse.small': 'Puts it in the box, with Undo',
-  'gen.menu.cover': 'Send to Cover Studio',
+  'gen.menu.cover': 'Use as cover source',
   'gen.menu.cover.small': 'Opens it there as the source',
   'gen.menu.builder': 'Extend in Song Builder',
   'gen.menu.builder.here': 'Adds sections with repaint extensions',

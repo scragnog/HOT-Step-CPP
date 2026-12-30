@@ -5,6 +5,7 @@ import { DRAFT_SOURCE_FIELDS, DRAFT_SOURCE_RESULT_FIELDS, RAW_STRING_DRAFT_KEYS,
 import { TypedDocuments, WorkflowDocuments, registerDocumentKind } from '../workflows/revisions.js';
 import { WorkflowError } from '../workflows/workflowJobs.js';
 import { resolveAudioAsset } from '../assets/audioAssets.js';
+import { coverSetupFromSong, type CoverSetupDeps } from './coverSetup.js';
 
 export const playlistKind = registerDocumentKind({ kind: 'studio.playlist', scope: 'user', schemaVersion: 1, schema: playlistSchema });
 export const draftKind = registerDocumentKind({ kind: 'studio.draft', scope: 'user', schemaVersion: 1, schema: studioDraftSchema });
@@ -57,6 +58,11 @@ export class StudioDrafts {
     if (document.kind !== 'cover-draft')
       throw new WorkflowError(404, `Handoff ${id} not found`);
     return document;
+  }
+
+  /** The setup that made one of the library's covers, as a draft to open. */
+  coverSetup(userId: string, songId: string, deps: CoverSetupDeps) {
+    return coverSetupFromSong(this.db, songId, userId, deps);
   }
 
   sourceError(userId: string, body: StudioDraftBody, dataDir: string): string | null {
