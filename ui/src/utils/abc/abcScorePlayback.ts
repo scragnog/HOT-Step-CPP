@@ -1,7 +1,19 @@
 import abcjs, { type SynthOptions, type TuneObject } from 'abcjs';
 import { toast } from 'react-toastify';
 import i18n from '@/i18n';
+import { emit } from '@/utils/appEvents';
 import { errorMessage } from '@/utils/format/errorMessage';
+
+// Several transports can be mounted. Only signal the first start and last stop.
+const playingScores = new Set<object>();
+
+export function setScorePlaying(owner: object, playing: boolean): void {
+  const wasPlaying = playingScores.size > 0;
+  if (playing) playingScores.add(owner);
+  else playingScores.delete(owner);
+  const isPlaying = playingScores.size > 0;
+  if (wasPlaying !== isPlaying) emit('score-playback-change', isPlaying);
+}
 
 export const scoreSynthOptions = {
   soundFontUrl: '/soundfonts/fluidr3-gm-cbd6b6f/',
@@ -44,6 +56,24 @@ export function createScoreController() {
     isStarted: boolean;
     runWhenReady(action: (arg: unknown) => unknown, arg: unknown): Promise<unknown>;
   };
+  // abcjs calls onFinished at the natural end, but uses pause() for
+  // transport clicks, range stops and disposal. Loops stay active.
+  const { load, pause } = controller;
+  controller.load = (host, cursor, options) => load(host, {
+    ...cursor,
+    onStart() {
+      setScorePlaying(controller, true);
+      cursor?.onStart?.();
+    },
+    onFinished() {
+      setScorePlaying(controller, false);
+      cursor?.onFinished?.();
+    },
+  }, options);
+  controller.pause = () => {
+    pause();
+    setScorePlaying(controller, false);
+  };
   let playbackVersion = 0;
   const runWhenReady = controller.runWhenReady;
   controller.runWhenReady = async (action, arg) => {
@@ -54,6 +84,7 @@ export function createScoreController() {
       }, arg);
     } catch (error) {
       controller.isLoading = false;
+      setScorePlaying(controller, false);
       reportScorePlaybackError(error);
     }
   };

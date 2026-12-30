@@ -383,7 +383,13 @@ export function useYue2LeadSheet({
       const marks = abcSectionMarks(abc);
       let section = -1, playingNow: number | null = null;
       synth.load(audioHost, {
-        onStart() { lit.forEach(el => el.classList.remove('abcjs-highlight')); lit = []; onPlayingRef.current?.(true); },
+        onStart() {
+          // AudioContext.resume() can finish after the score view closes.
+          if (!control) { queueMicrotask(() => synth.pausePlayback()); return; }
+          lit.forEach(el => el.classList.remove('abcjs-highlight'));
+          lit = [];
+          onPlayingRef.current?.(true);
+        },
         onEvent(ev: { elements?: Element[][]; startCharArray?: number[]; left?: number | null; top?: number | null; height?: number | null }) {
           const char = ev.startCharArray?.find(value => typeof value === 'number');
           const index = char === undefined ? -1 : sectionAtChar(marks, char);

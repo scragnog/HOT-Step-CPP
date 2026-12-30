@@ -386,6 +386,11 @@ Cover Studio draft to resume the workflow.
    SoundFont, the preview uses the bundled piano, choir and percussion samples
    and plays other MIDI programs on piano. The notation and section colours
    follow the app theme.
+
+   Playing a score pauses the main player if it was playing. It resumes about
+   a second after the score stops or ends. Loops and quick restarts keep it
+   paused. Press **Play** on the main player yourself to cancel automatic resume.
+
    **MIDI**, beside the ABC/Chart
    switch, downloads the score as a MIDI file: the vocal and instrumental lines as
    separate tracks and the chord symbols as a comping track, at the score's tempo

@@ -55,7 +55,32 @@ export function pauseGlobalPlayback(): void {
   if (_state.isPlaying) togglePlay();
 }
 
+// Keep the main track paused across short gaps between score fragments.
+let resumeTrackId: string | null = null;
+let scoreResumeTimer: ReturnType<typeof setTimeout> | undefined;
+
+if (typeof window !== 'undefined') window.addEventListener('score-playback-change', event => {
+  if ((event as CustomEvent<boolean>).detail) {
+    if (scoreResumeTimer !== undefined) {
+      clearTimeout(scoreResumeTimer);
+      scoreResumeTimer = undefined;
+    } else if (_state.isPlaying && _state.currentTrack) {
+      resumeTrackId = _state.currentTrack.id;
+      pauseGlobalPlayback();
+    }
+    return;
+  }
+  scoreResumeTimer = setTimeout(() => {
+    scoreResumeTimer = undefined;
+    const id = resumeTrackId;
+    resumeTrackId = null;
+    if (id && _state.currentTrack?.id === id && !_state.isPlaying) togglePlay();
+  }, 1000);
+});
+
 function stopVstMonitorIfActive(): void {
+  // Starting the main player manually cancels even a pending score resume.
+  resumeTrackId = null;
   _externalPausers.forEach(fn => { try { fn(); } catch { /* ignore */ } });
   try {
     const vst = useVstChainStore.getState();

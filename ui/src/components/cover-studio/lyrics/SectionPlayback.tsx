@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import abcjs from 'abcjs';
-import { reportScorePlaybackError, scoreSynthOptions, withBundledScorePrograms } from '@/utils/abc/abcScorePlayback';
+import { reportScorePlaybackError, scoreSynthOptions, setScorePlaying, withBundledScorePrograms } from '@/utils/abc/abcScorePlayback';
 import { withChoirVocal } from '@/utils/abc/abcChoirVocal';
 import { Toggle } from '@/components/shared/controls/Toggle';
 import { barTimes, spanSeconds } from '@/components/cover-studio/build/prepareView';
@@ -87,6 +87,7 @@ export function useSectionPlayer(abc: string, recordingUrl: string) {
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
     audio.current?.pause();
+    setScorePlaying(synth, false);
     void synth.current?.ready.then(s => { try { s.stop(); } catch { /* never started */ } }, () => {});
     setPlaying(null);
   };
@@ -128,6 +129,7 @@ export function useSectionPlayer(abc: string, recordingUrl: string) {
     if (run.current !== mine) return;
     const begin = () => { s.start(); s.seek(w.from, 'seconds'); };
     begin();
+    setScorePlaying(synth, true);
     setPlaying('score');
     const started = performance.now();
     let at = started;
