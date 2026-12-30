@@ -739,7 +739,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
 
     // Text + style descriptions
     setSongTitle(s.title || '');
-    if (s.artistName) setSongArtist(s.artistName);
+    // Cleared when the song has none: the last cover's artist is not this one's.
+    setSongArtist(s.artistName || '');
     setLyrics(s.lyrics || gpData.lyrics || '');
     setArtistCaption(mm3Mode ? '' : s.style || s.caption || gpData.caption || '');
 
