@@ -39,7 +39,7 @@ __setCaller(async (_method, route) => {
   return { status: 404, data: { error: route } };
 });
 
-const ACE = { backend: 'ace', features: { stems: true, lyrics: true } };
+const ACE = { backend: 'ace', features: { stems: true, lyrics: true, lego: true, repaint: true } };
 const SA3 = { backend: 'sa3', features: { stems: false } };
 
 async function get(p: string, headers: Record<string, string> = {}) {
@@ -67,6 +67,13 @@ test('modes lists every DAW mode with needs_source and supported, and marks comp
   assert.equal(byId.complete.supported, false, "parseDawRequest rejects 'complete', so the document must not advertise it");
   assert.equal(byId.text2music.supported, true);
   assert.equal(byId.lego.supported, true);
+  assert.equal(byId.repaint.supported, true);
+});
+
+test('lego and repaint follow the backend feature flags', async () => {
+  manifest = { backend: 'yue2', features: { lego: false, repaint: false } };
+  const { body } = await get('/capabilities');
+  assert.deepEqual(body.modes.filter((m: any) => m.supported).map((m: any) => m.id), ['text2music']);
 });
 
 test('limits carry the real request bounds (seed 0..SEED_MAX, blend 0..1, steps >= 1)', async () => {
@@ -105,7 +112,7 @@ test('YuE2 cannot extract stems through the DAW API', async () => {
 test('the backend feature flags pass through, and installed DiT kinds are listed', async () => {
   manifest = ACE;
   const { body } = await get('/capabilities');
-  assert.deepEqual(body.features, { stems: true, lyrics: true });
+  assert.deepEqual(body.features, ACE.features);
   assert.deepEqual(body.dit_models.map((m: any) => m.kind).sort(), ['base', 'turbo']);
 });
 

@@ -135,7 +135,7 @@ export function buildCapabilitiesV2(manifest: any, ditModels: DawDitModel[], reg
     features: manifest?.features && typeof manifest.features === 'object' ? { ...manifest.features } : {},
     modes: DAW_MODES.map((id) => ({
       id,
-      supported: id === 'stems' ? supportsStems : id !== 'complete',
+      supported: id === 'stems' ? supportsStems : id === 'text2music' || (id !== 'complete' && manifest?.features?.[id] === true),
       needs_source: modeNeedsSource(id),
     })),
     limits: { seed_max: SEED_MAX, seed_blend: [0, 1], cover_strength: [0, 1], steps_min: 1, guidance_min: 0 },
