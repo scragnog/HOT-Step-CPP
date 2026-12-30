@@ -284,10 +284,38 @@ The server binds `127.0.0.1` and only answers other machines when you opt in:
 - Using the UI by name (MagicDNS or a LAN hostname): set `CORS_ORIGINS=http://<name>:3001`.
   `ALLOWED_HOSTS` alone lets GET requests through, but writes from that page get 403.
   `CORS_ORIGINS` also adds the name to the `Host` allowlist, so one setting covers both.
-- Using the UI by Tailscale or LAN IP needs nothing beyond `SERVER_HOST`.
+- Using the UI by Tailscale or LAN IP needs no extra host settings. Remote users still log in.
 
 `.env.example` also lists `VITE_PORT` and `VITE_HOST`. Nothing reads them: `dev.bat` starts
 Vite with `--port 3000 --host`, and `ui/vite.config.ts` sets port 3000 and host `0.0.0.0`.
+
+## Remote login
+
+Login is on by default. Change these settings in the environment or `.env` and
+restart HOT-Step. To add devices and issue tokens, use
+[Settings > Remote access](../user/studios/settings.md#remote-access).
+
+- `HOTSTEP_SETUP_KEY` lets a browser log in without waiting for approval.
+  Generate a random secret of at least 20 characters for Docker or RunPod.
+  An empty or shorter key disables key login. Anyone with the key can log in
+  again, so change it if it leaks and revoke any unwanted sessions.
+- `HOTSTEP_REMOTE_LOGIN=off` restores the old rules, including the old worker
+  token check. **Anyone who can reach an ordinary server then has full
+  control. Never turn login off on a pod.** The switch is outside Settings.
+
+| Caller with login enabled | Access |
+|---|---|
+| Local user on `localhost` | Full access without login. This PC's own LAN address counts as remote. |
+| Remote visitor | Login page, session check and login requests under `/api/remote-access`, and a minimal `/api/health` reply. Protected requests such as `GET /api/songs` return 401 `login_required`. |
+| Signed-in browser | Owner access, including managing devices and tokens. The HttpOnly cookie lasts 30 days. Writes require an allowed Origin. |
+| Script with `X-HotStep-Token` | Owner access for 90 days, including managing other logins. Send the token value directly in this header. For the HOT-Step MCP server set `HOTSTEP_TOKEN` in its environment. |
+| Controller with `x-hotstep-worker-token` | `/api/training` and its subroutes, plus health. No access to `/api/shutdown`. |
+| DAW client | `/api/v1/daw` uses its own local access and `X-DAW-Key` rules. |
+
+**Reverse proxies on this PC must send `X-Forwarded-For` with the actual
+client address.** If the proxy connects over loopback and rewrites Host to
+localhost, visitors can look local and skip login. Set `CORS_ORIGINS` to the
+public browser origin, including scheme and any nonstandard port.
 
 ## Engine
 
@@ -406,8 +434,9 @@ Exposed in Settings > Environment > Server and hot-reloaded. Code: `server/src/s
 | Variable | Default | Effect |
 |---|---|---|
 | `TRAINING_WORKERS` | empty | Workers this machine drives: `Name=http://host:3001`, comma-separated. Enables `/api/workers` and the studio's Train on / Run on controls |
-| `TRAINING_WORKER_TOKEN` | empty | Sent as `x-hotstep-worker-token` on every call to a worker |
-| `WORKER_TOKEN` | empty | Set = this machine is a worker: every `/api` request from a non-loopback address must carry this token (401 otherwise) |
+| `TRAINING_WORKER_TOKENS` | empty | Per-worker secrets on the controller, `Name=token,Name2=token`. Match names in `TRAINING_WORKERS`. Only the first `=` in each entry separates name and token. |
+| `TRAINING_WORKER_TOKEN` | empty | Fallback for workers missing from the list. The controller sends the selected secret in `x-hotstep-worker-token`. |
+| `WORKER_TOKEN` | empty | On the worker, set the same secret the controller sends. With remote login on, a worker without a token refuses the controller. |
 
 The server binds `127.0.0.1` by default, so a worker must also set `SERVER_HOST=0.0.0.0` or the controller cannot reach it. Set `WORKER_TOKEN` too. The server logs a warning at startup when `WORKER_TOKEN` is set but it is bound to loopback.
 
@@ -437,7 +466,10 @@ The Workers panel calls `GET /api/workers`, which requests each worker's token-g
 ## Other env files
 
 - `.env.docker` is copied to `/app/.env` by the Dockerfile's default `runtime` target and used by
-  `docker-compose.yml`. It points the engine, models and adapters at container paths.
+  `docker-compose.yml`. Keep secrets out of this file. Set `HOTSTEP_SETUP_KEY` in
+  the host shell or Compose project's private `.env` and run `docker compose up -d`
+  to recreate the container with the key. Compose also passes through
+  `HOTSTEP_REMOTE_LOGIN` and `CORS_ORIGINS` when set.
 - `tools/discord-claude/.env.example` configures the Discord bridge tool. The app does not
   read it.
 
@@ -448,7 +480,7 @@ that volume. This container guard also works without `HOT_STEP_ROOT`; the
 release-only data-root selection described above is a separate server mechanism.
 Keep `ACESTEPCPP_MODELS`, `ACESTEPCPP_ADAPTERS` and `DATA_DIR` aligned if you
 override the volume path. See the [RunPod guide](runpod.md) for the layout and
-the unauthenticated HTTP proxy warning.
+the one-minute login check.
 
 ## Adding a variable
 

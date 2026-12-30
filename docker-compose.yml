@@ -41,6 +41,10 @@ services:
       - trt_engine_cache:/app/trt_cache
     env_file:
       - .env.docker
+    environment:
+      - HOTSTEP_SETUP_KEY
+      - HOTSTEP_REMOTE_LOGIN
+      - CORS_ORIGINS
     restart: unless-stopped
 
 volumes:

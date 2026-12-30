@@ -36,6 +36,43 @@ it is not a page reload. The Environment and AI Services fields have no reset ar
 
 Settings use a grid of cards, including paths, GPU selection, storage actions and update information. Labels and controls stay side by side when they fit inside a card; otherwise the control drops below its label. Multi-line text, the training-worker list, the Report form and status banners keep the full width. Tabs wrap so Updates and its notification dot stay visible with the sidebars open.
 
+## Remote access
+
+On the PC running HOT-Step, open `http://localhost:3001` to skip login.
+Even on that PC, its network address counts as another device.
+
+### Add a phone or laptop
+
+Use a trusted home network. HOT-Step uses plain HTTP at home, so someone on
+the same Wi-Fi could copy your login. To let other devices connect, set
+`SERVER_HOST=0.0.0.0` in [your settings file](../../dev/config.md#ports-and-hosts)
+and restart HOT-Step. Keep the port closed to the internet.
+
+1. On the PC, open **Settings > Remote access** and click **Get a code**
+   under **Add a device**.
+2. On your phone, open the PC's network address, for example
+   `http://192.168.1.20:3001`. Name the phone and enter the eight-digit
+   code within five minutes.
+3. Back on the PC, check the request's name and address. Choose **Allow**
+   for your phone or **Deny** if you didn't make the request.
+
+The phone opens HOT-Step automatically and stays logged in for 30 days.
+For Docker or [RunPod](../../dev/runpod.md), use the setup key for your
+first login. You can then approve other devices from that browser.
+
+### Log out a device
+
+In **Settings > Remote access**, find the device by name and last use and
+choose **Log out**. This blocks new requests. An open stream can continue.
+
+### Give a tool access
+
+In **Remote access**, enter the script or app name in **Tool token name**
+and click **Create tool token**. Copy it now. HOT-Step only shows it once. If copying fails over HTTP,
+select the text and copy it manually. The token gives **full owner access**
+for 90 days. Send it in the `X-HotStep-Token` header or set `HOTSTEP_TOKEN`
+for the HOT-Step MCP server. Choose **Revoke** beside the token to stop access.
+
 ## Settings and Lyric Studio backup
 
 The Storage & Data tab can export a versioned JSON backup of application settings and Lyric Studio data. Import validates the file, shows replacement counts, and asks before overwriting. Media files and environment settings are excluded. See [Settings and Lyric Studio backup](../settings-backup.md).
@@ -83,8 +120,8 @@ This tab is a structured editor for `.env`, in four collapsible groups: Engine, 
 | Keep Models in VRAM | Passes `--keep-loaded` to the engine so the loaded models stay resident between generations instead of being reloaded each time: the DiT, adapters and VAE, and on YuE2 the composer and its adapters (CUDA and Mac Metal). A repeat job with the same models and adapter settings loads nothing; a different adapter strength, a cleared adapter or a new quantisation reloads what changed, and an explicit unload clears everything. The cost is the VRAM the loaded models hold, which depends on the model and quantisation. Off by default. Restart required. This is a different control from the "Keep DiT & VAE loaded" toggle on the Performance tab, see [Tips and limits](#tips-and-limits). |
 | Server port | Port the Node server listens on. Restart required. Default `3001`. |
 | Data directory | Where the SQLite database and generated assets are stored. Restart required. Empty uses `library` in the data folder; a development checkout without a data folder uses `server/data`. A relative value resolves against the data folder when there is one. |
-| Training workers / Training worker token | Other PCs this one can train YuE2 batches on, as `Name=http://address:3001`, comma-separated, and the token sent to them. Applies live. See [training on another PC](../training/yue2.md#training-on-another-pc). |
-| Worker token (this PC as a worker) | Set only on a PC that trains for another. API calls from other machines must then carry this token; the PC itself and a browser on it are not affected. Applies live. |
+| Training workers / Training worker tokens | List PCs as `Name=http://address:3001`, separated by commas. Match their tokens by name with `TRAINING_WORKER_TOKENS=Name=token,Name2=token`. Training worker token (singular) covers unlisted names. See [training on another PC](../training/yue2.md#training-on-another-pc). |
+| Worker token (this PC as a worker) | Set only on a PC that trains for another. Use the same token on the controlling PC. It grants training and health access only. Applies live. |
 | Dataset labeling throughput (Essentia / Genius / caption concurrency and intervals) | Rate limits for the background dataset-labeling queue used by Training Studio. Defaults: Essentia concurrency 2, Genius concurrency 1 with a 400 ms minimum interval, AI caption concurrency 1 with a 250 ms minimum interval. Applies live, no restart. |
 | Download folder | Absolute folder that downloaded tracks are saved into, with a toast showing where each one went and an Open folder link that opens it in the file manager on the PC running HOT-Step, with the file selected on Windows and macOS. Empty (the default) keeps normal browser downloads, which also stay the route for the library's zip export. The folder is checked when you save, and an existing file is never overwritten (the new one becomes `name (2).ext`). Applies live. |
 | Save songs as | How new songs and masters are stored in the library: **WAV** (the default) or **FLAC**, which takes about two thirds of the space. 16-bit renders keep every sample, and 32-bit float renders and masters are stored at 24 bits. A render that peaks above full scale stays WAV, because FLAC would clip it; this can happen to the original render of a song that also has a master. The FLAC is written last and checked against the WAV before the WAV is deleted. If anything fails, the WAV stays and the song's log says why. Songs you already have, imported tracks and stems don't change. For an MP3 or Opus copy, use Download. Applies live. |
@@ -210,8 +247,6 @@ Two different "keep loaded" controls exist and they are not the same setting. Th
 The GPU Device picker stores a GPU UUID, not the index shown next to it. `nvidia-smi` and CUDA can enumerate multiple GPUs in different orders, so an index-based pick has historically selected the wrong card on mixed-GPU machines; UUIDs remove that ambiguity. A `.env` written before this fix, or a hand-edited one, still works: the picker resolves an old index-shaped value onto the matching card and re-saves it as a UUID next time you touch the field.
 
 Warm-on-startup, which pre-loads a configured DiT, VAE, and adapter right after the engine boots so the first generation skips the cold start, is not currently exposed on this page. It is `.env`-only and requires "Keep Models in VRAM" to be on as well; see [Configuration](../../dev/config.md).
-
-There is no password to set. HOT-Step runs as a single local user with automatic sign-in, so nothing under Settings configures authentication.
 
 Saving the Environment or AI Services tab only writes keys you changed; unmodified fields are left alone even if they are showing a resolved default rather than something explicitly set in `.env`.
 

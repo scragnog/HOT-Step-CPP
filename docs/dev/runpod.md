@@ -5,11 +5,10 @@ on port 3001 and starts the C++ engine internally on port 8085. The `runpod` Doc
 target includes the app, engine binaries and built-in Lua plugins. Model weights
 are downloaded after deployment. This guide covers GPU Pods, not Serverless workers.
 
-> **No authentication:** this Pod has no app login. RunPod's HTTP proxy makes port
-> 3001 reachable at `https://<pod-id>-3001.proxy.runpod.net`. Anyone who can reach
-> that address can access the library and generation API. Put an authenticated
-> access layer in front of the app before exposing sensitive data or sharing access.
-> Enabling the HTTP port alone does not add authentication.
+RunPod makes port 3001 public at `https://<pod-id>-3001.proxy.runpod.net`.
+Use an image with remote login and [check it before signing in](#one-minute-login-check).
+**Never turn login off on a pod.** Anyone who finds the address would have full
+control of HOT-Step.
 
 ## Pull the published image
 
@@ -59,10 +58,14 @@ path and its packages; GGML CUDA remains enabled. `BUILD_JOBS=2` limits parallel
 compilation to reduce build memory use. Model files are not baked into the image.
 
 For a local smoke test on a Docker host with NVIDIA Container Toolkit, start the
-container in one terminal:
+container in one terminal. First export a fresh key in that shell. Keep it private.
 
 ```sh
-docker run --rm --gpus all -p 127.0.0.1:3001:3001 \
+export HOTSTEP_SETUP_KEY="$(openssl rand -hex 32)"
+```
+
+```sh
+docker run --rm --gpus all -e HOTSTEP_SETUP_KEY -p 127.0.0.1:3001:3001 \
   -v hot-step-workspace:/workspace \
   YOUR_REGISTRY/hot-step-cpp:YOUR_VERSION
 ```
@@ -73,9 +76,9 @@ In another terminal, check startup and open `http://localhost:3001`:
 curl -f http://localhost:3001/api/health
 ```
 
-On a fresh, empty `/workspace` there are no models yet, so expect health to return
-200 and the UI to load with `aceServer.status=disconnected`, `engine.ready=false`
-and `engine.noModels=true`, and a banner pointing at the Model Manager. The engine
+Before login, a remote health check returns only `{"status":"ok"}`. If Docker
+shows a login page, enter the value of `HOTSTEP_SETUP_KEY`. With an empty
+`/workspace`, expect a banner pointing at the Model Manager. The engine
 logs `ERROR: no models found in /workspace/models` and the server logs `No models
 installed`; that is normal until models are installed, and it does not count as an
 engine crash. After testing, authenticate to your registry and publish the same tag:
@@ -106,9 +109,40 @@ your model packs, generated audio and training data. A RunPod
 when replacing a Pod; check availability in the GPU's data center. For a private
 image, configure registry credentials in RunPod before deployment.
 
-Enable HTTP port 3001 to reach the app through RunPod's proxy. Re-read the access
-warning above before enabling it. Do not expose engine port 8085; the Node server
-reaches the engine inside the container.
+Expose only HTTP port 3001. Keep engine port 8085 private. Set these environment
+variables on the pod, replacing `<pod-id>` with its actual ID once assigned.
+Restart the pod after changing them.
+
+```dotenv
+SERVER_HOST=0.0.0.0
+SERVER_PORT=3001
+CORS_ORIGINS=https://<pod-id>-3001.proxy.runpod.net
+```
+
+Set **`HOTSTEP_SETUP_KEY`** separately to a private random string of at least
+20 characters. A password manager can generate it. Keep it out of shared
+templates and images. Without a valid key you cannot make the first remote
+login. Without the exact HTTPS origin the server refuses the login itself
+(403), even if you set `ALLOWED_HOSTS`.
+
+## One-minute login check
+
+Our server tests simulate the RunPod proxy's request headers. We haven't
+tested on a real pod. Before uploading anything or logging in, do both checks.
+
+1. In a new private browser window, open `https://<pod-id>-3001.proxy.runpod.net`.
+   You must see the HOT-Step login page.
+2. In that same window, open `https://<pod-id>-3001.proxy.runpod.net/api/songs`.
+   Expect HTTP 401 with `login_required`, even if your library is empty.
+
+**Stop the pod if the app opens without login or the API returns songs or an
+empty list.** Please [report your results on GitHub](https://github.com/scragnog/HOT-Step-CPP/issues)
+with the image tag and what each check returned. Leave out the pod address,
+keys and cookies.
+
+Once both checks pass, return to the login page and enter the setup key.
+Use [Settings > Remote access](../user/studios/settings.md#remote-access)
+to approve other devices without sharing the key.
 
 ## Persistent layout and environment
 
@@ -131,16 +165,6 @@ and the models, adapters and data paths together. Do not set `HOT_STEP_ROOT` to 
 container; its entrypoint uses the container layout above. See
 [Configuration](config.md#other-env-files) for the local Compose environment file.
 
-The server binds `127.0.0.1` by default, so a pod must opt in. Set `SERVER_HOST=0.0.0.0` and
-`SERVER_PORT=3001` to expose the Node server to the proxy. The proxy sends a `Host` header the
-server does not know, so also set one of these:
-
-- `CORS_ORIGINS=https://<pod-id>-3001.proxy.runpod.net` if you use the UI through the proxy.
-  This allows the host and lets the browser make write requests (POST, PUT, DELETE).
-- `ALLOWED_HOSTS=<pod-id>-3001.proxy.runpod.net` if you only need reads or non-browser clients.
-  Browser writes from that origin still get 403 without `CORS_ORIGINS`.
-
-Without either, every request through the proxy gets 403.
 `ACESTEPCPP_HOST=127.0.0.1` and `ACESTEPCPP_PORT=8085` keep the engine inside the
 container. The entrypoint refuses to replace a non-empty directory or a mounted
 directory at one of the container paths above; mount the volume at `/workspace`
@@ -154,7 +178,7 @@ the persistent volume before deleting or replacing storage.
 The engine starts by itself once models are installed: when the Model Manager's
 download queue drains, or, for files copied in by hand, when a `.gguf` that has
 stopped growing appears in `/workspace/models` (checked every 5 seconds). No Pod
-restart is needed. Then check `/api/health` again: `aceServer.status` should no
+restart is needed. Then check `/api/health` again in the logged-in browser: `aceServer.status` should no
 longer be `disconnected` and `engine.ready` should be true. Inspect
 `engine.bootStatus` and the container logs if not; an HTTP response alone does not
 prove the engine started. The image's Docker `HEALTHCHECK` requests `/api/health`
