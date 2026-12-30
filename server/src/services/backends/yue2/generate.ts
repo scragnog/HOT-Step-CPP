@@ -190,6 +190,10 @@ export interface Yue2ParamMapping {
 export interface Yue2StyleHalves {
   ar: { path: string; trigger: string; scales: Yue2AdapterScales };
   nar: { path: string; trigger: string; scales: Yue2AdapterScales };
+  /** Which style template wrote the style prompt. Display metadata stamped on
+   *  the song row (yue2Adapters.template); absent when no template was applied
+   *  (no adapter, or the trigger was turned off for the render). */
+  template?: Yue2StyleTemplate;
 }
 
 function yue2StyleForAdapter(
@@ -266,6 +270,7 @@ function yue2StyleForAdapter(
   if (meta && !inferred && !meta.styleTemplate) {
     notes.push(`LM adapter "${name}" records no style_template — using the legacy bare "<trigger>, <caption>" grammar. Re-export it with the current trainer to record the template.`);
   }
+  halves.template = template;
   // The genre/BPM/key tail is part of the trained sentence, not an extra this
   // backend lacks: yue2_style_string() (engine/src/train/yue2-sidecar.h) built
   // "<genre>, <bpm> BPM, key of <key>." from the dataset's sidecar on every
