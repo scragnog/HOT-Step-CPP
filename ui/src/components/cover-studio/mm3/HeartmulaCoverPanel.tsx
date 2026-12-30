@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ParamLabel } from '@/components/shared/controls/ParamLabel';
 import { MULACOVER_PACK, type HeartmulaCoverTags } from './heartmulaCoverState';
+import { HeartmulaPresetControls } from './HeartmulaPresetControls';
 
 export function MulacoverPackNotice() {
   const { t } = useTranslation();
@@ -12,16 +13,18 @@ export function MulacoverPackNotice() {
   </div>;
 }
 
-export function HeartmulaCoverPanel({ tags, onTags, seed, onSeed, canGenerate, generating, error, onGenerate, onCancel, footer }: {
+export function HeartmulaCoverPanel({ tags, onTags, seed, onSeed, canGenerate, generating, error, onGenerate, onCancel, onQueueTags, queueBlockReason, footer }: {
   tags: HeartmulaCoverTags; onTags: (tags: HeartmulaCoverTags) => void;
   seed: number; onSeed: (seed: number) => void; canGenerate: boolean; generating: boolean;
   error: string; onGenerate: () => void; onCancel: () => void; footer: ReactNode;
+  onQueueTags: (tags: readonly HeartmulaCoverTags[]) => void; queueBlockReason: string;
 }) {
   const { t } = useTranslation();
   const inputClass = 'w-full rounded-lg border border-zinc-300 dark:border-white/10 bg-white dark:bg-black/20 p-2 text-sm text-zinc-900 dark:text-white';
   return <div className="min-w-[300px] flex-1 overflow-y-auto p-4 space-y-4">
     <h2 className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">{t('cover.heartmula.title', 'HeartMuLa lead-sheet cover')}</h2>
     <MulacoverPackNotice />
+    <HeartmulaPresetControls tags={tags} onTags={onTags} onQueue={onQueueTags} queueBlockReason={queueBlockReason} />
     {(['topic', 'genre', 'instrument', 'mood'] as const).map(field => <label key={field} className="block space-y-2">
       <ParamLabel label={t(`cover.heartmula.${field}`, { topic: 'Topic', genre: 'Genre', instrument: 'Instrument', mood: 'Mood' }[field])}
         info={t('cover.heartmula.tagInfo', 'Style tags for the cover. Each field allows up to 512 characters. Leave blank for no tag; brackets, semicolons and line breaks are not allowed. Tags are independent of the caption and YuE2 adapters.')} />

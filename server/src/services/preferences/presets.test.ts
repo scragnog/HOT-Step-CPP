@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import { CREATE_STYLE_PRESET, AI_CONTINUE_STYLE_PRESET } from './kinds.js';
+import { CREATE_STYLE_PRESET, AI_CONTINUE_STYLE_PRESET, HEARTMULA_COVER_PRESET, PRESET_FAMILIES } from './kinds.js';
 import { WorkflowError } from '../workflows/workflowJobs.js';
 import { TypedDocuments, WorkflowDocuments, type TypedDocumentKind } from '../workflows/revisions.js';
 import { getSingleton, importPreset, importSingleton, LOCAL_OWNER, upsertSingleton } from './presets.js';
@@ -117,4 +117,22 @@ test('Create style presets stay separate from AI continuation and support edits 
   assert.deepEqual(create.list(LOCAL_OWNER).map(d => d.body), [preset('Night', 'brushed drums')]);
   create.remove(overwritten.id, LOCAL_OWNER, overwritten.revision);
   assert.equal(create.list(LOCAL_OWNER).length, 0);
+});
+
+test('HeartMuLa covers keep four validated fields in a separate preset family', () => {
+  const db = new Database(':memory:');
+  const docs = new WorkflowDocuments(db);
+  const covers = new TypedDocuments(docs, db, HEARTMULA_COVER_PRESET);
+  const styles = new TypedDocuments(docs, db, CREATE_STYLE_PRESET);
+  const tags = { label: 'Warm', topic: '', genre: 'folk', instrument: '', mood: 'calm' };
+  const saved = covers.create(LOCAL_OWNER, tags, { origin: 'client' });
+  assert.deepEqual(covers.list(LOCAL_OWNER)[0]!.body, tags);
+  assert.equal(styles.list(LOCAL_OWNER).length, 0);
+  assert.equal(PRESET_FAMILIES['heartmula-cover'].def.kind, HEARTMULA_COVER_PRESET.kind);
+  const updated = covers.update(saved.id, LOCAL_OWNER, saved.revision, { ...tags, genre: '', instrument: 'piano' }, { origin: 'client' });
+  assert.equal(updated.body.genre, '');
+  for (const bad of [{ ...tags, genre: '', mood: '' }, { ...tags, topic: 'x'.repeat(513) }, { ...tags, mood: 'bad;tag' }, { ...tags, mood: '[bad]' }, { ...tags, mood: 'bad\n' }]) {
+    assert.throws(() => covers.create(LOCAL_OWNER, bad, { origin: 'client' }), WorkflowError);
+  }
+  assert.equal(covers.list(LOCAL_OWNER).length, 1);
 });

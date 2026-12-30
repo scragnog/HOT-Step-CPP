@@ -70,6 +70,11 @@ allows up to 512 characters; brackets, semicolons and line breaks are invalid.
 Blank fields are allowed. These tags condition the style; captions and YuE2
 adapters do not condition this mode. **Seed** is -1 for random, or a fixed whole
 number. Tags and seed are saved with the cover draft separately from SA3 settings.
+Use **Manage presets** to save the four fields as a named HeartMuLa cover preset;
+at least one field must be filled. Applying a preset replaces all four fields,
+including empty ones. The separate **Preset pool** can apply a random selection
+or queue one cover per selected preset with the same prepared source. Other
+engines' caption presets are kept separate.
 
 Use Intro, Verse, Chorus, Bridge and Outro lyric section markers. Unmarked
 lyrics start as Verse. An instrumental cover uses Intro. A cover stops at the

@@ -64,6 +64,15 @@ export const aiContinuePresetBodySchema = z.object({
 });
 export type AiContinuePresetBody = z.infer<typeof aiContinuePresetBodySchema>;
 
+const heartmulaCoverTagSchema = z.string().max(512).refine(value => !/[[\];\r\n]/.test(value), { message: 'Invalid tag character' });
+export const heartmulaCoverPresetBodySchema = z.object({
+  label: z.string().min(1).max(200),
+  topic: heartmulaCoverTagSchema, genre: heartmulaCoverTagSchema,
+  instrument: heartmulaCoverTagSchema, mood: heartmulaCoverTagSchema,
+}).refine(body => [body.topic, body.genre, body.instrument, body.mood].some(value => value.trim()),
+  { message: 'At least one tag field must be filled' });
+export type HeartmulaCoverPresetBody = z.infer<typeof heartmulaCoverPresetBodySchema>;
+
 /** The continuation prompt template. A single installation-wide document;
  *  `hs-ai-continue-template` has no "clear" state (an empty string falls back
  *  to DEFAULT_TEMPLATE client-side), so the body always carries a string. */

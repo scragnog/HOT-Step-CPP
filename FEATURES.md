@@ -62,6 +62,7 @@ Pick the backend from the Generation engine box at the top of the sidebar; it ap
 | Follow lyric tags | On by default: the planner writes one section per lyric `[Tag]`, in order, labelled with the tag, so the score pairs with the lyrics as written. Off lets it choose its own structure. See [YuE2](docs/user/backends.md). |
 | Cover Studio | Transcribes a source into a reviewed ABC lead sheet or takes pasted ABC or imported MusicXML. In Prepare, repeat, reorder or insert sections, assign lyrics and move individual syllables between notes. SheetSage2 is optional when you provide the score. Flash saves the vocal language with the cover and follows the edited score length. Opening a saved cover cancels transcription. |
 | Cover style pool | Queue one cover per selected style preset with the same prepared source. |
+| HeartMuLa cover presets | Save and apply four tag fields, or queue one cover per selected preset. |
 | Batch Size and Noise Variations | Several songs in one pass, or the same composed song rendered from different noise. |
 | Composer sampling | Composer temperature, Top-P, Top-K, Min-P and repetition controls, plus CFG Plausibility, CFG in Log-Probabilities and CFG Rescale. Composer Top-K 0 (unlimited) with a temperature above 1.0 is clamped to 1.0, with a warning. |
 | Own NAR sampler | NAR Solver: Midpoint (stock), or the experimental Wasserstein Flow, Ancestral Euler, Latent Channel EQ and Timestep Lie. NAR Scheduler: Uniform (stock), or the experimental HT V3, Plan-Aware, Plan-Loose and Plan Overdrive. |

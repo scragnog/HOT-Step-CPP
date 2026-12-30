@@ -4346,6 +4346,7 @@
     "cropFade.cancel": "Cancel",
     "cropFade.cancelInfo": "Leaves crop and fade mode. Nothing is written, so the audio is unchanged.",
     "cropFade.failed": "Crop and fade failed",
-    "cropFade.partial": "Only part of the edit was applied: {{error}}"
+    "cropFade.partial": "Only part of the edit was applied: {{error}}",
+    "cover.heartmula.poolInfo": "Random applies the four saved tag fields. Add to queue uses each selected preset with the same prepared source and leaves your fields unchanged."
   }
 }

@@ -63,7 +63,7 @@ import { documentOptions } from '@/queries/cover-lyrics/workflows';
 import { HeartmulaCoverPanel } from './mm3/HeartmulaCoverPanel';
 import { Mm3CoverPanel, type Mm3SourceFacts } from './mm3/Mm3CoverPanel';
 import { restoreMm3Cover, mm3CoverInput, mm3CoverReady, type Mm3CoverSettings } from './mm3/mm3CoverState';
-import { EMPTY_HEARTMULA_TAGS, type HeartmulaCoverTags } from './mm3/heartmulaCoverState';
+import { EMPTY_HEARTMULA_TAGS, heartmulaTagInputs, validHeartmulaTags, type HeartmulaCoverTags } from './mm3/heartmulaCoverState';
 import { Yue2CoverPanel, COVER_AR_DEFAULT, clampCoverAr, COVER_GUIDE_DEFAULT, coverGuideBlock, type CoverGuideState } from './build/Yue2CoverPanel';
 import { resolveYue2Render, type Yue2RenderMode } from './build/yue2RenderMode';
 import { Yue2CoverScore } from './build/Yue2CoverScore';
@@ -1639,7 +1639,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     }
   };
 
-  const submitCoverWorkflow = (batchPresets?: readonly AlbumPreset[], styles?: readonly StylePreset[]) => {
+  const submitCoverWorkflow = (batchPresets?: readonly AlbumPreset[], styles?: readonly StylePreset[], tags?: readonly HeartmulaCoverTags[]) => {
     if (!token) return;
     const backend = useBackendStore.getState().activeBackendId;
     const renderSourceKey = sourceKey;
@@ -1649,7 +1649,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     const queueTitle = songArtist ? `${songTitle || 'Cover'} (${songArtist} Cover)` : (songTitle || 'Cover');
     const queueArtist = audioTransformMode || useOriginalRecording ? ''
       : yue2Mode ? targetYue2Artist : artists.find(a => a.id === selectedArtistId)?.name || '';
-    const inputs = styles ? coverStyleInputs(coverRenderInput(), styles) : batchPresets
+    const inputs = tags ? heartmulaTagInputs(coverRenderInput(), tags)
+      : styles ? coverStyleInputs(coverRenderInput(), styles) : batchPresets
       ? batchPresets.map(preset => structuredClone(coverRenderInput(preset)))
       : [coverRenderInput()];
     if (!inputs.length) return;
@@ -1787,6 +1788,16 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     return '';
   };
 
+  const heartmulaCoverBlock = (tags: HeartmulaCoverTags) => {
+    if (sourceChanging || !token || !coverDraftId || !coverDraftRevision || !sourceAssetId || sourceMode !== 'audio')
+      return t('cover.heartmula.uploadRequired', 'Upload a source recording before submitting a HeartMuLa cover.');
+    if (!confirmedPair || !approvedSheet || approvedSheet.key !== sourceKey)
+      return prepareBlock || t('cover.heartmula.approveRequired', 'Confirm the score and lyrics, then approve the score in Prepare.');
+    if (!validHeartmulaTags(tags))
+      return t('cover.heartmula.invalidTags', 'Use up to 512 characters per tag field, without brackets, semicolons or line breaks.');
+    return '';
+  };
+
   const handleGenerate = () => {
     if (flashMode) {
       const block = flashCoverBlock();
@@ -1796,15 +1807,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
     }
     if (heartmulaMode) {
       setHeartmulaError('');
-      if (!token || !coverDraftId || !coverDraftRevision || !sourceAssetId || sourceMode !== 'audio') {
-        setHeartmulaError(t('cover.heartmula.uploadRequired', 'Upload a source recording before submitting a HeartMuLa cover.')); return;
-      }
-      if (!confirmedPair || !approvedSheet || approvedSheet.key !== sourceKey) {
-        setHeartmulaError(prepareBlock || t('cover.heartmula.approveRequired', 'Confirm the score and lyrics, then approve the score in Prepare.')); return;
-      }
-      if (Object.values(heartmulaTags).some(value => value.length > 512 || /[[\];\r\n]/.test(value))) {
-        setHeartmulaError(t('cover.heartmula.invalidTags', 'Use up to 512 characters per tag field, without brackets, semicolons or line breaks.')); return;
-      }
+      const block = heartmulaCoverBlock(heartmulaTags);
+      if (block) { setHeartmulaError(block); return; }
       submitCoverWorkflow(); return;
     }
     if (mm3Mode) {
@@ -2277,6 +2281,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({ coverSource }) => {
           canGenerate={canGenerate} generating={isGenerating} onGenerate={handleGenerate} onCancel={handleCancel}
           stylePool={stylePool(setArtistCaption)} footer={null} /> : heartmulaMode ? <HeartmulaCoverPanel
           tags={heartmulaTags} onTags={setHeartmulaTags} seed={heartmulaSeed} onSeed={setHeartmulaSeed}
+          queueBlockReason={heartmulaCoverBlock(EMPTY_HEARTMULA_TAGS)}
+          onQueueTags={tags => { if (tags.length && tags.every(value => !heartmulaCoverBlock(value))) submitCoverWorkflow(undefined, undefined, tags); }}
           canGenerate={canGenerate} generating={isGenerating} error={heartmulaError || (sourceMode !== 'audio' || !sourceAssetId
             ? t('cover.heartmula.uploadRequired', 'Upload a source recording before submitting a HeartMuLa cover.') : '')}
           onGenerate={handleGenerate} onCancel={handleCancel} footer={null} /> : flashMode ? <div className="min-w-[300px] flex-1 overflow-y-auto p-4 space-y-4">

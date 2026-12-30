@@ -3,9 +3,9 @@
 // before any request; touches no database (registerDocumentKind is pure).
 import { registerDocumentKind, type TypedDocumentKind } from '../workflows/revisions.js';
 import {
-  aiContinuePresetBodySchema, aiContinueTemplateBodySchema,
+  aiContinuePresetBodySchema, aiContinueTemplateBodySchema, heartmulaCoverPresetBodySchema,
   sheetTranscriberBodySchema, yue2TokenizerBodySchema, stormTuningBodySchema, vstChainPresetBodySchema, yue2JointPresetBodySchema,
-  type AiContinuePresetBody, type AiContinueTemplateBody, type SheetTranscriberBody, type Yue2TokenizerBody,
+  type AiContinuePresetBody, type AiContinueTemplateBody, type HeartmulaCoverPresetBody, type SheetTranscriberBody, type Yue2TokenizerBody,
   type StormTuningBody, type VstChainPresetBody, type Yue2JointPresetBody,
 } from '../../contracts/preferences.js';
 
@@ -14,6 +14,9 @@ export const VST_CHAIN_PRESET = registerDocumentKind<VstChainPresetBody>({
 });
 export const CREATE_STYLE_PRESET = registerDocumentKind<AiContinuePresetBody>({
   kind: 'preferences.create-style-preset', scope: 'installation', schemaVersion: 1, schema: aiContinuePresetBodySchema,
+});
+export const HEARTMULA_COVER_PRESET = registerDocumentKind<HeartmulaCoverPresetBody>({
+  kind: 'preferences.heartmula-cover-preset', scope: 'installation', schemaVersion: 1, schema: heartmulaCoverPresetBodySchema,
 });
 export const AI_CONTINUE_STYLE_PRESET = registerDocumentKind<AiContinuePresetBody>({
   kind: 'preferences.ai-continue-style-preset', scope: 'installation', schemaVersion: 1, schema: aiContinuePresetBodySchema,
@@ -54,12 +57,13 @@ const erasePreset = <T extends Record<string, unknown>>(def: TypedDocumentKind<T
  *  for import conflict detection. */
 export const PRESET_FAMILIES: Record<string, ErasedPresetFamily> = {
   'create-style': erasePreset(CREATE_STYLE_PRESET, b => b.label),
+  'heartmula-cover': erasePreset(HEARTMULA_COVER_PRESET, b => b.label),
   'vst-chain': erasePreset(VST_CHAIN_PRESET, b => b.name),
   'ai-continue-style': erasePreset(AI_CONTINUE_STYLE_PRESET, b => b.label),
   'ai-continue-lyric': erasePreset(AI_CONTINUE_LYRIC_PRESET, b => b.label),
   'yue2-joint': erasePreset(YUE2_JOINT_PRESET, b => b.name),
 };
-export type PresetFamily = 'create-style' | 'vst-chain' | 'ai-continue-style' | 'ai-continue-lyric' | 'yue2-joint';
+export type PresetFamily = 'create-style' | 'heartmula-cover' | 'vst-chain' | 'ai-continue-style' | 'ai-continue-lyric' | 'yue2-joint';
 
 /** Singleton families: one document per installation, current value only
  *  (no named collection). Same erasure, no `nameOf`. */
