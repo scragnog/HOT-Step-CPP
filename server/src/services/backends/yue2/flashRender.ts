@@ -21,9 +21,17 @@ export interface Yue2FlashRender extends Omit<FlashDitOptions, 'models'> {
   caption: string;
 }
 
+/** The Flash song whose codes this job renders as they are, if any. A cover, continuation or build
+ *  session brings its own source and wins over an ID left in the params. */
+export function yue2FlashSong(params: any): string | undefined {
+  const song = params?.yue2FlashCodes;
+  return typeof song === 'string' && song && params.yue2Build?.session === undefined
+    && !params.yue2Cover && !params.yue2Continuation ? song : undefined;
+}
+
 /** Whether Flash renders this job. A build's kept takes and a Flash song's own codes are YuE2's to render. */
 export function flashRendersYue2(params: any): boolean {
-  return params?.yue2Renderer === 'flash' && !params.yue2Build && !params.yue2FlashCodes;
+  return params?.yue2Renderer === 'flash' && !params.yue2Build && !yue2FlashSong(params);
 }
 
 /** Fits the YuE2 request to Flash and finds Flash's files, before YuE2 spends a minute composing. */

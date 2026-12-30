@@ -35,7 +35,7 @@ import { clampYue2SemanticSampling } from './semanticGuard.js';
 import { applyContinuation, buildContinuation, jobContinuation } from './continuation.js';
 import { readFlashCodes } from '../flash/codes.js';
 import type { FlashDitOptions } from '../flash/index.js';
-import { flashRendersYue2, prepareFlashRender, renderWithFlash, type Yue2FlashRender } from './flashRender.js';
+import { flashRendersYue2, prepareFlashRender, renderWithFlash, yue2FlashSong, type Yue2FlashRender } from './flashRender.js';
 
 import { config } from '../../../config.js';
 import { libraryAudioFilename } from '../../library/audioFilename.js';
@@ -979,9 +979,8 @@ async function prepareYue2Job(job: GenerationJob, attempt?: GenerationAttempt, s
   }
   // Same music: a Flash song's tokens rendered as they are, under this job's
   // style and lyrics. The composer samples nothing, so it has no score to plan.
-  // A cover, continuation or build session brings its own source and wins.
-  const flashSong = job.params?.yue2FlashCodes;
-  if (typeof flashSong === 'string' && flashSong && build?.session === undefined && !section && !captured) {
+  const flashSong = yue2FlashSong(job.params);
+  if (flashSong) {
     req.codec_ids = readFlashCodes(flashSong, job.userId);
     for (const key of ['abc', 'lyric_schedule', 'semantic_retries', 'songs', 'continue_codec_ids'] as const) delete req[key];
     req.cot = 'off';
@@ -1230,7 +1229,7 @@ export function yue2FixedSeed(params: any): boolean {
 export function yue2MayShareBatch(params: any): boolean {
   // Followers are claimed before their codes load, and batch song entries cannot carry codec_ids.
   // Flash renders one song after another, so a batch would hold its other jobs up.
-  if (params?.yue2Build || params?.yue2FlashCodes || flashRendersYue2(params)) return false;
+  if (params?.yue2Build || yue2FlashSong(params) || flashRendersYue2(params)) return false;
   return params?.yue2Coalesce !== false && !yue2FixedSeed(params);
 }
 

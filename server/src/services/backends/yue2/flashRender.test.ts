@@ -9,7 +9,7 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'yue2-flash-render-
 (await import('../../../db/database.js')).initDb();
 const { yue2Backend } = await import('./index.js');
 const { yue2MayShareBatch } = await import('./generate.js');
-const { FLASH_MAX_CODES, flashRenderRequest, flashRendersYue2, prepareFlashRender } = await import('./flashRender.js');
+const { FLASH_MAX_CODES, flashRenderRequest, flashRendersYue2, prepareFlashRender, yue2FlashSong } = await import('./flashRender.js');
 const { flashYue2Settings } = await import('../flash/yue2Render.js');
 
 const song = { prompt: 'a folk song', lyrics: '[Verse]\nwords', yue2Renderer: 'flash' };
@@ -28,6 +28,19 @@ test('the choice and Flash settings are frozen on the job, and a build or a Flas
   }
   // Flash composing with Renderer: YuE2 must not come back to Flash.
   assert.deepEqual(flashYue2Settings({ yue2OdeSteps: 32, yue2Renderer: 'flash' }), { yue2OdeSteps: 32 });
+});
+
+test('a cover or continuation keeps its renderer when a Flash song ID is left in its params', () => {
+  const cover = { ...song, yue2Cover: { sourceId: 'rec' }, yue2Abc: 'X:1\nM:4/4\nL:1/4\nK:C\nV: Vocal\nCDEF|' };
+  const continuation = { ...song, yue2Continuation: { sourceAudioUrl: '/references/a.wav', start: 0, end: 10 } };
+  for (const source of [cover, continuation]) {
+    const stale = { ...source, yue2FlashCodes: 'id' };
+    assert.equal(yue2FlashSong(stale), undefined);
+    assert.equal(flashRendersYue2(stale), true);
+    assert.equal(optionsOf(stale).yue2Flash.sampler, 'midpoint');  // what the render reads is captured too
+  }
+  assert.equal(yue2FlashSong({ ...song, yue2FlashCodes: 'id' }), 'id');
+  assert.equal(yue2FlashSong({ yue2FlashCodes: 'id', yue2Build: { session: 's' } }), undefined);
 });
 
 test('a song longer than Flash renders is capped before composing, and missing files stop it there', async () => {

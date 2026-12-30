@@ -161,8 +161,9 @@ public:
         return result;
     }
 
-    // The plan for a request's own music tokens: what the request gives, and the tokens' length. The DiT
-    // reads a missing bpm, metre or key as N/A, the way it reads one the LM left out.
+    // The plan for a request's own music tokens: what the request gives. The DiT reads a missing bpm,
+    // metre or key as N/A, the way it reads one the LM left out. A song can end before its planned
+    // duration, which the DiT also reads, so a given one stands; without it, the tokens' length.
     static Plan given_plan(const Request & req) {
         Plan plan;
         plan.caption = req.plan_caption.empty() ? trim(strip_bom(req.caption)) : req.plan_caption;
@@ -170,7 +171,7 @@ public:
         plan.key = req.keyscale;
         plan.metre = req.timesignature;
         plan.language = req.language;
-        plan.duration = (double) req.music.size() / token_rate;
+        plan.duration = req.duration ? req.duration : (double) req.music.size() / token_rate;
         return plan;
     }
 

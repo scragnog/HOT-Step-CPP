@@ -1,6 +1,7 @@
 // flash-contract.h given_plan_prefix: where the plan is cut and what is written in, against
-// upstream given_plan_prefix (acemusic/lm/stages.py). No models.
-#include "../src/flash/flash-contract.h"
+// upstream given_plan_prefix (acemusic/lm/stages.py), and the plan of a request that brings its own
+// music tokens (flash-pipeline.h given_plan). No models.
+#include "../src/flash/flash-pipeline.h"
 
 #include <cstdio>
 
@@ -106,6 +107,15 @@ int main() {
         rejected = true;
     }
     check("4097 Unicode characters refused", rejected);
+
+    // music_codes: the planned duration reaches the DiT when it is given, the tokens' length otherwise.
+    flash::Request codes;
+    codes.caption = "Calm.";
+    codes.music.assign(150 * 25, 1);
+    check("music_codes without a duration plan their own length", flash::SongPipeline::given_plan(codes).duration == 150);
+    codes.duration = 180;
+    check("music_codes keep the planned duration",
+          flash::caption_condition(flash::SongPipeline::given_plan(codes)).find("- duration: 180 seconds") != std::string::npos);
 
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
