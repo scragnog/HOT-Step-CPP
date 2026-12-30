@@ -6,6 +6,7 @@
 // writing (dev and prod may share this database, services/instance.ts). The
 // copy is then checked with integrity_check and compared table by table
 // against the source's schema; a copy that fails is deleted, never kept.
+// Logins stay out of it: restoring one must not undo a "log out this device".
 //
 //   cd server; npx tsx src/db/backup.ts [destination.db]
 //
@@ -24,6 +25,11 @@ export interface BackupResult { destination: string; pages: number; tables: numb
 const tablesOf = (db: Database.Database): string[] =>
   (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`).all() as Array<{ name: string }>).map(r => r.name);
 
+/** Logins belong to the live database. initDb() makes the empty table again. */
+export function dropLogins(db: Database.Database): void {
+  db.exec('DROP TABLE IF EXISTS auth_sessions');
+}
+
 export async function backupDatabase(source: string, destination: string): Promise<BackupResult> {
   if (fs.existsSync(destination)) throw new Error(`Refusing to overwrite ${destination}`);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
@@ -31,7 +37,7 @@ export async function backupDatabase(source: string, destination: string): Promi
   try {
     src.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
     const { totalPages } = await src.backup(destination);
-    const copy = new Database(destination, { readonly: true });
+    const copy = new Database(destination);
     try {
       const integrity = copy.pragma('integrity_check') as Array<{ integrity_check: string }>;
       if (integrity.length !== 1 || integrity[0].integrity_check !== 'ok') {
@@ -40,6 +46,7 @@ export async function backupDatabase(source: string, destination: string): Promi
       const want = tablesOf(src).join(',');
       const got = tablesOf(copy).join(',');
       if (want !== got) throw new Error(`table list differs: source [${want}], copy [${got}]`);
+      dropLogins(copy);
       return { destination, pages: totalPages, tables: tablesOf(copy).length, bytes: fs.statSync(destination).size };
     } finally {
       copy.close();

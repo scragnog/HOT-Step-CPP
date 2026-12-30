@@ -450,6 +450,14 @@ export const config = {
     acceptToken: process.env.WORKER_TOKEN || '',
   },
 
+  // Login for callers on other machines (services/security/remoteLogin.ts). Read
+  // once at start and in none of the lists below: the app cannot turn it off.
+  remoteLogin: {
+    enabled: process.env.HOTSTEP_REMOTE_LOGIN?.trim().toLowerCase() !== 'off',
+    /** First login where nobody can allow a device (RunPod, Docker). At least 20 characters. */
+    setupKey: process.env.HOTSTEP_SETUP_KEY?.trim() ?? '',
+  },
+
   // Cover art (sd-cli, FLUX.2-klein). A 1024x1024 render on Metal while the
   // engine is busy with audio can take well over the old fixed 180 s (#449).
   coverArt: {
@@ -474,6 +482,8 @@ export const ENV_FILE_PATH = ENV_PATH;
 
 /** Write one .env value so dotenv reads back exactly `v` (a bare `#` would start a comment). */
 export function formatEnvValue(v: string): string {
+  // A second line would be a setting of its own, whitelisted or not.
+  if (/[\r\n]/.test(v)) throw new Error('Value cannot contain a line break');
   if (!/[#'"`]|^\s|\s$/.test(v)) return v;
   if (v.includes('`')) throw new Error('Value cannot contain a backtick');
   return `\`${v}\``; // backticks are the one dotenv quote with no escape processing

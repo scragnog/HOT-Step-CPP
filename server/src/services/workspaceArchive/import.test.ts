@@ -222,7 +222,7 @@ test('mergeEnvText: carried categories take the layout default, left-behind ones
   const carried = { library: true, training: true, adapters: false, models: true, secrets: true };
   const hereRoot = path.join(dir, 'here-root');
   const r = mergeEnvText('TRAINING_DIR=/x/t\nKEEP=1\nLYRICS_EXPORT_DIR=/my/lyrics\nDOWNLOAD_DIR=dl\nACESTEPCPP_EXE=bin/ace\n',
-    'OPENAI_API_KEY=from-archive\nACESTEPCPP_EXE=/a/exe\nSERVER_HOST=0.0.0.0\n', carried,
+    'OPENAI_API_KEY=from-archive\nACESTEPCPP_EXE=/a/exe\nSERVER_HOST=0.0.0.0\nHOTSTEP_REMOTE_LOGIN=off\nHOTSTEP_SETUP_KEY=k\n', carried,
     { ACESTEPCPP_ADAPTERS: adapters, ACESTEPCPP_MODELS: path.join(dir, 'models'), MISSING: path.join(dir, 'nope') }, hereRoot);
   assert.deepEqual(dotenvParse(r.text), {
     KEEP: '1', LYRICS_EXPORT_DIR: '/my/lyrics', DOWNLOAD_DIR: path.join(hereRoot, 'dl'), ACESTEPCPP_EXE: 'bin/ace',
@@ -411,6 +411,26 @@ test('database metadata: a DB the manifest does not declare, a declared DB the z
     await refused(importWorkspace({ zipFile: z(`side${i}.zip`, withManifest([{ name: n, data: 'x' }])), target: w.target, here: w.here }), /not a library entry HOT-Step exports/, w.target);
   }
   assert.deepEqual(leftovers(w.dir), []);
+});
+
+test('a doctored archive cannot plant a login: its table is dropped, and a trigger that could write one is refused', async () => {
+  const w = world();
+  const file = path.join(w.dir, 'doctored.db');
+  const zipWith = (n: string, sql: string) => {
+    const db = new Database(file);
+    db.exec(sql);
+    db.close();
+    return rawZip(path.join(w.dir, 'neg', n), withManifest([{ name: 'library/hotstep.db', data: fs.readFileSync(file) }],
+      { db: { name: 'library/hotstep.db', userVersion: 0, credentialRowsRemoved: 0 } }));
+  };
+  const planted = zipWith('login.zip', `${TABLES} CREATE TABLE auth_sessions (id, token_hash); INSERT INTO auth_sessions VALUES ('x', 'known');`);
+  await importWorkspace({ zipFile: planted, target: w.target, here: w.here });
+  const got = new Database(path.join(w.target, 'library', 'hotstep.db'), { readonly: true });
+  assert.equal(got.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'auth_sessions'`).get(), undefined);
+  got.close();
+  const trigger = zipWith('trigger.zip', `CREATE TRIGGER t AFTER INSERT ON songs BEGIN INSERT INTO auth_sessions VALUES ('x', 'known'); END;`);
+  const other = path.join(w.dir, 'New2');
+  await refused(importWorkspace({ zipFile: trigger, target: other, here: w.here }), /holds triggers/, other);
 });
 
 test('the target is re-checked before the switch: files that appear in it are never touched, and only the staging folder is removed', async () => {

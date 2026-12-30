@@ -331,6 +331,7 @@ test('archiveEnvText keeps workspace keys only', () => {
   assert.equal(want.NAME, 'model');
   assert.equal(want.MULTI, 'line one\nline two');
   assert.match(archiveEnvText('UNSLOTH_PASSWORD=p\n', true).text, /UNSLOTH_PASSWORD=p/);
+  assert.equal(archiveEnvText('HOTSTEP_REMOTE_LOGIN=off\nHOTSTEP_SETUP_KEY=k\nHOTSTEP_DAW_KEY=k\n', true).text, '', 'who may use this PC stays here');
 });
 
 test('otherLiveServers names fresh rows of other live processes only', () => {

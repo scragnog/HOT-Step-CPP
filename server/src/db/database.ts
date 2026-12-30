@@ -429,6 +429,19 @@ export function initDb(): void {
       peaks_json   TEXT NOT NULL,
       PRIMARY KEY (song_id, analyzer_ver)
     );
+    -- Logins from other machines (services/security/remoteSessions.ts). Hashes
+    -- only, times in epoch ms. Copies and archives leave it out (db/backup.ts).
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      id           TEXT PRIMARY KEY,
+      token_hash   TEXT NOT NULL UNIQUE,
+      kind         TEXT NOT NULL,
+      role         TEXT NOT NULL,
+      label        TEXT NOT NULL,
+      created_at   INTEGER NOT NULL,
+      expires_at   INTEGER NOT NULL,
+      last_used_at INTEGER NOT NULL,
+      revoked_at   INTEGER
+    );
   `);
 
   // ── Migrations — add columns that may not exist in older databases ────────

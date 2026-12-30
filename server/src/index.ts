@@ -11,6 +11,8 @@ import express from 'express';
 import { listenForStartup } from './services/portGuard.js';
 import { isLoopbackHost } from './services/security/originPolicy.js';
 import { applySecurityGates } from './services/security/securityGates.js';
+import { remoteLoginGate } from './services/security/remoteLogin.js';
+import { MIN_SETUP_KEY } from './services/security/remoteSessions.js';
 import { serveUiDist } from './services/uiDist.js';
 import path from 'path';
 import fs from 'fs';
@@ -84,6 +86,7 @@ import studioDraftsRoutes from './routes/studioDrafts.js';
 import streamSessionsRoutes from './routes/streamSessions.js';
 import exportImportRoutes from './routes/exportImport.js';
 import compareRoutes from './routes/compare.js';
+import remoteAccessRoutes from './routes/remoteAccess.js';
 import dawV1Routes from './routes/dawV1.js';
 import { dawBodyErrorHandler } from './routes/dawV1.js';
 import { apiErrorHandler } from './routes/apiErrorHandler.js';
@@ -163,9 +166,15 @@ applySecurityGates(app, {
 });
 // Update maintenance gate: ahead of every feature and static route.
 app.use(maintenance.middleware);
-// Training on another PC: a worker checks its token first; the controller's
-// proxy goes before the body parsers so proxied bodies stream through.
-app.use('/api', workerTokenGate);
+// Who may use this server, ahead of everything it serves and of the body parsers. The built UI
+// (filled in below, mounted last) is all a caller without a login gets. With the login off, a
+// worker still checks its token.
+const ui = express();
+if (config.remoteLogin.enabled) app.use(remoteLoginGate(ui));
+else app.use('/api', workerTokenGate);
+app.use('/api/remote-access', remoteAccessRoutes);
+// Training on another PC: the controller's proxy goes before the body
+// parsers so proxied bodies stream through.
 app.use('/api', workerUpdateGate);
 app.use('/api/workers', workerRoutes);
 // Backups can exceed 50 MB; this parser runs first and the global one then skips the parsed body.
@@ -274,7 +283,8 @@ app.use('/references', express.static(refsDir, {
 // Serve React frontend (production only — in dev, Vite handles this)
 const uiDistPath = path.join(PROJECT_ROOT, 'ui', 'dist');
 if (fs.existsSync(uiDistPath)) {
-  serveUiDist(app, uiDistPath);
+  serveUiDist(ui, uiDistPath);
+  app.use(ui);
   leveledConsole.log(`[Server] Serving UI from ${uiDistPath}`);
 } else {
   leveledConsole.log('[Server] No UI build found — run "npm run build" in ui/ for production');
@@ -546,8 +556,14 @@ function onListening() {
   if (!isLoopbackHost(config.server.host)) {
     leveledConsole.warn(`[Server] WARNING: bound to ${config.server.host}, reachable from other machines on the network.`);
     leveledConsole.warn('[Server] Unset SERVER_HOST to keep it local. Browser origins other than this host need CORS_ORIGINS.');
+    if (!config.remoteLogin.enabled) {
+      leveledConsole.warn('[Server] WARNING: HOTSTEP_REMOTE_LOGIN=off. Anyone who can reach this address controls HOT-Step without a login.');
+    }
   } else if (config.workers.acceptToken) {
     leveledConsole.warn('[Server] WORKER_TOKEN is set but the server only listens on loopback. Set SERVER_HOST=0.0.0.0 so the controlling PC can reach this worker.');
+  }
+  if (config.remoteLogin.setupKey && config.remoteLogin.setupKey.length < MIN_SETUP_KEY) {
+    leveledConsole.warn(`[Server] HOTSTEP_SETUP_KEY is ignored: it needs at least ${MIN_SETUP_KEY} characters.`);
   }
   leveledConsole.log(`[Server] ace-server URL: ${config.aceServer.url}`);
   if (DATA_ROOT) leveledConsole.log(`[Server] Data folder: ${DATA_ROOT}`);

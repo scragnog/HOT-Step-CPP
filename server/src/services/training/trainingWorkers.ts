@@ -989,8 +989,10 @@ async function pullLinkedLogs(w: WorkerInfo, slug: string, pair: ReturnType<type
 
 // Proxy: the Training Studio's /api/training calls, sent to a worker.
 
-const DROP_REQUEST = new Set(['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'upgrade', 'accept-encoding', TOKEN_HEADER]);
-const DROP_RESPONSE = new Set(['connection', 'transfer-encoding', 'keep-alive', 'content-encoding']);
+// The browser's own login is for this machine: it never reaches a worker, and a worker sets no cookie here.
+const DROP_REQUEST = new Set(['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'upgrade', 'accept-encoding',
+  'cookie', 'authorization', 'x-hotstep-token', TOKEN_HEADER]);
+const DROP_RESPONSE = new Set(['connection', 'transfer-encoding', 'keep-alive', 'content-encoding', 'set-cookie']);
 
 /** Mounted at /api/workers/:name/api. Training routes only. Server-built
  *  /api/training/ URLs in JSON (preview audio) are rewritten to come back
@@ -998,10 +1000,12 @@ const DROP_RESPONSE = new Set(['connection', 'transfer-encoding', 'keep-alive', 
 export async function proxyToWorker(req: Request, res: Response): Promise<void> {
   const w = getWorker(req.params.name as string);
   if (!w) { res.status(404).json({ error: `No training worker named ${req.params.name}` }); return; }
-  if (!req.url.startsWith('/training/')) { res.status(403).json({ error: 'Only training routes are forwarded to a worker' }); return; }
+  // As fetch will send it: `/training/../songs` leaves the training routes.
+  const url = new URL(`http://worker${req.url.startsWith('/training/') ? req.url : '/'}`);
+  if (!url.pathname.startsWith('/training/')) { res.status(403).json({ error: 'Only training routes are forwarded to a worker' }); return; }
   // An operation names its worker in its body and is accepted here; it never
   // travels through "Train on" (contracts/trainingOperation.ts).
-  if (/^\/training\/ops(\/|\?|$)/.test(req.url)) {
+  if (/^\/training\/ops(\/|$)/.test(url.pathname)) {
     res.status(403).json({ error: 'Training operations go to this machine with an explicit worker, not through the worker proxy' });
     return;
   }
@@ -1013,7 +1017,7 @@ export async function proxyToWorker(req: Request, res: Response): Promise<void> 
   const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
   let r: globalThis.Response;
   try {
-    r = await fetch(`${w.url}/api${req.url}`, {
+    r = await fetch(`${w.url}/api${url.pathname}${url.search}`, {
       method: req.method, headers, signal: ac.signal, redirect: 'manual',
       ...(hasBody ? { body: Readable.toWeb(req) as ReadableStream, duplex: 'half' } : {}),
     } as RequestInit);

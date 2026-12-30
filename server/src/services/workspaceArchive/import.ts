@@ -21,6 +21,7 @@ import Database from 'better-sqlite3';
 import { parse as dotenvParse } from 'dotenv';
 import yauzl from 'yauzl';
 import type { DataChildren } from '../../dataroot/locate.js';
+import { dropLogins } from '../../db/backup.js';
 import { dataLayout, ENV_PATH_KEYS, initLayout, isEmptyDir, isInside, writeJsonAtomic, type PathPair } from '../../dataroot/paths.js';
 import { canonical, rewriteDb, rewriteJsonFiles } from '../../dataroot/transfer.js';
 import { removeSync } from '../fsRemove.js';
@@ -464,6 +465,9 @@ export async function importWorkspace(o: ImportOptions): Promise<ImportReport> {
         }
         const schema = schemaErrors(db, o.here.children.db);
         if (schema.length) throw new ImportError(`the archive comes from a newer HOT-Step (${schema.slice(0, 3).join('; ')}); update this app first`, 400, { errors: schema });
+        // Exports carry neither logins nor triggers. A doctored archive could use either to plant a login here.
+        if (db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'trigger'`).get()) throw new ImportError(`the archive's database holds triggers, which HOT-Step never writes`);
+        dropLogins(db);
         credentialRowsCopied = copyCredentialRows(db, o.here.children.db);
       } finally { db.close(); }
     }

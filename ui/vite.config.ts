@@ -61,18 +61,20 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:3001',
         changeOrigin: true,
-        // X-Forwarded-For lets the worker token gate tell a LAN browser from a local one.
+        // The forwarded headers let the server's login check tell a LAN browser from a local one.
         xfwd: true,
         configure: closeWithUpstream,
       },
       '/audio': {
         target: 'http://127.0.0.1:3001',
         changeOrigin: true,
+        xfwd: true,
         configure: closeWithUpstream,
       },
       '/references': {
         target: 'http://127.0.0.1:3001',
         changeOrigin: true,
+        xfwd: true,
         configure: closeWithUpstream,
       },
     },

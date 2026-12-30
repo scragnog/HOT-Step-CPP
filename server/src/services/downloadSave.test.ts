@@ -87,6 +87,7 @@ test('env values round-trip through the .env writer and dotenv', () => {
     assert.equal(parseEnvValue(formatEnvValue(v)), v);
   }
   assert.throws(() => formatEnvValue('a#`b'), /backtick/);
+  assert.throws(() => formatEnvValue('a\nHOTSTEP_REMOTE_LOGIN=off'), /line break/, 'a value cannot add a line of its own');
 });
 
 test('revealCommand selects a file inside the folder and ignores anything else', () => {

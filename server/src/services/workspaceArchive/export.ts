@@ -58,9 +58,10 @@ export interface ExportOptions {
 export interface ExportResult { outFile: string; bytes: number; manifest: Manifest }
 
 /** .env keys that describe this machine, not the workspace: ports, hosts,
- *  CORS, GPU and worker selection, launcher variables. */
+ *  CORS, GPU and worker selection, launcher variables, and HOTSTEP_* (the
+ *  remote login's switch and setup key, the DAW key). */
 export function isMachineKey(key: string): boolean {
-  return /(^|_)(PORT|HOST)$/.test(key) || key.startsWith('HOT_STEP_') || [
+  return /(^|_)(PORT|HOST)$/.test(key) || /^HOT_?STEP_/.test(key) || [
     'ALLOWED_HOSTS', 'CORS_ORIGINS', 'CUDA_VISIBLE_DEVICES', 'ACESTEPCPP_WORKER_GPUS',
     'TRAINING_WORKERS', 'TRAINING_WORKER_TOKEN', 'WORKER_TOKEN', 'DOWNLOAD_DIR',
   ].includes(key);

@@ -51,14 +51,15 @@ test('a backup made while the source is open in WAL mode is complete, verified, 
   const db = new Database(source);
   applyConnectionPragmas(db);
   db.pragma('wal_autocheckpoint = 0');   // keep every row in the -wal file
-  db.exec('CREATE TABLE songs (id INTEGER PRIMARY KEY, title TEXT); CREATE TABLE other (x)');
+  db.exec('CREATE TABLE songs (id INTEGER PRIMARY KEY, title TEXT); CREATE TABLE other (x); CREATE TABLE auth_sessions (id)');
+  db.exec('INSERT INTO auth_sessions VALUES (1)');
   const insert = db.prepare('INSERT INTO songs (title) VALUES (?)');
   db.transaction(() => { for (let i = 0; i < 500; i++) insert.run(`song ${i}`); })();
   assert.ok(fs.statSync(`${source}-wal`).size > 0, 'rows are still in the WAL');
 
   const destination = path.join(dir, 'backups', 'copy.db');
   const result = await backupDatabase(source, destination);
-  assert.equal(result.tables, 2);
+  assert.equal(result.tables, 2, 'logins stay out of a copy');
   const copy = new Database(destination, { readonly: true });
   assert.equal((copy.prepare('SELECT COUNT(*) AS n FROM songs').get() as { n: number }).n, 500);
   copy.close();
