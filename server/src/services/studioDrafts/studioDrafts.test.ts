@@ -14,6 +14,29 @@ const hash = (raw: string) => `sha256:${createHash('sha256').update(raw).digest(
 const item = (id: string) => ({ id, title: id, audioUrl: `/audio/${id}.flac`, generationParams: { seed: 0, adapter: false } });
 const fresh = () => new StudioDrafts(new Database(':memory:'));
 
+test('old covers appear in the route and old import targets are reused beyond 200 newer drafts', async () => {
+  const db = new Database(':memory:');
+  let now = 0;
+  const docs = new WorkflowDocuments(db, () => ++now);
+  const store = new StudioDrafts(db, docs);
+  const old = store.drafts.create('u', { studio: 'cover', name: 'Saved cover', fields: { 'cover-studio-lyricsSource': null } }, { origin: 'client' });
+  for (let i = 0; i < 205; i++) store.drafts.create('u', { studio: 'create', fields: {} }, { origin: 'client' });
+  store.drafts.create('other', { studio: 'cover', name: 'Private', fields: {} }, { origin: 'client' });
+  const app = express();
+  app.use(createStudioDraftsRouter(store, () => 'u'));
+  const server = await new Promise<ReturnType<typeof app.listen>>(resolve => { const s = app.listen(0, () => resolve(s)); });
+  try {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/drafts?studio=cover`);
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).documents.map((d: { id: string }) => d.id), [old.id]);
+    const raw = 'null';
+    const result = store.importValue('u', { storageKey: 'cover-studio-lyricsSource', raw, sourceHash: hash(raw), schemaVersion: 1, expectedRevision: old.revision });
+    assert.equal(result.created, false);
+    assert.equal(result.document?.id, old.id);
+    assert.equal(docs.list('u', 'studio.draft').length, 200);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); db.close(); }
+});
+
 test('playlist preserves orphaned ids, order, variants and generation parameters', () => {
   const store = fresh();
   const first = store.command('u', 0, { operation: 'add', item: item('song') });

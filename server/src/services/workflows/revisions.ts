@@ -105,6 +105,12 @@ export class WorkflowDocuments {
       .all(userId, kind) as Row[]).map(toDoc);
   }
 
+  /** For domains that must find every saved document, without the list cap. */
+  listAll(userId: string, kind: string): WorkflowDocument[] {
+    return (this.db.prepare('SELECT * FROM workflow_documents WHERE user_id = ? AND kind = ? ORDER BY updated_at DESC')
+      .all(userId, kind) as Row[]).map(toDoc);
+  }
+
   /** Replace the data if the document is still at expectedRevision. `data`
    *  may be a function of the stored data, run inside the same transaction
    *  (for server-side merges such as recording a late result). */
@@ -192,6 +198,10 @@ export class TypedDocuments<T extends Record<string, unknown>> {
    *  it), rather than the list quietly looking empty or complete. */
   list(userId: string): TypedDocument<T>[] {
     return this.docs.list(this.owner(userId), this.def.kind).map(doc => this.read(doc));
+  }
+
+  listAll(userId: string): TypedDocument<T>[] {
+    return this.docs.listAll(this.owner(userId), this.def.kind).map(doc => this.read(doc));
   }
 
   /** Replace the body if the document is still at expectedRevision. `body`

@@ -85,6 +85,7 @@ test('typed documents: an older body is upgraded on read; a newer one is refused
   assert.equal(read.body.name, 'legacy@v1');
   assert.equal(read.schemaVersion, 2);
   assert.equal(read.storedSchemaVersion, 1);
+  assert.equal(v2.listAll('u')[0].body.name, 'legacy@v1');
   const newer = v2.create('u', { name: 'from the future' }, client);
 
   // A build that only knows v1 cannot read v2, and a list containing it

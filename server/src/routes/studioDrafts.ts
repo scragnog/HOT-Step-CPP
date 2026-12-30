@@ -31,7 +31,7 @@ export function createStudioDraftsRouter(store: StudioDrafts, userIdOf: (req: Re
     return { document: store.command(user(req), input.data.expectedRevision, input.data.command) };
   }));
   router.get('/handoffs/:id', handle(req => ({ document: store.handoff(user(req), String(req.params.id)) })));
-  router.get('/drafts', handle(req => ({ documents: store.drafts.list(user(req)).filter(d =>
+  router.get('/drafts', handle(req => ({ documents: store.drafts.listAll(user(req)).filter(d =>
     !req.query.studio || d.body.studio === req.query.studio) })));
   router.post('/drafts', handle(req => {
     const input = saveDraftSchema.safeParse(req.body);

@@ -124,7 +124,7 @@ export class StudioDrafts {
     validateDraft(body);
     const receipts = this.drafts.receipts(userId).filter(r => r.storageKey === storageKey);
     if (receipts.some(r => r.sourceHash === sourceHash)) return this.drafts.importOnce(userId, source, body);
-    const existing = this.drafts.list(userId).find(d => Object.hasOwn(d.body.fields, storageKey));
+    const existing = this.drafts.listAll(userId).find(d => Object.hasOwn(d.body.fields, storageKey));
     if (existing) {
       if (existing.revision !== expectedRevision) throw new WorkflowError(409, 'Draft changed elsewhere', { currentRevision: existing.revision });
       if (JSON.stringify(existing.body.fields[storageKey]) === JSON.stringify(value))
