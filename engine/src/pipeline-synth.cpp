@@ -19,6 +19,7 @@
 #include "dit-alignment-graph.h"
 #include "lrc-alignment.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -281,6 +282,9 @@ AceSynth * ace_synth_load(ModelStore * store, const AceSynthParams * params) {
 static AceSynthJob * alloc_job(AceSynth * ctx, const AceRequest * reqs, int batch_n) {
     AceSynthJob * job = new AceSynthJob();
     job->batch_n      = batch_n;
+    for (int b = 0; b < batch_n; b++) {
+        job->pp_vae_rows.push_back(reqs[b].pp_vae_reencode);
+    }
     SynthState & s    = job->state;
     s.Oc              = ctx->Oc;
     s.ctx_ch          = ctx->ctx_ch;
@@ -845,6 +849,12 @@ AceSynthJob * ace_synth_job_run_dit(AceSynth *         ctx,
     if (!ctx || !reqs || batch_n < 1 || batch_n > 9) {
         return NULL;
     }
+    for (int b = 0; b < batch_n; b++) {
+        if (reqs[b].pp_vae_reencode && !ctx->have_pp_vae) {
+            fprintf(stderr, "[Synth-Run] ERROR: pp_vae_reencode needs a PP-VAE model, and none is loaded\n");
+            return NULL;
+        }
+    }
     const std::string & task = reqs[0].task_type;
     if (task == TASK_TEXT2MUSIC) {
         return run_text2music(ctx, reqs, ref_audio, ref_len, ref_latents, ref_T_latent, batch_n, cancel, cancel_data);
@@ -906,6 +916,10 @@ int ace_synth_job_run_vae(AceSynth *    ctx,
         rc = ops_vae_decode(ctx, job->batch_n, out, job->state, cancel, cancel_data);
     }
     diag_vram("after VAE");
+    const std::vector<char> & pp_rows = job->pp_vae_rows;
+    if (rc == 0 && std::find(pp_rows.begin(), pp_rows.end(), 1) != pp_rows.end()) {
+        rc = ops_pp_vae_reencode(ctx, pp_rows, out, job->state);
+    }
     return rc;
 }
 

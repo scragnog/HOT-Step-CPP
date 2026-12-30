@@ -172,6 +172,7 @@ struct SynthState {
 // as time-major [batch_n, T, Oc=64] f32 until ace_synth_job_run_vae consumes
 // them.
 struct AceSynthJob {
-    SynthState state;
-    int        batch_n;
+    SynthState        state;
+    int               batch_n;
+    std::vector<char> pp_vae_rows;  // [batch_n] rows whose request set pp_vae_reencode
 };

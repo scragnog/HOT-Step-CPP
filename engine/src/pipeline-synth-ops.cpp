@@ -13,6 +13,7 @@
 #include "adapter-trt.h"
 #include "philox.h"
 #include "pipeline-synth-impl.h"
+#include "pp-vae-rows.h"
 #include "task-types.h"
 #include "vae-enc.h"
 #include "trt-runtime-probe.h"
@@ -2022,197 +2023,44 @@ int ops_vae_decode_postprocess(const AceSynth * ctx,
 // superior reconstruction fidelity.
 //
 // Pipeline:
-//   1. Measure input RMS + peak per batch item
-//   2. Acquire PP-VAE encoder → tiled encode to latent [T_latent, 64] → release
-//   3. Acquire PP-VAE decoder → tiled decode to PCM → release
-//   4. RMS gain match: scale output to match input RMS, cap at input peak
-//   5. Replace audio[b].samples with re-encoded PCM
+//   1. Acquire PP-VAE encoder → tiled encode to latent [T_latent, 64] → release
+//   2. Acquire PP-VAE decoder → tiled decode to PCM → release
+//   3. RMS gain match: scale output to match input RMS, cap at input peak
+//   4. Replace audio[b].samples with re-encoded PCM
+// Only for the rows that asked for it. The row loops are in pp-vae-rows.h.
 
-static void pp_vae_rms(const float * samples, int n_samples, float * rms_out, float * peak_out) {
-    // Planar stereo: [L0..LN, R0..RN], n_samples per channel
-    double sum_sq = 0.0;
-    float  peak   = 0.0f;
-    int    total  = n_samples * 2;  // both channels
-    for (int i = 0; i < total; i++) {
-        float v = samples[i];
-        sum_sq += (double) v * v;
-        float av = fabsf(v);
-        if (av > peak) {
-            peak = av;
-        }
-    }
-    *rms_out  = (float) sqrt(sum_sq / (double) total);
-    *peak_out = peak;
-}
-
-int ops_pp_vae_reencode(const AceSynth * ctx, int batch_n, AceAudio * out, SynthState & s) {
+int ops_pp_vae_reencode(const AceSynth * ctx, const std::vector<char> & rows, AceAudio * out, SynthState & s) {
     s.timer.reset();
-    fprintf(stderr, "[PP-VAE] Re-encoding %d track(s)...\n", batch_n);
-
-    // Pre-measure input RMS + peak for each batch item
-    std::vector<float> in_rms(batch_n), in_peak(batch_n);
-    for (int b = 0; b < batch_n; b++) {
-        if (!out[b].samples || out[b].n_samples <= 0) {
-            continue;
-        }
-        pp_vae_rms(out[b].samples, out[b].n_samples, &in_rms[b], &in_peak[b]);
-        // DEBUG: input audio stats
-        {
-            float mn = out[b].samples[0], mx = out[b].samples[0];
-            double sum = 0;
-            int n_total = out[b].n_samples * 2;
-            for (int i = 0; i < n_total; i++) {
-                float v = out[b].samples[i];
-                sum += v;
-                if (v < mn) mn = v;
-                if (v > mx) mx = v;
-            }
-            fprintf(stderr, "[PP-VAE Batch%d] Input: n=%d, rms=%.5f, peak=%.5f, min=%.5f, max=%.5f, mean=%.6f\n",
-                    b, out[b].n_samples, in_rms[b], in_peak[b], mn, mx, (float)(sum / n_total));
-        }
-    }
-
-    // Phase 1: Encode all batch items through PP-VAE encoder → latents
-    // Encoder converts planar stereo PCM → interleaved → VAE latents [T_latent, 64]
-    std::vector<std::vector<float>> latents(batch_n);
-    std::vector<int>                T_latent(batch_n, 0);
-
+    std::vector<PpVaeLatents> latents;
     {
-        VAEEncoder * enc_ggml = store_require_vae_enc(ctx->store, ctx->pp_vae_enc_key);
-        if (!enc_ggml) {
-            fprintf(stderr, "[PP-VAE] WARNING: encoder unavailable, skipping\n");
-            return 0;  // non-fatal: just skip the re-encode
+        VAEEncoder * enc = store_require_vae_enc(ctx->store, ctx->pp_vae_enc_key);
+        if (!enc) {
+            fprintf(stderr, "[PP-VAE] ERROR: cannot load the encoder\n");
+            return -1;
         }
-        ModelHandle enc_guard(ctx->store, enc_ggml);
-
-        for (int b = 0; b < batch_n; b++) {
-            if (!out[b].samples || out[b].n_samples <= 0) {
-                continue;
-            }
-
-            int   T_audio = out[b].n_samples;
-            int   max_T   = (T_audio / 1920) + 64;
-            latents[b].resize((size_t) max_T * 64);
-
-            // vae_enc expects interleaved stereo [T*2]
-            // out[b].samples is planar [L0..LN, R0..RN] → need to interleave
-            std::vector<float> interleaved(T_audio * 2);
-            const float * L = out[b].samples;
-            const float * R = out[b].samples + T_audio;
-            for (int i = 0; i < T_audio; i++) {
-                interleaved[i * 2 + 0] = L[i];
-                interleaved[i * 2 + 1] = R[i];
-            }
-
-            T_latent[b] = vae_enc_encode_tiled(enc_ggml, interleaved.data(), T_audio,
-                                                latents[b].data(), max_T,
-                                                hs_vae_chunk(ctx), ctx->params.vae_overlap);
-
-            if (T_latent[b] <= 0) {
-                fprintf(stderr, "[PP-VAE Batch%d] WARNING: encode failed\n", b);
-                T_latent[b] = 0;
-            } else {
-                // DEBUG: latent stats after encode
-                float mn = latents[b][0], mx = latents[b][0];
-                double sum = 0, sum_sq = 0;
-                int n_el = T_latent[b] * 64;
-                for (int i = 0; i < n_el; i++) {
-                    float v = latents[b][i];
-                    sum += v;
-                    sum_sq += (double)v * v;
-                    if (v < mn) mn = v;
-                    if (v > mx) mx = v;
-                }
-                float lat_mean = (float)(sum / n_el);
-                float lat_rms  = (float)sqrt(sum_sq / n_el);
-                fprintf(stderr, "[PP-VAE Batch%d] Latent: T=%d, dim=64, n_el=%d, mean=%.5f, rms=%.5f, min=%.5f, max=%.5f\n",
-                        b, T_latent[b], n_el, lat_mean, lat_rms, mn, mx);
-            }
-        }
+        ModelHandle enc_guard(ctx->store, enc);
+        const auto  encode = [&](const float * pcm, int T_audio, float * lat, int max_T) {
+            return vae_enc_encode_tiled(enc, pcm, T_audio, lat, max_T, hs_vae_chunk(ctx), ctx->params.vae_overlap);
+        };
+        if (!pp_vae_encode_rows(rows, out, latents, encode)) return -1;
     }
     fprintf(stderr, "[PP-VAE] Encode done: %.1f ms\n", s.timer.ms());
 
-    // Phase 2: Decode all latents through PP-VAE decoder → PCM
+    s.timer.reset();
     {
-        s.timer.reset();
-        VAEGGML * dec_ggml = store_require_vae_dec(ctx->store, ctx->pp_vae_dec_key);
-        if (!dec_ggml) {
-            fprintf(stderr, "[PP-VAE] WARNING: decoder unavailable, skipping\n");
-            return 0;
+        VAEGGML * dec = store_require_vae_dec(ctx->store, ctx->pp_vae_dec_key);
+        if (!dec) {
+            fprintf(stderr, "[PP-VAE] ERROR: cannot load the decoder\n");
+            return -1;
         }
-        ModelHandle dec_guard(ctx->store, dec_ggml);
-
-        for (int b = 0; b < batch_n; b++) {
-            if (T_latent[b] <= 0) {
-                continue;
-            }
-
-            int                T_audio_max = T_latent[b] * 1920;
-            std::vector<float> audio(2 * T_audio_max);
-
-            int T_audio = vae_ggml_decode_tiled(dec_ggml, latents[b].data(), T_latent[b],
-                                                audio.data(), T_audio_max,
-                                                hs_vae_chunk(ctx), ctx->params.vae_overlap, NULL, NULL);
-
-            if (T_audio <= 0) {
-                fprintf(stderr, "[PP-VAE Batch%d] WARNING: decode failed\n", b);
-                continue;
-            }
-
-            if (!synth_finite(audio.data(), (size_t) 2 * T_audio, "PP-VAE decode")) return -1;
-
-            // DEBUG: raw decode output stats (before gain)
-            {
-                float mn = audio[0], mx = audio[0];
-                double sum = 0;
-                int n_total = 2 * T_audio;
-                for (int i = 0; i < n_total; i++) {
-                    float v = audio[i];
-                    sum += v;
-                    if (v < mn) mn = v;
-                    if (v > mx) mx = v;
-                }
-                float raw_rms, raw_peak;
-                pp_vae_rms(audio.data(), T_audio, &raw_rms, &raw_peak);
-                fprintf(stderr, "[PP-VAE Batch%d] Decode: T=%d, rms=%.5f, peak=%.5f, min=%.5f, max=%.5f, mean=%.6f\n",
-                        b, T_audio, raw_rms, raw_peak, mn, mx, (float)(sum / n_total));
-            }
-
-            // RMS gain match: scale output to match input RMS, cap at input peak
-            float out_rms, out_peak;
-            pp_vae_rms(audio.data(), T_audio, &out_rms, &out_peak);
-
-            float gain = 1.0f;
-            if (out_rms > 1e-8f) {
-                gain = in_rms[b] / out_rms;
-                // Cap so we never exceed input peak
-                if (out_peak * gain > in_peak[b] + 0.01f) {
-                    gain = in_peak[b] / (out_peak + 1e-8f);
-                }
-            }
-
-            // Apply gain
-            int n_total = 2 * T_audio;
-            for (int i = 0; i < n_total; i++) {
-                audio[i] *= gain;
-            }
-
-            // Replace output samples
-            free(out[b].samples);
-            out[b].samples = (float *) malloc((size_t) n_total * sizeof(float));
-            if (!out[b].samples) {
-                fprintf(stderr, "[PP-VAE Batch%d] ERROR: OOM\n", b);
-                out[b].n_samples = 0;
-                continue;
-            }
-            memcpy(out[b].samples, audio.data(), (size_t) n_total * sizeof(float));
-            out[b].n_samples = T_audio;
-
-            fprintf(stderr, "[PP-VAE Batch%d] OK: gain=%.3f (in_rms=%.4f, out_rms=%.4f, in_peak=%.4f, out_peak=%.4f)\n",
-                    b, gain, in_rms[b], out_rms, in_peak[b], out_peak);
-        }
+        ModelHandle dec_guard(ctx->store, dec);
+        const auto  decode = [&](const float * lat, int T, float * pcm, int T_max) {
+            const int n = vae_ggml_decode_tiled(dec, lat, T, pcm, T_max, hs_vae_chunk(ctx), ctx->params.vae_overlap,
+                                                NULL, NULL);
+            return n > 0 && !synth_finite(pcm, (size_t) 2 * n, "PP-VAE decode") ? -1 : n;
+        };
+        if (!pp_vae_decode_rows(latents, out, decode)) return -1;
     }
-    fprintf(stderr, "[PP-VAE] Decode done: %.1f ms total\n", s.timer.ms());
-
+    fprintf(stderr, "[PP-VAE] Decode done: %.1f ms\n", s.timer.ms());
     return 0;
 }

@@ -336,8 +336,11 @@ LRC, base64-encoded, in the `X-LRC-Text` header of the `/job` result.
 VAE decode instead of the built-in tiled decoder. An unknown name, or a plugin whose
 `process()` fails, falls back to the built-in decoder.
 
-**`pp_vae_reencode`** (bool, default false). Round-trips the audio through the
-post-processing VAE when a PP-VAE model is installed.
+**`pp_vae_reencode`** (bool, default false). Round-trips this request's audio through
+the post-processing VAE. In a batch, only the entries that set it are re-encoded.
+Without a PP-VAE model `/synth` returns 400, and a failed encode or decode fails the
+job. `ace-synth` loads no PP-VAE, so it refuses the field. The app does not send it:
+it calls `/pp-vae-reencode` instead, and both together would process the audio twice.
 
 ### Models and adapters
 

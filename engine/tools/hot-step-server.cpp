@@ -2249,6 +2249,12 @@ static void handle_synth(const httplib::Request & req, httplib::Response & res) 
         json_error(res, 400, "Caption is required");
         return;
     }
+    for (const AceRequest & r : ace_reqs) {
+        if (r.pp_vae_reencode && g_registry.pp_vae.empty()) {
+            json_error(res, 400, "pp_vae_reencode needs a PP-VAE model, and none is installed");
+            return;
+        }
+    }
 
     // HOT-STEP: Output format from URL ?format= param (backward compat with our Node.js)
     // Falls back to AceRequest.output_format if URL param not present.

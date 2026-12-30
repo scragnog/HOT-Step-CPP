@@ -1180,6 +1180,11 @@ if(BUILD_TESTING)
     target_link_libraries(flash-plugins-test PRIVATE yyjson luajit)
     add_test(NAME flash-plugins COMMAND flash-plugins-test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
+    # pp_vae_reencode: which rows of a batch are re-encoded, and its failures. No models.
+    add_executable(pp-vae-rows-test tests/test-pp-vae-rows.cpp)
+    link_ggml_backends(pp-vae-rows-test)
+    add_test(NAME pp-vae-rows COMMAND pp-vae-rows-test)
+
     # Lua solver bridge (lua-plugin.h) with the shipped DOPRI5 plugin: error text and
     # recovery, how a DOPRI5 step ends, and its summary line in the log. No models.
     foreach(_lua_test lua-solver-error-stress lua-dopri5-status lua-dopri5-log)
