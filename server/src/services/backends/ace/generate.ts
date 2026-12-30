@@ -15,6 +15,7 @@ import { subscribeLines } from '../../../routes/logs.js';
 import { translateParams } from '../../generation/translateParams.js';
 import { applyTriggers, resolveAdapterTriggers, resolveTriggerSpecs } from '../../generation/triggerWords.js';
 import { readAdapterTrigger } from '../../adapters/stMetadata.js';
+import { requireAdapterFiles } from '../../generation/adapterFiles.js';
 import { computeLmCacheKey, getLmCache, setLmCache, getLmCacheSize, type LmCacheEntry } from '../../generation/lmCache.js';
 import { degeneratePlanReason } from '../../generation/planGuard.js';
 import { aceLmSongsPerPass, planLmPasses, trackFromPlan } from './lmBatch.js';
@@ -44,6 +45,12 @@ export function prepareAceRequest(job: GenerationJob): AceRequest {
     job.params.lmSeed = aceReq.seed;
   }
   return aceReq;
+}
+
+/** Fail a request whose sound adapters are gone. The stack replaces the single field, as in the engine. */
+function requireDitAdapters(req: AceRequest): void {
+  requireAdapterFiles('ACE-Step', (req.adapters?.length ? req.adapters.map(a => a.name) : [req.adapter])
+    .map(p => ({ slot: 'DiT', path: p })));
 }
 
 /** A lone job with lmBatchWave > 1 waits this long for the rest of its wave
@@ -91,6 +98,7 @@ export async function runAceGeneration(
     // Start per-generation log
     startGenerationLog(job.id, taskType);
     logGenerationParams(job.id, aceReq);
+    requireDitAdapters(aceReq);
 
     let lmResults: AceRequest[] = [aceReq];
 
@@ -202,6 +210,8 @@ export async function runAceGeneration(
             : `[LM Phase] Job ${share.lead}'s shared LM pass did not finish; planning alone`);
           if (!sharedPlans) job.aceLmBatch = undefined;
         }
+        // Only a job that plans loads the LM adapter; cached and shared plans need none.
+        if (!sharedPlans) requireAdapterFiles('ACE-Step', [{ slot: 'LM', path: aceReq.lm_adapter }]);
 
         // Coalescing: plan compatible ACE jobs queued behind this one in the
         // same pass. Plain GGML LM only: a draft LM (speculative decode) runs
@@ -216,7 +226,13 @@ export async function runAceGeneration(
           followers = claimLmFollowers(job, aceReq, {
             pending: deps.pendingJobs(),
             cap,
-            translate: j => translateParams(j.params),
+            // A throw leaves the job unclaimed: one that cannot render fails on
+            // its own turn instead of taking a place in this pass.
+            translate: j => {
+              const req = translateParams(j.params);
+              requireDitAdapters(req);
+              return req;
+            },
             prepare: prepareAceRequest,
             cached: (j, r) => j.params.cacheLmCodes !== false && !!getLmCache(computeLmCacheKey(r)),
           });

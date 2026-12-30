@@ -14,6 +14,7 @@ import type { HeartmulaCoverRequest, HeartmulaRequest } from './client.js';
 import type { HeartmulaCoverRolls } from '../../../contracts/studioWorkflows.js';
 import type { GenerationJob } from '../../generation/jobTypes.js';
 import type { GenerationContext, GenerationOutcome, BackendModelSelection } from '../types.js';
+import { requireAdapterFiles } from '../../generation/adapterFiles.js';
 import { heartmulaAdapterInfo, heartmulaPick, withHeartmulaTrigger } from './models.js';
 import { heartmulaStageText } from './progress.js';
 import { samplerPlugins } from '../samplerPlugins.js';
@@ -133,6 +134,7 @@ export async function runHeartmulaGeneration(job: GenerationJob, ctx: Generation
     // What the engine is conditioned on, in plain text (the engine log repeats it).
     log('INFO', `[HeartMuLa] Tags sent to engine: ${wire.tags}`);
     if (wire.adapter) log('INFO', `[HeartMuLa] Adapter: ${path.basename(wire.adapter)} (strength ${wire.adapter_scale})`);
+    requireAdapterFiles('HeartMuLa', [{ slot: 'LM', path: wire.adapter }]);
     if (!wire.lyrics) log('INFO', '[HeartMuLa] Lyrics sent to engine: (none)');
     else {
       log('INFO', '[HeartMuLa] Lyrics sent to engine:');

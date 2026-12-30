@@ -23,6 +23,7 @@ import { startGenerationLog, logGeneration, logGenerationParams, finishGeneratio
 import { engineSupportsFlashTraining } from '../../training/aceTrain.js';
 import { samplerPlugins } from '../samplerPlugins.js';
 import { readAdapterTrigger } from '../../adapters/stMetadata.js';
+import { requireAdapterFiles } from '../../generation/adapterFiles.js';
 import { applyTriggers, resolveAdapterTriggers } from '../../generation/triggerWords.js';
 import type {
   BackendCapabilities, BackendExtensionParam, BackendModels, BackendModelSelection, EngineBackend, GenerationArtifact, GenerationContext,
@@ -554,6 +555,7 @@ async function generate(job: GenerationJob, ctx: GenerationContext): Promise<Gen
   // Whatever the strength: a render with every adapter at 0 is the reference for the same adapters
   // turned up, and only an equal prompt gives both the same plan and score.
   const adapterPaths: string[] = [];
+  requireAdapterFiles('Flash', ADAPTER_SLOTS.map(slot => ({ slot: slot.label, path: knobs[slot.prefix] as string | undefined })));
   for (const slot of ADAPTER_SLOTS) {
     const adapter = knobs[slot.prefix];
     if (typeof adapter !== 'string' || !adapter) continue;

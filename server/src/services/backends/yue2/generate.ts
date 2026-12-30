@@ -40,6 +40,7 @@ import { libraryAudioFilename } from '../../library/audioFilename.js';
 import { getDb } from '../../../db/database.js';
 import { aceClient } from '../../aceClient.js';
 import { wavDurationSec } from '../../audioCrop.js';
+import { requireAdapterFiles } from '../../generation/adapterFiles.js';
 import { runPostProcessingChain, scoreRawTracks } from '../../generation/postProcessing.js';
 import type { PostProcessParams } from '../../generation/postProcessing.js';
 import {
@@ -932,6 +933,8 @@ async function prepareYue2Job(job: GenerationJob, attempt?: GenerationAttempt, s
 
   startGenerationLog(job.id, 'yue2-text2music');
   logGenerationParams(job.id, req as unknown as Record<string, unknown>);
+  // Leads and claimed followers both come through here.
+  requireAdapterFiles('YuE2', [{ slot: 'AR', path: halves.ar.path }, { slot: 'NAR', path: halves.nar.path }]);
   for (const n of notes) log('WARNING', `[YuE2] ${n}`);
   if (captured?.cover.melodyFromInstrument) log('INFO', '[YuE2] Cover melody from the instrument part (Vocal was empty).');
   const section = jobContinuation(job);

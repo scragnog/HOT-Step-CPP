@@ -48,6 +48,11 @@ references** to clear their paths from Lyric Studio album presets. The result li
 each changed preset and removed adapter. Live adapters and reference tracks stay in
 place. This cleanup runs only when clicked and never substitutes another adapter.
 
+If an adapter was moved or deleted while its job waited in the queue, that job fails before
+any model loads and the error names the slot, the file and its full path. The rest of the
+queue carries on. MiniMax-Music3 renders with the base model instead and notes it in the
+generation log.
+
 The Training Studio writes into a fixed layout. Hand-installed files can sit at the top.
 
 ```
