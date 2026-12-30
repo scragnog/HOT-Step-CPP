@@ -288,8 +288,9 @@ test('crop, fade, download and mastering routes take a FLAC song', async (t) => 
     { audio_url: string; mastered_audio_url: string; duration: number };
   fs.writeFileSync(at('r_mastered.wav'), 'not audio');
   fs.writeFileSync(at('r.lrc'), '[00:01.00] a\n');
+  fs.writeFileSync(at('r.lyrics.json'), JSON.stringify({ lines: [{ start: 1, end: 1.2, words: [{ word: 'a', start: 1, end: 1.2 }] }] }));
   getDb().prepare("UPDATE songs SET mastered_audio_url = '/audio/r_mastered.wav' WHERE id = 's1'").run();
-  const files = () => ['r.flac', 'r_mastered.wav', 'r.lrc'].map(n => createHash('md5').update(fs.readFileSync(at(n))).digest('hex'));
+  const files = () => ['r.flac', 'r_mastered.wav', 'r.lrc', 'r.lyrics.json'].map(n => createHash('md5').update(fs.readFileSync(at(n))).digest('hex'));
   const before = files();
   const cut = () => post('songs/s1/crop', { inPoint: 0.25, outPoint: 1.5 });
   const fade = () => post('songs/s1/fade', { kind: 'out', lengthSec: 0.5, curve: 'linear' });
@@ -297,11 +298,37 @@ test('crop, fade, download and mastering routes take a FLAC song', async (t) => 
   assert.deepEqual(files(), before);
   assert.equal(row('s1').duration, 1.5);
   fs.writeFileSync(at('r_mastered.wav'), readAudioAsWav(at('r.flac')));
+
+  // Bounds JavaScript would quietly turn into numbers are refused before anything is edited.
+  const ready = files();
+  for (const [inPoint, outPoint] of [['0.25', 1.5], [0.25, '1.5'], [false, 1.5], [[0.25], 1.5], [{}, 1.5], [null, 1.5]]) {
+    assert.equal((await post('songs/s1/crop', { inPoint, outPoint })).status, 400, JSON.stringify([inPoint, outPoint]));
+  }
+  assert.deepEqual(files(), ready);
+  assert.equal(row('s1').duration, 1.5);
+
+  // A disk that fills up halfway through the word timings stops the crop, and the good ones stay.
+  const write = fs.writeFileSync;
+  const full = t.mock.method(fs, 'writeFileSync', (file: string, data: string, options: never) => {
+    if (!String(file).includes('r.lyrics.json')) return write(file, data, options);
+    write(file, data.slice(0, 10));
+    throw new Error('ENOSPC');
+  });
+  assert.equal((await cut()).status, 500);
+  full.mock.restore();
+  assert.deepEqual(files(), ready);
+  assert.equal(row('s1').duration, 1.5);
+
   for (const request of [cut, fade]) assert.equal((await request()).status, 200);
   assert.equal(flacInfo(at('r.flac')).frames, RATE * 1.25);
   assert.ok(readAudioAsWav(at('r.flac')).equals(fs.readFileSync(at('r_mastered.wav'))));
   assert.match(fs.readFileSync(at('r.lrc'), 'utf8'), /00:00\.75/);
+  assert.equal(JSON.parse(fs.readFileSync(at('r.lyrics.json'), 'utf8')).lines[0].words[0].start, 0.75);
   assert.equal(row('s1').duration, 1.25);
+  // Word timings nobody can read are no reason to refuse a crop.
+  fs.writeFileSync(at('r.lyrics.json'), 'not json');
+  assert.equal((await post('songs/s1/crop', { inPoint: 0, outPoint: 1.1 })).status, 200);
+  assert.equal(fs.readFileSync(at('r.lyrics.json'), 'utf8'), 'not json');
 
   const exe = path.join(path.dirname(config.aceServer.exe), process.platform === 'win32' ? 'mastering.exe' : 'mastering');
   if (!fs.existsSync(exe)) { t.diagnostic('mastering tool not built: re-mastering not checked'); return; }

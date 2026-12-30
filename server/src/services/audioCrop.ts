@@ -271,15 +271,21 @@ export function cropLrcFile(
  * pointing at the pre-crop timeline. Lines and words outside the range are
  * dropped; the rest shift by `-inPointSec`.
  *
- * A file that is missing or not shaped like word timings is left alone: a crop
- * must not fail over a sidecar.
+ * A file that is not JSON or not shaped like word timings is left alone: a crop
+ * must not fail over a sidecar nobody can read. Failing to read or write the
+ * file does throw, so the caller never keeps a half-written one.
  */
 export function cropLyricsJsonFile(
   jsonPath: string,
   inPointSec: number,
   outPointSec: number,
 ): void {
-  const data = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+  const raw = fs.readFileSync(jsonPath, 'utf-8');
+  let data: any;
+  try { data = JSON.parse(raw); } catch (err: any) {
+    console.warn(`[Crop] Word-level lyrics not cropped: ${err.message}`);
+    return;
+  }
   if (!Array.isArray(data?.lines)) return;
 
   type Timed = { start?: number; end?: number };

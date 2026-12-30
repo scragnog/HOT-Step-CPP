@@ -605,9 +605,10 @@ router.post('/:id/crop', async (req, res) => {
   const userId = getUserId(req);
   if (!userId) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
-  let { inPoint, outPoint, audioUrl } = req.body;
-  if (inPoint == null || outPoint == null) {
-    res.status(400).json({ error: 'inPoint and outPoint are required' });
+  let { inPoint, outPoint, audioUrl } = req.body ?? {};
+  // Real numbers only: arithmetic would accept "0.5", and the crop would be done before anything objected.
+  if (!Number.isFinite(inPoint) || !Number.isFinite(outPoint)) {
+    res.status(400).json({ error: 'inPoint and outPoint are required, as numbers of seconds' });
     return;
   }
 
@@ -657,11 +658,7 @@ router.post('/:id/crop', async (req, res) => {
     }
     const lyricsJsonPath = path.join(config.data.audioDir, audioFilename.replace(/\.[^.]+$/, '.lyrics.json'));
     if (fs.existsSync(lyricsJsonPath)) {
-      edits.push({ file: lyricsJsonPath, edit: copy => {
-        try { cropLyricsJsonFile(copy, inPoint, outPoint); } catch (err: any) {
-          console.warn(`[Songs] Crop: word-level lyrics not cropped: ${err.message}`);
-        }
-      } });
+      edits.push({ file: lyricsJsonPath, edit: copy => cropLyricsJsonFile(copy, inPoint, outPoint) });
     }
 
     // 4. Swap them all in, with the new duration. A failure leaves every file as it
