@@ -38,10 +38,10 @@ foreach ($a in @($target, $cwd) + @($ScriptArgs)) {
   }
 }
 
-# A second dev.bat on top of a live stack is the doubled-VRAM orphan problem.
-if ((Split-Path $target -Leaf) -eq 'dev.bat' -and
-    (Get-NetTCPConnection -LocalPort 3001 -State Listen -ErrorAction SilentlyContinue)) {
-  throw 'The app is already running (port 3001 is listening). Use it, or stop it first.'
+# Use the same configured port and refusal message as the production launcher.
+if ((Split-Path $target -Leaf) -in 'dev.bat', 'LAUNCH.bat') {
+  & (Join-Path $PSScriptRoot 'port-guard.ps1')
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 # Bitdefender ATD killed the whole tree when the browser helper's
 # `powershell -ExecutionPolicy Bypass` ran under a detached cmd.

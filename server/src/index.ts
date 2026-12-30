@@ -8,6 +8,7 @@ import { leveledConsole } from './utils/log.js';
 // 4. Optionally spawns ace-server as a managed child process
 
 import express from 'express';
+import { listenForStartup } from './services/portGuard.js';
 import { isLoopbackHost } from './services/security/originPolicy.js';
 import { applySecurityGates } from './services/security/securityGates.js';
 import { serveUiDist } from './services/uiDist.js';
@@ -88,6 +89,11 @@ import { dawBodyErrorHandler } from './routes/dawV1.js';
 import { apiErrorHandler } from './routes/apiErrorHandler.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const { server, serve } = await listenForStartup(config.server.port, config.server.host).catch(err => {
+  console.error(`[Server] ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});
 
 // Initialize file-based logging BEFORE any console output
 const logDir = initLogger();
@@ -529,8 +535,10 @@ async function warmEngineOnStartup(): Promise<void> {
   }
 }
 
-// Start Express server
-const server = app.listen(config.server.port, config.server.host, () => {
+// Only announce the listener to the updater once Express can answer health checks.
+serve(app);
+onListening();
+function onListening() {
   // The stable launcher (release/updater/launcher.mjs) learns where to check health from this.
   if (LAUNCHER_PROTOCOL) process.send?.({ type: 'listening', port: (server.address() as { port: number }).port, host: config.server.host });
   leveledConsole.log(`[Server] HOT-Step CPP v${APP_VERSION}`);
@@ -556,7 +564,7 @@ const server = app.listen(config.server.port, config.server.host, () => {
     startWorkflowJobs();
     startUpdateCheck();
   });
-});
+}
 
 // Graceful shutdown
 let isShuttingDown = false;

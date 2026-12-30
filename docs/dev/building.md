@@ -204,6 +204,11 @@ launchers below are the end-user path.
 | `launch.sh` | Production (macOS, Linux) | The Node server in a restart loop, using a bundled, Homebrew or system Node in that order. Installs server dependencies if missing, and builds `ui/dist` if missing when UI dependencies are installed |
 | `dev.sh` | Development (macOS, Linux) | Vite with `npx vite --port 3000 --host` and the server with `tsx watch src/index.ts` (`HOT_STEP_DEV=1`), in a restart loop like `dev.bat`'s. Installs missing dependencies and rebuilds `better-sqlite3` when it does not load under the current Node. Open `http://localhost:3000` |
 
+The server takes its HTTP port before starting the engine. If another process still
+holds the port after four seconds, startup stops. On Windows, `LAUNCH.bat` and
+`tools/detach.ps1` also check before launching and report the listener's PID.
+They use `SERVER_PORT` from the environment, then the active `.env`, then 3001.
+
 No `.env` is needed for a standard setup. The server finds the engine binary and
 `<data root>/models/` on its own. [config.md](config.md) lists everything you can override.
 

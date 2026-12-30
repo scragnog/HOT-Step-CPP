@@ -27,6 +27,16 @@ if not exist "%~dp0ui\dist" (
     call npm run build
 )
 
+REM Refuse to start a second server when something already holds the port
+REM (SERVER_PORT, default 3001). Runs once, before the restart loop, so it
+REM never trips on this launcher's own server. Names the holder's pid and start time.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\port-guard.ps1"
+if errorlevel 1 (
+    echo.
+    pause
+    exit /b 1
+)
+
 REM Start server (which spawns ace-server) with restart loop
 cd /d "%~dp0server"
 echo Starting server...
