@@ -18,6 +18,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useGlobalParamsStore } from '@/stores/globalParamsStore';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { GenreSelector } from './GenreSelector';
+import { StylePresetSelect } from '@/components/create/StylePresetSelect';
 import { InspirePreview } from './InspirePreview';
 import {
   saveInstagenPrompt,
@@ -543,12 +544,18 @@ export const InstaGenPanel: React.FC<InstaGenPanelProps> = ({ onSongCreated, act
 
         {/* Additional caption */}
         <div>
-          <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
-            <ParamLabel
-              label={t('instaGen.captionAdditional')}
-              info={t('instaGen.captionAdditionalInfo')}
-            />
-          </label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              <ParamLabel
+                label={t('instaGen.captionAdditional')}
+                info={t('instaGen.captionAdditionalInfo')}
+              />
+            </label>
+            <StylePresetSelect caption={additionalCaption} onCaptionChange={value => {
+              setSelectedGenres([]);
+              setAdditionalCaption(value);
+            }} />
+          </div>
           <input
             type="text"
             value={additionalCaption}

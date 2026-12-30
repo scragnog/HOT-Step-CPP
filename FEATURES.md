@@ -143,6 +143,7 @@ Genre-first song creation that fills in everything else. Details: [Auto-Gen](doc
 | Feature | What it does |
 |---|---|
 | Genre picker | Searchable, categorised genre taxonomy, with a Random button that picks two to four. |
+| Style presets | Apply a saved or built-in style to the additional tags, clearing selected genres. |
 | Vocal modes | Instrumental, Lyrics from the built-in LM, or Lyrics + AI from an external LLM and your subject, or a random one. |
 | Custom system prompt | Edit, save and reset the system prompt sent to the external LLM. |
 | Caption rewrite toggle | Let the built-in LM enrich the caption, or send it as typed. |

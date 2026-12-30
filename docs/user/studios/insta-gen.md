@@ -1,6 +1,6 @@
 # Auto-Gen
 
-Genre-first song creation: pick one or more genres, choose how lyrics get written, and Auto-Gen fills in everything else, style caption, lyrics, BPM, key, time signature and title, then queues the song. Reach for it when you want a finished song fast and don't need to hand-tune every generation parameter; for that, use Custom-Gen instead.
+Song creation from genres or style tags: choose how lyrics get written, and Auto-Gen fills in everything else, style caption, lyrics, BPM, key, time signature and title, then queues the song. Reach for it when you want a finished song fast and don't need to hand-tune every generation parameter; for that, use Custom-Gen instead.
 
 ![Auto-Gen](../../images/studio-insta-gen.webp)
 <!-- screenshot: needed -->
@@ -15,10 +15,10 @@ Next to the panel, a Generations list shows songs made in Auto-Gen only, filtere
 
 ## Workflow
 
-1. Select one or more genres in **Select Genres**, or click **Random** to pick 2 to 4 at random.
+1. Select genres in **Select Genres**, click **Random** to pick 2 to 4, or enter style tags without selecting a genre.
 2. Choose a **Vocal Mode**: Instrumental, Lyrics (the built-in LM writes lyrics on its own), or Lyrics + AI (an external LLM writes lyrics from a subject you give it).
 3. For Lyrics + AI, enter a **Song Subject** or click its **Random** button to have the LLM invent one, then pick an **LLM Provider** and **Model**.
-4. Optionally add **Additional style tags** and, unless the mode is Instrumental, a **Vocal Language**.
+4. Optionally add **Additional style tags** or choose a preset there. Choosing a preset replaces the tags and clears the selected genres. Unless the mode is Instrumental, choose a **Vocal Language**.
 5. Leave **Preview lyrics first** on to review and edit before committing, or turn it off to generate straight through. The toggle is hidden in Instrumental mode, which always generates straight through.
 6. Click the action button. With preview on, Auto-Gen saves the resolved lyrics and metadata as a preview; a **Cancel** button under the progress stops that step. Edit the preview's lyrics and caption, then choose **Generate Song** to approve that exact revision for rendering. **Refine in Custom-Gen** copies the preview into Custom-Gen, and **Back to Editing** drops it. Instrumental mode and preview off submit the sequence directly.
 7. Watch progress in the Queue section of the Activity column; the finished song lands in the Generations list beside the panel. The server keeps jobs and progress events across browser reconnects. A server restart marks an active workflow interrupted instead of silently rerunning it. The audio queue controls render admission.
@@ -32,7 +32,7 @@ Next to the panel, a Generations list shows songs made in Auto-Gen only, filtere
 | System Prompt (Lyrics + AI only) | Collapsible editor for the system prompt sent to the external LLM. Save stores a custom prompt; Reset, shown once a custom prompt exists, asks first, then discards it and restores the built-in default. |
 | Song Subject (Lyrics + AI only) | What the song is about, in your own words. Required unless you click its Random button, which asks the LLM to invent a subject instead. Random needs a provider selected; typing in the box turns it off again. |
 | LLM Provider / Model (Lyrics + AI only) | Which configured external LLM writes the lyrics, and which of its models. |
-| Additional style tags | Free-text tags appended after the selected genres to build the style caption, for example "female vocals, melancholic, reverb-heavy guitar". |
+| Additional style tags | Free-text tags appended after the selected genres to build the style caption. Presets replace the tags and clear selected genres. Tags alone can be used without a genre. |
 | Vocal Language | Language the lyrics are written and sung in. Hidden when Vocal Mode is Instrumental. |
 | Style Caption | Read-only preview of the caption built from the selected genres plus any additional style tags. In Lyrics + AI mode the external LLM writes the caption that is sent (the default system prompt asks it for a long style description); the preview screen shows that caption. |
 | Cover Art | Optional override for the auto-generated cover art subject, keeping the automatic art direction. Only shown when cover art generation is enabled in post-processing settings. |
