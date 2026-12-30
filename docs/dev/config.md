@@ -292,7 +292,7 @@ Vite with `--port 3000 --host`, and `ui/vite.config.ts` sets port 3000 and host 
 
 | Variable | Default | Settings | Effect |
 |---|---|---|---|
-| `ACESTEPCPP_VAE_CHUNK` | `1024` | Environment, Restart | Passed as `--vae-chunk`. VAE tile size; lower it if the VAE fails to allocate pinned memory on Vulkan |
+| `ACESTEPCPP_VAE_CHUNK` | `1024` | Environment, Restart | Passed as `--vae-chunk`. VAE tile size for renders and for the PP-VAE; lower it if the VAE fails to allocate pinned memory on Vulkan |
 | `ACESTEPCPP_VAE_OVERLAP` | `64` | Environment, Restart | Passed as `--vae-overlap`. Overlap between VAE tiles |
 | `ACESTEPCPP_KEEP_LOADED` | `0` | Environment, Restart | Any value other than `0` passes `--keep-loaded`, which keeps the DiT, adapters and the LoKr precompute resident between requests. Costs VRAM; off by default |
 | `YUE2_NO_OVERLAP` | unset | Engine process | Any value keeps every YuE2 render on the work thread instead of the NAR lane (engine/docs/ARCHITECTURE.md) |

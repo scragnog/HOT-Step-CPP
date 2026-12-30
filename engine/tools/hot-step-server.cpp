@@ -4090,9 +4090,9 @@ int main(int argc, char ** argv) {
         }
         float in_rms = (float) sqrt(in_sum_sq / (double) n_total);
 
-        // Default VAE tiling params (match scragvae: same Oobleck architecture)
-        int vae_chunk   = 1024;
-        int vae_overlap = 64;
+        // Tiles follow --vae-chunk / --vae-overlap, like /synth (same Oobleck architecture)
+        const int vae_chunk   = g_synth_params.vae_chunk;
+        const int vae_overlap = g_synth_params.vae_overlap;
 
         // Phase 1: Encode (planar → interleaved → VAE encoder → latents)
         std::vector<float> latents;

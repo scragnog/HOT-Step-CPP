@@ -1096,7 +1096,8 @@ POST /hissyfilter[?strength=0..1.5][&model=FILE][&out_fmt=s16|s24|f32]
                                  is not installed.
 POST /pp-vae-reencode[?blend=0..1][&backend=gguf][&out_fmt=s16|s24|f32]
                                  Body: WAV. PP-VAE round trip on GGML. blend 0 is
-                                 fully re-encoded, 1 is the original.
+                                 fully re-encoded, 1 is the original. Tiled by
+                                 --vae-chunk and --vae-overlap.
                                  backend=onnx is retired and returns 400.
 POST /sa3-refine?...             Body: WAV or MP3. Stable Audio 3 refine. Query
                                  parameters are documented above the handler in
