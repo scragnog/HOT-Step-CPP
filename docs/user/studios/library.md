@@ -65,9 +65,10 @@ Stable Audio 3 shows its saved guidance and sampler. Missing values stay hidden;
 from another backend's panel do not appear. A track scored by the Quality
 Evaluator (see [Generation](../generation.md)) also shows its score as a
 percentage, with Raw and PP badges when both versions were scored. Hover
-or focus a badge to see the overall score and its metallic sound, word
-continuity and noise components. Higher scores are better. The scores come
-from audio signal measurements. Existing badges show the stored scores until
+or focus a badge to see the overall score and its metallic sound, spectral
+continuity and noise components. Higher scores are better. Spectral continuity
+measures changes between audio frames, not words. The scores come from audio
+signal measurements. Existing badges show the stored scores until
 scoring runs again.
 
 Cover Studio's **Covering band** label appears as a Tag line under the title

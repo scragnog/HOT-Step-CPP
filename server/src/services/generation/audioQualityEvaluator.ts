@@ -5,7 +5,7 @@
 //
 // Three metrics (matching original weights):
 //   1. Metallic Sound  (40%) — spectral rolloff at 85th percentile
-//   2. Word continuity (40%) — spectral flux discontinuities (z-score)
+//   2. Spectral continuity (40%) — spectral flux discontinuities (z-score)
 //   3. Noise / Hiss    (20%) — zero-crossing rate
 //
 // NOTE: Scoring curves have been recalibrated from the original step-function
@@ -227,7 +227,7 @@ function scoreMetallic(frames: Float64Array[], sampleRate: number, nFft: number)
   return { score, rolloffHz: meanRolloff };
 }
 
-// ── Metric 2: Word Cuts (Spectral Flux) ─────────────────────────────────────
+// ── Metric 2: Spectral Continuity (Spectral Flux) ─────────────────────────────────────
 //
 // Continuous scoring using sigmoid on both severe and moderate cut percentages.
 // Drum hits contribute to the same flux outliers as discontinuities. These
@@ -386,7 +386,7 @@ export function evaluateAudioQuality(wavPath: string): QualityResult {
   // Metric 1: Metallic (40%)
   const met = scoreMetallic(frames, sampleRate, nFft);
 
-  // Metric 2: Word Cuts (40%)
+  // Metric 2: Spectral Continuity (40%)
   const wc = scoreWordCuts(frames);
 
   // Metric 3: Noise (20%)
