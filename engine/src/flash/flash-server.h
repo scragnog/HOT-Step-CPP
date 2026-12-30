@@ -360,6 +360,24 @@ static Request parse_request(const std::string & body, MM3PluginSel * plugins = 
     }
     if (request_number(root, "cfg_scale", 1, 20, false, number)) request.cfg_scale = (float) number;
     if (plugins) *plugins = parse_plugins(root);
+    if (yyjson_val * codes = yyjson_obj_get(root, "music_codes")) {
+        if (cases || request.stream || request.compose_only || request.score_only) {
+            throw std::runtime_error("Flash music_codes cannot be combined with stream, compose_only, score_only or cases");
+        }
+        const size_t count = yyjson_arr_size(codes);  // 0 when it is not a list
+        if (count < 2 || count > (size_t) max_music_tokens) {
+            throw std::runtime_error("Flash music_codes must be a list of 2 to " + std::to_string(max_music_tokens) +
+                                     " tokens (" + std::to_string(max_duration) + " seconds)");
+        }
+        size_t index, max;
+        yyjson_val * code;
+        yyjson_arr_foreach(codes, index, max, code) {
+            if (!yyjson_is_uint(code) || yyjson_get_uint(code) >= 32768) {
+                throw std::runtime_error("Flash music_codes must be whole numbers from 0 to 32767");
+            }
+            request.music.push_back((int32_t) yyjson_get_uint(code));
+        }
+    }
     if (cases) {
         if (!request.score_only) throw std::runtime_error("Flash cases need score_only");
         if (!yyjson_is_arr(cases) || !yyjson_arr_size(cases) || yyjson_arr_size(cases) > 32) {

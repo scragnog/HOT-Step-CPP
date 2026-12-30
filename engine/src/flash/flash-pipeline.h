@@ -77,6 +77,9 @@ struct Request {
         return s;
     }
     FlowHooks plugins;  // sampler plugins (flash-plugins.h); empty runs `sampler` on the native grid
+    // Music tokens to render as they are, 0..32767 at 25 per second (a YuE2 song's codes fit). The LM never
+    // loads: the DiT reads given_plan(). Empty composes as usual.
+    std::vector<int32_t> music;
     // With score_only: the songs to write, each a copy of this request with its own caption, lyrics and seed.
     std::vector<Request> cases;
 };
@@ -141,7 +144,12 @@ public:
             stream(req, lm_path, dit_path, decoder_path, chunk, result);
             return result;
         }
-        result.music = compose(req, lm_path, result);
+        if (req.music.empty()) {
+            result.music = compose(req, lm_path, result);
+        } else {
+            result.music = req.music;
+            result.plan = given_plan(req);
+        }
         const auto & music = result.music;
         check_cancel();
         progress(Stage::Dit, 0, dit_evaluations(req));
@@ -151,6 +159,19 @@ public:
         result.wav = decode(latent, (int) music.size(), decoder_path);
         check_cancel();
         return result;
+    }
+
+    // The plan for a request's own music tokens: what the request gives, and the tokens' length. The DiT
+    // reads a missing bpm, metre or key as N/A, the way it reads one the LM left out.
+    static Plan given_plan(const Request & req) {
+        Plan plan;
+        plan.caption = req.plan_caption.empty() ? trim(strip_bom(req.caption)) : req.plan_caption;
+        plan.bpm = req.bpm ? duration_text(req.bpm) : "";
+        plan.key = req.keyscale;
+        plan.metre = req.timesignature;
+        plan.language = req.language;
+        plan.duration = (double) req.music.size() / token_rate;
+        return plan;
     }
 
     // The plan stage's sampling: any text, no music tokens, ending at </think>.
