@@ -57,8 +57,8 @@ before(async () => {
       let body: unknown;
       try { body = raw ? JSON.parse(raw) : undefined; } catch { body = undefined; }
 
-      if (req.url === '/api/auth/auto' && req.method === 'GET') {
-        if (fixture.loginRedirect) { res.writeHead(302, { location: `${fixture.loginRedirect}${req.url}` }).end(); return; }
+      if (req.url?.split('?')[0] === '/api/auth/auto' && req.method === 'GET') {
+        if (fixture.loginRedirect && !req.url.endsWith('?moved')) { res.writeHead(302, { location: `${fixture.loginRedirect}${req.url}?moved` }).end(); return; }
         freshLogin();
         const respond = () => {
           res.writeHead(200, { 'content-type': 'application/json' });
@@ -655,5 +655,21 @@ test('a redirect to another origin is not followed, so the tool token stays put'
     delete fixture.loginRedirect;
     delete process.env.HOTSTEP_TOKEN;
     await new Promise(resolve => other.close(resolve));
+  }
+});
+
+test('without HOTSTEP_TOKEN a redirect is followed, as before', async () => {
+  delete process.env.HOTSTEP_TOKEN;
+  fixture.loginRedirect = base;
+  fixture.route = (req, res) => {
+    if (req.url === '/api/songs') res.writeHead(302, { location: '/api/songs?moved' }).end();
+    else res.writeHead(200).end('{}');
+  };
+  try {
+    httpMod.resetToken();
+    const reply = await httpMod.request('GET', '/api/songs');
+    assert.equal(reply.status, 200, reply.text);
+  } finally {
+    delete fixture.loginRedirect;
   }
 });

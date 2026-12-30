@@ -43,15 +43,16 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
 }
 
 /** A tool token (Settings, Remote access): a HOT-Step on another machine
- *  refuses every call without one, the login included. */
-function toolHeader(): Record<string, string> {
+ *  refuses every call without one, the login included. With one, redirects are
+ *  not followed: fetch would take it to whatever origin they name. */
+function toolAuth(): { headers: Record<string, string>; redirect: 'follow' | 'manual' } {
   const value = process.env.HOTSTEP_TOKEN?.trim();
-  return value ? { 'X-HotStep-Token': value } : {};
+  return value ? { headers: { 'X-HotStep-Token': value }, redirect: 'manual' } : { headers: {}, redirect: 'follow' };
 }
 
 /** No timeout of its own — shares whatever signal the caller built. */
 async function login(signal: AbortSignal): Promise<string> {
-  const res = await fetch(`${BASE_URL}/api/auth/auto`, { headers: toolHeader(), signal, redirect: 'manual' });
+  const res = await fetch(`${BASE_URL}/api/auth/auto`, { ...toolAuth(), signal });
   const text = await res.text();
   if (!res.ok) throw new Error(`auto-login failed: HTTP ${res.status} ${text}`);
   let data: { token?: string };
@@ -86,16 +87,17 @@ export async function request<T = unknown>(
   const signal = opts.signal ? anySignal([timeout, opts.signal]) : timeout;
   try {
     if (!token) await login(signal);
+    const auth = toolAuth();
     const send = () => fetch(`${BASE_URL}${path}`, {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
-        ...toolHeader(),
+        ...auth.headers,
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,
-      redirect: 'manual', // fetch would take the tool token to another origin
+      redirect: auth.redirect,
     });
 
     let res = await send();
