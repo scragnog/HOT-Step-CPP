@@ -412,7 +412,7 @@ const QueueItemRow: React.FC<QueueItemRowProps> = ({ item, isPlayingInMain, onPl
       )}
 
       {isFailed && item.error && (
-        <p className="mt-1 text-[9px] text-red-400 truncate">{item.error}</p>
+        <p className="mt-1 text-[9px] text-red-400 break-words">{item.error}</p>
       )}
     </div>
   );
