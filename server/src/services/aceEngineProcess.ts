@@ -671,7 +671,10 @@ function createEngineProcess(worker: EngineWorker): EngineProcess {
     while (aceProcess === child && epoch === lifecycleEpoch && !suspended
            && child.exitCode === null && child.signalCode === null) {
       await new Promise(r => setTimeout(r, testHooks.lateReadyPollMs));
-      if (aceProcess !== child || epoch !== lifecycleEpoch || suspended) return;
+      // A stop can land during the sleep: the child is already gone, so do not send
+      // one more probe at the engine port (the loop condition only sees it next lap).
+      if (aceProcess !== child || epoch !== lifecycleEpoch || suspended
+          || child.exitCode !== null || child.signalCode !== null) return;
       const up = await isReachable();
       // A stop or restart can land while the request is in flight; its stale
       // success must not mark a stopped engine ready.
