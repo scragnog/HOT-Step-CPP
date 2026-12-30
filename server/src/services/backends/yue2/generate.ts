@@ -332,8 +332,8 @@ const yue2InstrumentalMode = (params: Record<string, unknown>): InstrumentalMode
 /** Whether a lyric-less render moves the plan's Vocal melody onto Ins.
  *  'auto' (the default) moves only without an LM adapter: an adapter learned
  *  its instrumental tracks with the lead on Vocal (sheetsage writes it there),
- *  so the moved score is one it never saw (#401), the same reason its style is
- *  left as composed. Cover Studio's instrumentalise choice always moves. */
+ *  so the moved score is one it never saw (#401). Cover Studio's
+ *  instrumentalise choice always moves. */
 export function yue2MovesMelody(params: Record<string, unknown>, adapted: boolean): boolean {
   if (params.yue2InstrumentalMelody === 'move' || params.yue2InstrumentalMode !== undefined) return true;
   if (params.yue2InstrumentalMelody === 'keep') return false;
@@ -437,10 +437,9 @@ export function mapYue2Params(params: any, pick: Yue2PersistedSelection = yue2Re
   const tagsOnly = !!lyricsRaw.trim() && !lyricsRaw.replace(/\[[^\]]*\]/g, '').trim();
   if (tagsOnly) notes.push('Lyrics are section tags with no words — rendering as an instrumental.');
   const lyrics = tagsOnly ? '' : lyricsRaw.normalize('NFC');
-  // Instrumental: upstream's wording on the base model. An adapter's style is
-  // the template it trained on, so it is left as composed.
+  // Add upstream's instrumental wording after composing the adapter style.
   const adapted = !!(styled.halves.ar.path || styled.halves.nar.path);
-  const style = !lyrics && !adapted && styled.style.trim() ? instrumentalStyle(styled.style) : styled.style;
+  const style = !lyrics && styled.style.trim() ? instrumentalStyle(styled.style) : styled.style;
 
   const cotRaw = typeof params.yue2Cot === 'string' ? params.yue2Cot : 'full';
   const cot: Yue2SynthRequest['cot'] =

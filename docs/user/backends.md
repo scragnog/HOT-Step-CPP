@@ -308,9 +308,9 @@ What sets it apart:
   picked by re-planning), it moves the Vocal melody onto the Ins voice. The lead sheet
   preview shows the score with the melody already moved, as it will render. Where both
   voices sound at once, the melody wins and Ins keeps the rest of its notes; chord
-  symbols stay on Vocal. On the base model the style also gains "Instrumental" and
-  "no vocals, no singing, no choir, no spoken words"; an adapter's style is left as
-  trained. With **Re-plan runaway scores** off and no score supplied, an instrumental
+  symbols stay on Vocal. The style also gains "Instrumental" and
+  "no vocals, no singing, no choir, no spoken words", including with adapters.
+  With **Re-plan runaway scores** off and no score supplied, an instrumental
   still plans its score once before rendering, so the melody can move. That one plan
   renders whatever it is, with no redraw. With Chain of Thought off there is no score
   to move, so the melody may still come out as wordless vocals.

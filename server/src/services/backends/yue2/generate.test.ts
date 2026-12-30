@@ -37,7 +37,7 @@ test('adapter notes explain missing style template and full caption dropout', as
   try {
     const legacy = mapYue2Params({ caption: 'soft synths' }, selection(write('legacy', { trigger: 'tt' })));
     assert.ok(legacy.notes.some(n => /records no style_template/.test(n)));
-    assert.equal(legacy.req.style, 'tt, soft synths');
+    assert.equal(legacy.req.style, 'Instrumental, tt, soft synths, no vocals, no singing, no choir, no spoken words.');
     const dropout = mapYue2Params({ caption: 'soft synths' }, selection(write('dropout', { trigger: 'tt', style_template: 'upstream', caption_dropout: 1 })));
     assert.ok(dropout.notes.some(n => /caption dropout 1\.0/.test(n)));
     const empty = mapYue2Params({ caption: '' }, selection(write('empty', { trigger: 'tt', style_template: 'upstream', caption_dropout: 1 })));
@@ -547,6 +547,9 @@ test('yue2CaptionBpmKey: on and absent keep the tail, off leaves it out', async 
     assert.equal(style({}), on, 'older request without the field');
     assert.equal(style({ yue2CaptionBpmKey: true }), on);
     assert.equal(style({ yue2CaptionBpmKey: false }), 'tt, in the style of tt. sludgy riffs doom');
+    const instrumental = style({ lyrics: '', yue2CaptionBpmKey: false });
+    assert.equal(instrumental, 'Instrumental, tt, in the style of tt. sludgy riffs doom, no vocals, no singing, no choir, no spoken words.');
+    assert.equal(style({ lyrics: '', caption: instrumental, yue2CaptionBpmKey: false }).match(/no vocals/g)?.length, 1);
     // No adapter: the caption goes verbatim, so off still peels its own tail.
     assert.equal(mapYue2Params({ ...base, yue2CaptionBpmKey: false }, pick).req.style, 'sludgy riffs doom');
   } finally {

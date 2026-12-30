@@ -436,9 +436,8 @@ Cover Studio draft to resume the workflow.
    bars only** follows the YuE2 instrumental ComfyUI node: a sung bar moves
    only into a bar where Ins is wholly silent, and a bar where Ins already
    plays stays as it is, so that bar's melody is dropped. Vocal is muted in both
-   modes and keeps its chord symbols. On Base YuE2 the style also
-   gains "Instrumental" and "no vocals, no singing, no choir, no spoken words";
-   with an adapter pair the style is left as the adapter was trained. The
+   modes and keeps its chord symbols. The style also gains "Instrumental" and
+   "no vocals, no singing, no choir, no spoken words", including with an adapter pair. The
    generation log reports how many bars moved. Write a YuE2 style caption; Generate
    refuses to start without one, instrumental or not. With an adapter pair, you can
    choose a caption from its training tracks or the nearest detected BPM. The
