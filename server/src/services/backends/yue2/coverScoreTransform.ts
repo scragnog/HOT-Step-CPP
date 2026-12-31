@@ -2,7 +2,8 @@ import abcjs from 'abcjs';
 import { transposeAbc, transposeKeyField } from './abcTranspose.js';
 import { coverScoreSnapshot } from './coverScore.js';
 
-export type CoverVoices = 'vocal' | 'both';
+/** vocal: drop the Ins voice. instrumental: drop the Vocal voice, so the render has no vocal line. */
+export type CoverVoices = 'vocal' | 'both' | 'instrumental';
 export type CoverTempo = 'source' | 'free' | number;
 export type CoverKey = 'source' | string;
 
@@ -26,7 +27,9 @@ export const COVER_SCORE_DEFAULTS: CoverScoreChoices = {
 
 export function coverScoreChoices(raw: Partial<CoverScoreChoices>): CoverScoreChoices {
   const choices = { ...COVER_SCORE_DEFAULTS, ...raw };
-  if (choices.voices !== 'vocal' && choices.voices !== 'both') throw new Error('yue2Cover.voices must be vocal or both.');
+  if (choices.voices !== 'vocal' && choices.voices !== 'both' && choices.voices !== 'instrumental') {
+    throw new Error('yue2Cover.voices must be vocal, both or instrumental.');
+  }
   if (typeof choices.keepChords !== 'boolean') throw new Error('yue2Cover.keepChords must be a boolean.');
   if (choices.tempo !== 'source' && choices.tempo !== 'free' &&
       (typeof choices.tempo !== 'number' || !Number.isFinite(choices.tempo) || choices.tempo < 20 || choices.tempo > 300)) {
@@ -50,16 +53,20 @@ function eachLine(abc: string, map: (line: string, newline: string) => string): 
 }
 
 /** SheetSage declares both voices before the first K:, then switches voice for each body block. */
-export function coverVocalOnly(abc: string): string {
+function dropVoice(abc: string, name: 'Ins' | 'Vocal'): string {
+  const target = new RegExp(`^V:\\s*${name}\\b`, 'i');
   let inHeader = true;
-  let inIns = false;
+  let inDropped = false;
   return eachLine(abc, (line, newline) => {
     if (/^K:/.test(line)) inHeader = false;
-    if (/^V:\s*Ins\b/i.test(line)) { if (!inHeader) inIns = true; return ''; }
-    if (/^V:\s*/.test(line) || /^\s*%/.test(line)) inIns = false;
-    return inIns ? '' : line + newline;
+    if (target.test(line)) { if (!inHeader) inDropped = true; return ''; }
+    if (/^V:\s*/.test(line) || /^\s*%/.test(line)) inDropped = false;
+    return inDropped ? '' : line + newline;
   });
 }
+
+export const coverVocalOnly = (abc: string): string => dropVoice(abc, 'Ins');
+export const coverInstrumentalOnly = (abc: string): string => dropVoice(abc, 'Vocal');
 
 export function coverTempo(abc: string, tempo: CoverTempo): string {
   if (tempo === 'source') return abc;
@@ -131,7 +138,8 @@ export function coverTranspose(abc: string, targetKey: CoverKey, keyShift?: numb
 
 /** The order is part of the cover contract: voices, chords, tempo, key. */
 export function transformCoverScore(fullScore: string, choices: CoverScoreChoices) {
-  const voices = choices.voices === 'vocal' ? coverVocalOnly(fullScore) : fullScore;
+  const voices = choices.voices === 'vocal' ? coverVocalOnly(fullScore)
+    : choices.voices === 'instrumental' ? coverInstrumentalOnly(fullScore) : fullScore;
   const chords = coverScoreSnapshot(voices, choices.keepChords).renderedAbc;
   const tempo = coverTempo(chords, choices.tempo);
   // `chords` is the sent score before Free tempo strips its Q: lines: the lyric clock's source.

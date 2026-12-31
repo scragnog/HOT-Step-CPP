@@ -167,6 +167,41 @@ test('explicit vocal-only choice remains available and removes the instrumental 
   assert.equal(result.renderedAbc.includes('V: Vocal'), true);
 });
 
+// voices: 'instrumental' keeps only the Ins voice, so the YuE2 render has no fake vocal line.
+const fourBars = [
+  'X:1', 'M:4/4', 'L:1/4', 'Q:1/4=100',
+  'V: Vocal clef=treble name="Vocal Melody"',
+  'V: Ins clef=treble name="Ins Melody"',
+  'K:C', '% intro', 'V: Vocal', 'c4|d4|', 'V: Ins', 'C4|D4|',
+  '% verse', 'V: Vocal', 'e4|f4|', 'V: Ins', 'E4|F4|', '',
+].join('\n');
+const voiceNames = (abc: string) => [...new Set([...abc.matchAll(/^V:\s*(\w+)/gm)].map(m => m[1]))];
+const barCount = (abc: string, voice: string) => {
+  let current = '', bars = 0;
+  for (const line of abc.split('\n')) {
+    const v = line.match(/^V:\s*(\w+)/);
+    if (v) { current = v[1]; continue; }
+    if (current === voice && !/^[A-Z]:|^%/.test(line)) bars += (line.match(/\|/g) ?? []).length;
+  }
+  return bars;
+};
+
+test("voices 'instrumental' leaves exactly one voice (Ins) with all 4 bars and no Vocal line", () => {
+  assert.deepEqual(voiceNames(fourBars), ['Vocal', 'Ins']);
+  assert.equal(barCount(fourBars, 'Vocal'), 4);
+  assert.equal(barCount(fourBars, 'Ins'), 4);
+  const choices = coverScoreChoices({ voices: 'instrumental' });
+  assert.equal(choices.voices, 'instrumental');
+  const out = transformCoverScore(fourBars, choices).renderedAbc;
+  assert.deepEqual(voiceNames(out), ['Ins']);
+  assert.equal(barCount(out, 'Ins'), 4);
+  assert.equal(barCount(out, 'Vocal'), 0);
+  assert.equal(/^c4\||^e4\|/m.test(out), false);
+  assert.equal(transformCoverScore(out, choices).renderedAbc, out);
+  assert.equal(transformCoverScore(fourBars, coverScoreChoices({ voices: 'both' })).fullScore, fourBars);
+  assert.throws(() => coverScoreChoices({ voices: 'nope' as never }), /vocal, both or instrumental/);
+});
+
 // Two voices in the transcribed layout: a two-bar intro, then a five-bar verse
 // whose last bar has no partner.
 const twoFour = [
