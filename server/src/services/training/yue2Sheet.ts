@@ -149,7 +149,15 @@ export function resolveYue2SheetRefinedModel(): string {
 /** The transcriber the YuE2 Models dropdown chose (preferences family
  *  `sheet-transcriber`). routes/preferences.ts registers the reader; until it
  *  does, and on any read failure, SheetSage2. */
-export interface SheetTranscriberSetting { refined: boolean; keyMode: boolean }
+export interface SheetTranscriberSetting {
+  refined: boolean;
+  keyMode: boolean;
+  /** With `refined`: the engine's register gate for the +12 lift
+   *  (`--octave-register-gate`, default off). See ResolvedYue2SheetOptions. */
+  registerGate?: boolean;
+  /** With `registerGate`: MIDI floor 0-127 (`--register-floor`; engine default 60). */
+  registerFloor?: number;
+}
 let transcriberSource: () => SheetTranscriberSetting = () => ({ refined: false, keyMode: false });
 export function setSheetTranscriberSource(read: () => SheetTranscriberSetting): void { transcriberSource = read; }
 export function sheetTranscriberSetting(): SheetTranscriberSetting {
@@ -347,6 +355,15 @@ export interface ResolvedYue2SheetOptions {
   refined?: boolean;
   /** With `refined`: keys with modes (`--key-mode`). */
   keyMode?: boolean;
+  /** With `refined`: `--octave-register-gate`. Refined lifts every sung note
+   *  +12 by default; the gate keeps the model's octave when its sung median is
+   *  already at or above the floor, so a high vocal is not pushed an octave
+   *  too high (docs/audits/COVER_VOCAL_12ST_AUDIT_1224.md, Item 2). Off unless
+   *  set; with `refined` unset the stored choice decides, like `keyMode`. */
+  registerGate?: boolean;
+  /** With `registerGate`: `--register-floor`, an integer MIDI note 0-127.
+   *  Unset: the engine's default (60). */
+  registerFloor?: number;
 }
 
 export function buildYue2SheetArgs(o: ResolvedYue2SheetOptions): string[] {
@@ -359,10 +376,22 @@ export function buildYue2SheetArgs(o: ResolvedYue2SheetOptions): string[] {
   if (o.force) args.push('--force');
   if (o.fast) args.push('--fast');
   if (o.melodyOnly) args.push('--melody-only');
-  const t = o.refined === undefined ? sheetTranscriberSetting() : { refined: o.refined, keyMode: !!o.keyMode };
+  const t: SheetTranscriberSetting = o.refined === undefined ? sheetTranscriberSetting()
+    : { refined: o.refined, keyMode: !!o.keyMode, registerGate: o.registerGate, registerFloor: o.registerFloor };
   if (t.refined) {
     args.push('--refined');
     if (t.keyMode) args.push('--key-mode');
+    // The engine rejects the gate without --refined and a floor without the gate.
+    if (t.registerGate) {
+      args.push('--octave-register-gate');
+      if (t.registerFloor !== undefined) {
+        const f = t.registerFloor;
+        if (!Number.isInteger(f) || f < 0 || f > 127) {
+          throw new RangeError(`yue2-sheet register floor must be an integer MIDI note 0-127, got ${f}`);
+        }
+        args.push('--register-floor', String(f));
+      }
+    }
   }
   // Deliberately NOT emitted: --model, --threads. `--models` lets the
   // engine's quant ranking pick (and it prints which file it chose, same

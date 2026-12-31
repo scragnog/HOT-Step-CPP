@@ -587,6 +587,9 @@ static void print_usage(void) {
             "                [--melody-only]  write melody ABC without decoded harmony\n"
             "                [--refined]      SheetSage2-Refined (sheetsage2-refined-*.gguf beside the base)\n"
             "                [--key-mode]     with --refined: keys with modes (dorian, mixolydian, ...)\n"
+            "                [--octave-register-gate]  with --refined: keep the model's octave in a window whose\n"
+            "                sung-line median is already at/above the floor (default off: every window lifted +12)\n"
+            "                [--register-floor <midi>]  floor for that gate, 0-127 (default 60; needs --octave-register-gate)\n"
             "                [--threads <n>]  pin the backend's thread count for this run\n"
             "                [--fast]  skip the encoder's exact-precision load (default: exact,\n"
             "                doc 23's fix for the F16-weight matmul narrowing that otherwise\n"
@@ -5469,6 +5472,10 @@ static int cmd_yue2_sheet(int argc, char ** argv) {
         else if (!strcmp(argv[i], "--melody-only")) a.melody_only = true;
         else if (!strcmp(argv[i], "--refined"))  a.refined    = true;
         else if (!strcmp(argv[i], "--key-mode")) a.key_mode   = true;
+        else if (int gr = sheetsage_register_gate_cli_opt(a.gate_cli, argv[i], i + 1 < argc ? argv[i + 1] : nullptr)) {
+            if (gr < 0) { fprintf(stderr, "ace-train: %s needs an integer MIDI pitch 0-127\n", argv[i]); return 2; }
+            if (gr == 2) i++;
+        }
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { print_usage(); return 0; }
         else { fprintf(stderr, "ace-train: unknown option %s\n", argv[i]); return 2; }
     }
@@ -5478,6 +5485,10 @@ static int cmd_yue2_sheet(int argc, char ** argv) {
     }
     if (a.model_path.empty() && a.models_dir.empty()) {
         fprintf(stderr, "ace-train yue2-sheet: one of --model <sheetsage2-*.gguf> or --models <dir> is required\n");
+        return 2;
+    }
+    if (!sheetsage_register_gate_cli_valid(a.gate_cli)) {
+        fprintf(stderr, "ace-train yue2-sheet: --register-floor needs --octave-register-gate\n");
         return 2;
     }
     // MANDATORY: ggml_time_ms() divides by an uninitialised frequency otherwise.

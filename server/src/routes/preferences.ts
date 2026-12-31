@@ -40,7 +40,12 @@ const router = Router();
 // store lives, so the training services never import a route module.
 setSheetTranscriberSource(() => {
   const body = getSingleton(typedDocuments(SHEET_TRANSCRIBER))?.body;
-  return { refined: body?.transcriber === 'sheetsage2-refined', keyMode: body?.keyMode === true };
+  return {
+    refined: body?.transcriber === 'sheetsage2-refined', keyMode: body?.keyMode === true,
+    // The Refined +12 register gate (cover vocal 12st audit Item 2); off unless stored.
+    registerGate: body?.registerGate === true,
+    registerFloor: typeof body?.registerFloor === 'number' ? body.registerFloor : undefined,
+  };
 });
 // Same for the YuE2 real-audio tokenizer (the tokenize stage and cover guides).
 setYue2TokenizerSource(() => getSingleton(typedDocuments(YUE2_TOKENIZER))?.body ?? null);
