@@ -39,14 +39,14 @@ import { plural } from '@/utils/format/plural';
 import { clamp01 } from '@/utils/format/clamp';
 import { StyledSelect } from '@/components/shared/controls/StyledSelect';
 import { StarRating } from './StarRating';
-import { sortSongs, SORT_KEYS, DEFAULT_SORT, type SortKey, type SortSpec } from './songSort';
+import { sortSongs, normalizeSort, SORT_KEYS, DEFAULT_SORT, type SortKey, type SortSpec } from './songSort';
 
 /** Grid card size: the minimum card width in px, one saved setting for every song grid. */
 const CARD_SIZE_KEY = 'hs-songGridCardSize';
 const CARD_SIZE = { min: 120, max: 320, default: 150 };
 
 const SORT_LABEL: Record<SortKey, [string, string]> = {
-  name: ['library.sort.name', 'Name'], date: ['library.sort.date', 'Date'],
+  title: ['library.sort.title', 'Title'], artist: ['library.sort.artist', 'Artist'], date: ['library.sort.date', 'Date'],
   duration: ['library.sort.duration', 'Duration'], rating: ['library.sort.rating', 'Rating'],
 };
 
@@ -265,7 +265,8 @@ export const SongList: React.FC<SongListProps> = ({
   }, [storageKey]);
 
   // Client-side source filtering
-  const [sort, setSort] = usePersistedState<SortSpec>(`hs-songlist-sort-${title}`, DEFAULT_SORT);
+  const [savedSort, setSort] = usePersistedState<SortSpec>(`hs-songlist-sort-${title}`, DEFAULT_SORT, normalizeSort);
+  const sort = useMemo(() => normalizeSort(savedSort), [savedSort]);
   const filteredSongs = useMemo(() => {
     const shown = sourceFilter === 'all' ? songs : songs.filter(s => getSongSource(s) === sourceFilter);
     // A live render has no date or duration yet; it stays on top, as it is the newest thing here.
